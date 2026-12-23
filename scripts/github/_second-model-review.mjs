@@ -12,8 +12,8 @@ export const SECOND_MODEL_LABEL = "gate:adversarial";
 export const SECOND_MODEL_REASONS = Object.freeze(["label_absent", "pr_unreadable", "unsupported_harness", "model_missing", "already_reviewed", "cli_missing", "isolation_unavailable", "timeout", "nonzero_exit", "interrupted", "malformed_output", "internal_error"]);
 export const MAX_OUTPUT_BYTES = 64 * 1024;
 export const MAX_FINDINGS = 30;
-const MAX_TEXT = 2000;
-const MAX_FILE = 500;
+export const MAX_TEXT = 2000;
+export const MAX_FILE = 500;
 const HEAD_RE = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export const secondModelResultPath = ({ tmpRoot, repo, pr, headSha }) => {

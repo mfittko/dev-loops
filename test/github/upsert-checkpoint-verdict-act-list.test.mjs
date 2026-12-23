@@ -16,6 +16,7 @@ import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolv
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
+import { secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
 
 // A judge act list drives the review verdict read from the findings ledger:
 // a non-empty act list keeps the round from clean, whatever the severities.
@@ -110,6 +111,22 @@ async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
     return { error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+test("a posted draft_gate verdict holds the second-model line of the head's stored result", async () => {
+  const resultPath = secondModelResultPath({ tmpRoot: path.join(repoRoot, "tmp"), repo: "owner/repo", pr: 17, headSha: HEAD });
+  await mkdir(path.dirname(resultPath), { recursive: true });
+  await writeFile(resultPath, JSON.stringify({ repo: "owner/repo", pr: 17, headSha: HEAD, status: "completed", reason: null, elapsedSeconds: 4, findings: [] }));
+  try {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeLedger(tempDir, { overallVerdict: "clean", findings: [finding("medium", "reject")] });
+      const derived = await post(ledgerPath);
+      assert.equal(derived.error, undefined);
+      assert.match(derived.body, /\*\*Second model:\*\* completed, 0 finding\(s\), 4s/);
+    }, { prefix: "dev-loops-act-list-second-model-" });
+  } finally {
+    await rm(resultPath, { force: true });
+  }
+});
 
 test("medium and low findings with one judged act derive findings_present and refuse an explicit clean", async () => {
   await withTempDir(async (tempDir) => {

@@ -787,7 +787,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const skipped = [];
   for (const m of plan.mustRerun) {
     const raw = typeof m?.angle === "string" ? baseAngleName(m.angle.trim()) : "";
-    if (raw === "" || raw === COPILOT_BODY_ANGLE || raw === SECOND_MODEL_ANGLE || known.has(raw.toLowerCase())) continue;
+    if (raw === "" || raw === COPILOT_BODY_ANGLE || (raw === SECOND_MODEL_ANGLE && !configured.some((n) => same(n, raw))) || known.has(raw.toLowerCase())) continue;
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;

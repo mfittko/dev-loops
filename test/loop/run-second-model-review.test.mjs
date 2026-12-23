@@ -1,5 +1,6 @@
 // Second-model review wrapper and its judge and verdict intake (ADR 4177). Both model CLIs are stubs.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
@@ -90,8 +91,64 @@ test("a Pi lane runs opus through claude with the fixed argv and artifacts off",
     assert.equal((await run(dir, "pi")).status, "completed");
     assert.deepEqual(await lines(dir, "claude.argv"), ["-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]);
     assert.deepEqual(await lines(dir, "claude.env"), ["1"]);
-    assert.deepEqual(SECOND_MODEL_CLIS.claude.floor, "2.1.169");
+    assert.deepEqual(SECOND_MODEL_CLIS.claude.floor, "2.1.295");
     assert.deepEqual(SECOND_MODEL_CLIS.pi.floor, "1.0.4");
+  });
+});
+
+test("claude 2.1.295 or later runs, and 2.1.169 or 2.1.294 receives no byte", async () => {
+  await withRepo(async (dir) => {
+    for (const [i, version] of ["2.1.169 (Claude Code)", "2.1.294 (Claude Code)"].entries()) {
+      await stubCli(dir, "claude", { version });
+      const result = await run(dir, "pi", { headSha: String(i).repeat(40) });
+      assert.deepEqual([result.status, result.reason], ["skipped", "isolation_unavailable"], version);
+    }
+    assert.equal(existsSync(path.join(dir, "bin", "claude.stdin")), false);
+    await stubCli(dir, "claude", { version: "2.1.295 (Claude Code)" });
+    assert.equal((await run(dir, "pi")).status, "completed");
+  });
+});
+
+test("a stalled PR read ends as pr_unreadable at its time limit", async () => {
+  await withRepo(async (dir) => {
+    await mkdir(path.join(dir, "bin"), { recursive: true });
+    await writeFile(path.join(dir, "bin", "gh"), "#!/bin/sh\nexec sleep 20\n");
+    await chmod(path.join(dir, "bin", "gh"), 0o755);
+    const result = await runSecondModelReview(input(), { cwd: dir, env: envFor(dir, "claude"), prReadTimeoutMs: 300 });
+    assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+  });
+});
+
+test("a run that fails after another run completed keeps the completed result", async () => {
+  await withRepo(async (dir) => {
+    const file = resultFileIn(dir, HEAD);
+    const other = JSON.stringify({ ...RESULT_B, headSha: HEAD });
+    await stubCli(dir, "pi");
+    await writeFile(path.join(dir, "bin", "pi"), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 1.11.0; exit 0; fi
+mkdir -p '${path.dirname(file)}'
+printf '%s' '${other}' > '${file}'
+exit 3
+`);
+    const result = await run(dir);
+    assert.deepEqual([result.status, result.reason, result.elapsedSeconds, result.resultPath], ["reused", null, 1, file]);
+    assert.equal(await readFile(file, "utf8"), other);
+  });
+});
+
+test("SIGTERM on the script process exits 0 with interrupted", async () => {
+  await withRepo(async (dir) => {
+    await stubCli(dir, "pi", { sleep: 20 });
+    await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho '{"body":"b","labels":[{"name":"gate:adversarial"}]}'\n`);
+    await chmod(path.join(dir, "bin", "gh"), 0o755);
+    const child = spawn(process.execPath, [path.resolve("scripts/loop/run-second-model-review.mjs"), "--repo", REPO, "--pr", "7", "--head-sha", HEAD, "--diff-file", "d.diff", "--spec-file", "spec.md"], { cwd: dir, env: envFor(dir, "claude"), stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    const closed = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+    for (let i = 0; i < 200 && (await calls(dir, "pi")) === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    child.kill("SIGTERM");
+    assert.equal(await closed, 0);
+    assert.equal(JSON.parse(out).reason, "interrupted");
   });
 });
 
@@ -136,7 +193,7 @@ test("each failure gives one bounded reason and never the child's stderr", async
   for (const [stub, reason] of cases) {
     await withRepo(async (dir) => {
       await stubCli(dir, "pi", stub);
-      const result = await run(dir, "claude", {}, { timeoutMs: 500 });
+      const result = await run(dir, "claude", {}, reason === "timeout" ? { timeoutMs: 500 } : {});
       assert.deepEqual([result.status, result.reason], ["failed", reason]);
       const written = await readFile(result.resultPath, "utf8");
       assert.ok(!written.includes("SECRET") && !JSON.stringify(result).includes("SECRET"));
@@ -169,6 +226,7 @@ test("the brief holds each input verbatim and the approved-change instruction", 
     const sent = await readFile(path.join(dir, "bin", "pi.stdin"), "utf8");
     for (const text of ["THE DIFF", "THE SPEC", "PR body text", "THE FOCUS", "A change that the inputs below approve is no finding.", "severity", "trigger"]) assert.ok(sent.includes(text), text);
     assert.ok(!buildBrief({ diff: "d", spec: "s", prBody: "b" }).includes("Operator focus"));
+    assert.match(sent, /at most 2000 characters in each summary and trigger and 500 in each file/);
   });
 });
 
@@ -249,7 +307,7 @@ test("the judge pins one completed result, reuses it at the same head and skips 
 
     // Judge intake: the appended findings need the judge's severity, and only it survives.
     const judged = await withPinnedJudgeClusters([], first.workOrder);
-    assert.deepEqual([judged[0].angle, judged[0].clusterId, judged[0].recommendation], ["adversarial", 0, FINDING.trigger]);
+    assert.deepEqual([judged[0].angle, judged[0].clusterId, judged[0].failingCase, judged[0].recommendation], ["adversarial", 0, FINDING.trigger, undefined]);
     assert.deepEqual([judged[0].line, judged[0].file, judged[0].summary], [undefined, "src/a.mjs", "breaks on empty input (src/a.mjs:3)"]);
     const disposition = { index: 0, disposition: "defer", rationale: "r", title: "t", detail: "d", fix: "f", reason: "later", followUpDraft: { title: "t", body: "b" } };
     const verdict = (d) => ({ headSha: HEAD, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [d] });
@@ -355,7 +413,9 @@ test("an unreadable result directory fails the wrapper closed and fails neither 
     const result = await run(dir);
     assert.deepEqual([result.status, result.reason], ["failed", "internal_error"]);
     assert.equal(await calls(dir, "pi"), 0);
-    assert.equal(findSecondModelResult({ repo: REPO, pr: PR, headSha: HEAD }, dir), null);
+    const written = findSecondModelResult({ repo: REPO, pr: PR, headSha: HEAD }, dir);
+    assert.deepEqual([written.status, written.resultPath], ["failed", result.resultPath]);
+    assert.equal(renderSecondModelLine(written), "**Second model:** did not run (internal_error)");
     const sources = await seedJudgeSources(dir, { headSha: HEAD, gate: "draft_gate" });
     const { workOrder } = await emitJudgeWorkOrder({ ...sources, fetchLivePrBody: async () => "Declared scope: fix the finding.\n" });
     assert.ok(!("secondModelClusterIds" in workOrder));
@@ -421,5 +481,7 @@ test("the synthetic adversarial angle is never a carried or must-rerun reviewer 
     await writeFile(plan, JSON.stringify({ ok: true, ...key, mustRerun: [{ angle: "adversarial" }] }));
     const union = await unionMustRerunAngles(["correctness"], key, { repoRoot: dir, config: {} });
     assert.deepEqual(union, { angles: ["correctness"], added: [], skipped: [] });
+    const own = await unionMustRerunAngles(["correctness"], key, { repoRoot: dir, config: { gates: { draft: { angles: [{ name: "adversarial", persona: "review", prompt: "Attack the change." }] } } } });
+    assert.deepEqual(own.added, ["adversarial"]);
   });
 });

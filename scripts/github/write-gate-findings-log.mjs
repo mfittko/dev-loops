@@ -25,7 +25,8 @@ import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodyS
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";
-import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
+import { COPILOT_BODY_ANGLE, raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
@@ -100,11 +101,13 @@ Optional:
                                  when the ledger carries no clusterId). Each disposition requires title, detail and
                                  fix, and defer and reject also require reason; a missing field FAILS CLOSED and
                                  writes no ledger. The ledger always records roundIdentity.
-                                 The judge plan beside the verdict pins the Copilot body cluster, which the writer appends and
-                                 re-checks by sha256; a verdict in a j<id> directory whose judge-emit-plan.json is missing,
-                                 unreadable or names another round, repo, PR, gate or head, and a verdict outside a judge
-                                 execution directory while the plan pins a copilot-body-feedback read, FAIL CLOSED. An acted
-                                 blocking Copilot finding raises a clean verdict to findings_present (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
+                                 The judge plan beside the verdict pins the Copilot body cluster and the second-model
+                                 findings (ADR 4177), which the writer appends and re-checks by sha256; a verdict in a j<id>
+                                 directory whose judge-emit-plan.json is missing, unreadable or names another round, repo, PR,
+                                 gate or head, and a verdict outside a judge execution directory while the plan pins a
+                                 copilot-body-feedback or second-model read, FAIL CLOSED. An acted blocking Copilot or
+                                 second-model finding raises a clean verdict to findings_present
+                                 (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
                                  With --spec-authority, a sibling spec-authority-verdict.json next to the judge
                                  verdict is validated against that identity, and each finding_conflicts finding is
                                  written as judgeDisposition reject (ADR 0089). An invalid or mismatched sibling
@@ -1130,7 +1133,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
     // A judge-pass --ledger-out file already carries the appended clusters (Copilot body, second model) as its tail: re-pin from the prefix so none is appended twice.
     const appendedStart = judgePlan?.workOrder?.copilotBodyClusterId ?? judgePlan?.workOrder?.secondModelClusterIds?.[0];
-    const alreadyPinned = Number.isInteger(appendedStart) && rawFindings.length > appendedStart && rawFindings.slice(appendedStart).every((f) => f?.clusterId >= appendedStart && (f.angle === "copilot-body" || f.angle === "adversarial"));
+    const alreadyPinned = Number.isInteger(appendedStart) && rawFindings.length > appendedStart && rawFindings.slice(appendedStart).every((f) => f?.clusterId >= appendedStart && (f.angle === COPILOT_BODY_ANGLE || f.angle === SECOND_MODEL_ANGLE));
     const prefixLength = alreadyPinned ? appendedStart : rawFindings.length;
     // Only the reviewer prefix is provenance-checked; each appended cluster is verified separately against its pinned file.
     reviewerFindings = rawFindings.slice(0, prefixLength);

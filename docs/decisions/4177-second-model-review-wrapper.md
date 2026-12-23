@@ -24,10 +24,11 @@ This record authorizes no other model process. Native workers still pull their w
 
 ## Consequences
 
-The CLI version floors are the first versions whose help documents every isolation flag. A new flag or a new CLI needs a new floor in the wrapper.
+The CLI version floors are the first versions whose isolation flags are documented and also remove every tool. The `claude` floor is 2.1.295, the release that applied `--tools` to built-in tools that register after launch. A new flag or a new CLI needs a new floor in the wrapper.
 
 Known limits:
 
 - Once per PR is a check of the stored results. Two concurrent runs can both send.
+- A run that did not complete re-reads the stored result before it writes. A concurrent run that completes between that read and the rename loses its result.
 - A global Pi `SYSTEM.md` still loads into the `pi` reviewer.
 - When the wrapper cannot read the PR, it writes no result, so the verdict has no second-model line.
