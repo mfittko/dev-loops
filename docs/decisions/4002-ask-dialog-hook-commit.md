@@ -8,6 +8,8 @@ Amended by [4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag
 
 Amended by [4221](./4221-hook-commit-diff-file.md): `loop hook-commit-proposal --lane` now writes one diff file, so the proposal command is no longer read-only.
 
+Amended by [4305](./4305-hook-commit-proposal-covers-the-merge-wrapper.md): the proposal covers `scripts/github/merge-pr.mjs` next to `.claude/hooks/`.
+
 Builds on [0315](0315-ask-dialog-merge-approval-record.md): the same signed Claude question path carries a second question, and the ADR 0315 limits apply unchanged.
 
 ## Context
