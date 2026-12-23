@@ -161,6 +161,49 @@ test("reconcile-draft-gate fails closed when visible draft_gate evidence already
   }
 });
 
+test("reconcile-draft-gate writes nothing when the viewer lookup fails and a NONE bot verdict is hidden", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reconcile-draft-gate-viewer-lookup-"));
+
+  try {
+    const { runChild, calls } = makeGhMock([
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
+        stdout: '{"headRefOid":"abc123456789"}\n',
+      },
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `${JSON.stringify([[{
+          id: 101,
+          user: { login: "gate-bot", type: "Bot" },
+          author_association: "NONE",
+          html_url: "https://github.com/owner/repo/pull/17#issuecomment-101",
+          updated_at: "2026-06-02T10:00:00Z",
+          body: draftGateComment({ verdict: "needs_changes" }),
+        }]])}\n`,
+      },
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
+        stdout: "[]\n",
+      },
+      { assertArgs: ["api", "user"], stderr: "HTTP 403\n", exitCode: 1 },
+    ]);
+
+    await assert.rejects(
+      () => reconcileDraftGate(
+        { repo: "owner/repo", pr: 17 },
+        { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir, runChild },
+      ),
+      (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery),
+    );
+    // The viewer lookup is the last gh call: no CI read, draft conversion, post or ready mutation.
+    const ghCalls = calls.filter(({ command }) => command === "gh");
+    assert.equal(ghCalls.length, 4);
+    assert.deepEqual(ghCalls.at(-1).args, ["api", "user"]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("reconcile-draft-gate blocks while CI is still pending", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reconcile-draft-gate-pending-ci-"));
 

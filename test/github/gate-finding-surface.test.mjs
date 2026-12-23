@@ -38,6 +38,7 @@ import {
   isVisibleFinding,
   renderInlineCommentBody,
   resolveGateRound,
+  resolveTrustedEvidencePredicate,
   unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -1785,4 +1786,27 @@ test("readGateFindingsLedger rejects a sealed findings log edited outside the wr
     await writeFile(ledgerPath, JSON.stringify({ ...VALID_LEDGER, verdict: "clean" }), "utf8");
     await assert.rejects(() => readGateFindingsLedger(ledgerPath), (err) => err.code === OUT_OF_BAND_WRITE && err.file === ledgerPath);
   });
+});
+
+const NONE_BOT_COMMENT = { user: { login: "gate-bot", type: "Bot" }, author_association: "NONE", body: "x" };
+
+test("resolveTrustedEvidencePredicate with requireViewer refuses a failed viewer lookup with viewer_lookup_failed", async () => {
+  const runChild = async () => ({ code: 1, stdout: "", stderr: "HTTP 403" });
+  await assert.rejects(
+    () => resolveTrustedEvidencePredicate([NONE_BOT_COMMENT], { env: {}, ghCommand: "gh", runChild, requireViewer: true }),
+    (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery) && err.cause instanceof Error
+      && err.message.startsWith("Viewer lookup failed") && err.message.includes(err.cause.message),
+  );
+});
+
+test("resolveTrustedEvidencePredicate with requireViewer makes no viewer lookup when every candidate is trusted by association", async () => {
+  const calls = [];
+  const runChild = async (_cmd, args) => {
+    calls.push(args);
+    return { code: 1, stdout: "", stderr: "HTTP 403" };
+  };
+  const owner = { user: { login: "maintainer", type: "User" }, author_association: "OWNER", body: "x" };
+  const isTrusted = await resolveTrustedEvidencePredicate([owner], { env: {}, ghCommand: "gh", runChild, requireViewer: true });
+  assert.equal(isTrusted(owner), true);
+  assert.deepEqual(calls, []);
 });
