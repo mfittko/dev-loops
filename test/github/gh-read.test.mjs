@@ -33,7 +33,7 @@ const OPS = {
   runs: [[], [], ["run", "list", "--repo", "o/n", "--limit", "101", "--json", RUN_FIELDS]],
   run: [["--run", "5"], {}, ["run", "view", "5", "--repo", "o/n", "--json", `${RUN_FIELDS},startedAt,jobs`]],
   "run-jobs": [["--run", "5"], { jobs: [] }, page("repos/o/n/actions/runs/5/jobs")],
-  "search-issues": [["--query", "-label:bug x"], [], ["search", "issues", "--repo", "o/n", "--limit", "101", "--json", "number,title,state,url,labels,author,createdAt,updatedAt,closedAt", "--", "-label:bug x"]],
+  "search-issues": [["--query", "-label:bug"], [], ["search", "issues", "--repo", "o/n", "--limit", "101", "--json", "number,title,state,url,labels,author,createdAt,updatedAt,closedAt", "--", "-label:bug"]],
   milestones: [["--state", "all"], [], page("repos/o/n/milestones?state=all", "&")],
   labels: [[], [], page("repos/o/n/labels")],
   release: [["--tag", "rel/v1"], {}, api("repos/o/n/releases/tags/rel%2Fv1")],
@@ -78,6 +78,25 @@ test("optional op flags reach the fixed argv", async () => {
     assert.equal(r.code, 0, r.err);
     assert.deepEqual(r.calls, [expected]);
   }
+});
+
+const terms = async (query) => {
+  const r = await cli(["search-issues", ...R, "--query", query], [[]]);
+  assert.equal(r.code, 0, r.err);
+  return r.calls[0].slice(r.calls[0].indexOf("--") + 1);
+};
+
+test("search-issues passes each word and qualifier as its own argument", async () => {
+  assert.deepEqual(await terms("  flaky  test is:open -label:bug "), ["flaky", "test", "is:open", "-label:bug"]);
+});
+
+test("search-issues keeps a quoted phrase as one argument without the quotes", async () => {
+  assert.deepEqual(await terms('label:"good first issue" "exact phrase" x'), ["label:good first issue", "exact phrase", "x"]);
+});
+
+test("repo drops temp_clone_token", async () => {
+  const r = await cli(["repo", ...R], [{ full_name: "o/n", temp_clone_token: "secret" }]);
+  assert.deepEqual(r.body().result, { full_name: "o/n" });
 });
 
 test("pr-diff returns text, and --name-only returns the path array", async () => {
@@ -230,6 +249,12 @@ test("malformed values are refused before any gh call", async () => {
     ["collaborators", "--affiliation", "everyone"],
     ["search-issues", "--query", ""],
     ["search-issues", "--query", "a\nb"],
+    ["search-issues", "--query", '""'],
+    ["search-issues", "--query", 'a "b'],
+    ["runs", "--branch", "."],
+    ["pr-list", "--head", "a/.b"],
+    ["pr-list", "--base", ".hidden"],
+    ["release", "--tag", "v1/./x"],
     ["runs", "--workflow"],
     ["labels", "--limit", "0"],
     ["labels", "--limit", "501"],

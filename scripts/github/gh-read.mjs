@@ -20,8 +20,13 @@ const GET_ONLY_FLAGS = new Set(["X", "method", "f", "F", "field", "raw-field", "
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 const id = (v) => /^[1-9]\d*$/u.test(v);
 const sha = (v) => /^[0-9a-f]{7,40}$/u.test(v);
-const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock");
+// A leading "." in any component is refused: "." as a path segment would reach another endpoint.
+const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock")
+  && !v.split("/").some((part) => part.startsWith("."));
 const text = (v) => v.trim() !== "" && !CONTROL.test(v);
+// gh quotes an argument that holds spaces, so each term is its own argument and the caller's quotes are stripped.
+const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? []).map((w) => w.replaceAll('"', "")).filter(Boolean);
+const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
 const oneOf = (...values) => (v) => values.includes(v);
 const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
 const flag = null; // boolean op flag
@@ -44,12 +49,13 @@ const OPS = Object.freeze({
     argv: (o) => ["run", "list", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", RUN_FIELDS, ...optional(o, "branch", "workflow", "commit")] },
   run: { flags: { run: id }, required: ["run"], argv: (o) => ["run", "view", o.run, "--repo", o.repo, "--json", `${RUN_FIELDS},startedAt,jobs`] },
   "run-jobs": { list: true, key: "jobs", flags: { run: id }, required: ["run"], path: (o) => `repos/${o.repo}/actions/runs/${o.run}/jobs` },
-  "search-issues": { list: true, flags: { query: text }, required: ["query"],
-    argv: (o) => ["search", "issues", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", SEARCH_FIELDS, "--", o.query] },
+  "search-issues": { list: true, flags: { query }, required: ["query"],
+    argv: (o) => ["search", "issues", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", SEARCH_FIELDS, "--", ...words(o.query)] },
   milestones: { list: true, flags: { state: oneOf("open", "closed", "all") }, path: (o) => `repos/${o.repo}/milestones${o.state ? `?state=${o.state}` : ""}` },
   labels: { list: true, flags: {}, path: (o) => `repos/${o.repo}/labels` },
   release: { flags: { tag: ref }, required: ["tag"], path: (o) => `repos/${o.repo}/releases/tags/${enc(o.tag)}` },
-  repo: { flags: {}, path: (o) => `repos/${o.repo}` },
+  // A read never prints a credential.
+  repo: { flags: {}, path: (o) => `repos/${o.repo}`, row: ({ temp_clone_token, ...rest }) => rest },
   collaborators: { list: true, flags: { affiliation: oneOf("all", "direct", "outside") },
     path: (o) => `repos/${o.repo}/collaborators${o.affiliation ? `?affiliation=${o.affiliation}` : ""}`,
     row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },
@@ -64,7 +70,7 @@ GET-only generic GitHub reads. Writes go through their own wrappers.
 Ops:
   pr-list [--state <open|closed|merged|all>] [--search <q>] [--head <branch>] [--base <branch>] [--json <fields>]
   pr-diff --pr <n> [--name-only]          (prefer --name-only for review scoping; a full diff can be large)
-  pr-commits --pr <n>
+  pr-commits --pr <n>                     (GitHub returns at most 250 commits; truncated false does not prove a longer list is complete)
   comments --issue <n>                    (issue or PR number; rows carry the numeric comment id)
   comment --comment-id <n>
   timeline --issue <n>                    (issue or PR number)
@@ -184,7 +190,8 @@ export async function ghRead(options, { env = process.env, ghCommand = "gh", run
   const path = row.path(options);
   if (!list) {
     try {
-      return envelope(await get(path));
+      const data = await get(path);
+      return envelope(row.row ? row.row(data) : data);
     } catch (error) {
       if (row.notFoundIsNull && /HTTP 404/u.test(error.message)) return envelope(null);
       throw error;
