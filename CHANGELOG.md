@@ -2,6 +2,68 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.3.0-pre.2
+
+### Added
+
+- The `.devloops` `priorities` key renames or drops the P0 to P3 priority labels that order Next Up and drive the grill-clean promotion (#3710)
+- The merge result and `--check` result list the act items the operator focus file dropped under `droppedActItems` (#4295)
+- Gate reviewers now read the files outside a diff that still name a method, symbol or string key that non-JS code removed (#4322)
+- The merge wrapper refuses a PR that changes a hook file or itself outside an operator hook commit (#4358)
+
+### Changed
+
+- The Claude Bash gate denies coordinators a direct `node`, `bun` or `python` run of a script outside the checkouts and toolchain root, or in a repo `tmp/`; use `dev-loops-run` (#3600)
+- The size budget check drops the unused `paths` and `twoDot` inputs that the deleted cap fix budget left behind (#3907)
+- The decision record validator refuses an added `Amends` link when the amended record has no `Amended by` line naming the new record (#3917)
+- `loop hook-commit-proposal` covers the merge wrapper, so the operator approves its commit with one answer (#4305)
+- The wait rule states which command forms the sleep-loop deny matches and which forms stay forbidden by guidance only (#4323)
+- Both wait-tools denial strings now say that every word of a bounded sleep loop must be a literal (#4333)
+- The long wait-tools denial reason now names the `awk -f` workaround for a detach word in a pattern (#4262)
+- The merge wrapper records last-slice deferrals in a comment on the milestone's release issue and files no follow-up issue (#4362)
+- The grill asks a shell classifier hook spec for its ceiling, and the pre-commit hook diff review tests only inside it (#4387)
+
+### Fixed
+
+- A gate round now refuses an angle result that another reviewer execution wrote or overwrote; reviewers stamp `executionIdentity` on each result (#2499)
+- `--same-head-retry` now works only for a unit emitted as a retry, and a dead judge is replaced by a new judge emission (#2499)
+- `dev-loops` draft gate reconcile refuses, instead of posting over a hidden verdict, when the viewer lookup fails (#3062)
+- `dev-loops` concurrent rounds at one PR head and gate keep separate pull receipts; after upgrade, re-pull a unit that has not written its result; re-dispatch one that has (#3102)
+- A lane coordinator's instructions now name the CLI path to run the UI review route on its own PR, with no Skill tool (#3262)
+- The fixer verifier replies on a review thread that Copilot resolved before the reply, so no manual unresolve and re-run is needed (#3291)
+- The findings-log writer refuses an edited or outdated `judge-pass --ledger-out` file (#3308)
+- A checkbox tick or untick alone no longer closes an open `pr_body` review thread; only a real PR-body edit does. (#3376)
+- UI review provision and teardown, including the app server start, are now tested from a packed consumer install (#3543)
+- The UI review guidance now says not to start the app in the shell, because provision starts it (#3543)
+- UI review provision reports why a frozen install failed, keeps the pinned head SHA on stops and states how to recover (#3563)
+- `ensure-worktree --base` no longer makes the base branch a protected branch, so pushes and commits to it are not refused (#3644)
+- Nested Pi agents inherit the coordinator's run id from a local lane file. Startup replaces lane ids only with file-safe ids from a carrier or the caller's Pi context (#3857)
+- A PR-body-only gate rerun also re-runs the review units whose angle held an open PR-body finding (#3938)
+- UI review logs a 401 from the signed-out login page as a diagnostic instead of a must-fix when the login then succeeds (#3995)
+- `uiReview.run.rowTeardown.withWorktree: true` stops UI review teardown from failing when the review database is removed with the worktree (#4023)
+- A gate round whose replacement pass finds every unit finished now stops with `units_stalled` instead of also being told to run fan-in again (#4031)
+- `dev-loops loop hook-commit-proposal` and the ask-dialog commit refuse a hook diff that is not valid UTF-8 (#4252)
+- The wait-loop deny now blocks zsh `repeat`, `select` and `foreach` loops that sleep (#4264)
+- The wait-loop deny now blocks zsh word-list and arithmetic short loops that sleep, such as `for x ($l) sleep 1` and `for ((;;)) sleep 1` (#4267)
+- The wait-loop deny reads text after an unquoted `)` as a command, so a shell or `eval` payload behind a case label, zsh word list or arithmetic header now counts (#4267)
+- A gate round after a clean round and a base-only merge no longer asks reviewers to re-verify closed act items (#4280)
+- The fixer verifier accepts a `threads` fix handoff with no disposition entries, so a conforming fix pass no longer fails verification (#4296)
+- A ready PR at the Copilot round cap no longer stalls on the fixer route when its only open threads are gate threads the operator deferred or rejected (#4297)
+- The merge recovery for a bad operator focus file quotes the path, so a POSIX shell does not expand it (#4300)
+- The merge check refuses a PR head that changes the persona, prompt, scope, model or tier of a base mandatory angle (#4301)
+- The merge check refuses a PR head whose `gates.fanout` settings require fewer reviewer units than the base branch settings (#4302)
+- A `review` pending submit replaces a same-head draft of an older round, so the author sees the current findings (#4307)
+- A PR's committed `.pi/dev-loop/defaults` no longer changes the base-sourced policy config for its own merge; merge checks read it from the base branch (#4312)
+- A Copilot review that lands while a `draft_gate` round runs stays counted after the head moves (#4327)
+- A gate replacement pass now re-runs a review unit whose result fan-in rejects, and keeps the valid sibling reviews (#4330)
+- A combined `tick-verified-checkboxes.mjs` run keeps PR body edits made during the issue tick (#4331)
+- The body-only converged `draft_gate` post ignores checkbox ticks and the deferral release, so only a real PR-body edit clears the round. (#4334)
+- The fixer verifier now replies on a resolved thread with a short-SHA or missing note reply, without a manual unresolve (#4335)
+- UI review provision keeps the exit status and output of failed migration and git commands, including output printed only on stdout (#4336)
+- Gate review context now includes importers and related code for changed files with non-ASCII names (#4340)
+- A replacement pass now re-runs a gate reviewer whose result declares `carriedFromHead`, so the round no longer stops with `units_stalled` (#4353)
+- The Claude Code Bash gate no longer takes seconds on commands with thousands of words that end in `)` or follow `{` (#4360)
+
 ## 1.3.0-pre.1
 
 ### Added
