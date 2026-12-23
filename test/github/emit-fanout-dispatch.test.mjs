@@ -3293,34 +3293,45 @@ test("issue 3416: an exit-2 failure after the retirement still reports retiredRo
   });
 });
 
-test("issue 3604: a posted round of PR-body act items retires only its body-reading unit, keeps the other units and the ledger as a retained round, and emits only the retired unit", async () => {
+test("issue 3604: a posted round of PR-body act items retires its body-reading unit and the unit of the body item's angle, keeps the other units and the ledger as a retained round, and emits only the retired units", async () => {
   await withTmpDir(async (tmpDir) => {
     const oldBody = "a".repeat(64);
     const newBody = "b".repeat(64);
-    const units = [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "dry", angles: ["dry"] }];
+    const units = [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "dry", angles: ["dry"] }, { name: "kiss", angles: ["kiss"] }];
     await seedBundle(tmpDir, { fanout: { groups: units, pendingGroups: units }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: newBody }] } });
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
     assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
-    // Both units finished: a sentinel and a valid newer artifact each. The `contradiction-lens` unit reads the PR body, the `dry` unit does not.
+    // All units finished: a sentinel and a valid newer artifact each. The `contradiction-lens` unit reads the PR body, the `dry` and `kiss` units do not.
     const reviews = path.join(tmpDir, buildGateReviewsDir({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(reviews, { recursive: true });
-    const sentinels = ["contradiction-lens", "dry"].map((scope) => path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-${scope}-${HEAD_SHA}.json`));
+    const sentinels = ["contradiction-lens", "dry", "kiss"].map((scope) => path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-${scope}-${HEAD_SHA}.json`));
     for (const sentinel of sentinels) await writeFile(sentinel, "{}", "utf8");
-    for (const angle of ["contradiction-lens", "dry"]) await writeFile(path.join(reviews, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") }), angle), "utf8");
+    for (const angle of ["contradiction-lens", "dry", "kiss"]) await writeFile(path.join(reviews, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") }), angle), "utf8");
     const log = path.join(tmpDir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(path.dirname(log), { recursive: true });
-    await writeFile(log, JSON.stringify({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "findings_present", prBodySha256: oldBody, findings: [{ angle: "scope", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" }] }), "utf8");
+    await writeFile(log, JSON.stringify({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "findings_present", prBodySha256: oldBody, findings: [{ angle: "dry", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" }] }), "utf8");
+    const record = path.join(tmpDir, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-dry-${HEAD_SHA}.json`);
+    const addedFiles = [sentinels[1], path.join(reviews, "dry.json"), record];
+    const before = await Promise.all(addedFiles.map((file) => readFile(file, "utf8")));
     const second = runEmitCli(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const payload = JSON.parse(second.stdout);
-    assert.deepEqual(payload.units.map((unit) => unit.name), ["contradiction-lens"]);
+    assert.deepEqual(payload.units.map((unit) => unit.name), ["contradiction-lens", "dry"]);
     // The saved plan keeps the kept unit as a resumed entry so fan-in derives its provenance.
     const savedPlan = JSON.parse(await readFile(path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" })), "utf8"));
-    assert.deepEqual(savedPlan.units.map((unit) => [unit.name, unit.resumed === true]), [["contradiction-lens", false], ["dry", true]]);
+    assert.deepEqual(savedPlan.units.map((unit) => [unit.name, unit.resumed === true]), [["contradiction-lens", false], ["dry", false], ["kiss", true]]);
     assert.equal(existsSync(sentinels[0]), false);
     assert.equal(existsSync(path.join(reviews, "contradiction-lens.json")), false);
-    assert.equal(existsSync(sentinels[1]), true);
-    assert.equal(existsSync(path.join(reviews, "dry.json")), true);
+    // The added unit's old files moved to the retirement directory. The emission writes a new dispatch record at the live path.
+    const retired = await Promise.all((await readdir(payload.retiredRound.retirementDir, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile()).map(async (entry) => [entry.name, await readFile(path.join(entry.parentPath, entry.name), "utf8")]));
+    for (const [index, file] of addedFiles.entries()) {
+      assert.ok(retired.some(([name, text]) => name === path.basename(file) && text === before[index]), `retired ${path.basename(file)}`);
+    }
+    assert.equal(existsSync(sentinels[1]), false);
+    assert.equal(existsSync(path.join(reviews, "dry.json")), false);
+    assert.equal(existsSync(sentinels[2]), true);
+    assert.equal(existsSync(path.join(reviews, "kiss.json")), true);
     assert.equal(existsSync(log), false);
     assert.equal(existsSync(log.replace(/\.json$/, ".round-1.json")), true);
   });
