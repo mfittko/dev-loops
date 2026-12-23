@@ -210,7 +210,8 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
     : null;
   // Apply the draft-gate round reset so the completed round count matches what
   // detect-pr-gate-coordination-state computes: when the draft gate has
-  // re-passed clean on an earlier head, only reviews after that re-pass count.
+  // re-passed clean on an earlier head, only reviews after the boundary that
+  // resolveDraftGateRoundResetMs returns count.
   const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha, draftGateResetAtMs });
   return {
     prData: payload,

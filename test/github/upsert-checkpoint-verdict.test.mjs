@@ -9361,20 +9361,22 @@ test("--gate review renders no review-ledger line without a loggedAt or with one
   }
 });
 
-// Posts a draft_gate ledger round over the given gate contexts, written in order on the same head; returns the POSTed body.
-async function postDraftGateRound(tempDir, contexts) {
+// Posts a draft_gate ledger round over the given gate contexts (a string is written raw), written in order on the same head; returns the POSTed body.
+async function postDraftGateRound(tempDir, contexts, { contextTmpRoot, tmpRootContext } = {}) {
   await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
-  for (const context of contexts) {
-    const contextPath = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: VERDICT_LEDGER_HEAD }));
+  const writeContext = async (context, tmpRoot) => {
+    const contextPath = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: VERDICT_LEDGER_HEAD, tmpRoot }));
     await mkdir(path.dirname(contextPath), { recursive: true });
-    await writeFile(contextPath, JSON.stringify(context), "utf8");
-  }
+    await writeFile(contextPath, typeof context === "string" ? context : JSON.stringify(context), "utf8");
+  };
+  for (const context of contexts) await writeContext(context);
+  if (tmpRootContext) await writeContext(tmpRootContext, contextTmpRoot);
   const ledgerPath = await writeVerdictLedger(tempDir, { overallVerdict: "findings_present" });
   const runChild = permissiveVerdictRunChild(VERDICT_LEDGER_HEAD);
   let body = null;
   await upsertCheckpointVerdict({
     repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: VERDICT_LEDGER_HEAD, findingsLedger: ledgerPath,
-    findingsSummary: "findings present", nextAction: "stay draft and fix", inlineReason: "round-started test",
+    findingsSummary: "findings present", nextAction: "stay draft and fix", inlineReason: "round-started test", contextTmpRoot,
   }, {
     env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir,
     runChild: async (cmd, args, env, stdin) => {
@@ -9408,6 +9410,21 @@ test("--gate draft_gate renders no round-started line without a gate context or 
       assert.doesNotMatch(body, /dev-loops:round-started/);
     }, { prefix: "dev-loops-upsert-round-started-none-" });
   }
+});
+
+test("--gate draft_gate posts without a round-started line when the gate context is truncated JSON", async () => {
+  await withTempDir(async (tempDir) => {
+    const body = await postDraftGateRound(tempDir, ['{"loggedAt": "2026-12-']);
+    assert.match(body, /dev-loops:gate-findings-review draft_gate/);
+    assert.doesNotMatch(body, /dev-loops:round-started/);
+  }, { prefix: "dev-loops-upsert-round-started-truncated-" });
+});
+
+test("--gate draft_gate takes loggedAt from --context-tmp-root over the default root", async () => {
+  await withTempDir(async (tempDir) => {
+    const body = await postDraftGateRound(tempDir, [{ loggedAt: "2026-12-01T09:00:00.000Z" }], { contextTmpRoot: "alt-tmp", tmpRootContext: { loggedAt: LEDGER_LOGGED_AT } });
+    assert.match(body, roundStartedAfterHeader(LEDGER_LOGGED_AT));
+  }, { prefix: "dev-loops-upsert-round-started-tmp-root-" });
 });
 
 test("a body without a round header, or for another gate, carries no round-started line", () => {

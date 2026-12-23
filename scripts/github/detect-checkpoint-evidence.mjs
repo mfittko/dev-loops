@@ -92,6 +92,8 @@ marker's headSha is the current head and differs from the comment summary's
 headSha; carriedFrom names the carry origin head (the fixer commit for a converged
 draft_gate marker). Any converged draft_gate marker emits converged and convergedFromHeadSha
 (the reviewed head that holds the verdict and ledger); a carried one also emits carriedFrom.
+Optional summary field: draftGate.roundStartedAt is the gate context loggedAt read from the
+verdict body's dev-loops:round-started line; the key is absent when the body has no such line.
 Output (stdout, JSON; always includes preMergeGateCheck):
   {
     "ok": true,

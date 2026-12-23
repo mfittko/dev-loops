@@ -720,8 +720,8 @@ export function summarizeCopilotReviews(reviews, { headSha, draftGateResetAtMs }
   // Exact sanctioned reviewer only (ADR 0238): a `copilot-*` lookalike's review body never reaches the judge.
   const copilotReviews = allReviews.filter((review) => isSanctionedCopilotReviewerLogin(review?.author?.login ?? review?.user?.login));
 
-  // When draft gate has re-passed on a different head, only count reviews
-  // after the most recent draft gate approval to prevent round accumulation.
+  // When draft gate has re-passed on a different head, only reviews after the
+  // boundary that resolveDraftGateRoundResetMs returns count.
   const effectiveReviews = draftGateResetAtMs != null && draftGateResetAtMs > 0
     ? copilotReviews.filter((review) => {
         const state = typeof review?.state === "string" ? review.state.toUpperCase() : "";
