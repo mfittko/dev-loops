@@ -226,7 +226,8 @@ Merge classes:
 
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge }
   droppedActItems: [{ fingerprint, decision }] for each open act item that the --operator-focus-file rejected at the
-  act-list check, on the merge and --check results; [] without the flag or without an act list; absent on a refusal
+  act-list check, on the merge and --check results; [] without the flag, without an act list, or when the
+  evidence check failed; absent on a refusal
   copilotConvergenceState: current_head_clean | current_head_findings | no_current_head_review,
   or null when the current head SHA is unknown
   copilotDisposition: the current-head review disposition, or for
