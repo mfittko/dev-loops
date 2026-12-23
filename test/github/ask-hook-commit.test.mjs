@@ -282,6 +282,7 @@ test("a missing scanner file fails closed with the operator git commit recovery 
   const p = propose(f.root, "issue-1");
   const message = hookCommitOutcome(payload(p), { mainCheckout: f.root });
   assert.match(message, /\(scanner_missing\).*operator: review the --lane diff.*plain `git commit`/u);
+  assert.ok(message.includes(HOOK_COMMIT_SUBJECT));
   assert.doesNotMatch(message, /--commit <digest>/u);
   assert.doesNotMatch(message, /bun install/u);
   assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
@@ -610,6 +611,7 @@ test("--commit refuses with the operator git commit recovery when the scanner is
   const refused = await cli(["--lane", "issue-1", "--commit", digest]);
   assert.equal(refused.json.code, "scanner_missing");
   assert.match(refused.json.recovery, /^operator: review the --lane diff.*plain `git commit`/u);
+  assert.ok(refused.json.recovery.includes(HOOK_COMMIT_SUBJECT));
   assert.ok(!refused.json.recovery.includes("--commit <digest>"));
 });
 
