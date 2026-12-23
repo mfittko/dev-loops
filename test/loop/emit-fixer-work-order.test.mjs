@@ -209,7 +209,7 @@ test("capture preserves genuine full delivery before replacement without grantin
     const tmp = path.join(root, "tmp");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(old.workOrder.outputRefs[0], '{ "genuine fixture report": true }\n');
-    const files = [old.planPath, old.promptPath, old.workOrder.outputRefs[0], pullReceiptPath(tmp, old.workOrderRef), executionIndexPath(tmp, old.executionIdentity)];
+    const files = [old.planPath, old.promptPath, old.workOrder.outputRefs[0], pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity), executionIndexPath(tmp, old.executionIdentity)];
     const before = await Promise.all(files.map((file) => readFile(file)));
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     git(wt, "commit", "-q", "--allow-empty", "-m", "next");
@@ -228,13 +228,13 @@ for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${fie
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
     const tmp = path.join(root, "tmp");
-    const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
+    const receiptPath = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
     const genuine = await readFile(receiptPath);
     const receipt = JSON.parse(genuine);
     const alternate = path.join(root, "alternate-receipts");
     const plan = { ...JSON.parse(await readFile(old.planPath)), [field]: field === "role" ? "reviewer" : alternate };
     if (field === "receiptTmpRoot") {
-      const alternatePath = pullReceiptPath(alternate, old.workOrderRef);
+      const alternatePath = pullReceiptPath(alternate, old.workOrderRef, old.executionIdentity);
       await mkdir(path.dirname(alternatePath), { recursive: true });
       await writeFile(alternatePath, genuine);
       receipt.workOrderDigest = "sha256:" + "0".repeat(64);
@@ -296,7 +296,7 @@ test("unpulled capture and equal archive reentry preserve bytes without inventin
     await writeFile(archive, bytes);
     await emit({ phase: "full" });
     assert.deepEqual(await readFile(archive), bytes);
-    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), old.workOrderRef)), false);
+    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity)), false);
   });
 });
 
@@ -367,7 +367,7 @@ for (const changed of ["active", "source", "prompt", "report", "receipt", "direc
       await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
       await writeFile(old.workOrder.outputRefs[0], "report");
       const active = await readFile(old.planPath);
-      const file = { active: old.planPath, source: files.actList, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef) }[changed];
+      const file = { active: old.planPath, source: files.actList, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity) }[changed];
       await assert.rejects(emit({ phase: "full", fetchPr: async () => {
         if (changed.endsWith("-directory")) {
           const dir = path.join(root, "tmp", changed === "index-directory" ? "work-order-executions" : "work-order-receipts");
@@ -808,7 +808,7 @@ test("custom-root capture authenticates the canonical receipt and preserves the 
     const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(pulled.status, 0, pulled.stderr);
     assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
-    const receipt = pullReceiptPath(tmp, old.workOrderRef);
+    const receipt = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
     const original = await readFile(receipt);
     const active = await readFile(old.planPath);
     const index = await readFile(executionIndexPath(custom, old.executionIdentity));
@@ -841,7 +841,7 @@ for (const alias of ["tmp", "var"]) test.skipIf(process.platform !== "darwin")(`
       const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
       assert.equal(pulled.status, 0, pulled.stderr);
       assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
-      const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef), executionIndexPath(custom, old.executionIdentity)];
+      const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity), executionIndexPath(custom, old.executionIdentity)];
       const before = await Promise.all(preserved.map((file) => readFile(file)));
       assert.equal(JSON.parse(before[2]).subject.planPath, old.planPath);
       await emit({ phase: "full", tmpRoot: custom });
@@ -1329,7 +1329,7 @@ test("F3: the pull writes a fixer receipt under the main checkout", async () => 
   await withFixture(async ({ root, wt, head, emit }) => {
     const unit = await emit();
     assert.equal(pull(unit, wt).status, 0);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.role, "fixer");
     assert.deepEqual(receipt.subject, { repo: REPO, pr: PR, headSha: head, branch: "issue-1", phase: "full", planPath: unit.planPath });
   });
@@ -1343,14 +1343,14 @@ test("F3: the short pull line binds the grant, pulls the same bytes and writes t
     const result = spawnSync("node", [PULL, unit.executionIdentity], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"));
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     const { role, executionIdentity, workOrderRef, workOrderDigest, materializationHash } = receipt;
     assert.deepEqual(
       { role, executionIdentity, workOrderRef, workOrderDigest, materializationHash },
       { role: "fixer", executionIdentity: unit.executionIdentity, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, materializationHash: unit.materializationHash },
     );
     assert.equal(pull(unit, wt).status, 0);
-    const longReceipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const longReceipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.deepEqual({ ...longReceipt, pulledAt: undefined }, { ...receipt, pulledAt: undefined });
     const target = path.join(wt, "src", "x.mjs");
     await mkdir(path.dirname(target), { recursive: true });
@@ -1410,7 +1410,7 @@ test("F3: a threads-sourced work order pulls, and a rewritten threads file is st
   await withFixture(async ({ root, wt, files, emit }) => {
     const unit = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads });
     assert.equal(pull(unit, wt).status, 0);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.role, "fixer");
     const target = path.join(wt, "src", "x.mjs");
     assert.equal(hook(wt, target), "allow");
@@ -1600,7 +1600,7 @@ test("F5: the write hook denies without a pull, with a foreign or superseded rec
     assert.equal(hook(wt, target), "deny");
     const unit = await emit();
     assert.equal(hook(wt, target), "deny", "an emitted but unpulled work order grants nothing");
-    const foreign = pullReceiptPath(path.join(root, "tmp"), "review:o/r#7:x");
+    const foreign = pullReceiptPath(path.join(root, "tmp"), "review:o/r#7:x", unit.executionIdentity);
     await mkdir(path.dirname(foreign), { recursive: true });
     await writeFile(foreign, JSON.stringify({ role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, subject: { planPath: unit.planPath } }));
     assert.equal(hook(wt, target), "deny", "a review receipt grants nothing");
@@ -1629,7 +1629,7 @@ test("F5: a cwd in another repo cannot make an in-repo target look like scratch;
     assert.equal(pull(unit, wt).status, 0);
     assert.equal(hook(wt, path.join(wt, "src", "x.mjs"), AGENT, foreign), "allow", "the grant resolves in the real repo");
     assert.equal(hook(other, path.join(wt, "src", "x.mjs")), "allow");
-    const receiptPath = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receiptPath = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity);
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     const movedPlan = path.join(root, "tmp", "src", "plan.json");
     await writeFile(movedPlan, await readFile(unit.planPath));
@@ -1696,7 +1696,7 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
       assert.match(denyReason(wt, target), /only the outputRef stays writable/);
       assert.match(denyReason(wt, target), /stop: escalate; FIXER_MUTATION_BOUNDARY/);
       assert.equal(hook(wt, output), "allow", `${why}: the outputRef stays writable`);
-      for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)]) {
+      for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity)]) {
         assert.equal(hook(wt, other), "deny", `${why}: ${other} stays refused`);
       }
     };
@@ -1860,7 +1860,7 @@ test("F5: bound receipt plan failures grant nothing and name each drop reason", 
     const output = unit.workOrder.outputRefs[0];
     assert.equal(hook(wt, target), "allow");
     assert.equal(hook(wt, output), "allow");
-    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity);
     const receiptBytes = await readFile(receiptFile);
     const plan = await readFile(unit.planPath, "utf8");
     await corrupt({ unit, receiptFile, receipt: JSON.parse(receiptBytes), plan });
@@ -1885,7 +1885,7 @@ test("F7: an ordinary full emission pulls, keeps delivery and refuses missing ma
     const pulled = pull(unit, wt);
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.subject.planPath, unit.planPath);
     assert.equal(receipt.workOrderDigest, workOrderDigest(unit.workOrder));
     assert.equal(hook(wt, path.join(wt, "src", "fix.mjs")), "allow");
@@ -2929,7 +2929,7 @@ for (const route of ["THREAD", "CI"]) for (const [drift, expected] of [["source"
       if (drift === "tree") await writeFile(path.join(fx.wt, "dirty.txt"), "x");
       if (drift === "branch") over = { fetchPr: async () => ({ headRefName: "other", headRefOid: fx.head }) };
       if (drift === "head") over = { fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }) };
-      if (drift === "receipt") await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+      if (drift === "receipt") await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef, old.executionIdentity));
       if (drift === "plan") await writeFile(old.planPath, JSON.stringify({ ...JSON.parse(plan), workOrderDigest: "0".repeat(64) }));
       const before = await readFile(old.planPath);
       await assert.rejects(reenter(fx, route, over), expected);
@@ -3181,10 +3181,10 @@ async function makePreS1(old, root, receiptOver = {}) {
   await writeFile(old.promptPath, prompt);
   await writeFile(old.planPath, JSON.stringify({ ...plan, workOrder, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt) }));
   const tmp = path.join(root, "tmp");
-  const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
+  const receiptPath = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
   const { templateDigest: _digest, ...receipt } = JSON.parse(await readFile(receiptPath));
   await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt), ...receiptOver }));
-  await rm(templateReceiptPath(tmp, old.workOrderRef), { force: true });
+  await rm(templateReceiptPath(tmp, old.workOrderRef, old.executionIdentity), { force: true });
   return readFile(old.planPath);
 }
 
@@ -3215,7 +3215,7 @@ test("issue 3981: a plan that pins a role template still needs its template rece
   await withFixture(async ({ root, emit }) => {
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
-    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: template_receipt_missing/);
     assert.deepEqual(await readFile(old.planPath), bytes);
@@ -3246,7 +3246,7 @@ test("issue 3983: --completion-only refuses a pin-less plan whose receipt carrie
 test("issue 3983: --completion-only on a plan that pins a role template needs its template receipt and names the operator recovery", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
-    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     const live = fx.tip();
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", live, "--phase", "full", "--completion-only", "--act-list-file", fx.files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(fx.root, "tmp")], { cwd: fx.wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
@@ -3263,7 +3263,7 @@ test("issue 3981: a refused original receipt names the operator recovery, and fo
   await withFixture(async ({ root, wt, head, files, emit }) => {
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
-    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });

@@ -256,7 +256,7 @@ async function deliver(repoRoot, dispositions, {
   await writeFile(planPath, JSON.stringify(plan));
   if (actList) await writeFile(actListPath, JSON.stringify(editActListAfter ? [] : actList));
   if (writeReceipt) {
-    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
     await mkdir(path.dirname(receiptPath), { recursive: true });
     await writeFile(receiptPath, JSON.stringify({
       role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, templateDigest: TEMPLATE_DIGEST, pulledAt, subject: { planPath }, ...receipt,
@@ -266,8 +266,8 @@ async function deliver(repoRoot, dispositions, {
   }
   if (writeHandoff) await writeFile(outputRef, handoffText ?? JSON.stringify({ headSha: handoffHead, dispositions }));
   if (receiptMtime) {
-    await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
-    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
+    await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), receiptMtime, receiptMtime);
+    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), receiptMtime, receiptMtime);
     if (writeHandoff) await utimes(outputRef, 1, 1);
   }
   return planPath;
@@ -276,7 +276,7 @@ async function deliver(repoRoot, dispositions, {
 // Acceptance needs the context receipt's pinned template digest and a matching template receipt (ADR 2482).
 const TEMPLATE_DIGEST = `sha256:${"7".repeat(64)}`;
 async function writeTemplateReceipt(root, { workOrderRef, workOrderDigest, executionIdentity }, override = {}) {
-  const file = templateReceiptPath(path.join(root, "tmp"), workOrderRef);
+  const file = templateReceiptPath(path.join(root, "tmp"), workOrderRef, executionIdentity);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ role: "fixer", workOrderRef, workOrderDigest, executionIdentity, templateDigest: TEMPLATE_DIGEST, ...override }));
 }
@@ -289,14 +289,14 @@ async function boundFixture(root, writeHandoff = false, setup = {}) {
   await mkdir(path.join(path.dirname(planPath), "work-orders"), { recursive: true });
   await writeFile(path.join(path.dirname(planPath), "work-orders", `${plan.executionIdentity}.md`), prompt);
   await writeFile(planPath, JSON.stringify(plan));
-  const receiptPath = pullReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receiptPath = pullReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity);
   const subject = { repo: REPO, pr: PR, headSha: HEAD_SHA, branch: "issue-1", phase: "full", planPath };
   await writeFile(receiptPath, JSON.stringify({ ...plan, role: "fixer", subject, templateDigest: TEMPLATE_DIGEST }));
   await writeTemplateReceipt(root, plan);
   if (writeHandoff) {
     // The handoff must postdate the later of the two receipts, so both are dated before it.
     await utimes(receiptPath, 1, 1);
-    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef), 1, 1);
+    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity), 1, 1);
   }
   return { plan, planPath, receiptPath, subject };
 }
@@ -485,18 +485,24 @@ test("review-body: a trusted post that the immediate re-read misses is a re-run 
   });
 });
 
-test("an already resolved thread completes with a full-SHA reply and refuses resolved_short_sha_reply with a short-SHA reply", async () => {
-  for (const [body, complete] of [[`Fixed in commit ${FIX_SHA}.`, true], [`Fixed in commit ${FIX_SHA.slice(0, 7)}.`, false]]) await withRepoRoot(async (repoRoot) => {
+test("an already resolved thread completes with a full-SHA reply and gets one full-SHA reply, without a resolve, after a short-SHA reply", async () => {
+  const reply = (databaseId, body) => ({ id: `c${databaseId}`, databaseId, body, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } });
+  const thread = (...nodes) => threadsCallEntry([{ id: "PRRT_T1", isResolved: true, comments: { nodes } }]);
+  const full = `Fixed in commit ${FIX_SHA}.`;
+  for (const [body, posts] of [[full, []], [`Fixed in commit ${FIX_SHA.slice(0, 7)}.`, [full]]]) await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, TACKLED);
-    const thread = { id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } };
-    const { deps, calls } = runtime([threadsCallEntry([thread]), compareEntry(FIX_SHA, "ahead")], repoRoot);
+    const { deps, calls } = runtime([
+      thread(reply(1, body)), compareEntry(FIX_SHA, "ahead"),
+      ...posts.length ? [
+        { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/1/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
+        thread(reply(1, body), reply(2, full)),
+      ] : [],
+    ], repoRoot);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
-    assert.equal(result.complete, complete, JSON.stringify(result));
-    assert.equal(ghCount(calls), 3, "no reply or resolve call");
-    if (!complete) {
-      assert.deepEqual(result.incomplete.map((entry) => entry.failedStep), ["resolved_short_sha_reply"]);
-      assert.match(result.reason, /unresolve-review-thread\.mjs/);
-    }
+    assert.equal(result.complete, true, JSON.stringify(result));
+    assert.deepEqual(calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body), posts);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).includes("resolveReviewThread"))), false);
+    assert.deepEqual((result.actions ?? []).map((action) => action.step), posts.map(() => "replied"));
   });
 });
 
@@ -1182,8 +1188,8 @@ test("F6: a handoff written in the same clock tick as the pull (equal mtimes) pa
     const plan = JSON.parse(await readFile(fixerPlan, "utf8"));
     const receiptTmpRoot = path.join(repoRoot, "tmp");
     const tick = new Date(Date.now() - 5000);
-    await utimes(pullReceiptPath(receiptTmpRoot, REF), tick, tick);
-    await utimes(templateReceiptPath(receiptTmpRoot, REF), tick, tick);
+    await utimes(pullReceiptPath(receiptTmpRoot, REF, "f1-0000abcd"), tick, tick);
+    await utimes(templateReceiptPath(receiptTmpRoot, REF, "f1-0000abcd"), tick, tick);
     await utimes(plan.workOrder.outputRefs[0], tick, tick);
     const check = await verifyPulledResult({
       resultPath: plan.workOrder.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity,
@@ -1621,7 +1627,7 @@ for (const [isResolved, reply, expected] of [[true, true, null], [false, false, 
       const checkpoint = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: path.join(repoRoot, "tmp") });
       for (const existing of [false, true]) {
         if (existing) { await mkdir(path.dirname(checkpoint), { recursive: true }); await writeFile(checkpoint, "existing checkpoint\n"); }
-        const paths = [fixerPlan, output, pullReceiptPath(path.join(repoRoot, "tmp"), REF), ...(existing ? [checkpoint] : [])];
+        const paths = [fixerPlan, output, pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), ...(existing ? [checkpoint] : [])];
         const snapshot = async () => Promise.all(paths.map(async (file) => [await readFile(file, "utf8"), (await stat(file)).mtimeMs]));
         const before = await snapshot();
         const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_T1", [gateComment("c1", 101, reply ? `Fixed in commit ${FIX_SHA}.` : "fix")], isResolved)]), compareEntry(FIX_SHA, "ahead")], repoRoot);
@@ -1663,7 +1669,7 @@ for (const check of [false, true]) test(`THREAD canonical source digest is enfor
     plan.workOrder.authority.sourceDigest = "0".repeat(64);
     plan.workOrderDigest = workOrderDigest(plan.workOrder);
     await writeFile(fixerPlan, JSON.stringify(plan));
-    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
     await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
@@ -1763,7 +1769,7 @@ for (const [name, change, compare, expected] of [
       change(plan.workOrder);
       if (name !== "invalid digest") plan.workOrderDigest = workOrderDigest(plan.workOrder);
       await writeFile(fixerPlan, JSON.stringify(plan));
-      const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+      const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
       const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
       await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
       await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
@@ -1824,6 +1830,18 @@ test("a gate-fix act-list handoff holding only headSha passes --check with an op
     assert.deepEqual(await checkpointFiles(repoRoot), []);
     assert.equal(hasPost(calls), false);
     assert.equal(calls.some((call) => call.args.includes("user")), false);
+  });
+});
+
+for (const check of [true, false]) test(`a gate-fix threads handoff with no disposition entry passes without a reply or resolve (check=${check})`, async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const handoff = { headSha: HEAD_SHA, ...(check ? {} : { declined: [{ id: "PRRT_SOURCE", reason: "out of scope" }] }) };
+    const fixerPlan = await deliver(repoRoot, [], { threads: { threads: [{ threadId: "PRRT_SOURCE" }] }, source: "threads", handoffText: JSON.stringify(handoff) });
+    const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_SOURCE", [gateComment("c1", 101)])]), ...ciEntries(HEAD_SHA)], repoRoot);
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check }, deps);
+    assert.equal(result.complete, true);
+    assert.equal((await checkpointFiles(repoRoot)).length, check ? 0 : 1);
+    assert.equal(calls.some((call) => call.args.includes("POST") || call.args.some((arg) => String(arg).includes("mutation"))), false);
   });
 });
 
@@ -1935,13 +1953,19 @@ test("re-running a noted deferred thread that is already replied and resolved po
   });
 });
 
-test("a noted deferred thread resolved without the composed reply fails resolved_note_reply_missing and posts nothing", async () => {
+test("a noted deferred thread resolved without the composed reply gets the note reply and no resolve call", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
-    const { deps, calls } = runtimeWithGit([t1Thread(true, "")], repoRoot, git);
+    const { deps, calls } = runtimeWithGit([
+      t1Thread(true, ""),
+      { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/101/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
+      t1Thread(true, NOTED_BODY),
+    ], repoRoot, git);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
-    assert.deepEqual(result.incomplete.map((entry) => entry.failedStep), ["resolved_note_reply_missing"]);
-    assert.equal(hasPost(calls), false);
+    assert.equal(result.complete, true, JSON.stringify(result));
+    assert.deepEqual(calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body), [NOTED_BODY]);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).includes("resolveReviewThread"))), false);
+    assert.deepEqual(result.actions.map((action) => action.step), ["replied"]);
   });
 });
 

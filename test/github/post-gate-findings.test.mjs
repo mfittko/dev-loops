@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
 import { writeGhStub } from "../_helpers.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 import {
   buildFindingsMarker,
@@ -246,6 +248,25 @@ test("postGateFindings rejects a missing --findings-file", async () => {
     }),
     /Cannot read --findings-file/,
   );
+});
+
+test("post-gate-findings CLI prints the recovery for an edited sealed --findings-file", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-sealed-"));
+  try {
+    const findingsFile = path.join(tmpDir, "findings.json");
+    await writeSealed(findingsFile, FINDINGS_JSON);
+    await writeFile(findingsFile, "[]", "utf8");
+    const run = spawnSync(process.execPath, [
+      path.resolve("scripts/github/post-gate-findings.mjs"),
+      "--repo", "owner/repo", "--pr", "42", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings-file", findingsFile,
+    ], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(run.status, 1);
+    const payload = JSON.parse(run.stderr.trim());
+    assert.equal(payload.code, "gate_artifact_out_of_band_write");
+    assert.equal(payload.recovery, "regenerate the file with the step that wrote it, then rerun the write");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

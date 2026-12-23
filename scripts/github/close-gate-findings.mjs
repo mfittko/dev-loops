@@ -41,7 +41,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
@@ -912,7 +912,7 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
 
 // prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
 // also normalizes the spacing around the box, which the tick tool collapses.
-const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
+export const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
 
 // The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
 // that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
@@ -921,8 +921,8 @@ const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?
 // open. write-gate-context writes the file under the tmp of the checkout it ran in (the reviewed worktree), so each ledger
 // checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
-async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
-  const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
+export async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
+  const suffix = prBodyReadSuffix(digest);
   const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
   let text;
   let lastError;

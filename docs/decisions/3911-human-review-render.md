@@ -14,6 +14,8 @@ Amended by [ADR 3918](./3918-human-review-severity-labels.md) for decision 2 (th
 
 Amended by [ADR 4130](./4130-human-review-cluster-items.md) for decision 3 (the list item text: one item per judge cluster). Every other decision of this record stays in force.
 
+Corrected 2026-12-23 ([issue 3917](https://github.com/mfittko/dev-loops/issues/3917)): in decision 2, a further merged member's problem sits in paragraph 1 and only its fix on the `**Suggested fix:**` line.
+
 The author read of [ADR 3878](./3878-review-submit-command-and-author-default.md) and the confirm and preview rules of [ADR 0054](./0054-provable-interactivity-review-submit-modes.md) stay unchanged.
 
 ## Context

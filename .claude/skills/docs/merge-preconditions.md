@@ -176,6 +176,10 @@ practice:
   re-runs the same verdict check with GitHub's own token for every non-draft PR. It always
   evaluates the DEFAULT BRANCH's detector (trusted code); the resolved PR head SHA is only
   the status target.
+  - The refusal of an unreadable head angle layer source (`config_load_failed`) also reaches this
+    check and `reconcile-gate-evidence-status.mjs`: both pass `--base-ref-name` and fetch the PR
+    head. The strength comparison of base mandatory angles does not run there
+    (`--skip-fanout-ledger-check`).
   - It is **pre-merge-only** (#1702). Triggers: PR
     opened/reopened, `ready_for_review`, `synchronize` on a ready PR (draft pushes stay
     skipped by the draft guard, ADR 0186), a submitted or edited review, a standalone review
@@ -267,19 +271,52 @@ worktree). The config sources of a valid fan-out are split per key:
   takes `.pi/dev-loop/defaults` from the invoking checkout's disk. An entry disabled there removes
   the angle from the head set. With `--base-ref-name`, the base set stays unchanged. Without it,
   the entry also leaves the base set.
+- The strength fields of a base mandatory angle come from the base: the persona, prompt (with the
+  `developer-checklist` lines), gate scope, `model` and `tier`. With `--base-ref-name`, the merge
+  check refuses a head angle layer that resolves one of them differently, and names the gate, the
+  angle and the fields. The check also compares each angle in the head pool or under any head gate
+  key whose name matches without case and without the `-delta-at-` suffix, unless the base pool of
+  the gate holds or the base defines that exact name, with the same values. The refusal names each
+  such name that differs. The check follows the base branch tip, so when the base
+  changed the angle definition after the branch point, merge the base branch into the head and rerun
+  the gate round.
+  Without `--base-ref-name`, the check does not run. The
+  recovery is to restore the base definition at the PR head `.devloops`, or align the invoking
+  checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round at the new head. To
+  change the definition of an angle that `.devloops` marks `mandatory: true`, first merge a PR that
+  drops `mandatory: true` and keeps the base definition, then change the definition in a second PR.
+  An angle that the toolchain's `extension-defaults.yaml` marks mandatory changes through a
+  toolchain release. The check does not run under `--skip-fanout-ledger-check`.
+- With `--base-ref-name`, an unreadable head angle layer source fails closed with
+  `config_load_failed`. For an empty head SHA or a head commit that the invoking checkout cannot
+  resolve, run `git fetch origin pull/<N>/head`, then call `merge-pr` again. For a `.devloops` at
+  the head that cannot be read, fix it, push, then rerun the gate round. Without `--base-ref-name`,
+  the angle layer falls back to the policy config.
 - The angle pool and `gates.fanout.groups` come from the **PR HEAD commit's committed `.devloops`**.
 - With `--base-ref-name`, gate activation (`required`), the `gates.fanout.sizeTiers` switch and
   the reviewer floor come from `origin/<baseRefName>`. Without one, they come from the invoking
   checkout.
+- With `--base-ref-name` and `gates.requireFanoutProvenance: true` in the base config,
+  `gates.fanout` has a base unit-count floor. The check resolves the ledger's angles with the head
+  settings and with the base `gates.fanout.mode`, `groups` and `maxAnglesPerGroup`, cap-splits each
+  unit at 5 angles and counts the units that hold a fresh angle. A lower head count fails a
+  `fanout_fanin` gate. A head rename of a member of a base group can raise the base count, and the
+  check then refuses the head. The recovery is to restore the base `gates.fanout` settings at the PR head,
+  or align the invoking checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round.
+  A change that lowers the unit count cannot merge through its own PR. The floor follows the base
+  branch tip, so when the base changed `gates.fanout` after the branch point, merge the base branch
+  into the head and rerun the gate round.
+- Under the same two conditions, a base `gates.fanout.mode: per-angle` also refuses one reviewer for
+  two fresh angles, even when the recorded dispatch units hold both. The recovery is to restore the
+  base `gates.fanout.mode: per-angle` at the PR head, then rerun the gate round (per-angle mode skips
+  single-wave packing).
 - When the caller passes `--base-ref-name`, the detector reads the `.devloops` and
   `.pi/dev-loop/defaults` layers of its policy config (every key above except the head-sourced angle
   layer) from `origin/<baseRefName>`. A file that the base commit does not hold adds no layer. A
   base ref or base file that cannot be loaded fails closed with `config_load_failed`: run
   `git fetch origin <baseRefName>` or fix the base `.devloops` or `.pi/dev-loop/defaults`, then call
-  `merge-pr` again. A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be
-  read, or a failed tree check, fails closed the same way and never reads as absent. A base
-  `.devloops` that the base tree lists but whose blob is missing still reads as absent and adds no
-  layer.
+  `merge-pr` again. A `.devloops` or `.pi/dev-loop/defaults` file that the base tree lists but whose
+  blob cannot be read, or a failed tree check, fails closed the same way and never reads as absent.
   The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass
   `--base-ref-name`, so a base file that does not load fails them with
   `config_load_failed` too. CI runs with `--skip-fanout-ledger-check` and does not enforce angle
@@ -301,8 +338,8 @@ reads the head config via `git show <headSha>:.devloops` (same bare/`.yaml`/`.ym
 the disk loader) and re-parses it with `loadDevLoopConfig`'s `devloopsOverride` option.
 Extension defaults come from the running toolchain and `.pi/dev-loop/defaults` from the invoking
 checkout's disk.
-When the head commit is not resolvable locally, resolution falls back to the policy config,
-never to a looser or skipped check. When the head `.devloops` fails
+Without a base ref name, a head commit that is not resolvable locally makes resolution fall back
+to the policy config. With a base ref name, it fails with `config_load_failed`. When the head `.devloops` fails
 to parse/validate, `detect-checkpoint-evidence` fails closed with `config_load_failed`
 (`CONFIG-LOAD-FAIL-CLOSED`) and `merge-pr` refuses through its `gate_evidence` precondition
 with a refusal message that names `config_load_failed`. Neither uses a fallback. With a base ref

@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-28
 
+Amended by [ADR 3892](./3892-gate-deferral-releases-closing-reference.md): the gate deferral case.
+
 ## Context
 
 Issue [2883](https://github.com/mfittko/dev-loops/issues/2883) describes `pr create` refusing `Refs`, hardcoded `tracker_issue` authority, and blocked gate units. A slice PR with a `Refs` reference only has no spec authority today, so a judge remedy that changes `Closes` to `Refs` would leave the next review round without the slice linkage.

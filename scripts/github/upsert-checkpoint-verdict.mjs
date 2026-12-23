@@ -79,7 +79,7 @@ import {
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
-import { closeGateFindings } from "./close-gate-findings.mjs";
+import { checkboxNeutralSha256, closeGateFindings, readReleasedBodyDigest } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
@@ -88,6 +88,7 @@ import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerd
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
+import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readOperatorRoundGrant, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
@@ -266,6 +267,17 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
+// The `loggedAt` of the round's gate context, read in the same checkout and root order as roundStartedAtCurrentBase; undefined when no context is readable.
+async function readRoundStartedAt(options, headSha, repoRoot) {
+  const id = { repo: options.repo, pr: options.pr, gate: options.gate, headSha };
+  const [reviewedWorktree] = resolveLedgerCheckouts(repoRoot);
+  for (const tmpRoot of [options.contextTmpRoot, undefined]) {
+    const context = await readGateContext({ ...id, tmpRoot }, { repoRoot: reviewedWorktree }).catch(() => null);
+    if (context) return context.loggedAt;
+  }
+  return undefined;
+}
+
 // The converged post's own preconditions (the `existing` comment and the already-clean-or-converged check), read from the loaded evidence.
 const convergedPostRunnable = (evidence, headSha) => {
   if (!evidence) return false;
@@ -274,7 +286,7 @@ const convergedPostRunnable = (evidence, headSha) => {
   return existing?.verdict === "findings_present" && !(gateEvidence.strict?.converged || gateEvidence.marker?.converged || gateEvidence.marker?.convergedFromHeadSha);
 };
 
-const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the rerun of the body-reading units is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
+const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the body-only rerun is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
   recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
@@ -389,11 +401,15 @@ Optional:
                                             clears with no commit (ADR 0271); it
                                             refuses body_item_locatable,
                                             body_unchanged, own_commit_in_range,
-                                            body_read_unrecorded (no round
-                                            pr-body read: fix with a commit and
-                                            push it, the next draft_gate round
-                                            runs at the new head),
-                                            or blocked_item. A file without
+                                            body_read_unrecorded (no recorded
+                                            pr-body read, or no retained body
+                                            file that matches it: fix with a
+                                            commit and push it, the next
+                                            draft_gate round runs at the new
+                                            head),
+                                            or blocked_item. body_unchanged
+                                            ignores checkbox state and the
+                                            deferral release. A file without
                                             bodyOnly: true is refused. Requires --gate draft_gate and
                                             --findings-ledger, with
                                             --head-sha the reviewed head A and
@@ -508,7 +524,12 @@ Optional:
                                             via /reviews/<id>/events (preserving
                                             its inline comments) instead of
                                             creating a second one, which 422s
-                                            (#1912). \`discard\` DELETES the
+                                            (#1912). \`pending\` leaves that
+                                            draft. Without --human-opener-file,
+                                            it replaces a draft whose
+                                            review-ledger line is absent or
+                                            does not name the --findings-ledger
+                                            loggedAt. \`discard\` DELETES the
                                             caller's own pending review. Every
                                             mode refuses with
                                             own_pending_review_blocks_post over
@@ -1985,7 +2006,9 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // cross-round suppression/deferral tracking.
 // Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt }) {
+// The `loggedAt` values the review-ledger and round-started lines can carry.
+const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -1996,8 +2019,12 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // body shape it has always had.
   if (Number.isInteger(round)) {
     lines.push(buildReviewHeaderMarker({ gate, headSha, round }));
+    // The draft_gate round-reset boundary reads this line at exactly this position.
+    if (gate === "draft_gate" && typeof roundStartedAt === "string" && REVIEW_LEDGER_VALUE_RE.test(roundStartedAt)) {
+      lines.push(`<!-- dev-loops:round-started ${roundStartedAt} -->`);
+    }
     // Names the ledger this review was rendered from; write-gate-context reads it to decide which round was posted.
-    if (gate === "review" && typeof ledgerLoggedAt === "string" && /^[0-9T:.+\-Z]+$/.test(ledgerLoggedAt)) {
+    if (gate === "review" && typeof ledgerLoggedAt === "string" && REVIEW_LEDGER_VALUE_RE.test(ledgerLoggedAt)) {
       lines.push(`<!-- dev-loops:review-ledger ${ledgerLoggedAt} -->`);
     }
   }
@@ -3284,12 +3311,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
     // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
+    const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
+    const unchangedBodyShas = reviewedBodySha
+      ? await readReleasedBodyDigest({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: options.contextTmpRoot }, canonicalHeadSha, reviewedBodySha, repoRoot)
+        .catch((err) => { throw new Error(`${err.message.replace(/; left open$/, "")}; fix the items with a commit and push it; the next draft_gate round runs at the new head`); })
+      : [];
     const composeInput = {
       ...capacity,
       // The ledger plus the passed findings, as for the act items: the blocking set reads the whole round.
       roundFindings: [...(preloadedFindingsLedger.findings ?? []), ...findings.filter((f) => !(preloadedFindingsLedger.findings ?? []).includes(f))],
-      reviewedBodySha: await readReviewedBodySha256(options, canonicalHeadSha, repoRoot),
+      reviewedBodySha,
       liveBodySha: prBodySha256(live.body),
+      unchangedBodyShas,
+      liveNeutralBodySha: checkboxNeutralSha256(live.body),
     };
     // The pure checks run first so a typed refusal wins over a git failure in the count below.
     composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits: 0 });
@@ -3394,7 +3428,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // GATE-EXEC-OPERATOR-FOCUS: on a ready PR whose open threads are all gate threads of operator-closed fingerprints, the round may post; the clean post resolves them. A failed read leaves the flag false.
     let operatorClosedGateThreadsOnly = false;
-    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE].includes(coordinationContext.interpretation?.state)) {
+    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, STATE.ROUND_CAP_REACHED].includes(coordinationContext.interpretation?.state)) {
       try {
         const login = await resolveAuthenticatedLogin(gh);
         const open = (await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh)).threads.filter((t) => !t.isResolved);
@@ -4320,7 +4354,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       }
       return { ...baseResult, action: ownPending ? "discarded" : "noop", commentId: ownPending ? ownPending.id : null };
     }
-    if (ownPending && ownPending.sameHead) {
+    // A draft of an older round at this head hides this round's findings, so a plain pending submit replaces it through the stale path below.
+    const roundLoggedAt = preloadedFindingsLedger?.loggedAt;
+    const replacesOlderRound = reviewSubmitMode === "pending" && humanOpener === undefined && REVIEW_LEDGER_VALUE_RE.test(roundLoggedAt ?? "")
+      && readReviewLedgerLine(ownPending?.body ?? "").ledger !== roundLoggedAt;
+    if (ownPending && ownPending.sameHead && !replacesOlderRound) {
       // comment | request-changes | approve (and the pending opener) act on the existing same-head pending review.
       let wrappedBody;
       if (humanOpener !== undefined) {
@@ -4355,8 +4393,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       return { ...baseResult, action: "submitted", commentId: submitted.reviewId, commentUrl: submitted.reviewUrl };
     }
     if (ownPending) {
-      // STALE pending on a DIFFERENT head (or a commit_id-less draft): it is not
-      // this round's surface, but GitHub's one-pending-per-PR-per-user limit
+      // STALE pending on a DIFFERENT head (or a commit_id-less draft), or an older
+      // round's draft at this head: it is not this round's surface, and GitHub's one-pending-per-PR-per-user limit
       // means it would 422 the create below. It is deleted just before that
       // create, after the preview check, so a preview writes nothing.
       stalePending = ownPending;
@@ -4413,6 +4451,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     ledgerLoggedAt: roundLedger?.loggedAt,
+    roundStartedAt: options.gate === "draft_gate" && findingSurface ? await readRoundStartedAt(options, canonicalHeadSha, repoRoot) : undefined,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,

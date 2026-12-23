@@ -130,11 +130,11 @@ Output (stdout, JSON):
                      // git status --porcelain in the worktree is non-empty after
                      // provisioning (the paths it lists)
     "guard": { "ok": bool, "installed": [...], "refreshed": [...], "skipped": [...],
-               "defaultBranches"?: [...], "droppedExplicitBranches"?: [...],
+               "defaultBranches"?: [...],
                "reason"? }                              // default-branch guard
                // install result (best-effort; see installDefaultBranchGuard) —
                // always present, on both the create and reuse paths. Guards the
-               // repo's own default AND, when it differs, an explicit --base.
+               // repo's own default only; --base never adds a guarded branch.
     "commitMsgGuard": { "ok": bool, "installed": bool, "refreshed": bool,
                "skipped": bool, "reason"? }              // commit-message
                // contract guard's install result (best-effort; see
@@ -495,54 +495,13 @@ function remoteAdvertisedDefaultBranch(gitCommand, remote, cwd) {
 
 /**
  * The pre-commit/pre-push hooks live in the ONE common hook directory shared
- * by the primary checkout and every linked worktree — so unlike everything
- * else ensureWorktree does, this is not per-invocation state. Baking in only
- * the per-call `effectiveBase` (an explicit --base, or the resolver's
- * auto-detected guess) would let one `--base origin/develop` call for a
- * stacked worktree REWRITE an already-installed `default="main"` guard to
- * `default="develop"`, after which a commit on the repo's real default
- * silently succeeds while `guard.ok` still reads true.
- *
- * So this always guards the repo's OWN default — resolved fresh from git's
- * advertised `origin/HEAD` (origin hardcoded below: the repo default must not
- * move just because a call's --base names a different remote) on every call,
- * never from a guess — and
- * ADDITIONALLY guards an EXPLICIT `--base` (an operator's flag, or the
- * .devloops workflow.baseBranch the resolver injects as one) when it differs.
- * An auto-detected base that was never given explicitly is never trusted for
- * this: trusting it here would bake in the exact same wrong guess it can
- * itself be. The repo default and the explicit base are returned as two
- * SEPARATE fields (not merged into one list) because installDefaultBranchGuard
- * tracks them under different persistence rules: the repo default is unioned
- * across installs (never lost to a transient resolution failure), the
- * explicit base is replaced wholesale by this call's value (so a later call
- * with a different, or no, explicit base can actually drop it — the base's
- * own worktree must be able to commit again once nothing needs it guarded).
+ * by the primary checkout and every linked worktree, so they guard the repo's
+ * OWN default only: git's advertised `origin/HEAD`, resolved fresh on every
+ * install and never taken from a call's --base or a main/master guess.
  */
-function guardedBranches(gitCommand, root, explicitBase) {
-  // "origin" unconditionally: the repo's own default must not move just
-  // because this particular call's --base happens to name a different
-  // remote (or, worse, a bare slashed branch that only LOOKS like one).
-  const repoDefaultCandidate = remoteAdvertisedDefaultBranch(gitCommand, "origin", root);
-  const repoDefault = repoDefaultCandidate && remoteBranchExists(gitCommand, "origin", repoDefaultCandidate, root)
-    ? repoDefaultCandidate
-    : null;
-
-  let explicitCandidate = null;
-  if (explicitBase) {
-    // resolveRemoteAndBranch reduces refs/heads/<b>, refs/remotes/origin/<b>,
-    // and origin/<b> to the bare name first (via the same helper
-    // resolveBaseBranch already trusts), then only splits off a remote when
-    // the first segment is an actually configured one — a hand-rolled
-    // remote/branch split used to leave refs/heads/develop and
-    // refs/remotes/origin/develop unrecognized (dropping the operator's
-    // explicit base unguarded) while origin/HEAD resolved to a phantom "HEAD"
-    // branch (a guard for a branch nobody has).
-    const { remote, branch } = resolveRemoteAndBranch(gitCommand, root, explicitBase);
-    explicitCandidate = branch !== "HEAD" && remoteBranchExists(gitCommand, remote, branch, root) ? branch : null;
-  }
-
-  return { repoDefault, explicitBase: explicitCandidate };
+function guardedBranches(gitCommand, root) {
+  const candidate = remoteAdvertisedDefaultBranch(gitCommand, "origin", root);
+  return candidate && remoteBranchExists(gitCommand, "origin", candidate, root) ? candidate : null;
 }
 
 // The COMMON git dir, not the per-worktree one: `--absolute-git-dir` in a
@@ -576,14 +535,12 @@ function resolveHooksInstallTarget(gitCommand, root) {
   return { gitDir, hooksPathOverride };
 }
 
-function installGuard(gitCommand, root, explicitBase) {
+function installGuard(gitCommand, root) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
-    const { repoDefault, explicitBase: explicitBranch } = guardedBranches(gitCommand, root, explicitBase);
     const result = installDefaultBranchGuard({
       gitDir,
-      defaultBranches: repoDefault,
-      explicitBaseBranches: explicitBranch,
+      defaultBranches: guardedBranches(gitCommand, root),
       hooksPathOverride,
     });
     if (!result.ok) {
@@ -593,10 +550,9 @@ function installGuard(gitCommand, root, explicitBase) {
       // the only signal an operator gets that nothing was installed.
       process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${result.reason}\n`);
     } else if (result.reason) {
-      // ok:true degraded states that carry a reason (a dropped unsafe explicit
-      // base, an inert or all-foreign install) surface the same way. A
-      // PARTIALLY foreign install carries no reason and stays visible only in
-      // guard.skipped.
+      // ok:true degraded states that carry a reason (an inert or all-foreign
+      // install) surface the same way. A PARTIALLY foreign install carries no
+      // reason and stays visible only in guard.skipped.
       process.stderr.write(`[ensure-worktree] WARN default-branch guard degraded: ${result.reason}\n`);
     }
     return result;
@@ -729,7 +685,7 @@ export async function ensureWorktree(
         ...dirty,
         ...(deps.ran ? { deps } : {}),
         provision: summary,
-        guard: installGuard(gitCommand, root, base),
+        guard: installGuard(gitCommand, root),
         commitMsgGuard: installCommitMsgGuardForRoot(gitCommand, root),
       };
     }
@@ -757,7 +713,7 @@ export async function ensureWorktree(
       ...(deps.ran ? { deps } : {}),
       ...(fetchDegraded ? { fetchDegraded: true } : {}),
       provision: summary,
-      guard: installGuard(gitCommand, root, base),
+      guard: installGuard(gitCommand, root),
       commitMsgGuard: installCommitMsgGuardForRoot(gitCommand, root),
     };
   }
@@ -829,7 +785,7 @@ export async function ensureWorktree(
     deps,
     provision: summary,
     ...dirty,
-    guard: installGuard(gitCommand, root, base),
+    guard: installGuard(gitCommand, root),
     commitMsgGuard: installCommitMsgGuardForRoot(gitCommand, root),
   };
 }

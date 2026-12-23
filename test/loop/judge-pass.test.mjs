@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } fr
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 import {
   judgePassCli as judgePassCliRaw,
@@ -1982,7 +1983,7 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
   await assert.rejects(unpulled.runPass(), /receipt_missing/);
   await assert.rejects(unpulled.runPass({ judgePlan: undefined }), /--judge-plan is required/);
   const { root, plan, runPass } = await deliveryCase();
-  for (const [key, value, reason] of [["executionIdentity", `${plan.executionIdentity}x`, /execution_mismatch/], ["workOrderDigest", "f".repeat(64), /digest_mismatch/], ["workOrderRef", plan.workOrderRef.replace(/:j/, ":jx"), /receipt_missing/]]) {
+  for (const [key, value, reason] of [["executionIdentity", `${plan.executionIdentity}x`, /receipt_missing/], ["workOrderDigest", "f".repeat(64), /digest_mismatch/], ["workOrderRef", plan.workOrderRef.replace(/:j/, ":jx"), /receipt_missing/]]) {
     await writeFile(path.join(root, "forged-plan.json"), JSON.stringify({ ...plan, [key]: value }));
     await assert.rejects(runPass({ judgePlan: "./forged-plan.json" }), reason);
   }
@@ -1994,7 +1995,7 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
 
 test("judge-pass J5: a context receipt without a template receipt, or a template receipt of another digest, refuses (A7)", async () => {
   const { root, plan, runPass } = await deliveryCase();
-  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity);
   const receipt = await readFile(receiptFile, "utf8");
   await writeFile(receiptFile, JSON.stringify({ ...JSON.parse(receipt), templateDigest: `sha256:${"0".repeat(64)}` }));
   await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_mismatch\)/);
@@ -2764,6 +2765,27 @@ test("judgePassCli accepts a spec-authority verdict that also decides the pinned
     assert.equal(payload.specAuthority.outcomeCounts.valid_compliant, 1);
     const written = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings;
     assert.equal(written.find((f) => f.angle === "copilot-body").judgeDisposition, "act");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("judgePassCli seals --ledger-out, stamps judgeExecution and replaces a stale pair", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-ledger-out-seal-"));
+  try {
+    await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify(ledger(finding())), "utf8");
+    const sources = await seedJudgeSources(tmpDir, { repo: "owner/repo", pr: 7, gate: "draft_gate", headSha: HEAD, findingsFile: "ledger.json" });
+    const { plan, receiptTmpRoot } = await deliverJudge(tmpDir, sources);
+    const judgeVerdict = plan.workOrder.outputRefs[0];
+    await writeVerdictAfterPull(judgeVerdict, Buffer.from(JSON.stringify(verdict())));
+    const ledgerOut = path.join(tmpDir, "enriched.json");
+    await writeFile(ledgerOut, "stale bytes", "utf8");
+    await writeFile(`${ledgerOut}.seal`, "stale seal", "utf8");
+    await judgePassCliRaw({ repo: "owner/repo", pr: "7", gate: "draft_gate", headSha: HEAD, findingsFile: "ledger.json", judgePlan: plan.planPath, judgeVerdict, ledgerOut }, { repoRoot: tmpDir, receiptTmpRoot });
+    const record = JSON.parse(await readSealed(ledgerOut, { requireSeal: true }));
+    assert.match(record.judgeExecution, /^j\d+-[0-9a-f]+$/);
+    assert.equal(record.judgeExecution, path.basename(path.dirname(judgeVerdict)));
+    assert.equal(record.findings[0].judgeDisposition, "act");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

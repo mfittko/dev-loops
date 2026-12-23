@@ -107,8 +107,9 @@ Optional:
                                receipt and a post-pull result per angle), and each artifact carries
                                that entry's executionIdentity stamp (a blocked one needs none). A unit with no prior
                                plan entry, no matching receipt or no post-pull result stays
-                               pending. An artifact that validateAngleResult rejects
-                               does not count as finished, so its unit stays pending.
+                               pending. An artifact that validateAngleResult rejects or
+                               that declares carriedFromHead does not count as finished,
+                               so its unit stays pending.
                                An acceptance-criteria or pr-checklist artifact whose
                                verifiedItems entry is outside the context's verifiedItemLabels
                                does not count as finished, so its unit stays pending. When every pending unit is dropped the
@@ -971,8 +972,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // a verdict marker may sit under --tmp-root, the ledger root or the main worktree's tmp.
       // The context's pr-body digest is the body this emission reviews: a posted round of PR-body act items that read an older body retires (issue 3604).
       const currentPrBodySha256 = artifact.requiredReads?.find((read) => read?.kind === "pr-body")?.sha256 ?? null;
-      const bodyReadingUnits = dispatchUnits.filter((unit) => unit.angles.some((angle) => readsPrBody(angle, config))).map((unit) => ({ scope: dispatchUnitScope(gate, unit), angles: unit.angles }));
-      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits });
+      const units = dispatchUnits.map((unit) => ({ scope: dispatchUnitScope(gate, unit), angles: unit.angles }));
+      const bodyReadingUnits = units.filter((unit) => unit.angles.some((angle) => readsPrBody(angle, config)));
+      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units });
     } catch (err) {
       process.stderr.write(`${formatCliError(err)}\n`);
       return 2;

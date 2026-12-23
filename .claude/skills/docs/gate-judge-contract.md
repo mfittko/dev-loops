@@ -184,10 +184,14 @@ dev-loops-run cli/index.mjs gate judge-pass --repo <owner/name> --pr <N> --gate 
   --out tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json --ledger-out <enriched-ledger-path> \
   --spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict <spec-authority-verdict-path> \
   [--prior-approvals <prior-approvals-path> --approvals-out <approvals-out-path>] \
-  [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>]
+  [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>] \
+  > <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json &&
+jq -c '{counts, scopeDrift, overridden, questions}' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
 ```
 
-The gate coordinator writes the durable findings log after `judge-pass`, or directly without `--judge-verdict` on a judge-skipped zero-finding round. After `judge-pass` it runs `dev-loops-run scripts/github/write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <current_head_sha> --findings-file <judge-pass --ledger-out> --judge-verdict <verdict-path> --spec-authority <identity-path>`, so the log carries the coerced dispositions and `upsert-checkpoint-verdict.mjs` accepts it without a rewrite. Omit `--execution-mode`: the writer derives it from the keyed emit plan. If the context bundle was relocated with `--tmp-root`, also pass that root as `--context-tmp-root` to both `judge-pass` and the writer. A `fanout_fanin` `draft_gate` or `pre_approval_gate` write without `--judge-verdict` refuses `judge_verdict_required` while the round has a judge plan with no verdict yet.
+On exit 1, run `jq -r '.humanDecisionRequired' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json`; when it prints `true`, stop at the human spec decision instead of re-running the judge.
+
+The gate coordinator writes the durable findings log after `judge-pass`, or directly without `--judge-verdict` on a judge-skipped zero-finding round. After `judge-pass` it runs `dev-loops-run scripts/github/write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <current_head_sha> --findings-file <judge-pass --ledger-out> --judge-verdict <verdict-path> --spec-authority <identity-path>`, so the log carries the coerced dispositions and `upsert-checkpoint-verdict.mjs` accepts it without a rewrite. judge-pass seals that file (`<ledger-out>.seal`, ADR 0204) and stamps its `judgeExecution`; the writer refuses changed sealed bytes (`gate_artifact_out_of_band_write`) and a stamp from another execution than the verdict (`ledger_out_execution_mismatch`). Omit `--execution-mode`: the writer derives it from the keyed emit plan. If the context bundle was relocated with `--tmp-root`, also pass that root as `--context-tmp-root` to both `judge-pass` and the writer. A `fanout_fanin` `draft_gate` or `pre_approval_gate` write without `--judge-verdict` refuses `judge_verdict_required` while the round has a judge plan with no verdict yet.
 
 The conductor hands the act list — never the full unfiltered ledger —
 to the fixer pass (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`). If `judge-pass` fails closed (stale

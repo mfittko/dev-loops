@@ -92,7 +92,7 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   const siblingBytes = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
   const refused = fanin("--expected-dispatch-units", "3");
   assert.notEqual(refused.status, 0);
-  assert.match(`${refused.stderr}${refused.stdout}`, new RegExp(`${third.scope}|receipt_missing|blocked`));
+  assert.match(`${refused.stderr}${refused.stdout}`, new RegExp(`${third.scope}|receipt_missing|blocked|must not declare`));
   const replacement = emit("--pending", "--retry-pending");
   assert.deepEqual(replacement.units.map((unit) => unit.angles), [[third.angles[0]]]);
   pull(replacement.units[0]);
@@ -101,9 +101,9 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   assert.equal(done.status, 0, done.stderr || done.stdout);
   assert.equal(JSON.parse(done.stdout).overallVerdict, "clean");
   const after = await snapshot();
-  // The replaced unit's receipt is rewritten under its new execution identity; every sibling file stays byte-identical.
-  // Both receipts of the replaced unit name its scope (the template receipt only inside its work-order reference).
-  for (const [file, bytes] of before) if (!bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
+  // A replacement writes its own receipts, so every receipt file stays byte-identical, the replaced unit's included.
+  // The replaced unit's sentinel names its scope and may be rewritten; every sibling sentinel stays byte-identical.
+  for (const [file, bytes] of before) if (/work-order-receipts/.test(file) || !bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
   assert.deepEqual(await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8"))), siblingBytes);
   assert.deepEqual((await readPlan()).units.map((unit) => unit.resumed === true), [true, true, false]);
 }
@@ -169,6 +169,15 @@ test("a pulled unit with a schema-invalid result is replaced in the same round, 
     const third = await finishSiblings(round);
     round.pull(third);
     await round.write("pr-description", "clean", undefined, { verifiedItems: ["AC1"] });
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+test("a pulled unit whose result declares carriedFromHead is replaced in the same round, alone, and fan-in passes", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "clean", undefined, { carriedFromHead: "abc1234" });
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
 });
