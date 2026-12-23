@@ -393,9 +393,9 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
     return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
   }
   const body = before.body;
-  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
+  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr records the deferred findings on the release issue.
   if (!prBodyReopensIssue(body, issue)) {
-    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue`, recovery: null };
+    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr records the deferred findings on the milestone's release issue`, recovery: null };
   }
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
@@ -435,7 +435,7 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
 // otherwise be misread as an already-listed fingerprint and silently drop a
 // deferred finding. Tightening the match can at worst list a duplicate
 // (harmless dup entry), never drop one.
-// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the follow-up issue, ADR 4122).
+// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the release-issue comment, ADR 4122, ADR 4362).
 export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
 
 // The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
