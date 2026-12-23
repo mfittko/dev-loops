@@ -52,8 +52,9 @@ Activity statuses:
                      poll delay, instead of spending the rest of --timeout (see the
                      no_review_pending watch-status bullet in
                      skills/copilot-pr-followup/SKILL.md). Do not re-enter a wait seam;
-                     refresh canonical handoff state and gate coordination, and follow its
-                     nextAction.
+                     refresh canonical handoff state with node <dev-loops-package-root>/cli/index.mjs
+                     loop handoff --repo <owner/name> --pr <number> --watch-status changed, then
+                     follow gate coordination's nextAction.
 Diagnostic output (stderr):
   Progress/heartbeat (during watch, --timeout > 0):
     { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }

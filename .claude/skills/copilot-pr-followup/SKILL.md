@@ -146,7 +146,7 @@ At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep
 - `unavailable`: report the limitation and stop
 - `copilot_unavailable`: 2 requests on this head were accepted but never observable. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `blocked_by_copilot_comment`: no request was placed. Delete the violating `violationCommentIds` (or confirm they only quote the rule inside a code span/fenced block, which does not arm the guard) and re-run; do NOT treat this as a placed request and do NOT enter a wait seam
-- `round_cap_reached`: the maximum Copilot review rounds has been reached; no further re-requests will be made. Do not enter a wait seam; proceed to `pre_approval_gate` via `round_cap_clean_fallback`
+- `round_cap_reached`: the maximum Copilot review rounds has been reached; no further re-requests will be made. Do not enter a wait seam; proceed to `pre_approval_gate` via `round_cap_clean_fallback`. Refresh `loop gate-coordination` first and follow its `nextAction`, which applies `GATE-EXEC-ROUND-CAP-THREAD-ROUTE` when threads or CI are not clean; run `pre_approval_gate` only when it permits
 - `fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment` (they return before the disposition read): the fixer disposition is incomplete. It is advisory (ADR 0155) and blocks nothing; run `verify-fixer-disposition.mjs` if you want it complete.
 - non-zero / unexpected failure: stop and report error
 
