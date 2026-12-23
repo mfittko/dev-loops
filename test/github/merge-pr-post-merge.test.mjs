@@ -503,7 +503,7 @@ test("followUp: no milestone, no matching release issue or two of them skips wit
     assert.equal(result.releaseIssue, null);
     assert.equal(result.comment, null);
     assert.match(result.reason, pattern);
-    assert.match(result.recovery, /deferral bullets of issue 41 .*comment-issue\.mjs .*link comment on issue 41; the combined retro also reads them on issue 41/);
+    assert.match(result.recovery, /deferral bullets of issue 41 .*comment-issue\.mjs .*link comment on issue 41 \(first line <!-- dev-loops:deferral-follow-up-link -->\); the combined retro also reads them on issue 41/);
     assert.equal(h.runs.length, 0);
   }
 });
@@ -543,7 +543,7 @@ test("followUp: a release-issue comment failure reports ok false with the manual
   assert.equal(result.releaseIssue, 800);
   assert.match(result.reason, /post failed/);
   assert.ok(result.recovery.startsWith(`check release issue 800 for a <!-- dev-loops:deferral-follow-up --> comment that names ${PR_URL}; if none exists, post `), result.recovery);
-  assert.match(result.recovery, /deferral bullets of issue 41 on the release issue 800 with scripts\/github\/comment-issue\.mjs .*; in both cases post the link comment on issue 41$/);
+  assert.match(result.recovery, /deferral bullets of issue 41 on the release issue 800 with scripts\/github\/comment-issue\.mjs .*; in both cases post the link comment on issue 41 \(first line <!-- dev-loops:deferral-follow-up-link -->\)$/);
   assert.equal(linked(h.runs).length, 0);
 });
 
