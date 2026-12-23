@@ -1304,7 +1304,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
 export const carriedFanoutMarker = (candidate, carried) => (carried.convergedFromHeadSha
   ? { ...candidate, headSha: carried.carriedFrom, convergedFromHeadSha: candidate.headSha, carriedFrom: carried.carriedFrom }
   : { ...candidate, carriedFrom: carried.carriedFrom });
-async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo } = {}) {
+async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false } = {}) {
   const runnerOwnership = await ensureAsyncRunnerOwnership({
     repo: options.repo,
     pr: options.pr,
@@ -1383,8 +1383,8 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // maintainer-association author, Copilot, or the authenticated viewer (the
   // gate poster's own identity, which may be a bot). The viewer lookup runs
   // only when an untrusted candidate exists; a failed lookup trusts by
-  // association only.
-  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild });
+  // association only, unless the caller sets requireViewer.
+  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild, requireViewer });
   // Size-budget facts: every review/comment still counts toward blocking
   // (CHANGES_REQUESTED fails closed), but only association-trusted entries can
   // supply the human approval (`trusted`, read by anyFreshHumanApproval).
