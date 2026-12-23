@@ -820,7 +820,8 @@ test("a body-only retirement with zero body-reading units keeps the refusal and 
 
 test("a body-only retirement also retires each unit that holds an angle of an open PR-body act item and keeps the rest", async () => {
   // The delta suffix and the case differ from the unit's angle name.
-  const findings = [{ ...bodyItem, angle: "Coverage-delta-at-abc1234" }, { ...bodyItem, angle: "dry", judgeDisposition: "reject" }];
+  // `bodyItem`'s unit is in both lists and must be retired once.
+  const findings = [bodyItem, { ...bodyItem, angle: "Coverage-delta-at-abc1234" }, { ...bodyItem, angle: "dry", judgeDisposition: "reject" }];
   await withPostedRound("pre_approval_gate", findings, async ({ key, tmpRoot, prefix, dir, bodyReadingUnits }) => {
     const sentinelOf = (scope) => path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-${scope}-${HEAD}.json`);
     const recordOf = (scope) => path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-${scope}-${HEAD}.json`);
