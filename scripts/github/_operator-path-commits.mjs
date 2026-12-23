@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { HOOK_COMMIT_SUBJECT } from "@dev-loops/core/github/ask-hook-commit";
 
-export const OPERATOR_PATH_RECOVERY = `operator: rewrite the branch so that each listed commit becomes an operator commit of the same change with the subject "${HOOK_COMMIT_SUBJECT}" (hook paths through loop hook-commit-proposal --lane <kind>-<n>, the merge wrapper with git -C <dir> commit in a terminal), push the rewritten branch, re-run the gate round at the new head, then run the merge wrapper again`;
+export const OPERATOR_PATH_RECOVERY = `operator: rewrite the branch so that each listed commit or path change becomes an operator commit of the same change with the subject "${HOOK_COMMIT_SUBJECT}" (hook paths and the merge wrapper through loop hook-commit-proposal --lane <kind>-<n>), push the rewritten branch, re-run the gate round at the new head, then run the merge wrapper again`;
 export const OPERATOR_PATH_EVALUATION_RECOVERY = "call the merge wrapper again; when the same refusal repeats, hand it back";
 
 const GIT_TIMEOUT_MS = 30_000;
