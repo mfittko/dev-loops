@@ -139,7 +139,13 @@ Optional:
   --lightweight                This PR is light-dispatched: resolve the Copilot
                                round cap as the composed cap min(localImplementation.
                                lightMode.maxCopilotRounds ?? 1, refinement.
-                               maxCopilotRounds), as the loop does.
+                               maxCopilotRounds), as the loop does. Applies only
+                               when the gate evidence's pre_approval_gate entry has
+                               executionMode inline_single_agent and
+                               scopeUnderThreshold true (light dispatch re-derived
+                               from the merge-base diff); in every other case,
+                               an unreadable entry included, merge ignores the
+                               flag and uses the full cap.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
                                used. The evidence probe gets the same path, and the
                                act-list check drops each open act item whose
@@ -386,6 +392,7 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
           draftGate: parsed?.draftGate ?? null,
           failures,
           droppedActFps: parsed?.fanoutEnforcement?.actList?.dropped,
+          preApprovalGateEntry: (Array.isArray(parsed?.fanoutEnforcement?.gates) ? parsed.fanoutEnforcement.gates : []).find((g) => g?.name === "pre_approval_gate") ?? null,
         });
       },
     );
@@ -1198,12 +1205,16 @@ export async function mergePr(options, runtime = {}) {
     && evidence.currentHeadSha.length > 0
     && evidence.currentHeadSha !== currentHeadSha;
 
+  // --lightweight counts only when the pre_approval_gate entry re-derived light dispatch from the merge-base diff (ADR 0026); otherwise, an unreadable entry included, the full cap applies.
+  const lightEntry = evidence.preApprovalGateEntry;
+  const lightweight = options.lightweight === true && lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true;
+
   // Only a head without a current-head Copilot review needs a sanctioned
   // disposition, so the extra config/compare work runs only then.
   const rawConvergenceState = evaluateCopilotConvergence({ currentHeadSha, reviews: rawReviews }).state;
   const copilotAbsentReviewDisposition = rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     ? await resolveCopilotAbsentReviewDisposition(
-      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight: options.lightweight === true, baseRefName, repoRoot },
+      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight, baseRefName, repoRoot },
       { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir },
     )
     : null;
@@ -1225,7 +1236,7 @@ export async function mergePr(options, runtime = {}) {
   // shared predicate, as the loop does. The converged-once form applies:
   // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
-    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
+    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight }) },
     { env, ghCommand, runChild, ghJson },
   );
 
