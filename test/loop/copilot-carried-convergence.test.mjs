@@ -1200,6 +1200,17 @@ describe("#2437 item 5 companion: --force-rerequest-review at the cap with no ne
     assert.deepEqual(unmatched, []);
     assert.equal(forced.status, "no_changes_since_last_review");
   });
+
+  it("below the cap, the latest review already sits on the current head: the forced request returns no_changes_since_last_review", async () => {
+    const fixture = scenario({ reviews: [round2Yellow(HEAD)], delta: SIGNIFICANT_CODE_DELTA });
+    const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(unmatched, []);
+    assert.equal(forced.status, "no_changes_since_last_review");
+  });
 });
 
 describe("resolveCarriedConvergence converged-once predicate", () => {
