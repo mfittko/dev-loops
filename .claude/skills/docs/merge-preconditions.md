@@ -272,8 +272,11 @@ worktree). The config sources of a valid fan-out are split per key:
   the angle from the head set. With `--base-ref-name`, the base set stays unchanged. Without it,
   the entry also leaves the base set.
 - The strength fields of a base mandatory angle come from the base: the persona, prompt (with the
-  `developer-checklist` lines), gate scope, `model` and `tier`. The merge check refuses a head angle
-  layer that resolves one of them differently, and names the gate, the angle and the fields. The
+  `developer-checklist` lines), gate scope, `model` and `tier`. With `--base-ref-name`, the merge
+  check refuses a head angle layer that resolves one of them differently, and names the gate, the
+  angle and the fields. The check also compares each head pool angle whose name matches without case
+  and without the `-delta-at-` suffix, unless the base defines that exact name with the same values.
+  Without `--base-ref-name`, the check does not run. The
   recovery is to restore the base definition at the PR head `.devloops`, or align the invoking
   checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round at the new head. To
   change the definition of an angle that `.devloops` marks `mandatory: true`, first merge a PR that
@@ -308,10 +311,8 @@ worktree). The config sources of a valid fan-out are split per key:
   layer) from `origin/<baseRefName>`. A file that the base commit does not hold adds no layer. A
   base ref or base file that cannot be loaded fails closed with `config_load_failed`: run
   `git fetch origin <baseRefName>` or fix the base `.devloops` or `.pi/dev-loop/defaults`, then call
-  `merge-pr` again. A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be
-  read, or a failed tree check, fails closed the same way and never reads as absent. A base
-  `.devloops` that the base tree lists but whose blob is missing still reads as absent and adds no
-  layer.
+  `merge-pr` again. A `.devloops` or `.pi/dev-loop/defaults` file that the base tree lists but whose
+  blob cannot be read, or a failed tree check, fails closed the same way and never reads as absent.
   The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass
   `--base-ref-name`, so a base file that does not load fails them with
   `config_load_failed` too. CI runs with `--skip-fanout-ledger-check` and does not enforce angle

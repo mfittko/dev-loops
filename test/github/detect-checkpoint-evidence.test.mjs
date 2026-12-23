@@ -5549,6 +5549,36 @@ test("angle strength: skipFanoutLedgerCheck does not compare the definitions", a
   });
 });
 
+test("angle strength: without a base ref name the definitions are not compared", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { baseRefName: null });
+    assert.ok(!strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+  });
+});
+
+const angleEntry = (name) => [`      - name: ${name}`, "        persona: review", "        prompt: weak prompt"];
+for (const variant of ["Sec", "sec-delta-at-abc1234"]) {
+  test(`angle strength: a weak ${variant} beside a disabled base mandatory sec fails pre_approval_gate`, async () => {
+    const head = floorDevloops(...secEntry("        enabled: false"), ...angleEntry(variant));
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(["dry", variant, "pr-checklist"]);
+      assert.ok(strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+    });
+  });
+}
+
+for (const [label, base, head] of [
+  ["an unrelated weak security angle", STRONG_SEC, floorDevloops(...secEntry(), ...angleEntry("security"))],
+  ["a variant Sec that the base defines the same way", floorDevloops(...secEntry(), ...angleEntry("Sec")), floorDevloops(...secEntry(), ...angleEntry("Sec"))],
+]) {
+  test(`angle strength: ${label} passes`, async () => {
+    await withFloorRepo({ base, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
 const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
 const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
 

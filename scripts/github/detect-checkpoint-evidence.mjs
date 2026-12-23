@@ -1208,10 +1208,15 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
     const floor = resolveGateAngleContract(config, gateKey).mandatoryAngles;
-    const weakenedMandatory = floor.flatMap((angle) => {
+    const differing = (a, b) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
+    const matchName = (name) => baseAngleName(name).toLowerCase();
+    // Without a base ref name there is no base config to compare with.
+    const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
       const base = angleStrength(config, gateKey, angle);
-      const head = angleStrength(angleConfig, gateKey, angle);
-      const fields = Object.keys(base).filter((field) => JSON.stringify(base[field]) !== JSON.stringify(head[field]));
+      // Coverage accepts variant names (case, -delta-at-), so compare each head pool variant too, unless the base defines it the same way.
+      const variants = (pool ?? []).filter((v) => v !== angle && matchName(v) === matchName(angle)
+        && !(findAngleEntry(config, v) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
+      const fields = [...new Set([angle, ...variants].flatMap((name) => differing(base, angleStrength(angleConfig, gateKey, name))))];
       return fields.length > 0 ? [{ angle, fields }] : [];
     });
     return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
