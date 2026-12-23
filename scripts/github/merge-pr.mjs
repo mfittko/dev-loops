@@ -736,9 +736,10 @@ export async function runDeferralFollowUp({ repo, pr, closingIssues, env, ghComm
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     // A failed post can still have landed, so a resolved release issue is checked before a manual repost.
-    const check = releaseIssue === null ? "" : `check release issue ${releaseIssue} for a comment that names https://github.com/${repo}/pull/${pr}; if none exists, `;
+    const check = releaseIssue === null ? "" : `check release issue ${releaseIssue} for a ${FOLLOW_UP_MARKER} comment that names https://github.com/${repo}/pull/${pr}; if none exists, `;
+    const link = releaseIssue === null ? ", then" : "; in both cases";
     const recovery = comment === null
-      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue ?? "<closing issue>"}`
+      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER})${link} post the link comment on issue ${issue ?? "<closing issue>"}`
       : `the release-issue comment ${comment} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
     return { ok: false, releaseIssue, comment, reason, recovery };
   }
@@ -917,7 +918,7 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
 }
 
 // ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line naming it (a non-last slice that must not close it).
-// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step moves the deferred findings.
+// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step records the deferred findings on the release issue.
 // Returns the refusal reason, or null.
 async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
   const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
