@@ -952,6 +952,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "echo a) sh -c y b) repeat 3\nsleep 1", // a body's payload scan keeps the segment's `repeat` read
     `while true; do ${"a) eval ".repeat(100)}sleep 1; done`,
     "while true; do case x in a) eval \"s'l'eep 1\";; esac; done",
+    "case x in a) eval 'while true; do sleep 1; done';; esac",
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncase a in a) bash wait.sh;; esac", // a `case` label head runs a written script
     "for f in a; do echo $(date) sleep; done",
@@ -1773,7 +1774,7 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
 
 test("the sleep-loop body read stays fast on a long run of `)` words", () => {
   const started = performance.now();
-  for (const word of ["$(x) ", "a) eval ", "a) sh "]) commandContainsDetachedWaitTool(`echo ${word.repeat(1000)}`);
+  for (const word of ["$(x) ", "<(x) ", "a) eval ", "a) sh "]) commandContainsDetachedWaitTool(`echo ${word.repeat(2000)}`); // 2000: a repeated mid-segment scan of `<(` words exceeds the bound
   assert.ok(performance.now() - started < 5000, "a body read must not start another one");
 });
 
