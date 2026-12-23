@@ -5567,8 +5567,18 @@ for (const variant of ["Sec", "sec-delta-at-abc1234"]) {
   });
 }
 
+const spikeAngle = (name) => `${STRONG_SEC}  spike:\n    angles:\n${angleEntry(name).join("\n")}\n`;
+
+test("angle strength: a weak Sec under another gate key fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: spikeAngle("Sec") }, async ({ enforce }) => {
+    const { result } = await enforce(["dry", "Sec", "pr-checklist"]);
+    assert.ok(strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+  });
+});
+
 for (const [label, base, head] of [
   ["an unrelated weak security angle", STRONG_SEC, floorDevloops(...secEntry(), ...angleEntry("security"))],
+  ["a weak security angle under another gate key", STRONG_SEC, spikeAngle("security")],
   ["a variant Sec that the base defines the same way", floorDevloops(...secEntry(), ...angleEntry("Sec")), floorDevloops(...secEntry(), ...angleEntry("Sec"))],
 ]) {
   test(`angle strength: ${label} passes`, async () => {

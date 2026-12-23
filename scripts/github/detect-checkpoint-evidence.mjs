@@ -61,7 +61,9 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>.
+                          Needs the PR head commit locally with a readable .devloops, and refuses a head that
+                          changes the definition of a base mandatory angle unless --skip-fanout-ledger-check is set
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -1213,8 +1215,13 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     // Without a base ref name there is no base config to compare with.
     const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
       const base = angleStrength(config, gateKey, angle);
-      // Coverage accepts variant names (case, -delta-at-), so compare each head pool variant too, unless the base defines it the same way.
-      const variants = (pool ?? []).filter((v) => v !== angle && matchName(v) === matchName(angle)
+      // Coverage accepts variant names (case, -delta-at-) and findAngleEntry resolves a name from any gate key, so compare each variant
+      // from the head pool and every gate section, unless the base defines it the same way.
+      const headNames = ["draft", "preApproval", "spike"].flatMap((key) => {
+        const { angles, excludeAngles } = resolveGateConfig(angleConfig, key);
+        return [...(angles ?? []), ...excludeAngles];
+      });
+      const variants = [...new Set([...(pool ?? []), ...headNames])].filter((v) => v !== angle && matchName(v) === matchName(angle)
         && !(findAngleEntry(config, v) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
       const fields = [...new Set([angle, ...variants].flatMap((name) => differing(base, angleStrength(angleConfig, gateKey, name))))];
       return fields.length > 0 ? [{ angle, fields }] : [];

@@ -274,8 +274,11 @@ worktree). The config sources of a valid fan-out are split per key:
 - The strength fields of a base mandatory angle come from the base: the persona, prompt (with the
   `developer-checklist` lines), gate scope, `model` and `tier`. With `--base-ref-name`, the merge
   check refuses a head angle layer that resolves one of them differently, and names the gate, the
-  angle and the fields. The check also compares each head pool angle whose name matches without case
-  and without the `-delta-at-` suffix, unless the base defines that exact name with the same values.
+  angle and the fields. The check also compares each angle in the head pool or under any head gate
+  key whose name matches without case and without the `-delta-at-` suffix, unless the base defines
+  that exact name with the same values. The check follows the base branch tip, so when the base
+  changed the angle definition after the branch point, merge the base branch into the head and rerun
+  the gate round.
   Without `--base-ref-name`, the check does not run. The
   recovery is to restore the base definition at the PR head `.devloops`, or align the invoking
   checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round at the new head. To

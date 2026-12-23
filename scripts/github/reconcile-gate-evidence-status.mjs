@@ -140,7 +140,7 @@ async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process
   // Refresh origin/<base> so the patch-id is not computed against a stale ref, and fetch the PR head: with a base ref name the
   // detector fails on a head commit that is not local. A failed fetch leaves head-only matching.
   if (baseRefName) {
-    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], undefined, { timeoutMs: 120_000 });
+    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], undefined, undefined, { timeoutMs: 120_000 });
     if (fetched.code !== 0) baseRefName = "";
   }
   const res = await runChild(nodeBin, [
