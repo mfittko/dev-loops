@@ -544,9 +544,10 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       if (skipFanoutLedgerCheck) {
         continue;
       }
-      for (const { angle, fields } of gate.weakenedMandatory ?? []) {
+      for (const { angle, fields, variants = [] } of gate.weakenedMandatory ?? []) {
+        const variantNote = variants.length > 0 ? ` Differing name variants of ${angle}: ${variants.join(", ")}; remove each one or make it match the base definition.` : "";
         failures.push(
-          `${gate.name}: base mandatory angle ${angle} differs from the base in: ${fields.join(", ")}; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release.`,
+          `${gate.name}: base mandatory angle ${angle} differs from the base in: ${fields.join(", ")}; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release.${variantNote}`,
         );
       }
       if (!gate.ledgerExists) {
@@ -1209,22 +1210,23 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // buildPreMergeGateCheck reads off each gate entry.
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
-    const floor = resolveGateAngleContract(config, gateKey).mandatoryAngles;
+    const { mandatoryAngles: floor, pool: basePool } = resolveGateAngleContract(config, gateKey);
     const differing = (a, b) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
     const matchName = (name) => baseAngleName(name).toLowerCase();
     // Without a base ref name there is no base config to compare with.
     const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
       const base = angleStrength(config, gateKey, angle);
       // Coverage accepts variant names (case, -delta-at-) and findAngleEntry resolves a name from any gate key, so compare each variant
-      // from the head pool and every gate section, unless the base defines it the same way.
+      // from the head pool and every gate section, unless the base pools or defines that name with the same values.
       const headNames = ["draft", "preApproval", "spike"].flatMap((key) => {
         const { angles, excludeAngles } = resolveGateConfig(angleConfig, key);
         return [...(angles ?? []), ...excludeAngles];
       });
       const variants = [...new Set([...(pool ?? []), ...headNames])].filter((v) => v !== angle && matchName(v) === matchName(angle)
-        && !(findAngleEntry(config, v) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
+        && !((basePool?.includes(v) || findAngleEntry(config, v)) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
       const fields = [...new Set([angle, ...variants].flatMap((name) => differing(base, angleStrength(angleConfig, gateKey, name))))];
-      return fields.length > 0 ? [{ angle, fields }] : [];
+      const differingVariants = variants.filter((name) => differing(base, angleStrength(angleConfig, gateKey, name)).length > 0);
+      return fields.length > 0 ? [{ angle, fields, variants: differingVariants }] : [];
     });
     return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
   };

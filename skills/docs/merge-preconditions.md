@@ -275,8 +275,9 @@ worktree). The config sources of a valid fan-out are split per key:
   `developer-checklist` lines), gate scope, `model` and `tier`. With `--base-ref-name`, the merge
   check refuses a head angle layer that resolves one of them differently, and names the gate, the
   angle and the fields. The check also compares each angle in the head pool or under any head gate
-  key whose name matches without case and without the `-delta-at-` suffix, unless the base defines
-  that exact name with the same values. The check follows the base branch tip, so when the base
+  key whose name matches without case and without the `-delta-at-` suffix, unless the base pool of
+  the gate holds or the base defines that exact name, with the same values. The refusal names each
+  such name that differs. The check follows the base branch tip, so when the base
   changed the angle definition after the branch point, merge the base branch into the head and rerun
   the gate round.
   Without `--base-ref-name`, the check does not run. The

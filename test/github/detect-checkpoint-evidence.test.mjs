@@ -5572,11 +5572,26 @@ const spikeAngle = (name) => `${STRONG_SEC}  spike:\n    angles:\n${angleEntry(n
 test("angle strength: a weak Sec under another gate key fails pre_approval_gate", async () => {
   await withFloorRepo({ base: STRONG_SEC, head: spikeAngle("Sec") }, async ({ enforce }) => {
     const { result } = await enforce(["dry", "Sec", "pr-checklist"]);
-    assert.ok(strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+    const failure = strengthRefusal(result, "prompt");
+    assert.ok(failure, JSON.stringify(result.failures));
+    assert.ok(failure.includes("Differing name variants of sec: Sec; remove each one or make it match the base definition."), failure);
+  });
+});
+
+// Additive selection pools every `gates.anglePool` name, with or without an angle entry.
+const additivePool = (names) => STRONG_SEC
+  .replace("  requireFanoutEvidence: true\n", `  requireFanoutEvidence: true\n  anglePool: [${names}]\n`)
+  .replace("  preApproval:\n", "  preApproval:\n    dynamic:\n      additive: true\n");
+
+test("angle strength: a head that alone adds Sec to gates.anglePool fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: additivePool("sec"), head: additivePool("Sec, sec") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "persona, prompt"), JSON.stringify(result.failures));
   });
 });
 
 for (const [label, base, head] of [
+  ["a pool-only Sec in gates.anglePool of both base and head", additivePool("Sec, sec"), additivePool("Sec, sec")],
   ["an unrelated weak security angle", STRONG_SEC, floorDevloops(...secEntry(), ...angleEntry("security"))],
   ["a weak security angle under another gate key", STRONG_SEC, spikeAngle("security")],
   ["a variant Sec that the base defines the same way", floorDevloops(...secEntry(), ...angleEntry("Sec")), floorDevloops(...secEntry(), ...angleEntry("Sec"))],
