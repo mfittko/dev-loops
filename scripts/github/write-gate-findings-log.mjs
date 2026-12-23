@@ -25,7 +25,7 @@ import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodyS
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";
-import { raiseVerdictForActedCopilotBlock, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
+import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
@@ -1164,7 +1164,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       });
     }
     // Read after the ledger-out coercions, as judge-pass does: a Copilot act coerced to reject raises no verdict. The raise reads the INPUT severity: a failOpen act promotes a low to medium after the consolidator weighed it.
-    copilotActedSeverities = findings.slice(prefixLength).flatMap((f, i) => (f?.judgeDisposition === "act" ? [pinnedFindings[prefixLength + i]?.reportedSeverity ? f.severity : pinnedFindings[prefixLength + i]?.severity ?? f.severity] : []));
+    copilotActedSeverities = findings.slice(prefixLength).flatMap((f, i) => (f?.judgeDisposition === "act" ? [severityBeforePromotion(pinnedFindings[prefixLength + i], judgeVerdict, f.severity)] : []));
   }
   // `resurfaces` stays only when it names a closed prior round's act item in the same file; every other act item is new.
   if (findings.some((f) => f.resurfaces !== undefined)) {

@@ -415,6 +415,7 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
 /**
  * The findings the judge disposes: the findings read, the pinned Copilot body cluster, then one cluster per pinned
  * second-model finding (ADR 4177). A work order that pins neither leaves `findings` unchanged.
+ * A second-model finding carries its location in the summary and no `line`: it has no perAngle row, so no later round could close an inline thread of it.
  */
 export async function withPinnedJudgeClusters(findings, order) {
   const withBody = await withPinnedCopilotBodyCluster(findings, order);
@@ -429,9 +430,18 @@ export async function withPinnedJudgeClusters(findings, order) {
     throw error;
   });
   if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw refuse(`${pinned.path} changed since the judge work order pinned it`);
-  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, ...finding }, i) => ({
-    angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, recommendation: trigger, clusterId: ids[i],
+  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, line, summary, ...finding }, i) => ({
+    angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, summary: line === undefined ? summary : `${summary} (${finding.file}:${line})`, recommendation: trigger, clusterId: ids[i],
   }))];
+}
+
+/**
+ * The severity of an act item before a failOpen promotion (ADR 0188), which the verdict raise reads. For a second-model
+ * finding it is the severity the judge set; `fallback` covers a finding with no input severity.
+ */
+export function severityBeforePromotion(input, judgeVerdict, fallback) {
+  if (input?.reportedSeverity === undefined) return input?.severity ?? fallback;
+  return normalizeSeverity(judgeVerdict.dispositions.find((d) => d?.index === input.clusterId)?.severity);
 }
 
 /**

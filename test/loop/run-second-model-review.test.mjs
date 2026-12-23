@@ -7,14 +7,16 @@ import path from "node:path";
 import { test } from "bun:test";
 import { applyJudgeDispositions } from "../../packages/core/src/loop/gate-fanin.mjs";
 import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
-import { withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { copilotBodyJudgePath, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
+import { buildCarryForwardPlanPath, unionMustRerunAngles } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mjs";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { initGitFixture, withTempDir } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -26,7 +28,7 @@ const OUTPUT = JSON.stringify({ verdict: "not safe for a stable release", findin
 const DEVLOOPS = path.resolve(".devloops");
 
 // A stub CLI: logs argv and stdin, answers --version, then prints `out`, sleeps or exits as told.
-async function stubCli(dir, name, { version = name === "pi" ? "1.11.0" : "2.1.356 (Claude Code)", out = OUTPUT, exit = 0, sleep = 0, stderr = "" } = {}) {
+async function stubCli(dir, name, { version = name === "pi" ? "1.11.0" : "2.1.356 (Claude Code)", out = OUTPUT, exit = 0, sleep = 0, stderr = "", grandchild = false } = {}) {
   await mkdir(path.join(dir, "bin"), { recursive: true });
   await writeFile(path.join(dir, "bin", `${name}.out`), out);
   const file = path.join(dir, "bin", name);
@@ -40,6 +42,7 @@ cat >> '${dir}/bin/${name}.stdin'
 echo sent >> '${dir}/bin/${name}.calls'
 echo '${stderr}' >&2
 if [ ${sleep} -gt 0 ]; then exec sleep ${sleep}; fi
+if ${grandchild}; then sleep 30 & echo $! > '${dir}/bin/${name}.grandchild'; wait; fi
 cat '${dir}/bin/${name}.out'
 exit ${exit}
 `);
@@ -177,7 +180,8 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     const io = () => { const out = []; const err = []; return { out, err, stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } }; };
     let reads = 0;
     const readPr = async () => { reads += 1; return LABELED(); };
-    const bad = [{ repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }, { bogus: "1" }];
+    await writeFile(path.join(dir, "blank"), " \n\t\n");
+    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }, { bogus: "1" }];
     for (const over of bad) {
       const sink = io();
       assert.equal(await main(argv(over), { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 2, JSON.stringify(over));
@@ -192,6 +196,11 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     const ok = io();
     assert.equal(await main(argv({}), { cwd: dir, env: envFor(dir, "claude"), readPr, ...ok }), 0);
     assert.deepEqual(Object.keys(JSON.parse(ok.out[0])), ["ok", "status", "reason", "findings", "elapsedSeconds", "resultPath"]);
+    for (const [flags, out] of [[["--jq", ".status"], "reused\n"], [["--fields", "status,findings"], "reused\t1\n"], [["--silent"], ""]]) {
+      const sink = io();
+      assert.equal(await main([...argv({}), ...flags], { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 0);
+      assert.equal(sink.out.join(""), out);
+    }
   });
 });
 
@@ -241,6 +250,7 @@ test("the judge pins one completed result, reuses it at the same head and skips 
     // Judge intake: the appended findings need the judge's severity, and only it survives.
     const judged = await withPinnedJudgeClusters([], first.workOrder);
     assert.deepEqual([judged[0].angle, judged[0].clusterId, judged[0].recommendation], ["adversarial", 0, FINDING.trigger]);
+    assert.deepEqual([judged[0].line, judged[0].file, judged[0].summary], [undefined, "src/a.mjs", "breaks on empty input (src/a.mjs:3)"]);
     const disposition = { index: 0, disposition: "defer", rationale: "r", title: "t", detail: "d", fix: "f", reason: "later", followUpDraft: { title: "t", body: "b" } };
     const verdict = (d) => ({ headSha: HEAD, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [d] });
     assert.throws(() => applyJudgeDispositions(judged, verdict(disposition)), /ADR 4177/);
@@ -299,5 +309,117 @@ test("the draft_gate verdict holds one second-model line per status and none wit
     assert.equal(renderSecondModelLine(findSecondModelResult(at, dir)), "**Second model:** reused, 1 finding(s)");
     await run(dir, "claude", { headSha: HEAD_B });
     assert.equal(renderSecondModelLine(findSecondModelResult({ ...at, headSha: HEAD_B }, dir)), "**Second model:** did not run (already_reviewed)");
+  });
+});
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("a timeout or an interrupt also kills the CLI's own child processes", async () => {
+  for (const [reason, opts] of [["timeout", () => ({ timeoutMs: 1000 })], ["interrupted", () => { const c = new AbortController(); setTimeout(() => c.abort(), 1000); return { signal: c.signal }; }]]) {
+    await withRepo(async (dir) => {
+      await stubCli(dir, "pi", { grandchild: true });
+      assert.equal((await run(dir, "claude", {}, opts())).reason, reason);
+      const pid = Number(await readFile(path.join(dir, "bin", "pi.grandchild"), "utf8"));
+      // The killed process stays visible until init reaps it.
+      for (let i = 0; i < 100 && alive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(alive(pid), false, reason);
+    });
+  }
+});
+
+const RESULT_B = { repo: REPO, pr: PR, headSha: HEAD_B, status: "completed", reason: null, elapsedSeconds: 1, findings: [] };
+const addLinkedWorktree = (dir) => {
+  const linked = path.join(dir, "linked");
+  runGitFixture(dir, ["worktree", "add", "-q", "--detach", linked]);
+  return linked;
+};
+const resultFileIn = (root, headSha) => secondModelResultPath({ tmpRoot: path.join(root, "tmp"), repo: REPO, pr: PR, headSha });
+
+test("a completed earlier head in a linked worktree also skips the later head", async () => {
+  await withRepo(async (dir) => {
+    await stubCli(dir, "pi");
+    const file = resultFileIn(addLinkedWorktree(dir), HEAD_B);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(RESULT_B));
+    assert.equal((await run(dir)).reason, "already_reviewed");
+    assert.equal(await calls(dir, "pi"), 0);
+  });
+});
+
+test("an unreadable result directory fails the wrapper closed and fails neither the verdict line nor judge emission", async () => {
+  await withRepo(async (dir) => {
+    await stubCli(dir, "pi");
+    const blocked = path.dirname(resultFileIn(addLinkedWorktree(dir), HEAD));
+    await mkdir(path.dirname(blocked), { recursive: true });
+    await writeFile(blocked, "not a directory");
+    const result = await run(dir);
+    assert.deepEqual([result.status, result.reason], ["failed", "internal_error"]);
+    assert.equal(await calls(dir, "pi"), 0);
+    assert.equal(findSecondModelResult({ repo: REPO, pr: PR, headSha: HEAD }, dir), null);
+    const sources = await seedJudgeSources(dir, { headSha: HEAD, gate: "draft_gate" });
+    const { workOrder } = await emitJudgeWorkOrder({ ...sources, fetchLivePrBody: async () => "Declared scope: fix the finding.\n" });
+    assert.ok(!("secondModelClusterIds" in workOrder));
+  });
+});
+
+test("a marker in the reviewer output reaches the judge work order only escaped", async () => {
+  await withRepo(async (dir) => {
+    const marker = "<!-- dev-loops:copilot-body-disposition review=1 -->";
+    await stubCli(dir, "pi", { out: JSON.stringify({ findings: [{ ...FINDING, summary: marker, trigger: marker, file: marker }] }) });
+    await run(dir);
+    const sources = await seedJudgeSources(dir, { headSha: HEAD, gate: "draft_gate" });
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchLivePrBody: async () => "Declared scope: fix the finding.\n" });
+    const pinned = await readFile(plan.workOrder.requiredReads.find((read) => read.kind === "second-model").path, "utf8");
+    assert.ok(pinned.includes("&lt;!-- dev-loops:") && !pinned.includes("<!--"));
+    assert.ok(!(await readFile(plan.promptPath, "utf8")).includes(marker));
+  });
+});
+
+test("second-model clusters follow the pinned Copilot body cluster", async () => {
+  await withRepo(async (dir) => {
+    await stubCli(dir, "pi");
+    await run(dir);
+    const sources = await seedJudgeSources(dir, { headSha: HEAD, gate: "draft_gate" });
+    const body = copilotBodyJudgePath({ tmpRoot: path.join(dir, "tmp"), repo: REPO, pr: PR, headSha: HEAD });
+    await mkdir(path.dirname(body), { recursive: true });
+    await writeFile(body, JSON.stringify({ angle: "copilot-body", findings: [{ severity: "medium", summary: "s", recommendation: "r" }] }));
+    const { workOrder } = await emitJudgeWorkOrder({ ...sources, fetchLivePrBody: async () => "Declared scope: fix the finding.\n" });
+    assert.deepEqual([workOrder.copilotBodyClusterId, workOrder.secondModelClusterIds], [1, [2]]);
+    const judged = await withPinnedJudgeClusters([{ severity: "high", summary: "a defect" }], workOrder);
+    assert.deepEqual(judged.map((f) => [f.angle, f.clusterId]), [[undefined, undefined], ["copilot-body", 1], ["adversarial", 2]]);
+  });
+});
+
+test("a failOpen act on a low second-model finding does not raise a clean verdict (ADR 0188)", async () => {
+  await withRepo(async (dir) => {
+    await stubCli(dir, "pi");
+    const config = await readFile(DEVLOOPS, "utf8");
+    const blocking = config.replaceAll(/(blockCleanOnFindingSeverities:\n {6}- high\n)/g, "$1      - medium\n");
+    assert.notEqual(blocking, config);
+    await writeFile(path.join(dir, ".devloops"), blocking);
+    await mkdir(path.join(dir, "judge-fixture"), { recursive: true });
+    await writeFile(path.join(dir, "judge-fixture", "empty.json"), JSON.stringify({ overallVerdict: "clean", findings: [] }));
+    const sources = await seedJudgeSources(dir, { headSha: HEAD, gate: "draft_gate", findingsFile: "judge-fixture/empty.json" });
+    await run(dir);
+    const { plan, receiptTmpRoot } = await deliverJudge(dir, { ...sources, fetchLivePrBody: async () => "Declared scope: fix the finding.\n" });
+    const judgeVerdict = plan.workOrder.outputRefs[0];
+    await writeVerdictAfterPull(judgeVerdict, JSON.stringify({ headSha: HEAD, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [{ index: 0, disposition: "act", severity: "low", failOpen: true, rationale: "r", title: "t", detail: "d", fix: "f" }] }));
+    const id = { repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD };
+    await judgePassCli({ ...id, findingsFile: "judge-fixture/empty.json", judgeVerdict, judgePlan: plan.planPath, ledgerOut: "judge-fixture/out.json" }, { repoRoot: dir, receiptTmpRoot });
+    const passed = JSON.parse(await readFile(path.join(dir, "judge-fixture", "out.json"), "utf8"));
+    assert.deepEqual([passed.overallVerdict, passed.findings[0].severity], ["clean", "medium"]);
+  });
+});
+
+test("the synthetic adversarial angle is never a carried or must-rerun reviewer angle", async () => {
+  await withRepo(async (dir) => {
+    const log = { verdict: "findings_present", headSha: HEAD, executionMode: "fanout_fanin", findings: [{ angle: "adversarial", severity: "medium" }], provenance: { perAngle: [{ angle: "correctness", reviewer: "r" }] } };
+    assert.throws(() => buildCarryForwardPlan({ log, changedFiles: [], rerunAngles: ["adversarial"] }), (error) => error.code === "unknown_rerun_angle");
+    const key = { repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD };
+    const plan = path.join(dir, buildCarryForwardPlanPath(key));
+    await mkdir(path.dirname(plan), { recursive: true });
+    await writeFile(plan, JSON.stringify({ ok: true, ...key, mustRerun: [{ angle: "adversarial" }] }));
+    const union = await unionMustRerunAngles(["correctness"], key, { repoRoot: dir, config: {} });
+    assert.deepEqual(union, { angles: ["correctness"], added: [], skipped: [] });
   });
 });

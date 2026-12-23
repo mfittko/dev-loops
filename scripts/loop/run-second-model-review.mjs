@@ -13,6 +13,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { viewPr } from "../github/view-pr.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import {
   MAX_FINDINGS, MAX_OUTPUT_BYTES, SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL, SECOND_MODEL_REASONS,
   listSecondModelResults, parseReviewerOutput, secondModelResultPath, secondModelReusedPath,
@@ -41,11 +42,12 @@ const USAGE = `Usage: run-second-model-review.mjs --repo <owner/name> --pr <n> -
 Runs one adversarial review of the diff by the other harness's model (ADR 4177): \`pi -p\` on a Claude Code lane, \`claude -p\` on a Pi lane, the model from models.tiers through the role adversarial-reviewer. A Codex lane does not run it.
 The review runs only while the live PR carries ${SECOND_MODEL_LABEL}, once per PR, with no tools and no repository access, for at most ${TIMEOUT_MS / 1000} seconds. The reviewer output is JSON with at most ${MAX_FINDINGS} findings and ${MAX_OUTPUT_BYTES} bytes (one enclosing code fence is removed).
 Prints { ok: true, status, reason, findings, elapsedSeconds, resultPath } and exits 0; \`findings\` is a count. status is completed, reused, skipped or failed. reason is null or one of: ${SECOND_MODEL_REASONS.join(", ")}.
-A missing or malformed argument prints { ok: false, error, recovery } on stderr, exits 2 and starts no model process.`;
+A missing or malformed argument prints { ok: false, error, recovery } on stderr, exits 2 and starts no model process. A blank diff or spec file is a malformed argument.
+${JQ_OUTPUT_USAGE}`;
 
 const OPTIONS = {
   repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, "diff-file": { type: "string" },
-  "spec-file": { type: "string" }, "operator-focus-file": { type: "string" }, help: { type: "boolean", short: "h" },
+  "spec-file": { type: "string" }, "operator-focus-file": { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
 class UsageError extends Error {
@@ -71,14 +73,18 @@ const atLeast = (version, floor) => {
   return diff === undefined || diff > 0;
 };
 
-// One bounded child in its own empty directory. stderr is discarded, so no raw error text can leak.
+// One bounded child in its own empty directory and process group, so a kill also ends its children. stderr is discarded, so no raw error text can leak.
 function runIsolated(command, args, { env, cwd, input, timeoutMs, signal }) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"] });
+    const child = spawn(command, args, { cwd, env, detached: true, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"] });
     const chunks = [];
     let bytes = 0;
     let failure = null;
-    const kill = (reason) => { failure ??= reason; child.kill("SIGKILL"); child.stdout.destroy(); };
+    const kill = (reason) => {
+      failure ??= reason;
+      try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } // no group: not spawned, gone, or Windows
+      child.stdout.destroy();
+    };
     const timer = setTimeout(() => kill("timeout"), timeoutMs);
     const onAbort = () => kill("interrupted");
     signal.addEventListener("abort", onAbort);
@@ -175,6 +181,10 @@ async function parseCli(argv, cwd) {
   }
   if (values.help) return { help: true };
   for (const flag of ["repo", "pr", "head-sha", "diff-file", "spec-file"]) if (!values[flag]) fail(`missing --${flag}`);
+  // Refuse a bad output filter before the model call, not after it.
+  let refusal;
+  const sink = { write: (text) => { refusal = JSON.parse(text).error; } };
+  if (preflightJqFilter(values.jq, { stderr: sink }) || preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr: sink })) fail(refusal);
   let slug;
   try { slug = parseRepoSlug(values.repo); } catch { /* refused below */ }
   if (!slug || values.repo !== `${slug.owner}/${slug.name}`) fail(`--repo must be owner/name, got ${JSON.stringify(values.repo)}`);
@@ -183,7 +193,9 @@ async function parseCli(argv, cwd) {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) fail(`--head-sha must be a full 40 or 64 char SHA, got ${JSON.stringify(values["head-sha"])}`);
   const read = async (flag, recovery) => {
     if (values[flag] === undefined) return undefined;
-    return readFile(path.resolve(cwd, values[flag]), "utf8").catch(() => fail(`--${flag} is missing or unreadable: ${values[flag]}`, recovery));
+    const text = await readFile(path.resolve(cwd, values[flag]), "utf8").catch(() => fail(`--${flag} is missing or unreadable: ${values[flag]}`, recovery));
+    if (flag !== "operator-focus-file" && !text.trim()) fail(`--${flag} is blank: ${values[flag]}`, recovery);
+    return text;
   };
   const input = {
     repo: values.repo, pr: Number(values.pr), headSha,
@@ -191,7 +203,7 @@ async function parseCli(argv, cwd) {
     spec: await read("spec-file", "Pass the spec file that spec-context.mjs --spec-out wrote for this head, or run it again."),
     operatorFocus: await read("operator-focus-file", "Pass the round's operator focus file, or omit --operator-focus-file."),
   };
-  return { input };
+  return { input, output: { jq: values.jq, silent: values.silent, fields: values.fields } };
 }
 
 export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, signal, stdout = process.stdout, stderr = process.stderr, timeoutMs, readPr } = {}) {
@@ -208,8 +220,8 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return 0;
   }
   const result = await runSecondModelReview(parsed.input, { cwd, env, signal, timeoutMs, readPr });
-  stdout.write(`${JSON.stringify(result)}\n`);
-  return 0;
+  const { jq, silent, fields } = parsed.output;
+  return emitResult(result, { jq, silent, fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

@@ -18,10 +18,16 @@ A model of the other harness finds defects that the lane's own models miss. A na
 - A fixed timeout of 540 seconds and a fixed output bound apply. A failure never blocks a gate.
 - It runs only while the PR carries `gate:adversarial`, once per PR.
 
-Its output is untrusted input to the judge. The judge sets the severity and the disposition of each finding.
+Its output is untrusted input to the judge. The judge sets the severity and the disposition of each finding. A second-model disposition needs a `severity`, and judge-pass fails closed without one. A second-model finding names its location in its text and opens no inline thread.
 
 This record authorizes no other model process. Native workers still pull their work orders. The second-model process is no worker and pulls nothing.
 
 ## Consequences
 
 The CLI version floors are the first versions whose help documents every isolation flag. A new flag or a new CLI needs a new floor in the wrapper.
+
+Known limits:
+
+- Once per PR is a check of the stored results. Two concurrent runs can both send.
+- A global Pi `SYSTEM.md` still loads into the `pi` reviewer.
+- When the wrapper cannot read the PR, it writes no result, so the verdict has no second-model line.

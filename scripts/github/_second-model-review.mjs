@@ -57,12 +57,12 @@ function readResult(file, { repo, pr }) {
 }
 
 /** Every result of one PR in every listed checkout (the live `.json` files only, never a temporary file). */
-export function listSecondModelResults({ repo, pr }, cwd) {
+export function listSecondModelResults({ repo, pr }, cwd, { skipUnreadable = false } = {}) {
   const results = [];
   for (const root of resolveLedgerCheckouts(cwd)) {
     const dir = path.dirname(secondModelResultPath({ tmpRoot: path.join(root, "tmp"), repo, pr, headSha: "0".repeat(40) }));
     let names;
-    try { names = readdirSync(dir); } catch (error) { if (error?.code === "ENOENT") continue; throw error; }
+    try { names = readdirSync(dir); } catch (error) { if (error?.code === "ENOENT" || skipUnreadable) continue; throw error; }
     for (const name of names.sort()) {
       const headSha = /^second-model-([0-9a-f]{40}|[0-9a-f]{64})\.json$/.exec(name)?.[1];
       const result = headSha ? readResult(path.join(dir, name), { repo, pr }) : null;
@@ -72,9 +72,12 @@ export function listSecondModelResults({ repo, pr }, cwd) {
   return results;
 }
 
-/** The result of this head, a completed one first. */
+/**
+ * The result of this head, a completed one first. An unreadable result directory holds no result here, so it never fails the verdict post
+ * or the judge emission; the wrapper lists strictly and fails closed.
+ */
 export function findSecondModelResult({ repo, pr, headSha }, cwd) {
-  const own = listSecondModelResults({ repo, pr }, cwd).filter((result) => result.headSha === headSha);
+  const own = listSecondModelResults({ repo, pr }, cwd, { skipUnreadable: true }).filter((result) => result.headSha === headSha);
   return own.find((result) => result.status === "completed") ?? own[0] ?? null;
 }
 
