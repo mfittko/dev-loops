@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { OPERATOR_PATH_RECOVERY } from "../../scripts/github/_operator-path-commits.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -134,6 +135,7 @@ function makeRuntime({
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
+      checkOperatorPathCommits: () => null,
       detectInternalOnlyPr: async () => (prFilesCode ? { ok: false, error: "files read failed" } : { ok: true, internalOnly: detectorInternalOnly, files: prFiles }),
       readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds }, ...configExtra }, errors: [] }),
@@ -393,6 +395,48 @@ test("usage text lists secret_scan among the preconditions", async () => {
   const out = [];
   assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
   assert.match(out.join(""), /adr_tripwire,\s+secret_scan,/);
+});
+
+const OPERATOR_PATH_REFUSAL = { reason: `commit ${HEAD} "fix(x): y" changes ".claude/hooks/a.mjs"`, recovery: OPERATOR_PATH_RECOVERY };
+
+test("operator_path_commit refuses the merge after the secret scan, with the check's commit and top-level recovery", async () => {
+  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  const seen = [];
+  runtime.readMergeDiff = () => { seen.push("secret_scan"); return ""; };
+  runtime.checkOperatorPathCommits = (opts) => { seen.push({ base: opts.base, head: opts.head }); return OPERATOR_PATH_REFUSAL; };
+  const error = await mergePr(baseOptions(), runtime).then(() => null, (e) => e);
+  assert.match(error.message, /operator_path_commit/);
+  assert.equal(error.mergePrFailure.failures[0].precondition, "operator_path_commit");
+  assert.ok(error.mergePrFailure.failures[0].reason.includes(HEAD));
+  assert.equal(error.mergePrFailure.recovery, OPERATOR_PATH_RECOVERY);
+  assert.deepEqual(seen, ["secret_scan", { base: "origin/main", head: HEAD }]);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("operator_path_commit lets the merge proceed when the check passes", async () => {
+  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  const seen = [];
+  runtime.checkOperatorPathCommits = (opts) => { seen.push(opts.head); return null; };
+  assert.equal((await mergePr(baseOptions({ stableRelease: false }), runtime)).merged, true);
+  assert.deepEqual(seen, [HEAD]);
+  assert.equal(mergeCalls(calls).length, 1);
+});
+
+test("--check reports operator_path_commit, ending in the recovery, with the other failures and exits 0", async () => {
+  const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  runtime.readMergeDiff = () => secretDiff(`T="${SCAN_TOKEN}"`);
+  runtime.checkOperatorPathCommits = () => OPERATOR_PATH_REFUSAL;
+  const stdout = captureStream();
+  assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--check"], { ...runtime, stdout }), 0);
+  const { failures } = JSON.parse(stdout.get());
+  assert.ok(failures.some((f) => f.precondition === "secret_scan"));
+  assert.ok(failures.find((f) => f.precondition === "operator_path_commit").reason.endsWith(OPERATOR_PATH_RECOVERY));
+});
+
+test("usage text lists operator_path_commit among the preconditions", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /secret_scan,\s+operator_path_commit,/);
 });
 
 test("usage text names the orchestrator as the only actor of --check", async () => {
