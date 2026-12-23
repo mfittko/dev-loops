@@ -1680,8 +1680,8 @@ async function main() {
     const evidenceState = deriveEvidenceState(result, preMergeGateCheck);
     // reviews/comments are raw size-budget-gate input facts (comments carry
     // FULL PR comment bodies) consumed internally by buildPreMergeGateCheck
-    // above; they are never read from the CLI's own JSON output by any
-    // consumer (merge-pr.mjs reads only preMergeGateCheck.failures), so they
+    // above; no consumer reads them from the CLI's own JSON output (merge-pr.mjs
+    // reads the failures, the gate markers and fanoutEnforcement), so they
     // are excluded here to keep emitted output bounded regardless of how many
     // comments the PR has accumulated.
     const { reviews: _reviews, comments: _comments, ...serializableResult } = result;
@@ -1695,6 +1695,8 @@ async function main() {
         currentHeadSha: result.currentHeadSha,
         // Size facts survive a size-approval failure so merge-pr --check can still name the escalated class.
         preApprovalGateMarker: result.preApprovalGateMarker,
+        // The gate entries survive so merge-pr can verify --lightweight against the pre_approval_gate light-dispatch facts.
+        fanoutEnforcement: { gates: result.fanoutEnforcement?.gates ?? [] },
         // The latest trusted verdict heads survive a failed check so a follow-up reviewer can bound its delta.
         draftGate: result.draftGate,
         preApprovalGate: result.preApprovalGate,
