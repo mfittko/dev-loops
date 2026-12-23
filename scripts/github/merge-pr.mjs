@@ -721,7 +721,7 @@ export async function runDeferralFollowUp({ repo, pr, closingIssues, env, ghComm
     if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
 
     const milestone = (await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild }))?.milestone;
-    const manual = (target) => `post the deferral bullets of issue ${issue} on ${target} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue}; the combined retro also reads them on issue ${issue}`;
+    const manual = (target) => `post the deferral bullets of issue ${issue} on ${target} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER}); the combined retro also reads them on issue ${issue}`;
     if (!milestone?.title) return skipped(`issue ${issue} has no milestone`, manual("the release issue of milestone <title>"));
     const title = `Release ${milestone.title}`;
     const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=open&per_page=100`], { env, ghCommand, runChild }));
@@ -739,7 +739,7 @@ export async function runDeferralFollowUp({ repo, pr, closingIssues, env, ghComm
     const check = releaseIssue === null ? "" : `check release issue ${releaseIssue} for a ${FOLLOW_UP_MARKER} comment that names https://github.com/${repo}/pull/${pr}; if none exists, `;
     const link = releaseIssue === null ? ", then" : "; in both cases";
     const recovery = comment === null
-      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER})${link} post the link comment on issue ${issue ?? "<closing issue>"}`
+      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER})${link} post the link comment on issue ${issue ?? "<closing issue>"} (first line ${FOLLOW_UP_LINK_MARKER})`
       : `the release-issue comment ${comment} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
     return { ok: false, releaseIssue, comment, reason, recovery };
   }
