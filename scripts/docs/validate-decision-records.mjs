@@ -97,14 +97,30 @@ export function detectIndexErrors(names) {
   return errors;
 }
 
-/** Record numbers linked by the Status clauses that start with `prefix`, up to the first ` for `, `: ` or `. `. */
+/** Drop each `(as amended by ...)` qualifier up to its matching parenthesis; link parentheses nest inside it. */
+function dropQualifiers(text) {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (depth === 0 && text.startsWith("(as amended by ", i)) depth = 1;
+    else if (depth === 0) out += text[i];
+    else if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") depth -= 1;
+  }
+  return out;
+}
+
+/**
+ * Record numbers linked by the Status clauses that start with `prefix`, up to the first ` for `, `: ` or `. `.
+ * Links of an `as amended by` qualifier do not count.
+ */
 function linkedNumbers(status, prefix) {
   const numbers = new Set();
   for (const line of status.split("\n")) {
-    // `Amends` is also written inline, as a later sentence of the Status line.
-    for (const clause of prefix === "Amends " ? line.split(/\. (?=Amends )/) : [line]) {
+    // Both clauses are also written inline, as a later sentence of the Status line.
+    for (const clause of line.split(/\. (?=Amend(?:s|ed by) )/)) {
       if (!clause.startsWith(prefix)) continue;
-      const head = clause.split(/ for |: |\. /)[0];
+      const head = dropQualifiers(clause).split(/ for |: |\. /)[0].split(/,? as amended by /)[0];
       for (const [, number] of head.matchAll(/\]\((?:[^)]*\/)?(\d{4})-[^)/]*\)/g)) numbers.add(number);
     }
   }
@@ -209,7 +225,8 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
     for (const rel of changed) {
       const baseName = path.posix.basename(rel);
       if (baseName === TEMPLATE || !rel.endsWith(".md")) continue;
-      // Only a genuinely absent base path (a newly added record) skips rule 3.
+      // Only a genuinely absent base path (a newly added record) skips the
+      // post-acceptance edit check; the `Amends` back-reference check still runs.
       // Any other git failure (corrupt object, invalid rev) must surface (fail
       // closed) rather than silently disabling the guard for the record — see
       // the fail-closed invariant above.

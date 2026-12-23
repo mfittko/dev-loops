@@ -407,7 +407,7 @@ test("pathExistsIn: absent path -> false (new record), real git failure fails cl
     throw corrupt; // real git failure -> fail closed
   };
   const git = createGitClient("/tmp", exec);
-  // Absent from base (a newly added record): rule 3 safely skips it.
+  // Absent from base (a newly added record): the post-acceptance edit check skips it.
   assert.equal(await git.pathExistsIn("base-sha", "docs/decisions/0048-new.md"), false);
   // Present in base.
   assert.equal(await git.pathExistsIn("base-sha", "docs/decisions/0047-something.md"), true);
@@ -533,6 +533,33 @@ test("an inline Amends sentence with path-prefixed links is checked", async () =
   assert.equal(missing.length, 1);
   const backed = record("Amended by [3](../decisions/0003-x.md): a.");
   assert.deepEqual(await backrefErrors({ [NEW]: inline, [OLD]: backed }, { [OLD]: record() }), []);
+});
+
+const link = (n) => `[ADR ${n}](./${n}-x.md)`;
+const BACKED = record("Amended by [3](0003-x.md): a.");
+
+for (const [name, line] of [
+  ["parenthesized", `Amends ${link("0001")} (as amended by ${link("0002")}): a clause.`],
+  ["nested", `Amends ${link("0001")} (as amended by ${link("0002")} (as amended by ${link("0004")}) and ${link("0005")}): a clause.`],
+  ["unparenthesized", `Amends ${link("0001")}, as amended by ${link("0002")}: a clause.`],
+]) {
+  test(`a link inside the ${name} 'as amended by' qualifier is not checked`, async () => {
+    assert.deepEqual(await backrefErrors({ [NEW]: record(line), [OLD]: BACKED }), []);
+  });
+}
+
+test("a link after a parenthesized 'as amended by' qualifier is still checked", async () => {
+  const errors = await backrefErrors(
+    { [NEW]: record(`Amends ${link("0001")} (as amended by ${link("0002")}) and ${link("0004")}.`), [OLD]: BACKED },
+  );
+  assert.deepEqual(errors.map((e) => e.message.match(/section of record (\d{4})/)[1]), ["0004"]);
+});
+
+test("an inline Amended by sentence counts as the back-reference only when it names the amending record", async () => {
+  const inline = (n) => record(`Accepted, 2026-12-15 ([PR 1](https://example.test/1)). Amended by [${n}](./000${n}-x.md) for a clause.`);
+  const head = (n) => ({ [NEW]: record(`Amends ${link("0001")}.`), [OLD]: inline(n) });
+  assert.deepEqual(await backrefErrors(head(3)), []);
+  assert.equal((await backrefErrors(head(2))).length, 1);
 });
 
 test("without a base ref the back-reference check is skipped with the degrade notice", async () => {
