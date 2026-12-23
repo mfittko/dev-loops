@@ -48,11 +48,12 @@ Activity statuses:
   idle              Zero-timeout (--timeout 0) single check found no change
   no_review_pending On the first poll of a multi-poll watch, no Copilot review is outstanding
                      (no requested_reviewers entry, no PENDING review) and no fresh activity
-                     was found: no review can arrive, so the probe returns at once instead of
-                     spending the rest of --timeout, after waiting one poll interval
-                     (COPILOT-FOLLOWUP-REQUEST-BRANCHING's round_cap_reached branch). Do not
-                     re-enter a wait seam; refresh canonical handoff state and gate
-                     coordination, and follow its nextAction.
+                     was found: no review can arrive, so the probe returns at once, with zero
+                     poll delay, instead of spending the rest of --timeout (see the
+                     no_review_pending watch-status bullet in
+                     skills/copilot-pr-followup/SKILL.md). Do not re-enter a wait seam;
+                     refresh canonical handoff state and gate coordination, and follow its
+                     nextAction.
 Diagnostic output (stderr):
   Progress/heartbeat (during watch, --timeout > 0):
     { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
@@ -341,7 +342,38 @@ export async function watchCopilotReview(
   onBaseline?.(baseline);
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
+  const readActivity = async () => parseCopilotActivity(await fetchGithubCopilotActivityPayload(
+    { repo: options.repo, pr: options.pr },
+    { env, ghCommand },
+  ));
+  const changedResult = (activity, attempt) => ({
+    ok: true,
+    status: "changed",
+    repo: options.repo,
+    pr: options.pr,
+    attempts: attempt,
+    ...activity,
+  });
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
+    // On the first poll of a multi-poll watch, check whether a Copilot review
+    // can still arrive BEFORE the poll delay: a settled request (no
+    // outstanding request, no PENDING review) means no further poll can turn
+    // up a Copilot review, so read activity at once (zero poll delay) and
+    // return no_review_pending instead of waiting a full poll interval
+    // (see the no_review_pending watch-status bullet in
+    // skills/copilot-pr-followup/SKILL.md). No benefit to this check on the
+    // last attempt or on a single-attempt (--timeout 0 or budget-of-1) watch,
+    // so it runs only here.
+    if (attempt === 1 && attemptBudget > 1 && await resolveNoReviewCanArrive(
+      { repo: options.repo, pr: options.pr },
+      { env, ghCommand },
+    )) {
+      const activity = findFreshCopilotActivity(baseline, await readActivity());
+      if (activity.newComments.length > 0 || activity.newReviews.length > 0 || activity.newIssueComments.length > 0) {
+        return changedResult(activity, attempt);
+      }
+      return buildNoChangePayload("no_review_pending", options.repo, options.pr, attempt);
+    }
     if (!(options.timeoutMs === 0 && attempt === 1)) {
       const pollDelayMs = buildPollDelayMs(
         watchStartedAtMs,
@@ -373,32 +405,9 @@ export async function watchCopilotReview(
           }),
       });
     }
-    const current = parseCopilotActivity(await fetchGithubCopilotActivityPayload(
-      { repo: options.repo, pr: options.pr },
-      { env, ghCommand },
-    ));
-    const activity = findFreshCopilotActivity(baseline, current);
+    const activity = findFreshCopilotActivity(baseline, await readActivity());
     if (activity.newComments.length > 0 || activity.newReviews.length > 0 || activity.newIssueComments.length > 0) {
-      return {
-        ok: true,
-        status: "changed",
-        repo: options.repo,
-        pr: options.pr,
-        attempts: attempt,
-        ...activity,
-      };
-    }
-    // On the first poll of a multi-poll watch, a settled request (no
-    // outstanding request, no PENDING review) means no further poll can turn
-    // up a Copilot review: return at once instead of spending the rest of the
-    // watch budget (COPILOT-FOLLOWUP-REQUEST-BRANCHING's `round_cap_reached`
-    // branch). No benefit to this check on the last attempt or on a
-    // single-attempt (--timeout 0 or budget-of-1) watch, so it runs only here.
-    if (attempt === 1 && attemptBudget > 1 && await resolveNoReviewCanArrive(
-      { repo: options.repo, pr: options.pr },
-      { env, ghCommand },
-    )) {
-      return buildNoChangePayload("no_review_pending", options.repo, options.pr, attempt);
+      return changedResult(activity, attempt);
     }
   }
   const status = options.timeoutMs === 0 ? "idle" : "timeout";

@@ -1043,6 +1043,27 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
     });
   }
 
+  it("at the cap, PR 3130 shape: a yellow review on an earlier head with its own thread resolved and no record still converges", async () => {
+    const reviews = [
+      // Strictly after the draft-gate round-reset boundary (09:00:00Z) so this
+      // round counts toward copilotReviewRoundCount; an equal timestamp is
+      // filtered out by resolveDraftGateRoundResetMs.
+      clean("PRR_round1", "2026-09-22T09:30:00Z"),
+      { id: "PRR_prior", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" },
+    ];
+    const threads = [thread({ isResolved: true, reviewId: "PRR_prior" })];
+    const detected = await runDetector(scenario({ reviews, threads, delta: SIGNIFICANT_CODE_DELTA, gatePassedRead: {} }), { root: capRoot, files });
+    assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+    assert.ok(detected.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+    for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
+    assert.equal(detected.carriedConvergence.source, "converged_once");
+    assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
+    assert.equal(detected.copilotBodyDispositionRequired, null);
+    const merged = await runMerge(scenario({ reviews, threads, delta: SIGNIFICANT_CODE_DELTA, gatePassedRead: {} }), { threads, delta: SIGNIFICANT_CODE_DELTA, maxCopilotRounds: 2 });
+    assert.equal(merged.copilotDisposition, "converged_once");
+    assert.equal(merged.merged, true, JSON.stringify(merged.failures));
+  });
+
   it("a ruleset auto-review with no formal Copilot request still routes to pre_approval_gate", async () => {
     const detected = await runDetector(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")]), { root: wideRoot, files, formallyRequested: false });
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);

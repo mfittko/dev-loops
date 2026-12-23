@@ -114,7 +114,7 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
   }
 });
 
-test("probe-copilot-review returns no_review_pending after one poll interval when no Copilot review can arrive", async () => {
+test("probe-copilot-review returns no_review_pending at once (zero poll delay) when no Copilot review can arrive", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-no-review-pending-"));
   const emptyActivity = createActivityPayload();
   try {
@@ -122,9 +122,9 @@ test("probe-copilot-review returns no_review_pending after one poll interval whe
     // would starve this stub and fail the test, proving none occurred.
     const { env } = await writeGhStubHelper(tempDir, [
       { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
-      { stdout: JSON.stringify(emptyActivity) + "\n" }, // first-poll activity read: no change
       { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
       { stdout: JSON.stringify({ users: [], teams: [] }) + "\n" }, // request-status requested_reviewers read: none outstanding
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity read (no delay before it): no change
     ]);
     let clock = 0;
     const delayImpl = async (ms) => { clock += ms; };
@@ -132,9 +132,9 @@ test("probe-copilot-review returns no_review_pending after one poll interval whe
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh", delayImpl, now });
     assert.equal(result.status, "no_review_pending");
     assert.equal(result.attempts, 1);
-    // Attempt 1 still waits one poll interval before its activity read: the
-    // fast path is "no further polling after this", not "zero delay".
-    assert.equal(clock, 10);
+    // Zero poll delay: the request-status check runs before any wait, so a
+    // settled request returns at once with no clock advance.
+    assert.equal(clock, 0);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -146,10 +146,29 @@ test("probe-copilot-review still watches and returns changed or timeout with an 
   try {
     const env = await writeGhStub(tempDir, [
       { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
-      { stdout: JSON.stringify(emptyActivity) + "\n" }, // first-poll activity read: no change
       { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
       { stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] }) + "\n" }, // outstanding request
-      { stdout: JSON.stringify(emptyActivity) + "\n" }, // second-poll activity read: still no change
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review keeps watching to timeout when the request-status read fails (fail-closed)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-request-status-failure-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // A non-zero gh exit on the request-status head/review read must not be
+    // treated as "no review can arrive": resolveNoReviewCanArrive swallows
+    // the failure and returns false, so the watch keeps polling to timeout.
+    const env = await writeGhStub(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: "", exitCode: 1 }, // request-status head/review read: fails
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");

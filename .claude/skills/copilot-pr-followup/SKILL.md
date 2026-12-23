@@ -146,6 +146,7 @@ At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep
 - `unavailable`: report the limitation and stop
 - `copilot_unavailable`: 2 requests on this head were accepted but never observable. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `blocked_by_copilot_comment`: no request was placed. Delete the violating `violationCommentIds` (or confirm they only quote the rule inside a code span/fenced block, which does not arm the guard) and re-run; do NOT treat this as a placed request and do NOT enter a wait seam
+- `round_cap_reached`: the maximum Copilot review rounds has been reached; no further re-requests will be made. Do not enter a wait seam; proceed to `pre_approval_gate` via `round_cap_clean_fallback`
 - `fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment` (they return before the disposition read): the fixer disposition is incomplete. It is advisory (ADR 0155) and blocks nothing; run `verify-fixer-disposition.mjs` if you want it complete.
 - non-zero / unexpected failure: stop and report error
 
@@ -197,7 +198,7 @@ Preferred approach:
   `requiredReads` before entering the selected follow-up (Step 7 when fixing);
   do not stop after one watch cycle
 - `timeout`/`idle` → re-run `copilot-pr-handoff.mjs --watch-status <status>` once to refresh state; if still `waiting_for_copilot_review` after 30-minute watch budget exhausted, hard stop with `watch timeout — PR #<number> needs manual attention`
-- `no_review_pending`: `probe-copilot-review.mjs` returns this (after waiting one poll interval) when, on its first poll, no Copilot request is outstanding and no review is PENDING — no review can arrive (`round_cap_reached` branch). Do not re-enter a wait seam; refresh canonical handoff state and gate coordination, and follow its `nextAction`
+- `no_review_pending`: `probe-copilot-review.mjs` returns this at once (zero poll delay) when, on its first poll, no Copilot request is outstanding and no review is PENDING — no review can arrive. Do not re-enter a wait seam; refresh canonical handoff state with `dev-loops-run cli/index.mjs loop handoff --repo <owner/name> --pr <number> --watch-status changed`, then follow gate coordination's `nextAction`
 - zero-timeout `idle` probes are for explicit one-shot status/reattach checks only; they are not the normal async wait mechanism
 - after a successful fix / reply-resolve / re-request cycle, returning to `waiting_for_copilot_review` is a persistence boundary: resume the watcher instead of reporting completion
 - dispatch fix findings to the `fixer` agent; do not run inline fix passes in-watcher
