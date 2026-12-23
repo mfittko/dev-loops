@@ -145,7 +145,11 @@ Optional:
                                scopeUnderThreshold true (light dispatch re-derived
                                from the merge-base diff); in every other case,
                                an unreadable entry included, merge ignores the
-                               flag and uses the full cap.
+                               flag and uses the full cap. A repo with
+                               gates.requireFanoutEvidence false or light mode
+                               disabled records no such entry, so it never gets
+                               the lightweight cap. A copilot_convergence refusal
+                               names the entry's facts when the flag was ignored.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
                                used. The evidence probe gets the same path, and the
                                act-list check drops each open act item whose
@@ -1207,7 +1211,8 @@ export async function mergePr(options, runtime = {}) {
 
   // --lightweight counts only when the pre_approval_gate entry re-derived light dispatch from the merge-base diff (ADR 0026); otherwise, an unreadable entry included, the full cap applies.
   const lightEntry = evidence.preApprovalGateEntry;
-  const lightweight = options.lightweight === true && lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true;
+  const lightDispatched = lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true;
+  const lightweight = options.lightweight === true && lightDispatched;
 
   // Only a head without a current-head Copilot review needs a sanctioned
   // disposition, so the extra config/compare work runs only then.
@@ -1275,14 +1280,21 @@ export async function mergePr(options, runtime = {}) {
       : null,
   });
 
-  // A light-dispatched PR merged without --lightweight resolves the full cap and
-  // can refuse where the composed cap would grant the round-cap fallback. Name
-  // the remedy in the refusal itself.
+  // Where the composed cap is lower, a full-cap no-current-head-review refusal
+  // names the cap source: the --lightweight remedy for a light-dispatched PR
+  // merged without the flag, or the entry facts when the flag was ignored.
   const capConfig = configLoad?.config ?? { version: 1 };
-  const lightweightRemedy = !verdict.ok
+  const capNoteApplies = !verdict.ok
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
-    && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
+  const lightweightNote = !capNoteApplies ? null
+    : options.lightweight !== true && lightDispatched
+      ? "This PR was light-dispatched: re-run merge-pr with --lightweight so the composed lightweight round cap applies"
+      : options.lightweight === true && !lightDispatched
+        ? `--lightweight was ignored and the full round cap applies: the pre_approval_gate entry ${lightEntry && typeof lightEntry === "object"
+          ? `has executionMode ${JSON.stringify(lightEntry.executionMode ?? null)} and scopeUnderThreshold ${JSON.stringify(lightEntry.scopeUnderThreshold ?? null)}, not inline_single_agent under threshold`
+          : "is missing or unreadable"}`
+        : null;
   const { approval, failures: preconditionFailures } = projectMergeApproval({
     verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
     stableRelease: options.stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
@@ -1294,9 +1306,9 @@ export async function mergePr(options, runtime = {}) {
       mergeClass: approval.mergeClass, recovery: approval.codexRecovery,
     });
   }
-  const failures = lightweightRemedy
+  const failures = lightweightNote
     ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
-      ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
+      ? { ...f, reason: `${f.reason}. ${lightweightNote}` }
       : f))
     : preconditionFailures;
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
