@@ -155,7 +155,7 @@ When rule 11 yields `ready_to_rerequest_review`, the interpreter also emits two 
 
 ### Automatic same-head re-request suppression after clean convergence
 
-When the current head already has a submitted Copilot review, the unresolved thread count is 0, and CI is not in a blocked wait/failure state, automatic re-request is suppressed for that head. It becomes eligible again only on a newer head without a submitted Copilot review. The direct request helper also suppresses same-head clean re-requests unless `--force-rerequest-review` is provided.
+When the current head already has a submitted Copilot review, the unresolved thread count is 0, and CI is not in a blocked wait/failure state, automatic re-request is suppressed for that head. It becomes eligible again only on a newer head without a submitted Copilot review. The direct request helper also suppresses same-head clean re-requests; `--force-rerequest-review` bypasses only the round cap and still requires new commits since the last Copilot review, below the cap as well as at it.
 
 Clean convergence is the behavioral indicator `sameHeadCleanConverged`, emitted while the state remains `ready_to_rerequest_review`; it is not a transition. The gate-coordination layer consumes it, with the settled request status above, to grant `RUN_PRE_APPROVAL_GATE` (#1588).
 
