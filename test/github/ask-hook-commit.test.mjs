@@ -30,8 +30,8 @@ const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 const write = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
 const stubScan = (root, name, body) => { const p = path.join(root, name); fs.writeFileSync(p, body); return p; };
 
-// A main checkout with hook files, plus the lane worktree issue-1 on branch issue-1.
-function fixture() {
+// A main checkout with hook files (plus any `extra` tracked files), and the lane worktree issue-1 on branch issue-1.
+function fixture(extra = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-"));
   run(root, "init", "-q", "-b", "main");
   run(root, "config", "user.name", "Fixture");
@@ -40,6 +40,7 @@ function fixture() {
   write(root, ".claude/hooks/hand.mjs", "export const a = 1;\n");
   write(root, ".claude/hooks/_gen.mjs", "// GENERATED\nexport const b = 1;\n");
   write(root, "src/app.mjs", "export const app = 1;\n");
+  for (const [rel, text] of Object.entries(extra)) write(root, rel, text);
   run(root, "add", "-A");
   run(root, "commit", "-q", "-m", "init");
   run(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -596,4 +597,81 @@ test("--commit with an index that cannot sync after the commit names the git res
   assert.match(refused.json.recovery, /git reset -q -- \.claude\/hooks/u);
   assert.ok(!refused.json.recovery.includes("--commit <digest>"));
   assert.equal(run(f.lane, "rev-parse", "HEAD~1"), parentSha);
+});
+
+// The merge wrapper is the second proposed path, next to the hook directory.
+const WRAPPER = "scripts/github/merge-pr.mjs";
+const wrapperFixture = () => fixture({ [WRAPPER]: "export const m = 1;\n", "scripts/github/other.mjs": "export const o = 1;\n" });
+const editWrapper = (f) => write(f.lane, WRAPPER, "export const m = 2;\n");
+
+const commitsOnYes = (f, expected) => {
+  const p = propose(f.root, "issue-1");
+  assert.deepEqual(p.paths, expected);
+  assert.equal(p.ask.questions[0].question, buildHookCommitQuestion(p));
+  const lines = p.ask.questions[0].options[0].description.split("\n");
+  for (const x of expected) assert.ok(lines.includes(`- ${x}`), x);
+  assert.match(outcome(f, payload(p)), /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 /u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD~1"), p.parentSha);
+  assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
+  assert.deepEqual(run(f.lane, "diff", "--name-only", "HEAD~1", "HEAD").split("\n"), expected);
+  assert.equal(run(f.lane, "status", "--porcelain=v1", "--", ...expected), "");
+};
+
+test("a merge wrapper edit alone is proposed and committed on a Yes", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  commitsOnYes(f, [WRAPPER]);
+});
+
+test("a hook edit and a merge wrapper edit make one proposal and one commit", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n");
+  commitsOnYes(f, [".claude/hooks/hand.mjs", WRAPPER]);
+});
+
+test("edits next to the merge wrapper stay out of the proposal and the commit", () => {
+  const f = wrapperFixture();
+  write(f.lane, "scripts/github/other.mjs", "export const o = 2;\n");
+  write(f.lane, "src/app.mjs", "export const app = 2;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes" && e.message.includes(WRAPPER));
+  editWrapper(f);
+  commitsOnYes(f, [WRAPPER]);
+});
+
+test("a deleted merge wrapper is proposed and committed as a deletion", () => {
+  const f = wrapperFixture();
+  fs.rmSync(path.join(f.lane, WRAPPER));
+  assert.match(computeProposal(f.root, "issue-1").diff, /^deleted file mode/mu);
+  commitsOnYes(f, [WRAPPER]);
+  assert.equal(run(f.lane, "ls-tree", "--name-only", "HEAD", "--", WRAPPER), "");
+});
+
+test("a crash between the ref update and the index reset names the merge wrapper in the recovery", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  assert.match(outcome(f, payload(propose(f.root, "issue-1"))), /committed/u);
+  run(f.lane, "read-tree", "HEAD~1");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes(`git reset -q -- '${WRAPPER}'`));
+});
+
+test("an index that cannot sync after a merge wrapper commit names the wrapper in the reset recovery", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  const p = propose(f.root, "issue-1");
+  fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
+  assert.throws(() => commitApprovedHookDiff({ facts: p, yesDescription: p.yesDescription, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "index_sync_failed" && /git reset -q -- /u.test(e.recovery) && e.recovery.includes(WRAPPER));
+});
+
+test("the CLI help names the merge wrapper and --commit commits a wrapper-only lane", async () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const help = [];
+  await proposalCli(["--help"], { stdout: { write: (c) => help.push(c) } });
+  assert.ok(help.join("").includes(WRAPPER));
+  const cli = cliRunner(f);
+  const { digest } = (await cli(["--lane", "issue-1"])).json;
+  const done = await cli(["--lane", "issue-1", "--commit", digest]);
+  assert.deepEqual(done.json.paths, [WRAPPER]);
 });
