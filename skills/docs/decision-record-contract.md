@@ -40,6 +40,8 @@ The first non-empty line of the `Status` section carries the value of `ADR-STATU
 - `Amends [NNNN]` (a markdown link to the record), optionally followed by `for <clause>` or `: <clause>`, names the record whose decision this record changes in part. All other decisions of the amended record stay in force.
 - `Amended by [NNNN]: <clause>` (with the same link) sits in the amended record and names the clause that the later record changed.
 
+For each `Amends` link that a diff adds (the links before the first ` for `, `: ` or `. ` of the line), the same script refuses a record whose amended record has no `Amended by` line naming it (`adr_amends_backref_missing`); the recovery is to add that line to the `Status` section of the amended record. Older links are not checked, and without a base ref the check is skipped.
+
 An amendment adds its `Amended by` line inside the earlier record's `Status` section; the `ADR-SUPERSEDE-NOT-REWRITE` check of `scripts/docs/validate-decision-records.mjs` rejects any edit outside it. A record that changes a decision in full uses `Superseded by`.
 
 ## The standingAuthorizations block

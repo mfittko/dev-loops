@@ -456,3 +456,90 @@ test("run(): a clean non-degraded result exits 0 even in CI", async () => {
   }
 });
 
+// --- Added `Amends` links need an `Amended by` back-reference ---
+const record = (...statusLines) => `# R\n\n## Status\n\nAccepted\n\n${statusLines.join("\n\n")}\n\n## Context\n\nText.\n`;
+const amends = (...numbers) => numbers.map((n) => `[ADR ${n}](./${n}-x.md)`).join(" and ");
+
+/** `head` is the working tree; `base` the base records; every head record counts as changed. */
+async function backrefErrors(head, base = {}) {
+  const git = { ...makeGit(base), diffNameOnly: async () => Object.keys(head) };
+  const { root } = await fixture(head, git);
+  try {
+    const result = await validateDecisionRecords({ root, git });
+    return result.errors.filter((e) => e.kind === "adr_amends_backref_missing");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const OLD = "docs/decisions/0001-x.md";
+const OTHER = "docs/decisions/0002-x.md";
+const NEW = "docs/decisions/0003-x.md";
+
+test("a new record whose Amends link has an Amended by back-reference passes", async () => {
+  const errors = await backrefErrors(
+    { [OLD]: record("Amended by [3](0003-x.md): a clause."), [NEW]: record(`Amends ${amends("0001")}: a clause.`) },
+    { [OLD]: record() },
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("an Amends link without a back-reference is refused and the message names the recovery", async () => {
+  const [error, ...rest] = await backrefErrors(
+    { [NEW]: record(`Amends ${amends("0001")} for a clause.`), [OLD]: record("Amended by [ADR 0002](./0002-x.md): other.") },
+  );
+  assert.equal(rest.length, 0);
+  assert.equal(error.rule, "ADR-SUPERSEDE-NOT-REWRITE");
+  assert.equal(error.file, NEW);
+  assert.match(error.message, /add an 'Amended by' line naming record 0003 to the Status section of record 0001/);
+});
+
+test("an Amends link added to a record that the base already holds is checked", async () => {
+  const errors = await backrefErrors(
+    { [NEW]: record(`Amends ${amends("0001")}: a.`), [OLD]: record() },
+    { [NEW]: record(), [OLD]: record() },
+  );
+  assert.equal(errors.length, 1);
+});
+
+test("an Amends link already in the base Status is not checked", async () => {
+  const text = record(`Amends ${amends("0001")}: a.`);
+  assert.deepEqual(await backrefErrors({ [NEW]: text, [OLD]: record() }, { [NEW]: text }), []);
+});
+
+test("every link before ' for ' is checked and a link after it is not", async () => {
+  const errors = await backrefErrors(
+    { [NEW]: record(`Amends ${amends("0001", "0002")} for the rule of ${amends("0004")}.`), [OLD]: record(), [OTHER]: record() },
+  );
+  assert.deepEqual(errors.map((e) => e.message.match(/section of record (\d{4})/)[1]), ["0001", "0002"]);
+});
+
+test("a link after ': ' or '. ' on the Amends line is not checked", async () => {
+  for (const separator of [": see ", ". See "]) {
+    const errors = await backrefErrors(
+      { [NEW]: record(`Amends ${amends("0001")}${separator}${amends("0004")}.`), [OLD]: record("Amended by [3](0003-x.md): a.") },
+    );
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("an Amends link to a record that does not exist is refused", async () => {
+  assert.equal((await backrefErrors({ [NEW]: record(`Amends ${amends("0009")}: a.`) })).length, 1);
+});
+
+test("without a base ref the back-reference check is skipped with the degrade notice", async () => {
+  const { root, git } = await fixture({ [NEW]: record(`Amends ${amends("0001")}: a.`) }, {
+    async symbolicRef() {
+      throw new Error("no origin/HEAD");
+    },
+  });
+  try {
+    const result = await validateDecisionRecords({ root, git });
+    assert.equal(result.ok, true);
+    assert.equal(result.rule3.state, "degraded");
+    assert.ok(result.rule3.notice);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
