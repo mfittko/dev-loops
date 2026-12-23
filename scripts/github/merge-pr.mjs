@@ -54,8 +54,7 @@ import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
-import { commentIssue as coreCommentIssue, createIssue as coreCreateIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
-import { enqueueBoardItem } from "./create-pr.mjs";
+import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mjs";
 import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
@@ -151,7 +150,7 @@ Optional:
                                Read before any other step, also under --check; a
                                missing, unreadable or malformed file refuses with a
                                recovery. Without the flag no act item is closed
-                               this way and every bullet is filed.
+                               this way and every bullet is recorded.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
   merge_owner_required (under CLAUDECODE=1 or ${NATIVE_PI_SESSION_MARKER}, a merge run needs a
@@ -173,8 +172,8 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   trusted deferral comment from this PR and the PR body has a Non-goals reopen line
   naming that issue, a non-last slice; ADR 3892, ADR 4122: replace a body closing reference
   with "Refs #N [slice: <id>]" through edit-pr.mjs, or remove a manual issue link,
-  then run merge-pr again; a last slice with no reopen line passes and files a
-  follow-up issue after the merge), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
+  then run merge-pr again; a last slice with no reopen line passes and records
+  its deferred findings on the release issue after the merge), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
   retrospective_checkpoint (only when workflow.requireRetrospective is true),
   base_not_integrated (one base + PR-head fetch with an explicit refspec runs at
   the top; after the ADR step, origin/<base> must be an ancestor of the PR head,
@@ -242,20 +241,22 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason, branch: { deleted, reason } }, deferralFollowUp: { ok, issue, board, reason, recovery }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason, branch: { deleted, reason } }, deferralFollowUp: { ok, releaseIssue, comment, reason, recovery }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
   merged head SHA and delete the local head branch at the merged head SHA when
   no worktree has it checked out (branch reports that; absent when the step does
-  not run the cleanup), file one follow-up issue (assigned to @me, next open milestone,
-  Backlog board item) that holds the trusted deferral bullets on the closing issue
-  since its last follow-up link comment, minus each finding the --operator-focus-file
-  rejects and each finding a trusted deferral-resolved comment on the closing issue
-  names, and post the link comment there (ADR 4122, ADR 4242, ADR 4137; skips when no
-  bullet remains, with a reason that names an all-rejected set or a resolved-or-rejected
-  set; a failure carries a manual recovery),
+  not run the cleanup), post one comment on the release issue of the closing issue's
+  milestone (the one open issue there titled "Release <milestone title>") that holds
+  the trusted deferral bullets on the closing issue since its last follow-up link
+  comment, minus each finding the --operator-focus-file rejects and each finding a
+  trusted deferral-resolved comment on the closing issue names, and post the link
+  comment on the closing issue (ADR 4122, ADR 4242, ADR 4137, ADR 4362; comment is the
+  release-issue comment URL; skips when no bullet remains, with a reason that names an
+  all-rejected set or a resolved-or-rejected set, and skips with a manual recovery when
+  no single release issue resolves; a failure carries a manual recovery),
   move the board card of each same-repo closing issue (the PR
   when it closes none) to the Done column when a board is configured (a board
   failure is a skipped entry with its reason), and run the repo's
@@ -685,35 +686,20 @@ async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, ru
 
 const FOLLOW_UP_LINK_MARKER = "<!-- dev-loops:deferral-follow-up-link -->";
 const FOLLOW_UP_MARKER = "<!-- dev-loops:deferral-follow-up -->";
-const semverOf = (title) => {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(title ?? "").trim());
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-};
-const semverCompare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-
-// The open milestone whose version sorts directly after `current`; null when `current` is not a version or none sorts later.
-function nextMilestoneTitle(current, openTitles) {
-  const from = semverOf(current);
-  if (from === null) return null;
-  const later = openTitles.map((title) => ({ title, v: semverOf(title) })).filter((m) => m.v !== null && semverCompare(m.v, from) > 0);
-  later.sort((a, b) => semverCompare(a.v, b.v));
-  return later[0]?.title ?? null;
-}
-
-// ADR 4122: the last slice PR closes its issue at merge, so the deferred gate findings that sit on that issue move to one follow-up issue.
+// ADR 4122, ADR 4362: the last slice PR closes its issue at merge, so the deferred gate findings that sit on that issue are recorded on the release issue of its milestone.
 // Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
-// The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again files no duplicate. A step failure leaves the created follow-up issue in place (its body names N and the PR) and reports the manual recovery.
-// ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not filed.
-// ADR 4137: a trusted `deferral-resolved` comment on the closing issue names deferred findings that a later change fixed; their bullets are not filed.
+// The release issue is the one open issue (not a PR) in N's milestone titled exactly `Release <milestone title>`.
+// The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again records no duplicate. A failure after the release-issue comment keeps it and names it in the recovery.
+// ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not recorded.
+// ADR 4137: a trusted `deferral-resolved` comment on the closing issue names deferred findings that a later change fixed; their bullets are not recorded.
 const DEFERRAL_RESOLVED_MARKER = "<!-- dev-loops:deferral-resolved -->";
-export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }, { enqueueBoard = enqueueBoardItem } = {}) {
-  const skipped = (reason) => ({ ok: true, issue: null, board: null, reason: `skipped: ${reason}`, recovery: null });
+export async function runDeferralFollowUp({ repo, pr, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }) {
+  const skipped = (reason, recovery = null) => ({ ok: true, releaseIssue: null, comment: null, reason: `skipped: ${reason}`, recovery });
   let droppedRejected = false;
   let droppedResolved = false;
-  let created = null;
-  let board = null;
+  let releaseIssue = null;
+  let comment = null;
   let issue = null;
-  let milestone;
   try {
     const bullets = [];
     for (const candidate of closingIssues) {
@@ -744,31 +730,28 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
     if (bullets.length === 0 && droppedRejected) return skipped(`the operator rejected every remaining deferred finding on issue ${issue}`);
     if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
 
-    const issueView = await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild });
-    const current = issueView?.milestone?.title;
-    if (typeof current === "string" && current.length > 0) {
-      const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/milestones?state=open&per_page=100`], { env, ghCommand, runChild }));
-      milestone = nextMilestoneTitle(current, open.map((m) => m?.title)) ?? undefined;
-    }
+    const milestone = (await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild }))?.milestone;
+    const manual = (target) => `post the deferral bullets of issue ${issue} on ${target} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER}); the combined retro also reads them on issue ${issue}`;
+    if (!milestone?.title) return skipped(`issue ${issue} has no milestone`, manual("the release issue of milestone <title>"));
+    const title = `Release ${milestone.title}`;
+    const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=open&per_page=100`], { env, ghCommand, runChild }));
+    const matches = open.filter((entry) => !entry?.pull_request && entry?.title === title);
+    if (matches.length !== 1) return skipped(`milestone ${milestone.title} holds ${matches.length} open issues titled "${title}"`, manual(`the release issue of milestone ${milestone.title}`));
+    releaseIssue = matches[0].number;
     const prUrl = `https://github.com/${repo}/pull/${pr}`;
     const issueUrl = `https://github.com/${repo}/issues/${issue}`;
-    created = await coreCreateIssue({
-      repo,
-      title: `Follow up the deferred gate findings of PR ${pr}`,
-      body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n"),
-      assignees: ["@me"],
-      ...(milestone === undefined ? {} : { milestone }),
-    }, { env, ghCommand, run: runChild });
-    board = await Promise.resolve(enqueueBoard({ repo, itemNumber: created.issueNumber, column: "Backlog", cwd: mainCheckout, env, runChild }))
-      .catch((error) => ({ enqueued: false, reason: `enqueue-error: ${error instanceof Error ? error.message : String(error)}` }));
-    await coreCommentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings moved to ${created.url} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
-    return { ok: true, issue: created.issueNumber, board, reason: null, recovery: null };
+    ({ commentUrl: comment } = await coreCommentIssue({ repo, issue: releaseIssue, body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n") }, { env, ghCommand, run: runChild }));
+    await coreCommentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings recorded on ${comment} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
+    return { ok: true, releaseIssue, comment, reason: null, recovery: null };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const recovery = created === null
-      ? `create the follow-up issue with scripts/github/create-issue.mjs --assignee @me --milestone <next milestone> from the deferral comments on issue ${issue ?? "<closing issue>"}, then post the link comment on that issue`
-      : `the follow-up issue ${created.url} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
-    return { ok: false, issue: created?.issueNumber ?? null, board, reason, recovery };
+    // A failed post can still have landed, so a resolved release issue is checked before a manual repost.
+    const check = releaseIssue === null ? "" : `check release issue ${releaseIssue} for a ${FOLLOW_UP_MARKER} comment that names https://github.com/${repo}/pull/${pr}; if none exists, `;
+    const link = releaseIssue === null ? ", then" : "; in both cases";
+    const recovery = comment === null
+      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER})${link} post the link comment on issue ${issue ?? "<closing issue>"} (first line ${FOLLOW_UP_LINK_MARKER})`
+      : `the release-issue comment ${comment} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
+    return { ok: false, releaseIssue, comment, reason, recovery };
   }
 }
 
@@ -784,7 +767,7 @@ const DEFAULT_POST_MERGE_STEPS = {
 const STEP_RESULT = {
   fastForward: (reason) => ({ status: "skipped", reason }),
   worktreeCleanup: (reason, ok) => ({ ok, removed: null, reason }),
-  deferralFollowUp: (reason, ok) => ({ ok, issue: null, board: null, reason, recovery: null }),
+  deferralFollowUp: (reason, ok) => ({ ok, releaseIssue: null, comment: null, reason, recovery: null }),
   board: (reason, ok) => ({ ok, results: [], reason }),
   actions: (reason, ok) => ({ ok, results: [], reason }),
 };
@@ -816,8 +799,8 @@ function testModeSkipReason(mainCheckout) {
 }
 
 // Post-merge steps, in the harness hooks' order: fast-forward the main
-// checkout, remove the merged branch's linked worktree, file the deferral
-// follow-up issue (ADR 4122), move the board card to
+// checkout, remove the merged branch's linked worktree, record the deferred
+// findings on the release issue (ADR 4122, ADR 4362), move the board card to
 // Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
 // repo, pr, branch, headSha, closingIssues, env, ghCommand, ghJson, runChild, rejected } and resolves its own result; a thrown step is recorded as a
 // failed result, so every step is fail-soft and independent of the others.
@@ -945,7 +928,7 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
 }
 
 // ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line naming it (a non-last slice that must not close it).
-// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step moves the deferred findings.
+// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step records the deferred findings on the release issue.
 // Returns the refusal reason, or null.
 async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
   const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
