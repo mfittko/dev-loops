@@ -114,6 +114,45 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
   }
 });
 
+test("probe-copilot-review returns no_review_pending at once when no Copilot review can arrive", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-no-review-pending-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // Strict (no repeat-on-overflow): a 5th gh call (a second activity read)
+    // would starve this stub and fail the test, proving none occurred.
+    const { env } = await writeGhStubHelper(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // first-poll activity read: no change
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [], teams: [] }) + "\n" }, // request-status requested_reviewers read: none outstanding
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "no_review_pending");
+    assert.equal(result.attempts, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review still watches and returns changed or timeout with an outstanding Copilot request", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-outstanding-request-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    const env = await writeGhStub(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // first-poll activity read: no change
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] }) + "\n" }, // outstanding request
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // second-poll activity read: still no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("probe-copilot-review returns timeout after bounded polling with no fresh Copilot activity", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-timeout-"));
   try {

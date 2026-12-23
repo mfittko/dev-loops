@@ -3323,6 +3323,48 @@ test("copilot-pr-handoff --watch-status idle applies the draft-gate reset below 
   assert.notEqual(output.state, "round_cap_clean_fallback");
 });
 
+// #2437 item 3/4: below the cap, the --watch-status readback reports a
+// non-null carriedConvergence next to round_cap_clean_fallback. COPILOT-FOLLOWUP-ROUND-CAP's
+// round-exhaustion note applies only when a carry (this field, or
+// suppressedPostConvergence) is absent — the carry, not round exhaustion, is
+// why no rerequest occurs.
+test("copilot-pr-handoff --watch-status idle reports a below-cap carry's carriedConvergence next to round_cap_clean_fallback", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-carried-convergence-readback-"));
+  const reviews = [{ id: "r-1", author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", body: "", submittedAt: "2026-06-02T08:00:00Z", commit: { oid: "oldsha" } }];
+
+  try {
+    const { env } = await writeGhStubHelper(tempDir, [
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
+        stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha", reviews, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
+      },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
+      // The readback's carry facts fetch, then the carry predicate's own thread read.
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
+        stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
+      },
+      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+    ], { matchMode: "claims" });
+    env.DEVLOOPS_RUN_ID = "";
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--watch-status", "idle"], { env, cwd: capFixtureRepoRoot });
+
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    const output = JSON.parse(result.stdout);
+    assert.notEqual(output.carriedConvergence, undefined);
+    assert.equal(output.carriedConvergence.source, "converged_once");
+    assert.equal(output.state, "round_cap_clean_fallback");
+    assert.equal(output.carryUnverified, undefined);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("runHandoff claims under the run id from the run-context file with no env var (issue 3224)", async () => {
   await withLaneRunContext(async ({ cwd, runId }) => {
     const target = { repo: "owner/repo", pr: 3224 };

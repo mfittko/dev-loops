@@ -1032,6 +1032,12 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
       for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
       assert.equal(detected.carriedConvergence.source, "converged_once");
       assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
+      // #2437 item 6 (PR 3130 shape, "at the cap"): gate coordination and merge
+      // agree a disposition record is not needed at this head.
+      assert.equal(detected.copilotBodyDispositionRequired, null);
+      const merged = await runMerge(fixture(reviews), { delta: SIGNIFICANT_CODE_DELTA });
+      assert.equal(merged.copilotDisposition, "converged_once");
+      assert.equal(merged.merged, true, JSON.stringify(merged.failures));
     });
   }
 
@@ -1112,6 +1118,64 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     assert.equal(opened.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     const merged = await runMerge(scenario(recorded), recorded);
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
+  });
+});
+
+// #2437 item 5 (PR 2808 shape): below the cap, a 🟡 review on an earlier head
+// whose own thread is resolved on a later head is NOT converged
+// (COPILOT-STATE-CONVERGED-BELOW-CAP). Since PR 2992 the carry predicate runs
+// before the --force-rerequest-review check, so the forced request must still
+// request — never suppress as converged — and must agree with the detector's
+// `ready_to_rerequest_review` state, whatever the flag.
+describe("#2437 item 5: the forced request and the detector agree below the cap (PR 2808 shape)", () => {
+  const prior2808 = (isResolved) => ({ priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved, reviewId: "PRR_prior" })], gatePassedRead: {} });
+
+  it("its thread fixed on a later head: the detector reports ready_to_rerequest_review and the forced request returns requested", async () => {
+    const fixture = scenario(prior2808(true));
+    const ciRun = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" };
+    const { runChild: loopRunChild, unmatched: loopUnmatched } = strictRunChild([
+      { matchByClaims: true, assertArgs: ["pr", "view", String(PR)], stdout: line({ number: PR, state: "OPEN", isDraft: false, headRefOid: HEAD, statusCheckRollup: [ciRun], reviews: fixture.reviews }) },
+      ...fixture.shared,
+      { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`], stdout: line({ check_runs: [ciRun] }) },
+      { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/status?per_page=100`], stdout: line({ statuses: [] }) },
+      NO_COPILOT_REQUEST_ENTRY,
+    ]);
+    const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR, checkpointDir }, { env: {}, ghCommand: "gh", runChild: loopRunChild, cwd: wideRoot });
+    assert.deepEqual(loopUnmatched, []);
+    const interpretation = interpretLoopState({ ...snapshot, ciStatus: "success" }, { maxCopilotRounds: 5 });
+    assert.equal(interpretation.state, "ready_to_rerequest_review");
+
+    const { runChild: requestRunChild, unmatched: requestUnmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(requestUnmatched, []);
+    assert.equal(forced.status, "requested");
+    assert.notEqual(forced.status, "suppressed_post_convergence");
+  });
+});
+
+// A companion edge case to item 5: at the round cap, the force-bypass check
+// (`--force-rerequest-review` only opens a new round with new commits since
+// the last Copilot review) still applies — the carry predicate running first
+// does not remove it.
+describe("#2437 item 5 companion: --force-rerequest-review at the cap with no new commits", () => {
+  // Both rounds submitted after the fixture's draft_gate evidence (09:00:00Z),
+  // so the draft-gate round reset (resolveDraftGateRoundResetMs) excludes
+  // neither: both count toward the cap of 2.
+  const round1 = { id: "PRR_round1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T09:30:00Z" };
+  const round2Yellow = (commitOid) => ({ id: "PRR_round2", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: commitOid }, submittedAt: "2026-09-22T10:00:00Z" });
+
+  it("the latest review already sits on the current head: the forced request returns no_changes_since_last_review", async () => {
+    const fixture = scenario({ reviews: [round1, round2Yellow(HEAD)], delta: SIGNIFICANT_CODE_DELTA });
+    const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(unmatched, []);
+    assert.equal(forced.status, "no_changes_since_last_review");
   });
 });
 
