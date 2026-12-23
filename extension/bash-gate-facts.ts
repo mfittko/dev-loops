@@ -19,10 +19,12 @@ function inspectPolicyFile(repoRoot: string, file: string) {
     throw new Error('Merge-policy input is outside the checkout');
   }
   const stat = fs.statSync(realFile);
-  if (!stat.isFile() || stat.size > MAX_POLICY_FILE_BYTES) throw new Error('Unsafe merge-policy input');
+  if (!stat.isFile()) throw new Error('Unsafe merge-policy input');
+  // An external regular manifest only supplies optional version diagnostics. Never access or open it.
+  if (outsideCheckout) return null;
+  if (stat.size > MAX_POLICY_FILE_BYTES) throw new Error('Unsafe merge-policy input');
   fs.accessSync(realFile, fs.constants.R_OK);
-  // An external regular manifest only supplies optional version diagnostics. Never open it.
-  return outsideCheckout ? null : { realFile, stat };
+  return { realFile, stat };
 }
 
 function readPolicyFile(repoRoot: string, file: string): string | null {

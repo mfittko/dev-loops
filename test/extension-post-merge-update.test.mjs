@@ -1260,7 +1260,9 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
 });
 
 // Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
-const localOriginProbe = "set -o pipefail; env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url 2>/dev/null | head -c 16385";
+const cleanGit = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git";
+const localOriginProbe = `set -o pipefail; (${cleanGit} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir`
+  + ` && ${cleanGit} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$') 2>/dev/null | head -c 16385`;
 
 function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git", duringOrigin } = {}) {
   const calls = [];
@@ -1271,7 +1273,8 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     }
     if (command === localOriginProbe) {
       await duringOrigin?.();
-      return { code: 0, stdout: `local\0file:.git/config\0${remoteUrl}\0`, stderr: "", killed: false };
+      const gitDir = path.join(repoRoot, ".git");
+      return { code: 0, stdout: `${gitDir}\n${gitDir}\nlocal\0file:.git/config\0remote.origin.url\n${remoteUrl}\0`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };

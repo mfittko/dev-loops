@@ -167,32 +167,60 @@ function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
 // Bound stdout before Pi buffers it, with one extra byte to detect truncation.
 // Git diagnostics are not used; preserve its failure status through the pipe.
 const MAX_ORIGIN_PROBE_BYTES = 16 * 1024;
-const ORIGIN_PROBE = 'set -o pipefail; env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url'
+const LOCAL_GIT = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git';
+const ORIGIN_PROBE = `set -o pipefail; (${LOCAL_GIT} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir`
+  + ` && ${LOCAL_GIT} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$')`
   + ` 2>/dev/null | head -c ${MAX_ORIGIN_PROBE_BYTES + 1}`;
 
 function originCandidate(output: string, repoRoot: string) {
   if (Buffer.byteLength(output) > MAX_ORIGIN_PROBE_BYTES) return null;
   const fields = output.split('\0');
-  if (fields.pop() !== '' || fields.length % 3 !== 0) return null;
+  if (fields.pop() !== '' || fields.length === 0 || fields.length % 3 !== 0) return null;
+  const [commonDir, gitDir, scope, ...extra] = fields[0].split('\n');
+  if (extra.length || !path.isAbsolute(commonDir) || !gitDir || !path.isAbsolute(gitDir)) return null;
+  fields[0] = scope;
   const local: string[] = [];
   const worktree: string[] = [];
-  const paths = new Set<string>();
+  // An absent or origin-less input can change which URL wins without modifying its source.
+  const paths = new Map([
+    [path.join(commonDir, 'config'), false],
+    [path.join(gitDir, 'config.worktree'), false],
+    [path.join(gitDir, 'commondir'), false],
+  ]);
+  const trackOptional = (file: string) => {
+    if (!paths.has(file)) paths.set(file, false);
+  };
   for (let i = 0; i < fields.length; i += 3) {
-    const [scope, source, value] = fields.slice(i, i + 3);
+    const [scope, source, entry] = fields.slice(i, i + 3);
     if (!source.startsWith('file:') || (scope !== 'local' && scope !== 'worktree')) return null;
-    // Keep Git's exact path semantics, including symlinks before `..` in relative includes.
     const file = source.slice('file:'.length);
-    paths.add(path.isAbsolute(file) ? file : `${repoRoot}${path.sep}${file}`);
-    (scope === 'worktree' ? worktree : local).push(value);
+    const separator = entry.indexOf('\n');
+    if (!file || separator === -1) return null;
+    const key = entry.slice(0, separator);
+    const value = entry.slice(separator + 1);
+    // Keep Git's pathname semantics, including symlinks before `..` in relative includes.
+    const sourcePath = path.isAbsolute(file) ? file : `${repoRoot}${path.sep}${file}`;
+    paths.set(sourcePath, true);
+    if (key === 'remote.origin.url') {
+      (scope === 'worktree' ? worktree : local).push(value);
+    } else if (key === 'include.path' || (key.startsWith('includeif.') && key.endsWith('.path'))) {
+      if (!value) return null;
+      trackOptional(path.isAbsolute(value) ? value : `${path.dirname(sourcePath)}${path.sep}${value}`);
+      if (key.startsWith('includeif.onbranch:')) trackOptional(path.join(gitDir, 'HEAD'));
+    } else {
+      return null;
+    }
   }
   const effective = worktree.length > 0 ? worktree : local;
   const slug = effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
   return slug ? { slug, paths } : null;
 }
 
-function originSourceSnapshot(file: string) {
-  const stat = fs.statSync(file, { bigint: true });
-  if (!stat.isFile()) throw new Error('Git origin source is not a regular file');
+function originSourceSnapshot(file: string, required: boolean) {
+  const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!entry && !required) return undefined;
+  const stat = entry?.isSymbolicLink() ? fs.statSync(file, { bigint: true }) : entry;
+  if (!stat?.isFile()) throw new Error('Git origin source is missing or not a regular file');
   return stat;
 }
 
@@ -219,12 +247,12 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
       const remote = await exec(ORIGIN_PROBE, options);
       const candidate = remote.code === 0 && !remote.killed ? originCandidate(remote.stdout ?? '', repoRoot) : null;
       if (candidate) {
-        // Confirm the live reported sources as well as the captured output: a
-        // separate/common config can change without touching the .git pointer.
-        const sources = [...candidate.paths].map(file => ({ file, before: originSourceSnapshot(file) }));
+        // Confirm the live selector inputs as well as Git's captured selection.
+        const sources = [...candidate.paths].map(([file, required]) => ({ file, required, before: originSourceSnapshot(file, required) }));
         const confirm = await exec(ORIGIN_PROBE, options);
-        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout && sources.every(({ file, before }) => {
-          const after = originSourceSnapshot(file);
+        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout && sources.every(({ file, required, before }) => {
+          const after = originSourceSnapshot(file, required);
+          if (!after || !before) return after === before;
           return after.dev === before.dev && after.ino === before.ino && after.size === before.size
             && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
         })) repoSlug = candidate.slug;

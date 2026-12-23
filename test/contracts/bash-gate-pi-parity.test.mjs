@@ -32,21 +32,26 @@ fs.mkdirSync(cwd);
 fs.writeFileSync(config, mergeAllowedConfig);
 
 const rootProbe = "git rev-parse --show-toplevel";
-const remoteProbe = "set -o pipefail; env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url 2>/dev/null | head -c 16385";
-const originOutput = slug => `local\0file:config\0https://github.com/${slug}.git\0`;
+const localGit = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git";
+const remoteProbe = `set -o pipefail; (${localGit} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir`
+  + ` && ${localGit} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$') 2>/dev/null | head -c 16385`;
+const originOutput = slug => `${root}/.git\n${root}/.git\nlocal\0file:.git/config\0remote.origin.url\nhttps://github.com/${slug}.git\0`;
 const assertProbe = (bin, argv, options, command, dir) => {
   assert.equal(bin, "bash");
   assert.deepEqual(argv, ["-lc", command]);
   assert.deepEqual(options, { cwd: dir, timeout: 5000 });
 };
+// Run the actual probe without sourcing the test runner's login files.
+function runProbe(bin, command, options, probeEnv) {
+  const result = spawnSync(bin, ["--noprofile", "--norc", "-c", command], { ...options, env: probeEnv, encoding: "utf8" });
+  if (result.error) throw result.error;
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr, killed: false };
+}
 function exec(bin, argv, options, probeEnv = env) {
   const command = argv[1];
   const isRoot = command === rootProbe;
   assertProbe(bin, argv, options, isRoot ? rootProbe : remoteProbe, isRoot ? cwd : root);
-  // Run the actual probe without sourcing the test runner's login files.
-  const result = spawnSync(bin, ["--noprofile", "--norc", "-c", command], { ...options, env: probeEnv, encoding: "utf8" });
-  if (result.error) throw result.error;
-  return { code: result.status, stdout: result.stdout, stderr: result.stderr, killed: false };
+  return runProbe(bin, command, options, probeEnv);
 }
 
 const handlers = new Map();
@@ -191,9 +196,9 @@ for (const change of ["cwd retargeted", "config added", "checkout replaced", "gi
         }
         assertProbe(...args, remoteProbe, unmanaged);
         if (change === "git pointer replaced") {
-          const result = git(["config", "--show-scope", "--show-origin", "--null", "--get-all", "remote.origin.url"], unmanaged);
+          const result = runProbe(args[0], remoteProbe, args[2], env);
           if (replacePointer && calls.length === 2) fs.renameSync(path.join(scratch, "other", ".git"), path.join(unmanaged, ".git"));
-          return { code: result.status, stdout: result.stdout };
+          return result;
         }
         assert.equal(calls.length, 2);
         if (change === "cwd retargeted") {
@@ -298,14 +303,13 @@ function checkoutExec(dir, duringOrigin, probeEnv = env) {
   return createPiExtensionAdapter({ exec: async (bin, argv, options) => {
     const command = argv[1];
     assertProbe(bin, argv, options, command === rootProbe ? rootProbe : remoteProbe, dir);
-    const result = spawnSync(bin, ["--noprofile", "--norc", "-c", command], { ...options, env: probeEnv, encoding: "utf8" });
-    if (result.error) throw result.error;
+    const result = runProbe(bin, command, options, probeEnv);
     if (command === remoteProbe) duringOrigin?.(++originReads, result);
-    return { code: result.status, stdout: result.stdout, stderr: result.stderr, killed: false };
+    return result;
   } }).exec;
 }
 
-test("Pi and Claude both use the linked worktree's origin ahead of its common origin", async () => {
+async function withLinkedWorktree(check) {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-worktree-")));
   const main = path.join(scratch, "main");
   const worktree = path.join(scratch, "worktree");
@@ -320,8 +324,16 @@ test("Pi and Claude both use the linked worktree's origin ahead of its common or
     run(main, "remote", "add", "origin", "https://github.com/elsewhere/repo.git");
     run(main, "config", "extensions.worktreeConfig", "true");
     run(main, "worktree", "add", "-q", "--detach", worktree);
-    run(worktree, "config", "--worktree", "remote.origin.url", `https://github.com/${slug}.git`);
     fs.writeFileSync(path.join(worktree, ".devloops.yaml"), mergeAllowedConfig);
+    await check(worktree, (...args) => run(worktree, ...args));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+test("Pi and Claude both use the linked worktree's origin ahead of its common origin", async () => {
+  await withLinkedWorktree(async (worktree, run) => {
+    run("config", "--worktree", "remote.origin.url", `https://github.com/${slug}.git`);
     const piExec = checkoutExec(worktree);
     const facts = await resolvePiBashGateFacts(piExec, worktree, bodyWrite, null);
     const reason = claude(bodyWrite, null, {}, worktree);
@@ -331,14 +343,54 @@ test("Pi and Claude both use the linked worktree's origin ahead of its common or
     // Claude still has a broader token fallback, distinct from its shared managed-target decision.
     assert.match(claude(foreignBodyWrite, null, {}, worktree), /this command holds raw PR body-write tokens/);
     assert.equal(decideBashGateDeny(await resolvePiBashGateFacts(piExec, worktree, foreignBodyWrite, null)), null);
-    run(worktree, "config", "--worktree", "--add", "remote.origin.url", "https://github.com/elsewhere/repo.git");
+    run("config", "--worktree", "--add", "remote.origin.url", "https://github.com/elsewhere/repo.git");
     const ambiguous = await resolvePiBashGateFacts(piExec, worktree, bodyWrite, null);
     assert.equal(ambiguous.managedRepoSlug, null);
     assert.equal(decideBashGateDeny(ambiguous)?.ruleId, bodyRule);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
+  });
 });
+
+for (const source of ["absent worktree config", "worktree config without an origin", "empty worktree include", "absent relative include", "branch selector"]) {
+  test(`Pi treats the origin as unknown when confirmation invalidates ${source}`, async () => {
+    await withLinkedWorktree(async (worktree, run) => {
+      const newOrigin = `[remote "origin"]\n  url = https://github.com/${slug}.git\n`;
+      const include = path.join(worktree, "included-config");
+      let change = () => run("config", "--worktree", "remote.origin.url", `https://github.com/${slug}.git`);
+      if (source === "worktree config without an origin") run("config", "--worktree", "user.name", "Fixture");
+      if (source === "empty worktree include") {
+        fs.writeFileSync(include, "");
+        run("config", "--worktree", "includeIf.gitdir:**.path", include);
+        change = () => fs.writeFileSync(include, newOrigin);
+      }
+      if (source === "absent relative include") {
+        const gitDir = git(["rev-parse", "--absolute-git-dir"], worktree);
+        assert.equal(gitDir.status, 0, gitDir.stderr);
+        run("config", "--worktree", "include.path", "./included-config");
+        change = () => fs.writeFileSync(path.join(gitDir.stdout.trimEnd(), "included-config"), newOrigin);
+      }
+      if (source === "branch selector") {
+        fs.writeFileSync(include, newOrigin);
+        run("config", "--worktree", "includeIf.onbranch:selection.path", include);
+        change = () => run("switch", "-qc", "selection");
+      }
+      let confirmed = false;
+      const piExec = checkoutExec(worktree, (read, result) => {
+        if (read !== 2) return;
+        assert.match(result.stdout, /elsewhere\/repo/);
+        change();
+        confirmed = true;
+      });
+      const facts = await resolvePiBashGateFacts(piExec, worktree, bodyWrite, null);
+      assert.equal(confirmed, true);
+      assert.equal(facts.inManagedContext, true);
+      assert.equal(facts.managedRepoSlug, null);
+      assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+      const stable = await resolvePiBashGateFacts(checkoutExec(worktree), worktree, foreignBodyWrite, null);
+      assert.equal(stable.managedRepoSlug, slug);
+      assert.equal(decideBashGateDeny(stable), null);
+    });
+  });
+}
 
 for (const [change, changedAfter] of [["changed", 1], ["changed", 2], ["removed", 2], ["made non-regular", 2]]) {
   test(`Pi discards an origin whose source was ${change} after read ${changedAfter}`, async () => {
@@ -431,47 +483,65 @@ for (const manifest of ["regular", "oversized sparse file"]) {
   });
 }
 
-test("Pi leaves an external version manifest unread without losing the verified merge policy", async () => {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-policy-")));
-  const checkout = path.join(scratch, "checkout");
-  const manifest = path.join(checkout, "package.json");
-  const artifact = path.join(scratch, "artifact");
-  try {
-    fs.mkdirSync(checkout);
-    for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/acme/app.git"]]) {
-      const result = git(args, checkout);
-      assert.equal(result.status, 0, result.stderr);
-    }
-    fs.writeFileSync(path.join(checkout, ".devloops.yaml"), mergeAllowedConfig);
-    fs.writeFileSync(artifact, '{"name":"dev-loops","version":"9.9.9"}\n');
-    fs.symlinkSync(artifact, manifest);
-    const open = spyOn(fs, "openSync");
-    const read = spyOn(fs, "readFileSync");
-    try {
-      for (const [command, rule] of [
-        ["gh pr merge 5 -R other/project", undefined],
-        ["gh pr merge 5 -R acme/app", "RAW-GH-PR-MERGE-BYPASS"],
-        ["gh pr merge 5", "RAW-GH-PR-MERGE-BYPASS"],
-      ]) {
-        const facts = await resolvePiBashGateFacts(checkoutExec(checkout), checkout, command, null);
-        assert.equal(facts.managedRepoSlug, "acme/app");
-        assert.equal(facts.humanMergeOnly, false);
-        assert.equal(decideBashGateDeny(facts)?.ruleId, rule, command);
-      }
-      for (const spy of [open, read]) {
-        assert.equal(spy.mock.calls.some(([file]) => file === artifact || file === manifest), false);
-      }
-    } finally {
-      open.mockRestore();
-      read.mockRestore();
-    }
-    fs.symlinkSync(artifact, path.join(checkout, ".devloops.json"));
+for (const manifestState of ["oversized", "unreadable"]) {
+  test(`Pi leaves an ${manifestState} external manifest unread without losing merge policy`, async () => {
+    const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-policy-")));
+    const checkout = path.join(scratch, "checkout");
+    const manifest = path.join(checkout, "package.json");
+    const artifact = path.join(scratch, "artifact");
+    const policy = path.join(checkout, ".devloops.yaml");
     const foreign = "gh pr merge 5 -R other/project";
-    assertPiFactsFailClosed(await resolvePiBashGateFacts(checkoutExec(checkout), checkout, foreign, null), foreign, "STOP-HUMAN-MERGE-001");
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-});
+    const factsFor = command => resolvePiBashGateFacts(checkoutExec(checkout), checkout, command, null);
+    try {
+      fs.mkdirSync(checkout);
+      for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/acme/app.git"]]) {
+        const result = git(args, checkout);
+        assert.equal(result.status, 0, result.stderr);
+      }
+      fs.writeFileSync(policy, mergeAllowedConfig);
+      fs.writeFileSync(artifact, '{"name":"dev-loops","version":"9.9.9"}\n');
+      if (manifestState === "oversized") fs.truncateSync(artifact, 1024 * 1024 + 1);
+      fs.symlinkSync(artifact, manifest);
+      const open = spyOn(fs, "openSync");
+      const read = spyOn(fs, "readFileSync");
+      const accessSync = fs.accessSync;
+      const access = spyOn(fs, "accessSync").mockImplementation((file, mode) => {
+        if (manifestState === "unreadable" && (file === artifact || file === manifest)) {
+          throw Object.assign(new Error("unreadable fixture"), { code: "EACCES" });
+        }
+        return accessSync(file, mode);
+      });
+      try {
+        for (const [command, rule] of [
+          [foreign, undefined],
+          ["gh pr merge 5 -R acme/app", "RAW-GH-PR-MERGE-BYPASS"],
+          ["gh pr merge 5", "RAW-GH-PR-MERGE-BYPASS"],
+        ]) {
+          const facts = await factsFor(command);
+          assert.equal(facts.managedRepoSlug, "acme/app");
+          assert.equal(facts.humanMergeOnly, false);
+          assert.equal(decideBashGateDeny(facts)?.ruleId, rule, command);
+        }
+        fs.writeFileSync(policy, "version: 1\nautonomy:\n  humanMergeOnly: true\n");
+        const humanOnly = await factsFor(foreign);
+        assert.equal(humanOnly.managedRepoSlug, "acme/app");
+        assert.equal(decideBashGateDeny(humanOnly)?.ruleId, "STOP-HUMAN-MERGE-001");
+        for (const spy of [open, read, access]) {
+          assert.equal(spy.mock.calls.some(([file]) => file === artifact || file === manifest), false);
+        }
+      } finally {
+        open.mockRestore();
+        read.mockRestore();
+        access.mockRestore();
+      }
+      fs.writeFileSync(policy, mergeAllowedConfig);
+      fs.symlinkSync(artifact, path.join(checkout, ".devloops.json"));
+      assertPiFactsFailClosed(await factsFor(foreign), foreign, "STOP-HUMAN-MERGE-001");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+}
 
 test("Pi scopes managed body writes to the checkout origin despite inherited Git config", async () => {
   const GIT_CONFIG = path.join(root, "external-git-config");
