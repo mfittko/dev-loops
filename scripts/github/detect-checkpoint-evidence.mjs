@@ -1047,8 +1047,8 @@ function headConfigUnreadable(message) {
  */
 async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, headDeclaredKeys = [], baseRefName = null }) {
   const hasHead = typeof headSha === "string" && headSha.trim().length > 0;
-  const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : { ok: false };
-  if (!source.ok) {
+  const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : null;
+  if (!source?.ok) {
     if (!baseRefName) return policyConfig;
     throw headConfigUnreadable(hasHead && commitResolves(repoRoot, headSha)
       ? `.devloops at PR head ${headSha} could not be read; fix the head .devloops, push, then rerun the gate round`
