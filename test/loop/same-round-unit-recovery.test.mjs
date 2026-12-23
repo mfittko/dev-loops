@@ -101,9 +101,9 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   assert.equal(done.status, 0, done.stderr || done.stdout);
   assert.equal(JSON.parse(done.stdout).overallVerdict, "clean");
   const after = await snapshot();
-  // The replaced unit's receipt is rewritten under its new execution identity; every sibling file stays byte-identical.
-  // Both receipts of the replaced unit name its scope (the template receipt only inside its work-order reference).
-  for (const [file, bytes] of before) if (!bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
+  // A replacement writes its own receipts, so every receipt file stays byte-identical, the replaced unit's included.
+  // The replaced unit's sentinel names its scope and may be rewritten; every sibling sentinel stays byte-identical.
+  for (const [file, bytes] of before) if (/work-order-receipts/.test(file) || !bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
   assert.deepEqual(await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8"))), siblingBytes);
   assert.deepEqual((await readPlan()).units.map((unit) => unit.resumed === true), [true, true, false]);
 }

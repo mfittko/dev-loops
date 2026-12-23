@@ -1289,10 +1289,10 @@ function matchingEmitPlan() {
 async function writeEmitPlanReceipt(receiptTmpRoot, unit = matchingEmitPlan().units[0], receipt = unit) {
   const { workOrderRef, workOrderDigest, executionIdentity } = receipt;
   const pulledAt = new Date(Date.now() - 60_000);
-  const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
   // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
   await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
-  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
   await writeJson(templatePath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
   // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await utimes(receiptPath, pulledAt, pulledAt);
@@ -1394,9 +1394,9 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
 test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
   const unit = matchingEmitPlan().units[0];
   for (const [mutate, reason] of [
-    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef)), /template_receipt_missing/],
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/],
     [async (planDir) => {
-      const file = templateReceiptPath(planDir, unit.workOrderRef);
+      const file = templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity);
       await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
     }, /template_receipt_mismatch/],
   ]) {

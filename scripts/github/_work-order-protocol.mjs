@@ -218,11 +218,10 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-// A worker ref (and a gate-coordinator round ref) survives replacement, so a late pull must publish only to its own execution.
+// Every role keys its receipts by ref and execution identity: a ref can repeat across rounds and replacements, so a pull publishes only to its own execution.
 function receiptName(ref, execution) {
-  const role = ref.split(":", 1)[0];
-  const worker = EMITTED_WORKER_ROLES.includes(role) || role === "gate-coordinator";
-  return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
+  if (!execution) throw new TypeError(`work-order receipt path needs the execution identity of ${ref}`);
+  return `${sha256Hex(`${ref}\n${execution}`)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
 
@@ -308,6 +307,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * `recovery`, the command that fixes them ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
  * step): a context that pinned no template (its receipt carries no `templateDigest`) is refused, and a pinning context needs a
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
+ * A query without `executionIdentity` throws a TypeError.
  */
 export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
   const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
