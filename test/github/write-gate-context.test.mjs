@@ -11081,7 +11081,7 @@ test("the recovery of a refusal from round cap+4 on leads with the spent focus f
   }
 });
 
-// Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round, so it never trips the round cap or the fix budget.
+// Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round, so it never trips the round cap.
 test("resolveScopedFinalRound runs a body-only rerun as a full round past the cap, and refuses the same state when the PR body is unchanged", async () => {
   const { repoRoot, headSha } = await makeBaseDiffRepo();
   try {
@@ -11262,7 +11262,7 @@ test("a draft_gate merge-only head does not count toward the cap, whatever its r
   }
 });
 
-// Issue 3630: a merge-only range is a forced round even when the merge of the base conflicts, and a conflicted merge has no fix budget.
+// Issue 3630: a merge-only range is a forced round even when the merge of the base conflicts.
 async function conflictedBaseMergeRepo({ mainLines = 1 } = {}) {
   const fixture = await makeBaseDiffRepo();
   const { repoRoot, baseSha, headSha } = fixture;
