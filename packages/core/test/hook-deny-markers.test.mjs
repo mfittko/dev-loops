@@ -123,7 +123,7 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
 
 test("the wait-tools deny marker names the bounded loop form", () => {
   const last = FIXTURES["COPILOT-FOLLOWUP-WAIT-TOOLS"]().split("\n").at(-1);
-  assert.equal(last, "policy-hook: COPILOT-FOLLOWUP-WAIT-TOOLS; compliant form: run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170");
+  assert.equal(last, "policy-hook: COPILOT-FOLLOWUP-WAIT-TOOLS; compliant form: run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.");
 });
 
 test("the request-helper deny marker names the Copilot helper and the human handoff form", () => {

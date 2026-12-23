@@ -34,7 +34,7 @@ import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-fin
 import { resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mjs";
-import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { resolveFindingsInput } from "../github/_findings-input.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mjs";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
@@ -99,8 +99,9 @@ Inputs:
   --out <path>                 Write the fixer's ACT list (enriched findings with
                                judgeDisposition === "act", never an evidence-only
                                remedy; counts.act and actCount exclude those too) to this path as JSON.
-  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift }
-                               to this path as JSON; overallVerdictBasis is
+  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift, judgeExecution }
+                               to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
+                               verdict's execution directory id (null outside one); overallVerdictBasis is
                                "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the stdout result
                                carries overridden ({ index, applied, reason })
                                when a judge act or defer cluster was changed by a later step, and questions
@@ -1032,9 +1033,9 @@ export async function judgePassCli(
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     const ledgerRecord = {
-      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift,
+      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift, judgeExecution,
     };
-    await writeFile(
+    await writeSealed(
       ledgerPath,
       JSON.stringify(
         specAuthorityIdentity ? stampSpecAuthorityIdentity(ledgerRecord, specAuthorityIdentity) : ledgerRecord,

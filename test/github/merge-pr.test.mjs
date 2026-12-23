@@ -6,7 +6,7 @@ import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
-import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
@@ -177,13 +177,13 @@ test("a missing or malformed operator focus file refuses before any merge write,
   try {
     const malformed = path.join(dir, "bad.json");
     await writeFile(malformed, "{not json");
-    for (const file of [path.join(dir, "missing.json"), malformed]) {
+    for (const file of [path.join(dir, "missing.json"), malformed, path.join(dir, "focus $(x) it's.json")]) {
       for (const check of [false, true]) {
         const { runtime, calls } = makeRuntime();
         let threw = null;
         try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
         assert.match(threw?.message, /operator focus file/);
-        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(file)}, fix the file, then run merge-pr again`);
         assert.equal(mergeCalls(calls).length, 0);
         assert.equal(calls.ghJson.length, 0);
       }
@@ -198,6 +198,28 @@ test("a missing or malformed operator focus file refuses before any merge write,
 });
 
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
+
+test("merge and --check list the act items the focus file dropped, with the decision text", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-"));
+  try {
+    const file = path.join(dir, "focus.json");
+    await writeFile(file, JSON.stringify({ items: [{ fingerprint: "F", decision: "reject: not real" }] }));
+    for (const check of [false, true]) {
+      const evidence = { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] };
+      // G has no focus item: the file changed between the two reads.
+      const { runtime } = makeRuntime({ evidence: { ...evidence, droppedActFps: ["F", "G"] } });
+      const result = await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.deepEqual(result.droppedActItems, [{ fingerprint: "F", decision: "reject: not real" }, { fingerprint: "G", decision: null }]);
+      const bare = await mergePr(baseOptions({ check }), makeRuntime().runtime);
+      assert.deepEqual(bare.droppedActItems, []);
+      const noKey = await mergePr(baseOptions({ operatorFocusFile: file, check }), makeRuntime().runtime);
+      assert.deepEqual(noKey.droppedActItems, []);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("adr_tripwire refuses a block, never merging", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });

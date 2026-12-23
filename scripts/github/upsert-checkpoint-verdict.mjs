@@ -267,6 +267,17 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
+// The `loggedAt` of the round's gate context, read in the same checkout and root order as roundStartedAtCurrentBase; undefined when no context is readable.
+async function readRoundStartedAt(options, headSha, repoRoot) {
+  const id = { repo: options.repo, pr: options.pr, gate: options.gate, headSha };
+  const [reviewedWorktree] = resolveLedgerCheckouts(repoRoot);
+  for (const tmpRoot of [options.contextTmpRoot, undefined]) {
+    const context = await readGateContext({ ...id, tmpRoot }, { repoRoot: reviewedWorktree }).catch(() => null);
+    if (context) return context.loggedAt;
+  }
+  return undefined;
+}
+
 // The converged post's own preconditions (the `existing` comment and the already-clean-or-converged check), read from the loaded evidence.
 const convergedPostRunnable = (evidence, headSha) => {
   if (!evidence) return false;
@@ -275,7 +286,7 @@ const convergedPostRunnable = (evidence, headSha) => {
   return existing?.verdict === "findings_present" && !(gateEvidence.strict?.converged || gateEvidence.marker?.converged || gateEvidence.marker?.convergedFromHeadSha);
 };
 
-const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the rerun of the body-reading units is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
+const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the body-only rerun is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
   recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
@@ -1995,9 +2006,9 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // cross-round suppression/deferral tracking.
 // Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
-// The `loggedAt` values the review-ledger line can carry.
+// The `loggedAt` values the review-ledger and round-started lines can carry.
 const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2008,6 +2019,10 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // body shape it has always had.
   if (Number.isInteger(round)) {
     lines.push(buildReviewHeaderMarker({ gate, headSha, round }));
+    // The draft_gate round-reset boundary reads this line at exactly this position.
+    if (gate === "draft_gate" && typeof roundStartedAt === "string" && REVIEW_LEDGER_VALUE_RE.test(roundStartedAt)) {
+      lines.push(`<!-- dev-loops:round-started ${roundStartedAt} -->`);
+    }
     // Names the ledger this review was rendered from; write-gate-context reads it to decide which round was posted.
     if (gate === "review" && typeof ledgerLoggedAt === "string" && REVIEW_LEDGER_VALUE_RE.test(ledgerLoggedAt)) {
       lines.push(`<!-- dev-loops:review-ledger ${ledgerLoggedAt} -->`);
@@ -4436,6 +4451,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     ledgerLoggedAt: roundLedger?.loggedAt,
+    roundStartedAt: options.gate === "draft_gate" && findingSurface ? await readRoundStartedAt(options, canonicalHeadSha, repoRoot) : undefined,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,

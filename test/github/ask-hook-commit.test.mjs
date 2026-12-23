@@ -30,8 +30,8 @@ const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 const write = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
 const stubScan = (root, name, body) => { const p = path.join(root, name); fs.writeFileSync(p, body); return p; };
 
-// A main checkout with hook files, plus the lane worktree issue-1 on branch issue-1.
-function fixture() {
+// A main checkout with hook files (plus any `extra` tracked files), and the lane worktree issue-1 on branch issue-1.
+function fixture(extra = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-"));
   run(root, "init", "-q", "-b", "main");
   run(root, "config", "user.name", "Fixture");
@@ -40,6 +40,7 @@ function fixture() {
   write(root, ".claude/hooks/hand.mjs", "export const a = 1;\n");
   write(root, ".claude/hooks/_gen.mjs", "// GENERATED\nexport const b = 1;\n");
   write(root, "src/app.mjs", "export const app = 1;\n");
+  for (const [rel, text] of Object.entries(extra)) write(root, rel, text);
   run(root, "add", "-A");
   run(root, "commit", "-q", "-m", "init");
   run(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -473,9 +474,38 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
 
 test("the diff file holds the raw bytes that the digest covers", () => {
   const f = fixture();
-  fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0xe9, 0x0a]));
+  fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0xe2, 0x82, 0xac, 0x0a]));
   const p = propose(f.root, "issue-1");
+  assert.equal(p.ok, true);
   assert.equal(`sha256:${createHash("sha256").update(fs.readFileSync(p.diffFile)).digest("hex")}`, p.digest);
+});
+
+// A lone C1 byte: decoding turns it into U+FFFD, so only a raw-byte UTF-8 check sees it.
+const writeNonUtf8Hook = (f) => fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0x9b, 0x0a]));
+
+test("the script refuses a non-UTF-8 hook diff on --lane and --commit, writes no diff file and commits nothing", async () => {
+  const f = fixture();
+  writeNonUtf8Hook(f);
+  const parent = run(f.lane, "rev-parse", "HEAD");
+  const cli = cliRunner(f);
+  for (const argv of [["--lane", "issue-1"], ["--lane", "issue-1", "--commit", `sha256:${"0".repeat(64)}`]]) {
+    const { code, json } = await cli(argv);
+    assert.equal(code, 1);
+    assert.equal(json.code, "control_characters");
+    assert.match(json.message, /not valid UTF-8/u);
+    assert.ok(json.recovery.includes("UTF-8") && json.recovery.includes(SCRIPT_ROUTE));
+  }
+  assert.equal(fs.existsSync(path.join(f.root, "tmp/hook-commit-proposals")), false);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), parent);
+});
+
+test("the answer-time commit refuses a non-UTF-8 hook diff with control_characters and commits nothing", () => {
+  const f = fixture();
+  writeNonUtf8Hook(f);
+  const parentSha = run(f.lane, "rev-parse", "HEAD");
+  const facts = { repo: "example/fixture", lane: "issue-1", branch: "issue-1", parentSha, digest: `sha256:${"0".repeat(64)}` };
+  assert.throws(() => commitApprovedHookDiff({ facts, yesDescription: "", mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "control_characters");
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), parentSha);
 });
 
 test("a Yes with a missing or changed diff file commits nothing and names the stale recovery", () => {
@@ -596,4 +626,101 @@ test("--commit with an index that cannot sync after the commit names the git res
   assert.match(refused.json.recovery, /git reset -q -- \.claude\/hooks/u);
   assert.ok(!refused.json.recovery.includes("--commit <digest>"));
   assert.equal(run(f.lane, "rev-parse", "HEAD~1"), parentSha);
+});
+
+// The merge wrapper is the second proposed path, next to the hook directory.
+const WRAPPER = "scripts/github/merge-pr.mjs";
+const wrapperFixture = () => fixture({ [WRAPPER]: "export const m = 1;\n", "scripts/github/other.mjs": "export const o = 1;\n" });
+const editWrapper = (f) => write(f.lane, WRAPPER, "export const m = 2;\n");
+
+const commitsOnYes = (f, expected, under) => {
+  const p = propose(f.root, "issue-1");
+  assert.deepEqual(p.paths, expected);
+  assert.equal(p.ask.questions[0].question, buildHookCommitQuestion(p));
+  const lines = p.ask.questions[0].options[0].description.split("\n");
+  for (const x of expected) assert.ok(lines.includes(`- ${x}`), x);
+  const message = outcome(f, payload(p));
+  assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 /u);
+  if (under) assert.ok(message.includes(` under ${under}). Nothing was pushed.`), message);
+  assert.equal(run(f.lane, "rev-parse", "HEAD~1"), p.parentSha);
+  assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
+  assert.deepEqual(run(f.lane, "diff", "--name-only", "HEAD~1", "HEAD").split("\n"), expected);
+  assert.equal(run(f.lane, "status", "--porcelain=v1", "--", ...expected), "");
+};
+
+test("a merge wrapper edit alone is proposed and committed on a Yes", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  commitsOnYes(f, [WRAPPER], WRAPPER);
+});
+
+// A git stub that localizes the unmatched-pathspec error unless the caller forces LC_ALL=C.
+test("a non-English locale still proposes a hook edit in a repo without the merge wrapper", () => {
+  const f = fixture();
+  editHooks(f);
+  const bin = path.join(f.root, "tmp", "bin");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  write(bin, "git", `#!/bin/sh\nif [ "$LC_ALL" != C ] && [ "$*" = "add -A -- ${WRAPPER}" ]; then echo "fatal: Pfadspezifikation passt zu keiner Datei" >&2; exit 128; fi\nexec '${realGit}' "$@"\n`);
+  fs.chmodSync(path.join(bin, "git"), 0o755);
+  const saved = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL };
+  process.env.PATH = `${bin}${path.delimiter}${saved.PATH}`;
+  process.env.LC_ALL = "de_DE.UTF-8";
+  try {
+    assert.deepEqual(computeProposal(f.root, "issue-1").paths, [".claude/hooks/_gen.mjs", ".claude/hooks/hand.mjs"]);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});
+
+test("a hook edit and a merge wrapper edit make one proposal and one commit", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n");
+  commitsOnYes(f, [".claude/hooks/hand.mjs", WRAPPER], `.claude/hooks/ and ${WRAPPER}`);
+});
+
+test("edits next to the merge wrapper stay out of the proposal and the commit", () => {
+  const f = wrapperFixture();
+  write(f.lane, "scripts/github/other.mjs", "export const o = 2;\n");
+  write(f.lane, "src/app.mjs", "export const app = 2;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes" && e.message.includes(WRAPPER));
+  editWrapper(f);
+  commitsOnYes(f, [WRAPPER]);
+});
+
+test("a deleted merge wrapper is proposed and committed as a deletion", () => {
+  const f = wrapperFixture();
+  fs.rmSync(path.join(f.lane, WRAPPER));
+  assert.match(computeProposal(f.root, "issue-1").diff, /^deleted file mode/mu);
+  commitsOnYes(f, [WRAPPER]);
+  assert.equal(run(f.lane, "ls-tree", "--name-only", "HEAD", "--", WRAPPER), "");
+});
+
+test("a crash between the ref update and the index reset names the merge wrapper in the recovery", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  assert.match(outcome(f, payload(propose(f.root, "issue-1"))), /committed/u);
+  run(f.lane, "read-tree", "HEAD~1");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes(`git reset -q -- '${WRAPPER}'`));
+});
+
+test("an index that cannot sync after a merge wrapper commit names the wrapper in the reset recovery", () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  const p = propose(f.root, "issue-1");
+  fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
+  assert.throws(() => commitApprovedHookDiff({ facts: p, yesDescription: p.yesDescription, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "index_sync_failed" && /git reset -q -- /u.test(e.recovery) && e.recovery.includes(WRAPPER));
+});
+
+test("the CLI help names the merge wrapper and --commit commits a wrapper-only lane", async () => {
+  const f = wrapperFixture();
+  editWrapper(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const help = [];
+  await proposalCli(["--help"], { stdout: { write: (c) => help.push(c) } });
+  assert.ok(help.join("").includes(WRAPPER));
+  const cli = cliRunner(f);
+  const { digest } = (await cli(["--lane", "issue-1"])).json;
+  const done = await cli(["--lane", "issue-1", "--commit", digest]);
+  assert.deepEqual(done.json.paths, [WRAPPER]);
 });

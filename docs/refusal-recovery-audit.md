@@ -101,7 +101,6 @@ One row per refusal site (line numbers drift; the baseline counts per file). The
 | `scripts/github/milestone.mjs:153` | present |
 | `scripts/github/observe-head-ci.mjs:36` | MISSING |
 | `scripts/github/observe-head-ci.mjs:49` | MISSING |
-| `scripts/github/post-gate-findings.mjs:871` | MISSING |
 | `scripts/github/pull-work-order.mjs:197` | present |
 | `scripts/github/pull-work-order.mjs:205` | MISSING |
 | `scripts/github/quarantine-gate-findings-log.mjs:208` | MISSING |

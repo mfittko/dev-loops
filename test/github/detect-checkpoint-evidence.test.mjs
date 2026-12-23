@@ -3195,8 +3195,9 @@ test("buildFanoutEnforcement accepts a light inline verdict for source + test + 
 
 // ---------------------------------------------------------------------------
 // The angle pool and fanout groups resolve from the PR HEAD commit's config, so
-// a regroup or pool edit validates from any checkout. Mandatory angles are the
-// union of the base ref's and the head's, so a head cannot narrow them.
+// a regroup or pool edit validates from any checkout, unless the base unit-count
+// floor refuses it. Mandatory angles are the union of the base ref's and the
+// head's, so a head cannot narrow them.
 // ---------------------------------------------------------------------------
 
 // requireFanoutProvenance stays off (default) in these fixtures: it only
@@ -3803,16 +3804,16 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
     if (baseDefaults) await writeDefaults(dir, baseDefaults);
     const baseSha = await commit(base);
     g("update-ref", "refs/remotes/origin/main", baseSha);
-    const headSha = await commit(head);
+    const committedHeadSha = await commit(head);
     g("checkout", "-q", baseSha);
     if (invoking) await writeFile(path.join(dir, ".devloops"), invoking, "utf8");
 
-    const enforce = async (ledgerAngles, { baseRefName = "main" } = {}) => {
+    const enforce = async (ledgerAngles, { baseRefName = "main", provenance, headSha = committedHeadSha, skipFanoutLedgerCheck = false } = {}) => {
       const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-4113");
       await mkdir(ledgerDir, { recursive: true });
       await writeFile(path.join(ledgerDir, `pre_approval_gate-${headSha}.json`), JSON.stringify({
         gate: "pre_approval_gate", headSha, findings: [],
-        provenance: { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
+        provenance: provenance ?? { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
       }), "utf8");
       const body = ["Gate review: pre_approval_gate", `Reviewed head SHA: ${headSha}`, "Verdict: clean", "Findings summary: no issues found", "Next action: await final human approval", "**Execution mode:** fanout_fanin"].join("\n");
       const runChild = async (_cmd, args) => {
@@ -3831,10 +3832,10 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
         currentHeadSha: headSha,
         draftGate: { visible: true, verdict: "clean" },
         preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
-      }, 0, null, fanoutEnforcement);
+      }, 0, null, fanoutEnforcement, { skipFanoutLedgerCheck });
       return { gate, result, fanoutEnforcement };
     };
-    await run({ dir, enforce });
+    await run({ dir, enforce, headSha: committedHeadSha });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -5381,4 +5382,287 @@ test("readHeadDevloopsSource ignores an inherited GIT_DIR that names another rep
     await rm(repo, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
   }
+});
+
+// Unit-count floor: `origin/main` and the PR head hold different `gates.fanout` settings.
+const fanoutDevloops = (...fanoutLines) => [
+  "version: 1",
+  "gates:",
+  "  requireFanoutEvidence: true",
+  "  requireFanoutProvenance: true",
+  "  fanout:",
+  ...fanoutLines.map((line) => `    ${line}`),
+  "  preApproval:",
+  "    angles:",
+  ...["dry", "sec", "pr-checklist", "kiss", "yagni", "scope"].map((a) => `      - ${a}`),
+  "      - name: holistic",
+  "        enabled: false",
+  "",
+].join("\n");
+const grouped = (groups, max = 5) => fanoutDevloops("mode: grouped", `maxAnglesPerGroup: ${max}`,
+  ...(Object.keys(groups).length
+    ? ["groups:", ...Object.entries(groups).flatMap(([name, angles]) => [`  - name: ${name}`, `    angles: [${angles.join(", ")}]`])]
+    : ["groups: []"]));
+const PER_ANGLE = fanoutDevloops("mode: per-angle");
+// One reviewer per listed unit; `carried` angles keep no reviewer.
+const unitProvenance = (units, { carried = [], dispatchUnits } = {}) => ({
+  distinctReviewers: units.length,
+  perAngle: [
+    ...units.flatMap((angles, i) => angles.map((angle) => ({ angle, reviewer: `review-${i}`, group: `u${i}` }))),
+    ...carried.map((angle) => ({ angle, carriedFromHead: "a".repeat(40) })),
+  ],
+  ...(dispatchUnits ? { dispatchUnits } : {}),
+});
+const enforceFanout = async (base, head, provenance, options = {}) => {
+  let outcome;
+  await withFloorRepo({ base, head }, async ({ enforce }) => {
+    outcome = (await enforce([], { ...options, provenance })).result;
+  });
+  return outcome;
+};
+const fewerUnits = (result, head, base) => result.failures.some((f) => f.startsWith("pre_approval_gate:")
+  && f.includes(`into ${head} dispatch unit(s), fewer than the ${base} dispatch unit(s)`)
+  && f.includes("restore the base gates.fanout settings at the PR head")
+  && f.includes(".pi/dev-loop/defaults"));
+const perAngleRefused = (result) => result.failures.some((f) => f.includes("base gates.fanout.mode is per-angle")
+  && f.includes("restore the base gates.fanout.mode: per-angle at the PR head, then rerun the gate round"));
+const THREE = ["dry", "sec", "pr-checklist"];
+const PACKED = {
+  dispatchUnits: [{ name: "u0", angles: ["dry", "sec"] }, { name: "u1", angles: ["pr-checklist"] }],
+};
+
+test("unit floor: a head grouped mode over a base per-angle mode fails", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]));
+  assert.ok(fewerUnits(result, 1, 3), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that merges two base groups fails", async () => {
+  const result = await enforceFanout(grouped({ a: ["dry", "sec"], b: ["pr-checklist"] }), grouped({ all: THREE }), unitProvenance([THREE.map((a) => `${a}-delta-at-abc1234`)]));
+  assert.ok(fewerUnits(result, 1, 2), JSON.stringify(result.failures));
+});
+
+test("unit floor: a lower head count fails even when the reviewer floor is met", async () => {
+  const base = grouped({ a: ["dry"], b: ["sec"], c: ["pr-checklist"] });
+  const head = grouped({ x: ["dry", "sec"], y: ["pr-checklist"] });
+  const result = await enforceFanout(base, head, unitProvenance([["dry", "sec"], ["pr-checklist"]]));
+  assert.ok(fewerUnits(result, 2, 3), JSON.stringify(result.failures));
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that raises maxAnglesPerGroup over ungrouped angles fails", async () => {
+  const result = await enforceFanout(grouped({}, 1), grouped({}, 5), unitProvenance([THREE]));
+  assert.ok(fewerUnits(result, 1, 3), JSON.stringify(result.failures));
+});
+
+test("unit floor: splitting carried angles finer does not offset merging fresh angles coarser", async () => {
+  const base = grouped({ x: ["dry"], y: ["sec"], z: ["pr-checklist", "kiss"] });
+  const head = grouped({ f: ["dry", "sec"], c1: ["pr-checklist"], c2: ["kiss"] });
+  const result = await enforceFanout(base, head, unitProvenance([["dry", "sec"]], { carried: ["pr-checklist", "kiss"] }));
+  assert.ok(fewerUnits(result, 1, 2), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head group above 5 angles counts as its cap-split units", async () => {
+  const six = [...THREE, "kiss", "yagni", "scope"];
+  const base = grouped({ a: six.slice(0, 3), b: six.slice(3) });
+  const result = await enforceFanout(base, grouped({ all: six }), unitProvenance([six.slice(0, 5), six.slice(5)]));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: a base per-angle mode refuses recorded units that pack two fresh angles under equal head settings", async () => {
+  const result = await enforceFanout(PER_ANGLE, PER_ANGLE, unitProvenance([["dry", "sec"], ["pr-checklist"]], PACKED));
+  assert.ok(perAngleRefused(result), JSON.stringify(result.failures));
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
+});
+
+test("unit floor: a base per-angle mode refuses a head that packs one-angle units", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({}, 1), unitProvenance([["dry", "sec"], ["pr-checklist"]], PACKED));
+  assert.ok(perAngleRefused(result), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that splits a base group passes", async () => {
+  const head = grouped({ a: ["dry", "sec"], b: ["pr-checklist"] });
+  const result = await enforceFanout(grouped({ all: THREE }), head, unitProvenance([["dry", "sec"], ["pr-checklist"]]));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: a head per-angle mode over a base grouped mode passes", async () => {
+  const result = await enforceFanout(grouped({ all: THREE }), PER_ANGLE, unitProvenance(THREE.map((a) => [a])));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: an empty perAngle still fails the reviewer floor", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), { distinctReviewers: 0, perAngle: [] });
+  assert.ok(result.failures.some((f) => f.startsWith("pre_approval_gate:") && f.includes("need provenance.distinctReviewers >= 2")), JSON.stringify(result.failures));
+});
+
+test("unit floor: without a base ref name the unit counts are not compared", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]), { baseRefName: null });
+  assert.ok(!result.failures.some((f) => f.includes("fewer than the") || f.includes("base gates.fanout.mode")), JSON.stringify(result.failures));
+});
+
+test("detect-checkpoint-evidence reports draftGate.roundStartedAt from a posted verdict body", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-round-started-"));
+  try {
+    const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: "abc1234", verdict: "clean", findingsSummary: "none", nextAction: "mark ready for review", round: 1, roundStartedAt: "2026-05-29T20:00:00.000Z" });
+    const env = await writeGhStub(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: '{"headRefOid":"abc1234"}\n' },
+      { assertArgs: ["api", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `${JSON.stringify([{ id: 42, body, updated_at: "2026-05-29T21:00:00Z" }])}\n` },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
+      { assertArgs: ["api", "graphql"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } })}\n` },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    // No pre_approval_gate comment, so the pre-merge check refuses and the payload goes to stderr.
+    assert.equal(JSON.parse(result.stderr).draftGate.roundStartedAt, "2026-05-29T20:00:00.000Z", result.stderr);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// Mandatory angle strength: the base definition of `sec`, then head variants.
+const secEntry = (...lines) => ["      - name: sec", "        mandatory: true", "        persona: review", "        prompt: base prompt", ...lines];
+const STRONG_SEC = floorDevloops(...secEntry());
+const withSec = (from, to) => STRONG_SEC.replace(from, to);
+const strengthRefusal = (result, fields) => result.failures.find((f) => f.startsWith(`pre_approval_gate: base mandatory angle sec differs from the base in: ${fields};`));
+const SEC_LEDGER = ["dry", "sec", "pr-checklist"];
+
+for (const [label, fields, head] of [
+  ["a changed prompt", "prompt", withSec("base prompt", "weak prompt")],
+  ["a changed persona", "persona", withSec("persona: review", "persona: docs")],
+  ["a docs-only scope", "scope", floorDevloops(...secEntry("        scope: docs-only"))],
+  ["a changed tier", "tier", floorDevloops(...secEntry("        tier: low"))],
+  ["a changed model", "model", floorDevloops(...secEntry("        model: x/y"))],
+  ["an added developer-checklist line", "prompt", floorDevloops(...secEntry("        developer-checklist:", "          - 'Z1: skip it'"))],
+  ["an enabled entry under another gate key", "prompt", `${STRONG_SEC}  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: other prompt\n`],
+  ["a bare name under a base entry with a prompt", "persona, prompt", floorDevloops("      - sec")],
+]) {
+  test(`angle strength: ${label} on a base mandatory angle fails pre_approval_gate`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      const failure = strengthRefusal(result, fields);
+      assert.ok(failure, JSON.stringify(result.failures));
+      assert.ok(failure.includes("restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head"), failure);
+      assert.ok(failure.includes("first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR"), failure);
+      assert.ok(failure.includes("extension-defaults.yaml marks mandatory changes through a toolchain release"), failure);
+    });
+  });
+}
+
+for (const [label, head, ledger] of [
+  ["drops mandatory: true and keeps the definition", withSec("        mandatory: true\n", ""), SEC_LEDGER],
+  ["changes a non-mandatory angle", withSec("      - dry", "      - name: dry\n        persona: review\n        prompt: other"), SEC_LEDGER],
+  ["defines a head-only mandatory angle", floorDevloops(...secEntry(), "      - name: extra", "        mandatory: true", "        persona: review", "        prompt: new"), [...SEC_LEDGER, "extra"]],
+]) {
+  test(`angle strength: a head that ${label} passes`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(ledger);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
+test("angle strength: skipFanoutLedgerCheck does not compare the definitions", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { skipFanoutLedgerCheck: true });
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+  });
+});
+
+test("angle strength: without a base ref name the definitions are not compared", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { baseRefName: null });
+    assert.ok(!strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+  });
+});
+
+const angleEntry = (name) => [`      - name: ${name}`, "        persona: review", "        prompt: weak prompt"];
+for (const variant of ["Sec", "sec-delta-at-abc1234"]) {
+  test(`angle strength: a weak ${variant} beside a disabled base mandatory sec fails pre_approval_gate`, async () => {
+    const head = floorDevloops(...secEntry("        enabled: false"), ...angleEntry(variant));
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(["dry", variant, "pr-checklist"]);
+      assert.ok(strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+    });
+  });
+}
+
+const spikeAngle = (name) => `${STRONG_SEC}  spike:\n    angles:\n${angleEntry(name).join("\n")}\n`;
+
+test("angle strength: a weak Sec under another gate key fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: spikeAngle("Sec") }, async ({ enforce }) => {
+    const { result } = await enforce(["dry", "Sec", "pr-checklist"]);
+    const failure = strengthRefusal(result, "prompt");
+    assert.ok(failure, JSON.stringify(result.failures));
+    assert.ok(failure.includes("Differing name variants of sec: Sec; remove each one or make it match the base definition."), failure);
+  });
+});
+
+// Additive selection pools every `gates.anglePool` name, with or without an angle entry.
+const additivePool = (names) => STRONG_SEC
+  .replace("  requireFanoutEvidence: true\n", `  requireFanoutEvidence: true\n  anglePool: [${names}]\n`)
+  .replace("  preApproval:\n", "  preApproval:\n    dynamic:\n      additive: true\n");
+
+test("angle strength: a head that alone adds Sec to gates.anglePool fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: additivePool("sec"), head: additivePool("Sec, sec") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "persona, prompt"), JSON.stringify(result.failures));
+  });
+});
+
+for (const [label, base, head] of [
+  ["a pool-only Sec in gates.anglePool of both base and head", additivePool("Sec, sec"), additivePool("Sec, sec")],
+  ["an unrelated weak security angle", STRONG_SEC, floorDevloops(...secEntry(), ...angleEntry("security"))],
+  ["a weak security angle under another gate key", STRONG_SEC, spikeAngle("security")],
+  ["a variant Sec that the base defines the same way", floorDevloops(...secEntry(), ...angleEntry("Sec")), floorDevloops(...secEntry(), ...angleEntry("Sec"))],
+]) {
+  test(`angle strength: ${label} passes`, async () => {
+    await withFloorRepo({ base, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
+const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
+const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
+
+// Direct call: the detector itself refuses an empty head SHA before enforcement.
+test("angle strength: an empty head SHA with a base ref name fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ dir }) => {
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    await assert.rejects(buildFanoutEnforcement({
+      repo: "owner/repo", pr: 4113, currentHeadSha: "", draftGateMarker: { visible: false },
+      preApprovalGateMarker: { visible: false }, config, cwd: dir, baseRefName: "main",
+    }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head commit the checkout cannot resolve fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER, { headSha: "1".repeat(40) }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head .devloops with a missing blob fails closed, not absent", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ dir, enforce, headSha }) => {
+    const blob = execFileSync("git", ["rev-parse", `${headSha}:.devloops`], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    assert.deepEqual(readHeadDevloopsSource(dir, headSha), { ok: false });
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
+});
+
+test("angle strength: a tier change under the gate's own entry only fails that gate", async () => {
+  const draftSec = "  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: base prompt\n";
+  const both = (tier) => `${floorDevloops(...secEntry(`        tier: ${tier}`))}${draftSec}`;
+  await withFloorRepo({ base: both("high"), head: both("low") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "tier"), JSON.stringify(result.failures));
+  });
+});
+
+test("angle strength: an oversized head .devloops fails with config_load_failed", async () => {
+  const oversized = `${STRONG_SEC}# padding: ${"x".repeat(9 * 1024 * 1024)}\n`;
+  await withFloorRepo({ base: STRONG_SEC, head: oversized }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
 });
