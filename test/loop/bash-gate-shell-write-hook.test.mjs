@@ -16,10 +16,10 @@ const env = () => {
   return base;
 };
 
-const bash = (cwd, command, agentType, extraEnv) => {
+const bash = (cwd, command, agentType, extraEnv, hook = BASH_HOOK) => {
   const input = { tool_name: "Bash", tool_input: { command }, cwd };
   if (agentType !== undefined) input.agent_type = agentType;
-  const result = spawnSync("node", [BASH_HOOK], { input: JSON.stringify(input), encoding: "utf8", env: { ...env(), ...extraEnv } });
+  const result = spawnSync("node", [hook],{ input: JSON.stringify(input), encoding: "utf8", env: { ...env(), ...extraEnv } });
   assert.equal(result.status, 0, result.stderr);
   const out = result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput : null;
   return { decision: out?.permissionDecision ?? "allow", reason: out?.permissionDecisionReason ?? "" };
@@ -137,9 +137,40 @@ test("the hook denies a coordinator script under the repo tmp root by absolute p
     for (const command of [`node ${root}/tmp/x.mjs`, "node --import tsx tmp/x.mjs", "cd tmp && node x.mjs", `cd ${root}/tmp && node x.mjs`]) {
       assert.equal(bash(root, command, "dev-loop", COORDINATOR).decision, "deny", command);
     }
-    for (const command of ["node /private/tmp/x.mjs", "node scripts/x.mjs", `node ${root}/scripts/x.mjs`]) {
+    for (const command of ["node scripts/x.mjs", `node ${root}/scripts/x.mjs`]) {
       assert.equal(bash(root, command, "dev-loop", COORDINATOR).decision, "allow", command);
     }
+  });
+});
+
+test("the hook denies a coordinator a direct interpreter run of a script outside the sanctioned roots, and leaves workers alone (issue 3600)", async () => {
+  await withRepo(async (root) => {
+    const outside = path.dirname(root);
+    for (const command of ["node /private/tmp/x.mjs", "bun /private/tmp/x.mjs", "bun run /private/tmp/x.ts", "python3 -I /private/tmp/x.py", "python3.12 -W ignore /private/tmp/x.py", "A=1 node --import tsx /private/tmp/x.mjs", `cd ${outside} && node x.mjs`, "python3 tmp/x.py", "node /var/tmp/x.mjs"]) {
+      const denied = bash(root, command, "dev-loop", COORDINATOR);
+      assert.equal(denied.decision, "deny", command);
+      assert.match(denied.reason, /sanctioned roots.*dev-loops-run --repo-root/s, command);
+      for (const role of ["developer", "fixer"]) assert.equal(bash(root, command, role).decision, "allow", `${role}: ${command}`);
+    }
+    for (const command of ["dev-loops-run scripts/loop/x.mjs", "node --version", "python3 -m json.tool /private/tmp/x.json"]) {
+      const allowed = bash(root, command, "dev-loop", COORDINATOR);
+      assert.equal(allowed.decision, "allow", `${command}: ${allowed.reason}`);
+    }
+  });
+});
+
+test("the hook allows a coordinator a script in a linked worktree and under the hook's toolchain root outside every repository (issue 3600)", async () => {
+  await withRepo(async (root) => {
+    const linked = path.join(root, "tmp", "worktrees", "w");
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, env: env() });
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    git("worktree", "add", "-q", linked);
+    assert.equal(bash(root, `node ${linked}/scripts/x.mjs`, "dev-loop", COORDINATOR).decision, "allow");
+    const plugin = path.join(path.dirname(root), "plugin");
+    fs.cpSync(path.dirname(BASH_HOOK), path.join(plugin, "hooks"), { recursive: true });
+    const hook = path.join(plugin, "hooks", path.basename(BASH_HOOK));
+    assert.equal(bash(root, `node ${plugin}/scripts/x.mjs`, "dev-loop", COORDINATOR, hook).decision, "allow");
+    assert.equal(bash(root, `node ${plugin}-other/x.mjs`, "dev-loop", COORDINATOR, hook).decision, "deny");
   });
 });
 
