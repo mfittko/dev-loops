@@ -33,6 +33,11 @@ write-findings-log\`, then \`dev-loops pr ready-for-review\` (or \`dev-loops pr
 restore-ready\` if CI is blocking) — instead of reconciling.
 Fail-closed guards:
   - Refuses to reconcile if any draft_gate evidence already exists on the PR.
+  - Refuses ("Viewer lookup failed") and writes nothing when a comment or review
+    needs the viewer lookup and \`gh api user\` fails. Recovery: make
+    \`gh api user\` return the login that posts gate verdicts (check it with
+    \`gh auth status\`; an installation token such as GITHUB_TOKEN cannot read
+    it), then rerun the command.
   - Requires CI to be green on the current head SHA before posting the
     reconciling gate comment unless config disables \`gates.draft.requireCi\`.
   - Refuses when the PR does not qualify for the light-mode inline carve-out
@@ -56,6 +61,7 @@ Output (stdout, JSON):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  { "ok": false, "error": "...", "recovery": "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR was reconciled and gate evidence posted
@@ -191,7 +197,7 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
   const draftGateConfig = resolveGateConfig(config, "draft");
   const initialEvidence = await detectCheckpointEvidence(
     { repo: options.repo, pr: options.pr },
-    { env, ghCommand, runChild, cwd: repoRoot }
+    { env, ghCommand, runChild, cwd: repoRoot, requireViewer: true }
   );
   const headSha = initialEvidence.currentHeadSha;
   if (!headSha) {
