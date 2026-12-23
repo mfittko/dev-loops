@@ -1233,7 +1233,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   // GATE-EXEC-CAP-BRAKES: `capBrakes` is `{ gate, round, cap, items, operatorCleared? }` for the gate whose round is posted at this head. The one policy
   // (decideCapRound) stops the lane before another fixer pass; only an operator focus decision that names the items clears the stop (`operatorCleared: true` routes past it), and a growth stop also exits by the operator-approved forecast edit of the linked issue.
-  // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round reruns the body-reading units, so it is no cap round and no fixer or body-only converged post applies.
+  // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round is a body-only rerun, so it is no cap round and no fixer or body-only converged post applies.
   // On draft_gate it applies only when the cap refuses the round: below the cap the ADR 0332 body-only converged post stays the route.
   const bodyOnlyRetire = input.bodyOnlyRetire === true && (input.draftRoundRefused === true || input.capBrakes?.gate === "pre_approval_gate");
   const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire }) : null;
