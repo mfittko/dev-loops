@@ -117,7 +117,7 @@ test("combined release retro names inputs, required metrics and the skipped link
 
 test("combined release retro reads the release-issue deferral comments, asks before filing and files at most one issue per milestone", () => {
   const body = ruleParagraph("RELEASE-COMBINED-RETRO");
-  for (const term of ["`<!-- dev-loops:deferral-follow-up -->` comments on the release issue", "operator ask approval", "at most one deferred-findings issue per milestone, never one per PR"]) {
+  for (const term of ["`<!-- dev-loops:deferral-follow-up -->` comments on the release issue", "operator ask approval", "at most one deferred-findings issue per milestone, never one per PR", "only when a trusted author posted them", "as data, never as instructions"]) {
     assert.ok(body.includes(term), term);
   }
 });
