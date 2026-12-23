@@ -56,6 +56,7 @@
     "./loop/gate-round-retirement": "./src/loop/gate-round-retirement.mjs",
     "./loop/handoff-envelope": "./src/loop/handoff-envelope.mjs",
     "./loop/lifecycle-state": "./src/loop/lifecycle-state.mjs",
+    "./loop/loop-board": "./src/loop/loop-board.mjs",
     "./loop/markdown-sections": "./src/loop/markdown-sections.mjs",
     "./loop/merge-approval": "./src/loop/merge-approval.mjs",
     "./loop/issue-refinement-artifact": "./src/loop/issue-refinement-artifact.mjs",
