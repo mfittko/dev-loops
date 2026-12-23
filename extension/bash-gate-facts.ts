@@ -67,20 +67,13 @@ export async function resolvePiBashGateFacts(
   readyGate: null;
 }> {
   const base = { command, role, enforceCoordinator: false as const, readyGate: null };
-  const checkMergePolicy = commandContainsGhPrMerge(command);
   // Unresolved checkout or policy inputs cannot prove the managed-repo rules are out of scope.
   const unresolved = { ...base, repoSlug: null, managedRepoSlug: null, inManagedContext: true, humanMergeOnly: true };
-  const repo = await probeRepoContext(exec, cwd, true).catch(() => null);
-  if (!repo?.repoRoot) return unresolved;
-  const { repoRoot, repoSlug, inManagedContext } = repo;
   let humanMergeOnly = false;
-  if (inManagedContext && checkMergePolicy) {
-    try {
-      // A preferred variant must not hide an unsafe candidate from the inspection.
-      for (const relativePath of POLICY_PATHS) inspectPolicyFile(repoRoot, path.join(repoRoot, relativePath));
-    } catch {
-      return unresolved;
-    }
+  const readMergePolicy = async ({ repoRoot, inManagedContext }: { repoRoot: string; inManagedContext: boolean }) => {
+    if (!inManagedContext) return;
+    // A preferred variant must not hide an unsafe candidate from the inspection.
+    for (const relativePath of POLICY_PATHS) inspectPolicyFile(repoRoot, path.join(repoRoot, relativePath));
     let unsafeRead = false;
     humanMergeOnly = await loadDevLoopConfigStrict({ repoRoot, readCheckoutFile(file: string) {
       try {
@@ -91,7 +84,10 @@ export async function resolvePiBashGateFacts(
       }
     } }).then(({ config }) => resolveHumanMergeOnly(config)).catch(() => true);
     // The loader may fall back after an unreadable bare file; an unsafe read never grants an exemption.
-    if (unsafeRead) return unresolved;
-  }
+    if (unsafeRead) throw new Error('Merge-policy input could not be verified');
+  };
+  const repo = await probeRepoContext(exec, cwd, true, commandContainsGhPrMerge(command) ? readMergePolicy : undefined).catch(() => null);
+  if (!repo?.repoRoot) return unresolved;
+  const { repoSlug, inManagedContext } = repo;
   return { ...base, repoSlug, managedRepoSlug: inManagedContext ? repoSlug : null, inManagedContext, humanMergeOnly };
 }

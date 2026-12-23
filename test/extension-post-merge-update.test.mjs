@@ -1260,8 +1260,9 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
 });
 
 // Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
-const cleanGit = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git";
-const localOriginProbe = `set -o pipefail; (${cleanGit} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
+const gitProbeEnv = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS";
+const cleanGit = `${gitProbeEnv} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git --git-dir=.git --work-tree=.`;
+const localOriginProbe = `set -o pipefail; (${gitProbeEnv} git rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
   + ` && ${cleanGit} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$') 2>/dev/null | head -c 16385`;
 
 function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git", duringOrigin } = {}) {

@@ -66,7 +66,7 @@ const PR_READY_GATE_TIMEOUT_MS = 30_000;
 type RepoContext = {
   repoRoot: string | null;
   repoSlug: string | null;
-  // If revalidation fails, only the previously verified managed status can survive.
+  // A positive operator marker can require refusal but cannot authorize using an unverified root.
   inManagedContext: boolean;
 };
 
@@ -148,6 +148,11 @@ function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
     if (dir === repoRoot || dir === path.dirname(dir)) return null;
   }
   const { dev, ino } = fs.statSync(repoRoot);
+  const inManagedContext = inspectManagedMarker(repoRoot, strict);
+  return inManagedContext === null ? null : { realCwd, dev, ino, gitBoundary, inManagedContext };
+}
+
+function inspectManagedMarker(repoRoot: string, strict: boolean): boolean | null {
   let inManagedContext = false;
   for (const ext of DEVLOOPS_CONFIG_VARIANTS) {
     try {
@@ -160,16 +165,17 @@ function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
       if (strict) throw error;
     }
   }
-  return { realCwd, dev, ino, gitBoundary, inManagedContext };
+  return inManagedContext;
 }
 
-// Read Git's local and worktree layers; do not let an inherited file, command
-// config, or global/system layer supply an origin that exempts a write.
-// Bound stdout before Pi buffers it, with one extra byte to detect truncation.
-// Git diagnostics are not used; preserve its failure status through the pipe.
+// Let Git enforce ownership with its protected config. Only after discovery
+// succeeds, read the checked-out .git entry explicitly with ambient config
+// disabled, so even local include selection cannot depend on an ambient origin.
+// Bound stdout before Pi buffers it; preserve Git's failure status through the pipe.
 const MAX_ORIGIN_PROBE_BYTES = 16 * 1024;
-const LOCAL_GIT = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git';
-const ORIGIN_PROBE = `set -o pipefail; (${LOCAL_GIT} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
+const GIT_PROBE_ENV = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS';
+const LOCAL_GIT = `${GIT_PROBE_ENV} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git --git-dir=.git --work-tree=.`;
+const ORIGIN_PROBE = `set -o pipefail; (${GIT_PROBE_ENV} git rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
   + ` && ${LOCAL_GIT} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$')`
   + ` 2>/dev/null | head -c ${MAX_ORIGIN_PROBE_BYTES + 1}`;
 
@@ -226,7 +232,12 @@ function originSourceSnapshot(file: string, required: boolean) {
   return stat;
 }
 
-export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string, strict = false): Promise<RepoContext> {
+export async function probeRepoContext(
+  exec: ExtensionHarnessAdapter['exec'],
+  cwd: string,
+  strict = false,
+  beforeConfirm?: (checkout: { repoRoot: string; inManagedContext: boolean }) => Promise<void>,
+): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
@@ -241,11 +252,20 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
 
   try {
     const repoRoot = fs.realpathSync.native(rootPath);
-    const before = inspectCheckout(repoRoot, cwd, strict);
-    if (!before) return unresolved;
+    let before: ReturnType<typeof inspectCheckout>;
+    try {
+      before = inspectCheckout(repoRoot, cwd, strict);
+    } catch (error) {
+      if (strict) throw error;
+      before = null;
+    }
+    if (!before) {
+      if (!strict) unresolved.inManagedContext = inspectManagedMarker(repoRoot, false) === true;
+      return unresolved;
+    }
     unresolved = { ...unresolved, inManagedContext: before.inManagedContext };
 
-    let repoSlug: string | null = null;
+    let confirmOrigin: (() => Promise<string | null>) | undefined;
     try {
       const options = { cwd: repoRoot, timeout: REPO_RESOLUTION_TIMEOUT_MS };
       const remote = await exec(ORIGIN_PROBE, options);
@@ -253,19 +273,26 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
       if (candidate) {
         // Confirm the live selector inputs as well as Git's captured selection.
         const sources = [...candidate.paths].map(([file, required]) => ({ file, required, before: originSourceSnapshot(file, required) }));
-        const confirm = await exec(ORIGIN_PROBE, options);
-        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout
-          && fs.realpathSync.native(candidate.topLevel) === repoRoot && sources.every(({ file, required, before }) => {
-            const after = originSourceSnapshot(file, required);
-            if (!after || !before) return after === before;
-            return after.dev === before.dev && after.ino === before.ino && after.size === before.size
-              && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
-          })) repoSlug = candidate.slug;
+        confirmOrigin = async () => {
+          const confirm = await exec(ORIGIN_PROBE, options);
+          const unchanged = confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout
+            && fs.realpathSync.native(candidate.topLevel) === repoRoot && sources.every(({ file, required, before }) => {
+              const after = originSourceSnapshot(file, required);
+              if (!after || !before) return after === before;
+              return after.dev === before.dev && after.ino === before.ino && after.size === before.size
+                && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
+            });
+          return unchanged ? candidate.slug : null;
+        };
       }
     } catch {
       // Keep the checkout when only the origin lookup fails.
     }
 
+    // A caller can load policy from the initial checkout, but no identity is
+    // returned until the live checkout and origin are confirmed after that read.
+    if (beforeConfirm) await beforeConfirm({ repoRoot, inManagedContext: before.inManagedContext });
+    const repoSlug = confirmOrigin ? await confirmOrigin().catch(() => null) : null;
     const after = inspectCheckout(repoRoot, cwd, strict);
     if (!after || after.realCwd !== before.realCwd || after.dev !== before.dev || after.ino !== before.ino
       || after.inManagedContext !== before.inManagedContext

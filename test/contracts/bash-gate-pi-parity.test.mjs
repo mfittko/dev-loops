@@ -33,8 +33,9 @@ fs.mkdirSync(cwd);
 fs.writeFileSync(config, mergeAllowedConfig);
 
 const rootProbe = "git rev-parse --show-toplevel";
-const localGit = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git";
-const remoteProbe = `set -o pipefail; (${localGit} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
+const gitProbeEnv = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS";
+const localGit = `${gitProbeEnv} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git --git-dir=.git --work-tree=.`;
+const remoteProbe = `set -o pipefail; (${gitProbeEnv} git rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
   + ` && ${localGit} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$') 2>/dev/null | head -c 16385`;
 const originOutput = (slug, topLevel = root) => `${root}/.git\n${root}/.git\n${topLevel}\nlocal\0file:.git/config\0remote.origin.url\nhttps://github.com/${slug}.git\0`;
 const assertProbe = (bin, argv, options, command, dir) => {
@@ -179,6 +180,42 @@ for (const [label, rootOutput, usable] of [
     }
     if (rootOutput !== `${root}\n`) {
       await assertPiProbeFailsClosed(() => ({ code: 0, stdout: rootOutput }));
+    }
+  });
+}
+
+for (const [kind, command] of [
+  ["nested boundary", "gh pr ready 42"],
+  ["missing boundary", `gh pr ready 42 -R ${slug}`],
+  ["unreadable boundary", `gh pr ready 42 -R ${slug}`],
+  ["outside Git", "gh pr ready 42 -R example/project"],
+]) {
+  test(`operator ready checkout revalidation: ${kind}`, async () => {
+    const scratch = fs.mkdtempSync(path.join(root, "ready-boundary-"));
+    const dir = kind === "nested boundary" ? path.join(scratch, "nested") : scratch;
+    const outside = kind === "outside Git";
+    try {
+      if (!outside) fs.writeFileSync(path.join(scratch, ".devloops.yaml"), mergeAllowedConfig);
+      if (kind === "nested boundary") fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+      if (kind === "unreadable boundary") fs.symlinkSync(path.join(scratch, "absent"), path.join(dir, ".git"));
+      const calls = [];
+      const hook = createPostMergeUpdateHook({
+        exec: createPiExtensionAdapter({ exec: async (bin, argv, options) => {
+          calls.push([bin, argv, options]);
+          return outside ? { code: 128, stdout: "" } : { code: 0, stdout: `${scratch}\n` };
+        } }).exec,
+        runCommand: async args => { calls.push(args); return { code: 0 }; },
+      });
+      const result = await hook.onUserBash({ command, cwd: dir });
+      assert.equal(calls.length, 1);
+      assertProbe(...calls[0], rootProbe, dir);
+      if (outside) assert.equal(result, undefined);
+      else {
+        assert.equal(result?.result.exitCode, 1);
+        assert.match(result.result.output, /could not revalidate the managed checkout/);
+      }
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 }
@@ -722,6 +759,83 @@ for (const manifestState of ["oversized", "unreadable"]) {
     }
   });
 }
+
+test("Git's configured ownership trust preserves local ready and self-update decisions", async () => {
+  const scratch = fs.mkdtempSync(path.join(root, "ownership-policy-"));
+  const global = path.join(scratch, "gitconfig");
+  const system = path.join(scratch, "gitconfig-system");
+  const checkout = path.join(scratch, "checkout");
+  const probeEnv = { ...env, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_SYSTEM: system, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" };
+  try {
+    fs.mkdirSync(checkout);
+    for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${slug}.git`]]) {
+      const setup = git(args, checkout);
+      assert.equal(setup.status, 0, setup.stderr);
+    }
+    fs.writeFileSync(path.join(checkout, ".devloops.yaml"), mergeAllowedConfig);
+    fs.writeFileSync(global, '[remote "origin"]\n  url = https://github.com/other/project.git\n');
+    const foreign = "gh pr ready 42 -R other/project";
+    const local = `gh pr ready 42 -R ${slug}`;
+    const adapter = checkoutExec(checkout, undefined, probeEnv);
+    assert.equal(runProbe("bash", rootProbe, { cwd: checkout, timeout: 5000 }, probeEnv).code, 128);
+    assertPiFactsFailClosed(await resolvePiBashGateFacts(adapter, checkout, foreign, null), foreign, "GATE-COMMENT-DRAFT-REQUIREMENTS");
+
+    const checks = [];
+    const hook = createPostMergeUpdateHook({ exec: adapter, runCommand: async args => {
+      checks.push(args);
+      return { code: 1, stderr: "no clean draft_gate evidence" };
+    } });
+    for (const trustFile of [global, system]) {
+      const original = fs.existsSync(trustFile) ? fs.readFileSync(trustFile, "utf8") : "";
+      fs.writeFileSync(trustFile, `${original}\n[safe]\n  directory = ${checkout}\n`);
+      assert.equal(await hook.onUserBash({ command: foreign, cwd: checkout }), undefined);
+      const result = await hook.onUserBash({ command: local, cwd: checkout });
+      assert.equal(result?.result.exitCode, 1);
+      assert.match(result.result.output, /no clean draft_gate evidence/);
+      assert.deepEqual(checks.splice(0), [{ command: `${PRE_PR_READY_GATE_SCRIPT} --repo ${slug} --pr 42`, cwd: checkout, timeout: 30000 }]);
+      fs.writeFileSync(trustFile, original);
+    }
+    fs.appendFileSync(system, `\n[safe]\n  directory = ${checkout}\n`);
+    const update = git(["remote", "set-url", "origin", "https://github.com/mfittko/dev-loops.git"], checkout);
+    assert.equal(update.status, 0, update.stderr);
+    await hook.onToolResult({ toolName: "bash", input: { command: "git merge main" } }, { cwd: checkout });
+    assert.equal(hook.getState().pendingPostMergeUpdate, true);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("Pi confirms merge identity after reading checkout policy", async () => {
+  const localMerge = `gh pr merge 5 -R ${slug}`;
+  const foreignMerge = "gh pr merge 5 -R other/project";
+  let policyRead = false;
+  let stable = false;
+  const openSync = fs.openSync;
+  const open = spyOn(fs, "openSync").mockImplementation((file, ...args) => {
+    if (file === config) policyRead = true;
+    return openSync(file, ...args);
+  });
+  try {
+    const adapter = createPiExtensionAdapter({ exec: async (bin, argv, options) => {
+      if (argv[1] === rootProbe) return exec(bin, argv, options);
+      assertProbe(bin, argv, options, remoteProbe, root);
+      return { code: 0, stdout: originOutput(stable || policyRead ? slug : "elsewhere/repo") };
+    } });
+    const facts = await resolvePiBashGateFacts(adapter.exec, cwd, localMerge, null);
+    assert.equal(policyRead, true);
+    assert.equal(facts.managedRepoSlug, null);
+    assert.equal(facts.readyGate, null);
+    assert.equal(decideBashGateDeny(facts)?.ruleId, "RAW-GH-PR-MERGE-BYPASS");
+
+    stable = true;
+    assert.equal(decideBashGateDeny(await resolvePiBashGateFacts(adapter.exec, cwd, foreignMerge, null)), null);
+    fs.writeFileSync(config, "version: 1\nautonomy:\n  humanMergeOnly: true\n");
+    assert.equal(decideBashGateDeny(await resolvePiBashGateFacts(adapter.exec, cwd, foreignMerge, null))?.ruleId, "STOP-HUMAN-MERGE-001");
+  } finally {
+    open.mockRestore();
+    fs.writeFileSync(config, mergeAllowedConfig);
+  }
+});
 
 test("Pi scopes managed body writes to the checkout origin despite inherited Git config", async () => {
   const GIT_CONFIG = path.join(root, "external-git-config");
