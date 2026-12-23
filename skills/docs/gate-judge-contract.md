@@ -185,8 +185,8 @@ node <dev-loops-package-root>/cli/index.mjs gate judge-pass --repo <owner/name> 
   --spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict <spec-authority-verdict-path> \
   [--prior-approvals <prior-approvals-path> --approvals-out <approvals-out-path>] \
   [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>] \
-  > tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
-jq -c '{counts, scopeDrift, overridden, questions}' tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
+  > <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json &&
+jq -c '{counts, scopeDrift, overridden, questions}' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
 ```
 
 The gate coordinator writes the durable findings log after `judge-pass`, or directly without `--judge-verdict` on a judge-skipped zero-finding round. After `judge-pass` it runs `dev-loops-run scripts/github/write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <current_head_sha> --findings-file <judge-pass --ledger-out> --judge-verdict <verdict-path> --spec-authority <identity-path>`, so the log carries the coerced dispositions and `upsert-checkpoint-verdict.mjs` accepts it without a rewrite. Omit `--execution-mode`: the writer derives it from the keyed emit plan. If the context bundle was relocated with `--tmp-root`, also pass that root as `--context-tmp-root` to both `judge-pass` and the writer. A `fanout_fanin` `draft_gate` or `pre_approval_gate` write without `--judge-verdict` refuses `judge_verdict_required` while the round has a judge plan with no verdict yet.
