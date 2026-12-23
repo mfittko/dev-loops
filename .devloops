@@ -235,7 +235,7 @@ models:
       pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
     dev:
       claude: sonnet
-      pi: openai-codex/gpt-6.2-sol:high
+      pi: openai-codex/gpt-6.3-astra:high
     high:
       claude: opus
       pi: openai-codex/gpt-6.3-astra:high
