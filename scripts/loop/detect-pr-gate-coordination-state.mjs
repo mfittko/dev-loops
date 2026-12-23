@@ -1188,8 +1188,8 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     unresolvedGateThreadCount,
     recordCarry: true,
   });
-  // When draft gate was re-passed on a different head, use its timestamp
-  // to reset the Copilot round count — only reviews after the re-pass count.
+  // When draft gate was re-passed on a different head, reset the Copilot round
+  // count — only reviews after the boundary that resolveDraftGateRoundResetMs returns count.
   // Shared with request-copilot-review so both scripts compute the same
   // completed round count / cap. Prefix matching for the head SHA lets
   // shortened SHAs (7+) from gate comments match the full headRefOid.

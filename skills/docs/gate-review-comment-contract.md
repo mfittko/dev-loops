@@ -522,6 +522,10 @@ follow-up relies on normal review/fix loops and the recurring per-head `pre_appr
   `GATE-COMMENT-INLINE-SEVERITY-FLOOR`.
 - After the PR leaves draft, existing clean `draft_gate` evidence remains valid as a
   one-time transition record. Later head changes do not invalidate this record.
+- A `draft_gate` body with a round header carries `<!-- dev-loops:round-started <loggedAt> -->`
+  on the line directly after the header marker, when the round's gate context is readable. The
+  Copilot round reset counts from the earlier of this value and the verdict post, and from the
+  post when the line is absent.
 - If a PR is already non-draft and no clean `draft_gate` evidence exists at all (no
   valid checkpoint verdict comment was ever posted), automation MUST fail closed and reconcile
   that missing draft-stage evidence before continuing.

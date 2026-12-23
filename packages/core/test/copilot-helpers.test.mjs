@@ -1103,6 +1103,51 @@ test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-
   assert.equal(reset.completedCopilotReviewRounds, 3);
 });
 
+const draftGateVerdict = ({ id, updatedAt, roundStartedAt, findings = "none" }) => ({
+  id,
+  updated_at: updatedAt,
+  body: [
+    "### Gate review: `draft_gate`",
+    "<!-- dev-loops:gate-findings-review draft_gate aaa1111 round=1 -->",
+    ...(roundStartedAt ? [`<!-- dev-loops:round-started ${roundStartedAt} -->`] : []),
+    "",
+    "**Reviewed head SHA:** `aaa1111`",
+    "**Verdict:** clean",
+    `**Findings summary:** ${findings}`,
+    "**Next action:** mark ready for review",
+  ].join("\n"),
+});
+
+test("a Copilot review on the gate head between round start and verdict post survives the head move and counts", () => {
+  const inRound = { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "aaa1111" }, submittedAt: "2026-05-31T19:30:00Z" };
+  const { draft_gate: draftGate } = summarizeGateReviewComments([draftGateVerdict({ id: 1, updatedAt: "2026-05-31T20:00:00Z", roundStartedAt: "2026-05-31T19:00:00.000Z" })]);
+  const result = summarizeCopilotReviews([inRound], { headSha: "def5678", draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha: "def5678" }) });
+  assert.deepEqual(result.effectiveCopilotReviews, [inRound]);
+  assert.equal(result.completedCopilotReviewRounds, 1);
+});
+
+test("roundStartedAt is read only from the line directly after the draft_gate header marker", () => {
+  const quoted = "see\n<!-- dev-loops:gate-findings-review draft_gate aaa1111 round=1 -->\n<!-- dev-loops:round-started 2020-01-01T00:00:00Z -->";
+  const comments = [draftGateVerdict({ id: 1, updatedAt: "2026-05-31T20:00:00Z", findings: quoted })];
+  assert.equal(summarizeGateReviewComments(comments).draft_gate.roundStartedAt, null);
+  assert.equal(summarizeGateReviewCommentMarkers(comments).draft_gate.roundStartedAt, null);
+});
+
+test("resolveDraftGateRoundResetMs falls back to updatedAt without a parseable roundStartedAt, and never moves past updatedAt", () => {
+  const base = { verdict: "clean", headSha: "aaa1111", updatedAt: "2026-05-31T20:00:00Z" };
+  for (const roundStartedAt of [undefined, null, "", "T:.", "2026-05-31T21:00:00Z"]) {
+    assert.equal(resolveDraftGateRoundResetMs({ draftGate: { ...base, roundStartedAt }, currentHeadSha: "def5678" }), Date.parse(base.updatedAt), String(roundStartedAt));
+  }
+});
+
+test("the newest draft_gate post's own round-started line, or its absence, sets the boundary", () => {
+  const { draft_gate: draftGate } = summarizeGateReviewComments([
+    draftGateVerdict({ id: 1, updatedAt: "2026-05-31T18:00:00Z", roundStartedAt: "2026-05-31T17:00:00Z" }),
+    draftGateVerdict({ id: 2, updatedAt: "2026-05-31T20:00:00Z" }),
+  ]);
+  assert.equal(resolveDraftGateRoundResetMs({ draftGate, currentHeadSha: "def5678" }), Date.parse("2026-05-31T20:00:00Z"));
+});
+
 test("sanitizeCopilotSummonTokens wraps bare @copilot and /copilot* tokens in backticks", () => {
   assert.equal(
     sanitizeCopilotSummonTokens("please @copilot re-review this"),
