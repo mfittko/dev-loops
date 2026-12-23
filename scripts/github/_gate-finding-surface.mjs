@@ -1139,7 +1139,9 @@ export function filterTrustedRoundInputs(items, viewerLogin) {
  * (ADR 0248): trusted by association (maintainer or Copilot) or authored by the
  * authenticated viewer (the gate poster's own identity, which may be a bot).
  * The viewer lookup runs only when an untrusted candidate exists; a failed
- * lookup trusts by association only (fail closed).
+ * lookup trusts by association only. With `runtime.requireViewer`, a failed
+ * lookup throws a `viewer_lookup_failed` refusal instead, for a caller that
+ * treats a missing verdict as permission to write.
  */
 export async function resolveTrustedEvidencePredicate(candidates, runtime) {
   const trustedByAssociation = (c) => isTrustedRestComment(c, { allowCopilot: true });
@@ -1147,7 +1149,13 @@ export async function resolveTrustedEvidencePredicate(candidates, runtime) {
   if (candidates.some((c) => !trustedByAssociation(c))) {
     try {
       viewerLogin = await resolveAuthenticatedLogin(runtime);
-    } catch {
+    } catch (cause) {
+      if (runtime.requireViewer === true) {
+        const error = new Error("Viewer lookup failed, so gate evidence posted by the viewer cannot be seen. Refusing to continue.", { cause });
+        error.code = "viewer_lookup_failed";
+        error.recovery = "make `gh api user` return the login that posts gate verdicts (check it with `gh auth status`; an installation token such as GITHUB_TOKEN cannot read it), then rerun the command";
+        throw error;
+      }
       viewerLogin = null;
     }
   }
