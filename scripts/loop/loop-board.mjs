@@ -24,7 +24,7 @@ last 24 hours, plus the pending operator actions. Units with nextAction report_d
 It writes nothing to GitHub. Prints JSON.
 It runs no git fetch. A board read does not record a base-only carried verdict, so it can show a
 gate as needed. The base check uses the last fetched origin ref, so approve merge can show for a
-head that is behind its base.
+head that is behind its base. An old origin ref can also show a false size growth stop as unblock.
 Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
   --json         Accepted for symmetry; the output is always JSON
@@ -103,7 +103,7 @@ export async function runCli(argv = process.argv.slice(2), {
   }
   if (opts.help) { stdout.write(`${USAGE}\n`); return; }
 
-  const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd));
+  const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd), { errorMessage: "Repo auto-detection failed. Set origin remote or use --repo." });
   const repoRoot = resolveRepoRoot(cwd);
   const mainRoot = resolveRepoCoordinationRoot(cwd);
   // No run identity: a board read must neither refresh, release nor be refused by any runner claim.
@@ -112,7 +112,7 @@ export async function runCli(argv = process.argv.slice(2), {
     cwd: mainRoot,
     env: Object.fromEntries(Object.entries(env).filter(([key]) => !ASYNC_CONTEXT_ENV_MARKERS.includes(key))),
     runChild: boundedRunChild,
-    // Skips the detector's carried-verdict comment, its local judge-file write and its stale or exited runner claim refusal.
+    // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
     readOnly: true,
     // The detector drops these two checks for an injected runChild unless they are passed.
     checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),

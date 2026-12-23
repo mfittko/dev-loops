@@ -76,7 +76,13 @@ test("an absent coordination directory gives an empty board", async () => {
   });
 });
 
-for (const args of [["--nope"], ["extra"], ["--repo"], ["--repo", "../x"]]) {
+test("a failed repo auto-detection names --repo", async () => {
+  await withTempDir(async (dir) => {
+    await assert.rejects(runCli([], { cwd: dir, env: {} }), /Repo auto-detection failed\. Set origin remote or use --repo\./);
+  });
+});
+
+for (const args of [["--nope"],["extra"], ["--repo"], ["--repo", "../x"]]) {
   test(`${args.join(" ")} prints a JSON error on stderr and exits 2`, async () => {
     const result = await runNode(scriptPath, args);
     assert.equal(result.code, 2, result.stderr);
