@@ -95,7 +95,7 @@ failing precondition. Only when every precondition holds does it merge and retur
 `{ ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, ... }` under the standard
 `--jq`/`--silent` base-CLI contract. It reuses `detect-checkpoint-evidence` for the
 draft_gate / current-head pre_approval_gate / threads / runner-lock / fan-out-provenance set.
-The orchestrator passes the operator focus file of the PR's gate rounds, when one exists, as `--operator-focus-file <path>` to both the `--check` run and the merge, so the deferral follow-up step skips each finding that the operator rejected (ADR 4242). The file also closes each act item that the operator rejected at the act-list check (ADR 4271).
+The orchestrator passes the operator focus file of the PR's gate rounds, when one exists, as `--operator-focus-file <path>` to both the `--check` run and the merge, so the deferral follow-up step skips each finding that the operator rejected (ADR 4242). The file also closes each act item that the operator rejected at the act-list check (ADR 4271), and `merge-pr.mjs` lists those dropped act items with their decision text under `droppedActItems` in the merge and `--check` results. A `--check` result with a failed evidence check lists no dropped items, so an empty list there does not show that the file closed nothing.
 
 - The wrapper includes the `merge_owner_required` precondition (ADR 3897). This runtime guard is the merge-owner boundary: the check runs inside the script, so it applies to every spelling of the script path.
   - Grant: a one-use file with a random 32-character hex name, mode 0600, in `<approval directory>/merge-owner/` (mode 0700, the directory of `MERGE-ASK-APPROVAL`). It holds the command text and binds no head or session.
