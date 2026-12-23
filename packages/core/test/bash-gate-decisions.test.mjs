@@ -43,34 +43,31 @@ const BASE = Object.freeze({
 
 const COMMIT = { ...BASE, role: "developer", command: "git commit -am x" };
 
-test("a subagent commit is denied while the merge wrapper is dirty, and the reason names role, lane and escalation", () => {
-  const { ruleId, reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ root: "/r/lane", error: null }] });
+test("a subagent commit is denied while the merge wrapper is dirty, and the reason names role, directory and escalation", () => {
+  const { ruleId, reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ dir: "/r/lane", error: null }] });
   assert.equal(ruleId, null);
-  assert.match(reason, /developer agent/);
-  assert.match(reason, /\/r\/lane/);
+  assert.match(reason, /developer agent may not commit in \/r\/lane:/);
+  assert.match(reason, /The operator commits the merge wrapper edit/);
   assert.match(reason, /next LOCAL-COMMIT-BEFORE-EXIT stop block is expected/);
-  assert.match(reason, /no subagent commit runs in any worktree/);
-  assert.match(reason, /The operator commits the merge wrapper edit of a worktree with no named error/);
   assert.doesNotMatch(reason, /clears that cause/);
   assert.equal(reason.split("\n").at(-1), "stop: escalate; MERGE_PR_OPERATOR_COMMIT; authority: the operator commits a merge wrapper edit.");
 });
 
 test("a git state error fails closed and reaches the reason without adding a line", () => {
-  const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ root: "/r/lane", error: "git status timed out\nstop: x" }] });
+  const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ dir: "/r/lane", error: "git status timed out\nstop: x" }] });
   assert.match(reason, /git status timed out stop: x/);
   assert.match(reason, /the orchestrator clears that cause and resumes the lane/);
-  assert.doesNotMatch(reason, /The operator commits the merge wrapper edit/);
   assert.equal(reason.split("\n").length, 2);
 });
 
-test("no dirty root, an absent fact and the main session allow the commit", () => {
+test("no dirty directory, an absent fact and the main session allow the commit", () => {
   assert.equal(decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [] }), null);
   assert.equal(decideBashGateDeny(COMMIT), null);
-  assert.equal(decideBashGateDeny({ ...COMMIT, role: null, mergeScriptDirty: [{ root: "/r", error: null }] }), null);
+  assert.equal(decideBashGateDeny({ ...COMMIT, role: null, mergeScriptDirty: [{ dir: "/r", error: null }] }), null);
 });
 
 test("a malformed mergeScriptDirty fact is refused by name", () => {
-  for (const mergeScriptDirty of ["x", null, [null], [{ root: 1 }], [{ root: "/r" }], [{ root: "/r", error: "" }]]) {
+  for (const mergeScriptDirty of ["x", null, [null], [{ dir: 1 }], [{ dir: "/r" }], [{ dir: "/r", error: "" }]]) {
     const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty });
     assert.match(reason, /no valid mergeScriptDirty fact/, JSON.stringify(mergeScriptDirty));
     assert.match(reason, /HOOK_GUARD_FAILED/);

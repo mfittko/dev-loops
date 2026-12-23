@@ -229,6 +229,21 @@ export function shellSegments(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR).map((s) => s.trim()).filter(Boolean);
 }
 
+// A literal `-C` word only: a `$`, backtick or leading `~` word is expanded by the shell and cannot name the target.
+const GIT_COMMIT_SEGMENT = /^git\s+(?:-C\s+("[^"$`]*"|'[^']*'|(?!~)[^\s'"$`]+)\s+)?commit(?:\s|$)/;
+
+/**
+ * The target directory of each `git commit` or `git -C <path> commit` segment: the unquoted `-C` path, else `cwd` (ADR 4299).
+ * Every other commit form is outside the ceiling of that ADR: do not add forms here.
+ * @param {string} command @param {string} cwd @returns {string[]}
+ */
+export function gitCommitTargets(command, cwd) {
+  return shellSegments(command).flatMap((segment) => {
+    const match = segment.match(GIT_COMMIT_SEGMENT);
+    return match ? [match[1] ? stripSurroundingQuotes(match[1]) : cwd] : [];
+  });
+}
+
 /** A run of leading `NAME=value` env assignments. */
 const ENV_ASSIGNMENT_RUN = "(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*";
 

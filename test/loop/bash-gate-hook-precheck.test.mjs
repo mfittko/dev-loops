@@ -629,8 +629,7 @@ test("sanctioned comment writers and reads stay allowed; an unmanaged repo is un
       "echo $(printf $'\\t') `tr $'\\n' ' ' < f`",
       "gh pr list --jq $'.title'",
       "gh pr list --json number | tr $'\\n' ' '",
-      // Not `git commit`: that runs the merge wrapper state check (ADR 4299) over this machine's real worktrees.
-      "git tag -m $'fix gh pr view\\nbody' v1",
+      "git commit -m $'fix gh pr view\\nbody'",
       "git status",
     ]) {
       for (const agentType of [undefined, "developer"]) assert.equal(bash(root, command, agentType).decision, "allow", command);

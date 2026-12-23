@@ -46,10 +46,29 @@ import {
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  gitCommitTargets,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
 import { decideBashGate } from "../src/claude/hook-decisions.mjs";
+
+test("gitCommitTargets reads the target of each `git commit` and `git -C <path> commit` segment", () => {
+  for (const [command, targets] of [
+    ["git commit", ["/cwd"]],
+    ["git commit -am x", ["/cwd"]],
+    ["git -C /p commit -m x", ["/p"]],
+    ["git -C '/p q' commit", ["/p q"]],
+    ['git -C "/p" commit', ["/p"]],
+    ["git -C rel add -A && git -C rel commit -m x; git commit", ["rel", "/cwd"]],
+    ["git commit-tree HEAD^{tree}", []],
+    ["git -c x=y commit", []],
+    ["git -C a -C b commit", []],
+    ["FOO=1 git commit", []],
+    ["cd /p && git log --grep commit", []],
+    ['git -C "$WT" commit', []],
+    ["git -C ~/p commit", []],
+  ]) assert.deepEqual(gitCommitTargets(command, "/cwd"), targets, command);
+});
 
 test("TARGET_REPO_SLUG is the dev-loops repo", () => {
   assert.equal(TARGET_REPO_SLUG, "mfittko/dev-loops");

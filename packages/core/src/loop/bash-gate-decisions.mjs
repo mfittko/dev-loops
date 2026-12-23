@@ -264,7 +264,7 @@ const ADAPTER_FACTS = Object.freeze([
   // Optional (ADR 4299): an absent key means the adapter does not check the merge wrapper state.
   ["mergeScriptDirty", (value) =>
     value === undefined
-    || (Array.isArray(value) && value.every((entry) => typeof entry?.root === "string"
+    || (Array.isArray(value) && value.every((entry) => typeof entry?.dir === "string"
       && (entry.error === null || (typeof entry.error === "string" && entry.error.length > 0))))],
 ]);
 
@@ -288,22 +288,21 @@ export function decideMergePrOwnerDeny({ command, role }) {
 }
 
 /**
- * ADR 4299: a subagent may not commit while the merge wrapper in a checked worktree differs from HEAD, or git cannot report it.
- * The adapter computes `mergeScriptDirty` only for a commit command; the operator commits the edit.
- * @param {{role: string|null|undefined, mergeScriptDirty?: {root: string, error: string|null}[]}} params
+ * ADR 4299: a subagent may not commit in a directory where the merge wrapper differs from HEAD, or where git cannot report it.
+ * The adapter computes `mergeScriptDirty` for the target directories of a commit command; the operator commits the edit.
+ * @param {{role: string|null|undefined, mergeScriptDirty?: {dir: string, error: string|null}[]}} params
  * @returns {{ruleId: null, reason: string}|null}
  */
 export function decideMergeScriptCommitDeny({ role, mergeScriptDirty }) {
   if (typeof role !== "string" || !mergeScriptDirty?.length) return null;
   // Collapse whitespace so a path or git error cannot add a marker-looking line.
   const flat = (text) => text.replace(/\s+/g, " ");
-  const lanes = mergeScriptDirty.map(({ root, error }) => (error ? `${flat(root)} (${flat(error)})` : flat(root))).join(", ");
+  const dirs = mergeScriptDirty.map(({ dir, error }) => (error ? `${flat(dir)} (${flat(error)})` : flat(dir))).join(", ");
   return {
     ruleId: null,
     reason: withHookMarker("MERGE_PR_OPERATOR_COMMIT",
-      `The ${flat(normalizeAgentType(role))} agent may not commit: no subagent commit runs in any worktree while these worktrees are in this state: ${lanes}; scripts/github/merge-pr.mjs there differs from HEAD, or its state cannot be verified. ` +
-      (mergeScriptDirty.some(({ error }) => !error) ? "The operator commits the merge wrapper edit of a worktree with no named error. " : "") +
-      (mergeScriptDirty.some(({ error }) => error) ? "For a worktree with a named error, the orchestrator clears that cause and resumes the lane. " : "") +
+      `The ${flat(normalizeAgentType(role))} agent may not commit in ${dirs}: scripts/github/merge-pr.mjs there differs from HEAD, or git cannot report its state. The operator commits the merge wrapper edit. ` +
+      (mergeScriptDirty.some(({ error }) => error) ? "For a directory with a named git error, the orchestrator clears that cause and resumes the lane. " : "") +
       "Hand back with your changes uncommitted. The next LOCAL-COMMIT-BEFORE-EXIT stop block is expected, and the second stop passes."),
   };
 }
@@ -362,8 +361,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   boundary (`DEVLOOPS_COORDINATOR_READONLY=1`). Default fail-open.
  * @param {{passed: boolean, error: string|null}|null} [params.readyGate] - Draft-gate evidence
  *   probe result for the command's PR; null when the adapter did not probe.
- * @param {{root: string, error: string|null}[]} [params.mergeScriptDirty] - Checked worktrees whose merge wrapper differs
- *   from HEAD (ADR 4299); absent when the adapter does not check.
+ * @param {{dir: string, error: string|null}[]} [params.mergeScriptDirty] - Commit target directories whose merge wrapper
+ *   differs from HEAD or cannot be read (ADR 4299); absent when the adapter does not check.
  * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
  *   `ruleId` is null for the four inline denies that carry no registered rule ID (the merge wrapper
  *   commit deny among them) and for the missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
