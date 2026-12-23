@@ -69,6 +69,21 @@ test("a rejected-only copy never shadows another checkout's copy with an open ac
   });
 });
 
+test("the act list reports each dropped act item once, across copies, and none when nothing matches", async () => {
+  const other = { ...ACT_ITEM, summary: "other item" };
+  const rejected = new Set([fingerprintFinding(ACT_ITEM)]);
+  await withLedgerRepos([{ findings: [ACT_ITEM, other] }], async (repo) => {
+    const { enforcement } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, rejected);
+    assert.deepEqual(enforcement.actList.dropped, [fingerprintFinding(ACT_ITEM)]);
+    const unmatched = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, new Set(["no-such-fingerprint"]));
+    assert.deepEqual(unmatched.enforcement.actList.dropped, []);
+  });
+  await withLedgerRepos([{ findings: [ACT_ITEM] }, { findings: [ACT_ITEM, other] }], async (repo) => {
+    const { enforcement } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, rejected);
+    assert.deepEqual(enforcement.actList.dropped, [fingerprintFinding(ACT_ITEM)]);
+  });
+});
+
 test("a decline-closed act item with no operator closure keeps the failure and names the operator reject: recovery", async () => {
   await withLedgerRepos([{ findings: [ACT_ITEM] }], async (repo) => {
     // A decline lives on the gate thread only; the merge check does not read it.

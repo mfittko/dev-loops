@@ -164,7 +164,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
  */
 export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170",
+  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
@@ -480,7 +480,11 @@ function decideBashGateDenyUnmarked(facts) {
         "sleep <s>; done` with integer <n> and <s>, <n> times <s> at most 170, and only for/break/sleep/test/[/grep/pgrep/jq/echo " +
         "commands) — nohup/disown/tmux/screen detach, other while-sleep-poll loops, and bare-`&` " +
         "backgrounding of a probe/wait script are barred for the coordinator and every subagent (a " +
-        "backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+        "backgrounded wait orphans under Claude Code, which has no async wake to join it). Every word of the " +
+        "loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option " +
+        "such as `--quiet` makes it an unbounded loop. A command that only names a detach word inside a " +
+        "pattern, such as an awk program, is denied too: search with rg or grep, or put the awk program in a " +
+        "file and run awk -f prog.awk.",
     };
   }
 
