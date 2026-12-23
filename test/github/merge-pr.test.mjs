@@ -288,13 +288,13 @@ test("deferral_target_closing passes a last slice (no reopen line names the issu
   }
 });
 
-test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second follow-up issue is filed", async () => {
+test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second deferral record is posted", async () => {
   const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { state: "MERGED", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" } });
   runtime.postMergeSteps.deferralFollowUp = async () => { calls.postMerge.push("deferralFollowUp"); return { ok: true }; };
   await assert.rejects(() => mergePr(baseOptions(), runtime), /mergeable/);
   assert.equal(mergeCalls(calls).length, 0);
   assert.deepEqual(calls.postMerge, []);
-  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "create"), false);
+  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "comment"), false);
 });
 
 test("deferral_target_closing: --check lists it with the other failures", async () => {
