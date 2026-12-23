@@ -8,6 +8,7 @@ Amends the remedy row "Head equal to the baseline, or no PR-own commit, with ope
 
 Amended by [issue 3604](https://github.com/mfittko/dev-loops/issues/3604), 2026-11-27: a second exit covers a posted round of PR-body act items on `pre_approval_gate` at every round and on `draft_gate` past the cap; below the cap on `draft_gate` the body-only converged post stays the route. When the open act items of the posted findings log are all PR-body items and the live PR body digest differs from the `prBodySha256` that log recorded, a full emission retires the body-reading units of the round automatically and reruns only them (`GATE-EXEC-BODY-ONLY-RERUN`). The rerun is no cap round. `pre_approval_gate` still reviews the body edit, so the backstop of this record holds. Decision 4 and the body-only converged post stay as written.
 Amended by [issue 4194](https://github.com/mfittko/dev-loops/issues/4194), 2026-12-20: the `round_cap_reached` refusal of `upsert-checkpoint-verdict.mjs` names `--converged-json` only on `draft_gate` when an unconverged `findings_present` verdict is posted at the head. Otherwise it names the PR-body edit and the body-only rerun. Decision 4 text stays as written.
+Amended by [3938](./3938-body-only-rerun-covers-body-item-angles.md): the scoped body-only retirement also re-runs each unit that holds an angle of an open remedyKind "pr_body" act item.
 
 ## Context
 

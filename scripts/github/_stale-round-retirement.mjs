@@ -1,7 +1,7 @@
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
-import { listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
 import { readEmitPlan, retireGateRound } from "./retire-gate-round.mjs";
@@ -58,7 +58,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }) 
 /**
  * Retire the undispatched or finished round of one gate at one head, through retire-gate-round's logic, so a rebuilt
  * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings
- * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`. A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
+ * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`; it also retires each of the caller's `units` that holds an angle of an open PR-body act item. A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
  * with a live sentinel (no valid artifact for its unit newer than it): its reviewer may still be running. An error other
  * than ENOENT while probing the round throws, so the guards fail closed.
  *
@@ -85,13 +85,17 @@ export async function retireStaleRound(args) {
   }
 }
 
+const angleKey = (angle) => baseAngleName(String(angle)).toLowerCase();
+
 /**
- * The body digest a posted ledger read when the round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
- * every one a PR-body item, and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
+ * `{ priorBody, itemAngles }` of a posted ledger whose round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
+ * every one a PR-body item, and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. `itemAngles` are the angle keys of those items. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
  */
-async function readBodyOnlySupersededDigest(ledgerPath, currentPrBodySha256) {
+async function readBodyOnlySuperseded(ledgerPath, currentPrBodySha256) {
   try {
-    return bodyOnlySupersededDigest(JSON.parse(await readSealed(ledgerPath)), currentPrBodySha256);
+    const log = JSON.parse(await readSealed(ledgerPath));
+    const priorBody = bodyOnlySupersededDigest(log, currentPrBodySha256);
+    return priorBody === null ? null : { priorBody, itemAngles: listOpenActItems(log.findings).map((item) => angleKey(item.angle)) };
   } catch {
     return null;
   }
@@ -107,7 +111,7 @@ async function readStaleSpecDigest(ledgerPath, loadedDigests) {
   }
 }
 
-/** {@link readBodyOnlySupersededDigest} over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
+/** The {@link readBodyOnlySuperseded} condition over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
 export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
   if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
   const open = listOpenActItems(log.findings);
@@ -115,7 +119,7 @@ export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
 }
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, wholeRound = false }) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false }) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
@@ -158,9 +162,9 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     if (await exists(marker)) {
       // GATE-EXEC-ROUND-RETIREMENT: a round whose open act items are all PR-body items and whose body digest is stale retires; the ledger stays as a retained round.
       // The scoped rerun needs at least one body-reading unit; a caller that names none (or an empty list) keeps the refusal, since retiring would rerun nothing (issue 3667). `wholeRound` reruns every unit, so it needs no list.
-      const priorBody = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySupersededDigest(marker, currentPrBodySha256) : null;
-      if (priorBody !== null) {
-        supersededBodies.push({ marker, priorBody });
+      const superseded = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySuperseded(marker, currentPrBodySha256) : null;
+      if (superseded !== null) {
+        supersededBodies.push({ marker, ...superseded });
         continue;
       }
       // A whole-round rebuild also retires a ledger whose recorded spec digest differs from every loaded one; the ledger stays as a retained round and every angle reruns.
@@ -198,13 +202,19 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     ? `automatic: SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT stopped the round and the spec changed (specDigest ${shortDigest(stopped.pinnedDigest)} to ${[currentSpecDigest, ...otherSpecDigests].map(shortDigest).join(" or ")}); no verdict was posted`
     : "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";
   const distinctRecords = recordsTmpRoot !== tmpRoot && recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
-  // A body-only round retires only the units that hold a body-reading angle (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
+  // A body-only round retires only the units that hold a body-reading angle or an angle of an open PR-body act item (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
   // `wholeRound` (the writer's prefix change reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
-  const bodyOnlyScopes = supersededBodies.length > 0 && !wholeRound ? bodyReadingUnits.map((unit) => unit.scope) : null;
+  let scopedUnits = null;
+  if (supersededBodies.length > 0 && !wholeRound) {
+    const itemAngles = new Set(supersededBodies.flatMap((body) => body.itemAngles));
+    const itemUnits = units.filter((unit) => unit.angles.some((angle) => itemAngles.has(angleKey(angle))));
+    scopedUnits = [...new Map([...bodyReadingUnits, ...itemUnits].map((unit) => [unit.scope, unit])).values()];
+  }
+  const bodyOnlyScopes = scopedUnits?.map((unit) => unit.scope) ?? null;
   let findingsOpt = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
   let scopedOpt = {};
   if (bodyOnlyScopes) {
-    const artifacts = bodyReadingUnits.flatMap((unit) => unit.angles).map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`));
+    const artifacts = scopedUnits.flatMap((unit) => unit.angles).map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`));
     const findingsFiles = [];
     for (const file of artifacts) if (await exists(file)) findingsFiles.push(file);
     findingsOpt = { noFindingsArtifacts: true, findingsFiles };
