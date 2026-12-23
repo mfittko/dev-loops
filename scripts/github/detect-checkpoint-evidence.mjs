@@ -889,6 +889,7 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, reje
   let unreadable = null;
   let open = null;
   let unjudged = null;
+  const dropped = new Set();
   for (const root of checkouts) {
     const full = path.resolve(root, ledgerPath);
     let parsed;
@@ -913,13 +914,18 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, reje
       continue;
     }
     // Filtered per copy, so a copy that holds only rejected items never shadows one with a still-open item.
-    const items = listOpenActItems(parsed.findings).filter((f) => !rejectedActFps.has(fingerprintFinding(f)));
+    const items = listOpenActItems(parsed.findings).filter((f) => {
+      const fingerprint = fingerprintFinding(f);
+      if (!rejectedActFps.has(fingerprint)) return true;
+      dropped.add(fingerprint);
+      return false;
+    });
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
     const unjudgedCount = parsed.findings.filter((f) => !f?.judgeDisposition).length;
     if (!unjudged && markerExecutionMode !== "inline_single_agent" && unjudgedCount > 0) unjudged = { path: full, count: unjudgedCount };
   }
-  return exists ? { ledgerPath, unreadable, open, unjudged } : null;
+  return exists ? { ledgerPath, unreadable, open, unjudged, dropped: [...dropped] } : null;
 }
 // The --head-declared-keys value uses the shared strict schema (invalid input is an empty set).
 export { parseHeadDeclaredKeys };
