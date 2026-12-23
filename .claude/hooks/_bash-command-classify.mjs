@@ -1802,7 +1802,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
- * There an `eval` counts a loop or a sleep from its text, and after a word that is no `case` label no head runs a written script. ADR 0244 states the ceiling.
+ * There an `eval` counts a loop or a sleep from its text, and after a word that is no `case` label no head runs a written script. ADR 4267 states the ceiling.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1877,6 +1877,7 @@ export function commandIsSleepLoop(command) {
       if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length) flat([{ ...seg, words: seg.words.slice(j + 1) }], text, body);
       // A loop opened mid-segment: after a `{` (function body) or inside `<(` / `>(` (process substitution).
       words.forEach((w, i) => {
+        if (body && i > 1) return; // the outer segment scans these words; a glued `)` tail can replace only word 0
         const open = i > 0 && (words[i - 1] === "{" || /^[\w.-]+\(\)\{$/.test(words[i - 1])) && !seg.words[i - 1].single && !seg.words[i - 1].double && !seg.words[i - 1].ansi; // a quoted `{` is text
         if ((open || /^[<>]\(/.test(w)) && LOOP.test(w.replace(/^[<>]?\(+/, ""))) heads.push("while");
         if (open) heads.push(headAt(words, i).head); // a sleep inside a function body
