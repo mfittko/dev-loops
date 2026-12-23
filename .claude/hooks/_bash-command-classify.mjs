@@ -1831,11 +1831,16 @@ export function commandIsSleepLoop(command) {
     if (k >= words.length) return { j: k, head: undefined };
     const w = [words[k].replace(/^(?:do|then|else)(?=\()/, "").replace(/^\(+/, ""), ...words.slice(k + 1)]; // `do(sleep`: the keyword glued to a subshell
     const rest = stripLeadingWrappers(w.join(" "));
+    const all = w.join(" ");
+    const blank = all.length - all.trimEnd().length;
     let j = 0;
-    for (let i = 0; i < w.length; i++) {
-      const tail = w.slice(i).join(" ");
-      if (tail.trim().length < rest.length) break; // stripLeadingWrappers trims, then never lengthens, so no shorter trimmed tail can strip to rest
-      if (stripLeadingWrappers(tail) === rest) j = i;
+    for (let i = w.length - 1, len = -1; i >= 0; i--) {
+      len += w[i].length + 1;
+      // stripLeadingWrappers trims, then never lengthens, so a suffix shorter than rest after the trailing blank cannot match
+      if (len - blank >= rest.length && stripLeadingWrappers(w.slice(i).join(" ")) === rest) {
+        j = i;
+        break;
+      }
     }
     const head = rest.split(/\s+/, 1)[0];
     // zsh `repeat <n> cmd` may keep the body in the same segment: mark the loop and read the word after the count as the head.
