@@ -1151,7 +1151,7 @@ export async function resolveTrustedEvidencePredicate(candidates, runtime) {
       viewerLogin = await resolveAuthenticatedLogin(runtime);
     } catch (cause) {
       if (runtime.requireViewer === true) {
-        const error = new Error("Viewer lookup failed, so gate evidence posted by the viewer cannot be seen. Refusing to continue.", { cause });
+        const error = new Error(`Viewer lookup failed (${cause.message}), so gate evidence posted by the viewer cannot be seen. Refusing to continue.`, { cause });
         error.code = "viewer_lookup_failed";
         error.recovery = "make `gh api user` return the login that posts gate verdicts (check it with `gh auth status`; an installation token such as GITHUB_TOKEN cannot read it), then rerun the command";
         throw error;

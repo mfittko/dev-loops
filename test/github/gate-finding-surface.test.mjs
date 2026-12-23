@@ -1794,7 +1794,8 @@ test("resolveTrustedEvidencePredicate with requireViewer refuses a failed viewer
   const runChild = async () => ({ code: 1, stdout: "", stderr: "HTTP 403" });
   await assert.rejects(
     () => resolveTrustedEvidencePredicate([NONE_BOT_COMMENT], { env: {}, ghCommand: "gh", runChild, requireViewer: true }),
-    (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery) && err.cause instanceof Error,
+    (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery) && err.cause instanceof Error
+      && err.message.startsWith("Viewer lookup failed") && err.message.includes(err.cause.message),
   );
 });
 

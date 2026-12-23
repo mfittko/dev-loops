@@ -33,7 +33,7 @@ write-findings-log\`, then \`dev-loops pr ready-for-review\` (or \`dev-loops pr
 restore-ready\` if CI is blocking) — instead of reconciling.
 Fail-closed guards:
   - Refuses to reconcile if any draft_gate evidence already exists on the PR.
-  - Refuses (viewer_lookup_failed) and writes nothing when a comment or review
+  - Refuses ("Viewer lookup failed") and writes nothing when a comment or review
     needs the viewer lookup and \`gh api user\` fails. Recovery: make
     \`gh api user\` return the login that posts gate verdicts (check it with
     \`gh auth status\`; an installation token such as GITHUB_TOKEN cannot read
@@ -61,6 +61,7 @@ Output (stdout, JSON):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  { "ok": false, "error": "...", "recovery": "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR was reconciled and gate evidence posted
