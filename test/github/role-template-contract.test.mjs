@@ -896,7 +896,7 @@ test("the bound template pull checks the context bytes before it prints the temp
     const pulled = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
     assert.equal(refusalOf(pulled).refusal, "local_materialization_integrity_failure");
     assert.equal(pulled.stdout.includes("coordinator role template"), false, "nothing of the template is printed");
-    assert.equal(existsSync(templateReceiptPath(receiptRoot(root), unit.workOrderRef)), false, "no template receipt is written");
+    assert.equal(existsSync(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity)), false, "no template receipt is written");
   });
 });
 
@@ -910,11 +910,11 @@ test("a result counts only when it postdates the later of the context receipt an
     await writeFile(result, "{}");
     const query = { ...freshQuery(root, unit), resultPath: result };
     const at = (file, seconds) => utimes(file, seconds, seconds);
-    await at(pullReceiptPath(receiptRoot(root), unit.workOrderRef), 1000);
+    await at(pullReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 1000);
     await at(result, 2000);
-    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef), 3000);
+    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 3000);
     assert.equal((await verifyPulledResult(query)).reason, "result_predates_pull", "the template pull came after the result");
-    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef), 1500);
+    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 1500);
     assert.equal((await verifyPulledResult(query)).ok, true);
   });
 });

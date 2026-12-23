@@ -6,6 +6,8 @@ Accepted — 2026-11-30 ([issue 3694](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0228](./0228-slice-pr-keeps-closing-ref.md): the interim rule that a `Refs`-only slice PR has no spec authority ends. The record that introduced it stays unedited.
 
+Amended by [ADR 3892](./3892-gate-deferral-releases-closing-reference.md): the gate deferral case.
+
 ## Context
 
 ADR 0228 made a slice PR keep `Closes #<n>` and a Non-goals reopen line, because the gate resolved no spec for a `Refs`-only body. The same `Closes` body made `pr create` refuse a second slice PR for the issue under `FACADE-LINKED-PR-SINGLE-ARTIFACT`.

@@ -41,7 +41,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
@@ -922,7 +922,7 @@ export const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace
 // checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
 export async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
-  const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
+  const suffix = prBodyReadSuffix(digest);
   const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
   let text;
   let lastError;

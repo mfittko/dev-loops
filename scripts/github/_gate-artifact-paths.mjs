@@ -61,6 +61,10 @@ export function buildPreApprovalVerificationPath({ repo, pr, headSha }) {
 export function buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-reviews" });
 }
+// Suffix of the round-bound `pr-body` read, keyed by the body digest.
+export function prBodyReadSuffix(digest) {
+  return `.pr-body-${digest.slice(0, 12)}.md`;
+}
 export function buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".emit-plan.json" });
 }

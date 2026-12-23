@@ -6,7 +6,7 @@ import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
@@ -232,7 +232,7 @@ const EDITED_BODY = `${DEFAULT_TEST_PR_BODY}\nEdited for the cap round.`;
 async function writeReviewedRead(root, body, { tmpRoot = "tmp", retained = body } = {}) {
   const id = { repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, tmpRoot };
   const ctx = path.resolve(root, buildGateContextPath(id));
-  const file = path.resolve(root, buildGateArtifactPath({ ...id, suffix: `.pr-body-${prBodySha256(body).slice(0, 12)}.md` }));
+  const file = path.resolve(root, buildGateArtifactPath({ ...id, suffix: prBodyReadSuffix(prBodySha256(body)) }));
   await mkdir(path.dirname(ctx), { recursive: true });
   await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(body) }] }), "utf8");
   await rm(file, { force: true });

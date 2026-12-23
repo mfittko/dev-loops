@@ -607,6 +607,9 @@ export function normalizeVerdictSurface(value) {
   return value === "review" ? "review" : "issue_comment";
 }
 
+// Only the line directly after the draft_gate header marker counts: finding text can quote the line anywhere else.
+const ROUND_STARTED_LINE_RE = /^###\s+Gate review:\s*`draft_gate`\r?\n<!-- dev-loops:gate-findings-review draft_gate [^\r\n]*-->\r?\n<!-- dev-loops:round-started ([0-9T:.+\-Z]+) -->\r?(?:\n|$)/;
+
 // One candidate builder and one newest-wins comparison for both summarizers.
 // `extend(parsed)` returns null to skip a comment, else the fields the caller adds or overrides.
 function newestGateCandidates(comments, parseBody, extend) {
@@ -646,6 +649,7 @@ function newestGateCandidates(comments, parseBody, extend) {
           : null,
       updatedAtMs: normalizeTimestamp(comment?.updated_at ?? comment?.updatedAt ?? comment?.created_at ?? comment?.createdAt),
       arrayIndex: index,
+      ...(parsed.gate === "draft_gate" ? { roundStartedAt: ROUND_STARTED_LINE_RE.exec(comment.body)?.[1] ?? null } : {}),
       ...extra,
     };
 
@@ -682,14 +686,16 @@ export function summarizeGateReviewCommentMarkers(comments, { headSha } = {}) {
 /**
  * Resolve the draft-gate round-reset timestamp (ms) used to suppress stale
  * Copilot review rounds from the count. When the draft gate re-passed
- * clean on a DIFFERENT head, only Copilot reviews after that re-pass count
- * toward the round cap; returning the re-pass `updatedAt` (ms) lets
- * summarizeCopilotReviews drop earlier rounds. Null when no reset applies.
+ * clean on a DIFFERENT head, only Copilot reviews after that round count
+ * toward the round cap. The boundary is the earlier of the round start
+ * (`roundStartedAt`) and the verdict post (`updatedAt`), so a review that lands
+ * during the round stays; without a parseable `roundStartedAt` it is
+ * `updatedAt`. summarizeCopilotReviews drops earlier rounds. Null when no reset applies.
  * Single shared source: detect-pr-gate-coordination-state and
  * request-copilot-review must derive the reset identically.
  *
  * @param {object} params
- * @param {{ verdict?: string|null, headSha?: string|null, updatedAt?: string|null }|null} params.draftGate
+ * @param {{ verdict?: string|null, headSha?: string|null, updatedAt?: string|null, roundStartedAt?: string|null }|null} params.draftGate
  * @param {string|null} params.currentHeadSha
  * @returns {number|null} reset timestamp in ms, or null
  */
@@ -702,7 +708,9 @@ export function resolveDraftGateRoundResetMs({ draftGate, currentHeadSha } = {})
     && typeof draftGateHeadSha === "string"
     && !draftGateOnCurrentHead
     && typeof draftGate?.updatedAt === "string") {
-    return normalizeTimestamp(draftGate.updatedAt);
+    const postedMs = normalizeTimestamp(draftGate.updatedAt);
+    const startedMs = normalizeTimestamp(draftGate.roundStartedAt);
+    return postedMs !== null && startedMs !== null ? Math.min(startedMs, postedMs) : postedMs;
   }
   return null;
 }
@@ -712,8 +720,8 @@ export function summarizeCopilotReviews(reviews, { headSha, draftGateResetAtMs }
   // Exact sanctioned reviewer only (ADR 0238): a `copilot-*` lookalike's review body never reaches the judge.
   const copilotReviews = allReviews.filter((review) => isSanctionedCopilotReviewerLogin(review?.author?.login ?? review?.user?.login));
 
-  // When draft gate has re-passed on a different head, only count reviews
-  // after the most recent draft gate approval to prevent round accumulation.
+  // When draft gate has re-passed on a different head, only reviews after the
+  // boundary that resolveDraftGateRoundResetMs returns count.
   const effectiveReviews = draftGateResetAtMs != null && draftGateResetAtMs > 0
     ? copilotReviews.filter((review) => {
         const state = typeof review?.state === "string" ? review.state.toUpperCase() : "";

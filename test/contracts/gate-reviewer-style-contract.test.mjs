@@ -38,6 +38,8 @@ test("reviewer style rule holds the two review gate items", () => {
   assertClaims(block, [
     ["`review` gate", "an angle other than `gate-evidence`", "reports no finding about the review run itself"],
     ["`review` gate", "exactly one fenced code block", "replaces only the anchored line"],
+    ["only one fenced code block", "one-click suggestion", "exact replacement text of the anchored line"],
+    ["illustrative snippet", "follows a fix sentence"],
   ], "review gate reviewer items");
 });
 

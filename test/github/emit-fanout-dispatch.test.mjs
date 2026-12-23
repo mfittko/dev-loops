@@ -3994,7 +3994,7 @@ test("each unit's dispatchPrompt names the checkout that holds its index entry, 
     const pulled = spawnSync("node", [path.resolve(".claude/bin/dev-loops-run"), ...args], { encoding: "utf8", cwd: repoA });
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
-    assert.ok(existsSync(pullReceiptPath(path.join(repoB, "tmp"), unit.workOrderRef)));
+    assert.ok(existsSync(pullReceiptPath(path.join(repoB, "tmp"), unit.workOrderRef, unit.executionIdentity)));
     assert.equal(existsSync(path.join(repoA, "tmp", "work-order-receipts")), false);
   }));
 });
