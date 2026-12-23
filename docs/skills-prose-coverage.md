@@ -12,8 +12,8 @@ Reconciliation at PR base `1b30d57255603e1b2d99f1912745854f345ef0e2`. It gives a
 
 | Disposition | Rows | Meaning |
 | --- | ---: | --- |
-| completed | 97 | An owner phase or its delivery slice shipped the cut or the selection change. |
-| retained | 182 | `git ls-files` at the PR base lists the path. No cut applies. |
+| completed | 102 | An owner phase or its delivery slice shipped the cut or the selection change. |
+| retained | 177 | `git ls-files` at the PR base lists the path. No cut applies. |
 | deferred (proposed) | 66 | The planned cut did not ship. Each row needs operator approval. |
 | removed | 2 | The path is no longer tracked. |
 
@@ -21,11 +21,13 @@ A row under `.claude/**` takes the disposition of its source row. A `.claude/**`
 
 ### Completed rows by owner phase
 
-- [Issue 3902](https://github.com/mfittko/dev-loops/issues/3902), completed, PRs 4021, 4110, 4128, 4134 and 4136 (12 rows): `agents/templates/coordinator.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `skills/dev-loop/SKILL.md`, `skills/copilot-pr-followup/SKILL.md`, `skills/docs/gate-coordinator-contract.md`, `skills/docs/gate-coordinator-fanout-contract.md`, `skills/docs/gate-review-sub-loop-contract.md` and the `.claude/skills/**` copies of the last five.
+The completed disposition records a shipped change. It does not record a smaller file. Slice compare measures size. A phase line lists the PRs of the phase, so some listed PRs touch no row on that line.
+
+- [Issue 3902](https://github.com/mfittko/dev-loops/issues/3902), completed, PRs 4021, 4110, 4128, 4134 and 4136 (17 rows): `agents/templates/coordinator.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `AGENTS.md`, `skills/dev-loop/SKILL.md`, `skills/copilot-pr-followup/SKILL.md`, `skills/docs/gate-coordinator-contract.md`, `skills/docs/gate-coordinator-fanout-contract.md`, `skills/docs/gate-review-sub-loop-contract.md`, `skills/docs/main-agent-contract.md`, `skills/docs/public-dev-loop-contract.md` and the `.claude/skills/**` copies of the last seven.
 - [Issue 3903](https://github.com/mfittko/dev-loops/issues/3903), completed, PRs 4074, 4076, 4079, 4081 and 4087 (7 rows): `agents/judge.agent.md`, `agents/review.agent.md`, `agents/templates/judge.md`, `agents/templates/review.md`, `scripts/loop/emit-judge-work-order.mjs`, `.claude/agents/judge.md` and `.claude/agents/review.md`. PR 4111 of issue 3904 removed the duplicate prose line from the two agent files.
-- [Issue 3904](https://github.com/mfittko/dev-loops/issues/3904), completed, PRs 4028, 4108 and 4111 (10 rows): `agents/fixer.agent.md`, `agents/templates/developer.md`, `agents/templates/docs.md`, `agents/templates/fixer.md`, `agents/templates/quality.md`, `skills/docs/gate-fixer-contract.md`, `skills/local-implementation/SKILL.md` and the `.claude/**` copies of `agents/fixer.agent.md` and the last two.
+- [Issue 3904](https://github.com/mfittko/dev-loops/issues/3904), completed, PRs 4028, 4108 and 4111 (10 rows): `agents/fixer.agent.md`, `agents/templates/developer.md`, `agents/templates/docs.md`, `agents/templates/fixer.md`, `agents/templates/quality.md`, `skills/docs/gate-fixer-contract.md`, `skills/local-implementation/SKILL.md` and the `.claude/**` copies of `agents/fixer.agent.md` and the last two. PR 4134 (issue 3902) also cut `skills/local-implementation/SKILL.md`. PR 4104 (issue 2482) also changed `skills/docs/gate-fixer-contract.md`.
 - [Issue 3906](https://github.com/mfittko/dev-loops/issues/3906), completed, PRs 4075, 4077, 4080, 4083, 4109, 4119, 4121, 4129, 4133, 4135, 4138 and 4142 (5 rows): `.claude/hooks/_bash-command-classify.mjs`, `.claude/hooks/_bash-gate-decisions.mjs`, `.claude/hooks/_hook-decisions.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs` and `packages/core/src/claude/hook-decisions.mjs`.
-- [Issue 2482](https://github.com/mfittko/dev-loops/issues/2482), completed, PRs 4011, 4032, 4054 and 4104 (63 rows): `agents/gate-coordinator.agent.md`, `agents/refiner.agent.md` and their `.claude/agents/**` copies, `scripts/github/_role-template.mjs`, `scripts/loop/gate-runbook.mjs`, `scripts/loop/emit-fixer-work-order.mjs`, `.devloops`, `packages/core/src/config/extension-defaults.yaml` and all 54 embedded configuration field rows.
+- [Issue 2482](https://github.com/mfittko/dev-loops/issues/2482), completed, PRs 4011, 4032, 4054 and 4104 (63 rows): `agents/gate-coordinator.agent.md`, `agents/refiner.agent.md` and their `.claude/agents/**` copies, `scripts/github/_role-template.mjs`, `scripts/loop/gate-runbook.mjs`, `scripts/loop/emit-fixer-work-order.mjs`, `.devloops`, `packages/core/src/config/extension-defaults.yaml` and all 54 embedded configuration field rows. PR 4011 changed the selection of the config fields for implementer briefs. Reviewer selection existed at the capture. PR 4011 edited neither `.devloops` nor `packages/core/src/config/extension-defaults.yaml`.
 
 Related changes: PRs 4082 and 4102 (issue 3884) shipped the round recovery behavior and need no further cut. PR 4212 (issue 4198) corrected `skills/copilot-pr-followup/SKILL.md`, `skills/loop-grill/SKILL.md`, `skills/docs/copilot-loop-state-graph.md`, `skills/docs/gate-fixer-contract.md`, `skills/docs/gate-review-sub-loop-contract.md`, `skills/docs/local-planning.md`, `skills/docs/pre-pr-review-contract.md` and `skills/docs/required-rules.json`. PR 4209 (issue 4197) changed the article simulators, which have no inventory row.
 
@@ -175,11 +177,9 @@ For rows with the 3901 action `refer`, issue 3906 shipped no change at the path.
 - `.claude/skills/docs/epic-tree-refinement-procedure.md`
 - `.claude/skills/docs/github-prose.md`
 - `.claude/skills/docs/issue-intake-procedure.md`
-- `.claude/skills/docs/main-agent-contract.md`
 - `.claude/skills/docs/merge-preconditions.md`
 - `.claude/skills/docs/pre-pr-review-contract.md`
 - `.claude/skills/docs/projects-queue-contract.md`
-- `.claude/skills/docs/public-dev-loop-contract.md`
 - `.claude/skills/docs/release-runbook.md`
 - `.claude/skills/docs/retrospective-checkpoint-contract.md`
 - `.claude/skills/docs/slides-story-review-loop.md`
@@ -198,7 +198,6 @@ For rows with the 3901 action `refer`, issue 3906 shipped no change at the path.
 - `.claude/skills/docs/worktree-guidance.md`
 - `.pi/extensions/dev-loop-behavioral-review.ts`
 - `.pi/skills`
-- `AGENTS.md`
 - `changes/README.md`
 - `docs/fix-loop-state-graph.md`
 - `docs/refinement-grill-state-graph.md`
@@ -279,11 +278,9 @@ For rows with the 3901 action `refer`, issue 3906 shipped no change at the path.
 - `skills/docs/epic-tree-refinement-procedure.md`
 - `skills/docs/github-prose.md`
 - `skills/docs/issue-intake-procedure.md`
-- `skills/docs/main-agent-contract.md`
 - `skills/docs/merge-preconditions.md`
 - `skills/docs/pre-pr-review-contract.md`
 - `skills/docs/projects-queue-contract.md`
-- `skills/docs/public-dev-loop-contract.md`
 - `skills/docs/release-runbook.md`
 - `skills/docs/required-rules.json`
 - `skills/docs/retrospective-checkpoint-contract.md`
