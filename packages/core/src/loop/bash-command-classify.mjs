@@ -1831,7 +1831,7 @@ export function commandIsSleepLoop(command) {
     let j = 0;
     for (let i = 0; i < w.length; i++) {
       const tail = w.slice(i).join(" ");
-      if (tail.length < rest.length) break; // stripLeadingWrappers never lengthens its input, so no shorter tail can strip to rest
+      if (tail.trim().length < rest.length) break; // stripLeadingWrappers trims, then never lengthens, so no shorter trimmed tail can strip to rest
       if (stripLeadingWrappers(tail) === rest) j = i;
     }
     const head = rest.split(/\s+/, 1)[0];
