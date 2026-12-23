@@ -95,7 +95,7 @@ a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This to
 target already lists is not appended again. A target that came from the closing
 relationship is released after its comment when a Non-goals reopen line in the PR body names it
 (a non-last slice): the PR body stops closing it (ADR 3892). A last slice keeps its closing
-reference (ADR 4122; merge-pr files a follow-up issue after the merge). The result carries
+reference (ADR 4122; merge-pr records the findings on the release issue). The result carries
 closingRelationship { issue, released, reason, recovery }. A FILED thread's marker is stamped
 \`disposition=deferred issue=<n>\` (n = the target's number) before it is resolved, so
 on a linked-issue target the deferral is never parked only in the thread marker and the ephemeral tmp

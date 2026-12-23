@@ -53,9 +53,9 @@ test("GATE-EXEC-DEFERRAL-RECORD names the comment target and states no tool crea
     ["`merge-pr.mjs` refuses", "a Non-goals reopen line naming that issue"],
     ["a last slice", "`commentDeferredFindings`", "writes no PR body", "keeps the closing reference"],
     ["`closingRelationship`", "released: false", "recovery: null"],
-    ["`merge-pr.mjs` files ONE follow-up issue", "`deferralFollowUp`"],
+    ["`merge-pr.mjs` posts ONE comment on the release issue", "`deferralFollowUp`"],
     ["The step skips when no bullet remains", "`postMerge.deferralFollowUp`"],
-    ["The one exception", "`merge-pr.mjs` post-merge follow-up issue", "a last slice"],
+    ["`merge-pr.mjs` creates no issue either", "a last slice", "the release issue"],
     ["ONE batched", "deferral comment"],
     ["never selects", "`act`", "prior round"],
     ["target is the PR itself", "neither tool posts a deferral comment"],
@@ -63,6 +63,7 @@ test("GATE-EXEC-DEFERRAL-RECORD names the comment target and states no tool crea
     ["On a linked spec issue target", "deferral comment is written for every deferral"],
   ], "GATE-EXEC-DEFERRAL-RECORD");
   assert.doesNotMatch(section, /ONE tracked (GitHub )?follow-up issue/, "the old one-follow-up-issue wording must not return");
+  assert.doesNotMatch(section, /files ONE follow-up issue/);
 });
 
 test("GATE-EXEC-THREAD-DISPOSITION states the act-thread exclusion and that a gate fix pass posts no reply and resolves no thread", async () => {

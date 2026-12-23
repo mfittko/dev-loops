@@ -1522,7 +1522,7 @@ test("commentDeferredFindings release: a last slice (no Non-goals reopen line na
     assert.deepEqual(result.closingRelationship, {
       issue: 77,
       released: false,
-      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue",
+      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr records the deferred findings on the milestone's release issue",
       recovery: null,
     });
   }
