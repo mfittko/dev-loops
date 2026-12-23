@@ -199,6 +199,28 @@ test("a missing or malformed operator focus file refuses before any merge write,
 
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
 
+test("merge and --check list the act items the focus file dropped, with the decision text", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-"));
+  try {
+    const file = path.join(dir, "focus.json");
+    await writeFile(file, JSON.stringify({ items: [{ fingerprint: "F", decision: "reject: not real" }] }));
+    for (const check of [false, true]) {
+      const evidence = { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] };
+      // G has no focus item: the file changed between the two reads.
+      const { runtime } = makeRuntime({ evidence: { ...evidence, droppedActFps: ["F", "G"] } });
+      const result = await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.deepEqual(result.droppedActItems, [{ fingerprint: "F", decision: "reject: not real" }, { fingerprint: "G", decision: null }]);
+      const bare = await mergePr(baseOptions({ check }), makeRuntime().runtime);
+      assert.deepEqual(bare.droppedActItems, []);
+      const noKey = await mergePr(baseOptions({ operatorFocusFile: file, check }), makeRuntime().runtime);
+      assert.deepEqual(noKey.droppedActItems, []);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("adr_tripwire refuses a block, never merging", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   runtime.evaluateAdrTripwire = async () => ({ outcome: "block", waiver: { requested: false }, reasons: ["no record"] });
