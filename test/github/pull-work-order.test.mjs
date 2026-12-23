@@ -63,7 +63,7 @@ test("pull returns exactly the emitted work order, carrying the widening rule, a
     assert.equal(result.stdout.includes("Widening:"), false, "the context prints no procedure");
     assert.match(await readFile(unit.workOrder.roleTemplate.path, "utf8"), /Widening: required reads are the default context, not a ceiling\. You MAY read further code, spec, contracts or prior findings.*`contextWidened`/);
     assert.equal(unit.workOrder.executionRules.widening, undefined);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.deepEqual(
       { ...receipt, pulledAt: undefined },
       { executionIdentity: unit.executionIdentity, role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest,
@@ -76,7 +76,7 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
   await withDir(async (root) => {
     const unit = await emitRound(root);
     const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
-    const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+    const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
     const early = path.join(root, "early-result.json");
     const late = path.join(root, "late-result.json");
     const secondsAgo = (s) => new Date(Date.now() - s * 1000);
@@ -85,7 +85,7 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
     assert.equal(pull(unit, root).status, 0);
     assert.equal(pullTemplate(unit, root).status, 0);
     await utimes(receiptPath, secondsAgo(10), secondsAgo(10));
-    await utimes(templateReceiptPath(query.receiptTmpRoot, unit.workOrderRef), secondsAgo(10), secondsAgo(10)); // the result must postdate the later of the two receipts
+    await utimes(templateReceiptPath(query.receiptTmpRoot, unit.workOrderRef, unit.executionIdentity), secondsAgo(10), secondsAgo(10)); // the result must postdate the later of the two receipts
     await writeFile(late, "{}", "utf8");
     await utimes(late, secondsAgo(5), secondsAgo(5));
     const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };
@@ -103,7 +103,7 @@ for (const [field, stale] of [["materializationHash", "0".repeat(64)], ["subject
     await withDir(async (root) => {
       const unit = await emitRound(root);
       const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
-      const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+      const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
       assert.equal(pull(unit, root).status, 0);
       assert.equal(pullTemplate(unit, root).status, 0);
       const first = JSON.parse(await readFile(receiptPath, "utf8"));
@@ -159,7 +159,7 @@ test("an unknown execution identity is a retryable dispatch_reference_mismatch; 
     const unknown = refusal(pull(unit, root, { execution: "r1790000000001-abcdef12-u9" }));
     assert.equal(unknown.refusal, "dispatch_reference_mismatch");
     assert.equal(unknown.retryable, true);
-    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)), false);
+    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity)), false);
     assert.equal(pull(unit, root).status, 0);
     assert.equal(await readFile(planPath, "utf8"), planBefore);
     assert.equal(existsSync(path.join(root, "tmp", "retired-gate-rounds")), false);
@@ -292,13 +292,78 @@ test("a pull from a linked-worktree cwd writes the receipt under the main checko
     const unit = await emitRound(linked);
     assert.equal(pull(unit, linked).status, 0);
     assert.equal(pullTemplate(unit, linked).status, 0);
-    assert.equal(existsSync(pullReceiptPath(path.join(main, "tmp"), unit.workOrderRef)), true);
-    assert.equal(existsSync(pullReceiptPath(path.join(linked, "tmp"), unit.workOrderRef)), false);
+    assert.equal(existsSync(pullReceiptPath(path.join(main, "tmp"), unit.workOrderRef, unit.executionIdentity)), true);
+    assert.equal(existsSync(pullReceiptPath(path.join(linked, "tmp"), unit.workOrderRef, unit.executionIdentity)), false);
     // consolidate-fanin.mjs resolves the receipt root from the round's tmp root this way.
     const receiptTmpRoot = resolveGateArtifactTmpRoot(linked);
     assert.equal(receiptTmpRoot, resolveGateArtifactTmpRoot(main));
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...unit })).ok, true);
-    assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...unit, executionIdentity: "r1-ab-u9" })).reason, "execution_mismatch");
+    assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...unit, executionIdentity: "r1-ab-u9" })).reason, "receipt_missing", "an execution with no receipt of its own never reads another one");
+  });
+});
+
+// Both pulls of one execution, through the real pull with an explicit receipt root.
+const pullBoth = async (unit, receiptTmpRoot, tmpRoots) => {
+  const args = { execution: unit.executionIdentity, tmpRoots, receiptTmpRoot };
+  await pullWorkOrder(args);
+  await pullWorkOrder({ ...args, templateRole: "review" });
+};
+const queryFor = (unit, receiptTmpRoot) => ({ receiptTmpRoot, role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity });
+
+test("two rounds at the same head and gate keep separate receipts, and neither pull touches the other", async () => {
+  await withDir(async (a) => withDir(async (b) => withDir(async (shared) => {
+    const [first, second] = [await emitRound(a), await emitRound(b)];
+    assert.equal(first.workOrderRef, second.workOrderRef);
+    const tmpRoots = [a, b].map((root) => path.join(root, "tmp"));
+    await pullBoth(first, shared, tmpRoots);
+    const firstPath = pullReceiptPath(shared, first.workOrderRef, first.executionIdentity);
+    const firstBytes = await readFile(firstPath, "utf8");
+    await pullBoth(second, shared, tmpRoots);
+    assert.equal((await readdir(path.join(shared, "work-order-receipts"))).filter((file) => file.endsWith(".json")).length, 2);
+    assert.equal(await readFile(firstPath, "utf8"), firstBytes);
+    assert.equal((await verifyPullReceipt(queryFor(first, shared))).ok, true);
+    assert.equal((await verifyPullReceipt(queryFor(second, shared))).ok, true);
+    const never = "r1-abcdef12-u9";
+    const missing = await verifyPullReceipt({ ...queryFor(first, shared), executionIdentity: never });
+    assert.equal(missing.reason, "receipt_missing");
+    assert.match(missing.recovery, new RegExp(`pull-work-order\\.mjs ${never}$`));
+    // A receipt whose content names another execution still refuses.
+    await writeFile(firstPath, JSON.stringify({ ...JSON.parse(firstBytes), executionIdentity: second.executionIdentity }), "utf8");
+    assert.equal((await verifyPullReceipt(queryFor(first, shared))).reason, "execution_mismatch");
+    assert.throws(() => pullReceiptPath(shared, first.workOrderRef), /execution identity/);
+    assert.throws(() => templateReceiptPath(shared, first.workOrderRef), /execution identity/);
+  })));
+});
+
+test("a receipt under the former ref-only name reads as receipt_missing, and the re-pull writes the execution's own receipt", async () => {
+  await withDir(async (root) => {
+    const unit = await emitRound(root);
+    const receiptTmpRoot = path.join(root, "tmp");
+    const query = queryFor(unit, receiptTmpRoot);
+    const former = path.join(receiptTmpRoot, "work-order-receipts", `${materializationHash(unit.workOrderRef)}.json`);
+    await mkdir(path.dirname(former), { recursive: true });
+    await writeFile(former, JSON.stringify({ ...query, templateDigest: unit.workOrder.roleTemplate.digest }), "utf8");
+    const missing = await verifyPullReceipt(query);
+    assert.equal(missing.reason, "receipt_missing");
+    assert.match(missing.recovery, new RegExp(`pull-work-order\\.mjs ${unit.executionIdentity}$`));
+    await pullBoth(unit, receiptTmpRoot, [receiptTmpRoot]);
+    assert.equal(existsSync(pullReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity)), true);
+    assert.equal((await verifyPullReceipt(query)).ok, true);
+  });
+});
+
+test("a same-head re-emit leaves the earlier execution's receipts byte-identical and the new execution writes its own", async () => {
+  await withDir(async (root) => {
+    const receiptTmpRoot = path.join(root, "tmp");
+    const earlier = await emitRound(root);
+    await pullBoth(earlier, receiptTmpRoot, [receiptTmpRoot]);
+    const files = [pullReceiptPath, templateReceiptPath].map((of) => of(receiptTmpRoot, earlier.workOrderRef, earlier.executionIdentity));
+    const before = await Promise.all(files.map((file) => readFile(file, "utf8")));
+    const rebuilt = await emitRound(root);
+    assert.notEqual(rebuilt.executionIdentity, earlier.executionIdentity);
+    await pullBoth(rebuilt, receiptTmpRoot, [receiptTmpRoot]);
+    assert.deepEqual(await Promise.all(files.map((file) => readFile(file, "utf8"))), before);
+    assert.equal((await verifyPullReceipt(queryFor(rebuilt, receiptTmpRoot))).ok, true);
   });
 });
 
@@ -339,7 +404,7 @@ test("the pull refuses the former 3-flag form with exit 2 and the usage text", a
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /Usage: pull-work-order\.mjs <executionIdentity>/);
     assert.equal(result.stdout, "");
-    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)), false);
+    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity)), false);
   });
 });
 
@@ -348,7 +413,7 @@ test("the short pull prints the work order and writes the receipt, for a review 
     const review = await emitRound(root);
     const judge = await emitJudgeWorkOrder(await seedJudgeSources(root, { headSha: HEAD }));
     for (const unit of [review, judge]) {
-      const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+      const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity);
       const shortPull = pullShort(unit.executionIdentity, root);
       assert.equal(shortPull.status, 0, shortPull.stdout + shortPull.stderr);
       assert.equal(shortPull.stdout, await readFile(unit.promptPath, "utf8"));
@@ -616,8 +681,8 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       assert.equal(refusal(tampered).refusal, "local_materialization_integrity_failure");
     } finally {
       for (const plan of receipts) {
-        await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef), { force: true });
-        await rm(templateReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef), { force: true });
+        await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
+        await rm(templateReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
       }
     }
   })));

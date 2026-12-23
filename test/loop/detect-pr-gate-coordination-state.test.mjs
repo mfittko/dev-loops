@@ -4267,11 +4267,11 @@ async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptM
       const planPath = path.join(fixerDir, "fixer-emit-plan.json");
       const plan = { workOrder, workOrderDigest: workOrderDigest(workOrder), workOrderRef: `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`, executionIdentity: "f1-0000abcd" };
       await writeFile(planPath, JSON.stringify(plan));
-      const receipt = pullReceiptPath(path.join(tempDir, "tmp"), plan.workOrderRef);
+      const receipt = pullReceiptPath(path.join(tempDir, "tmp"), plan.workOrderRef, plan.executionIdentity);
       await mkdir(path.dirname(receipt), { recursive: true });
       await writeFile(receipt, JSON.stringify({ ...plan, role: "fixer", templateDigest: "sha256:template", pulledAt: new Date().toISOString(), subject: { planPath } }));
       // Acceptance needs the template receipt of the pinned template too (ADR 2482).
-      const templateReceipt = templateReceiptPath(path.join(tempDir, "tmp"), plan.workOrderRef);
+      const templateReceipt = templateReceiptPath(path.join(tempDir, "tmp"), plan.workOrderRef, plan.executionIdentity);
       await mkdir(path.dirname(templateReceipt), { recursive: true });
       await writeFile(templateReceipt, JSON.stringify({ role: "fixer", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, templateDigest: "sha256:template" }));
       if (receiptMtime) await utimes(receipt, receiptMtime, receiptMtime);

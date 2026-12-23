@@ -490,7 +490,7 @@ test("J6: with only the shared transport, a missing local work order refuses by 
     const fresh = await emitJudgeWorkOrder(sources);
     assert.equal(pull(fresh, root).status, 0);
     assert.equal(refusal(pull(plan, root)), "stale_dispatch");
-    assert.equal(JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), fresh.workOrderRef), "utf8")).role, "judge");
+    assert.equal(JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), fresh.workOrderRef, fresh.executionIdentity), "utf8")).role, "judge");
   });
 });
 

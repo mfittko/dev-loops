@@ -218,11 +218,10 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-// A worker ref (and a gate-coordinator round ref) survives replacement, so a late pull must publish only to its own execution.
+// Every role keys its receipts by ref and execution identity: a ref can repeat across rounds and replacements, so a pull publishes only to its own execution.
 function receiptName(ref, execution) {
-  const role = ref.split(":", 1)[0];
-  const worker = EMITTED_WORKER_ROLES.includes(role) || role === "gate-coordinator";
-  return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
+  if (!execution) throw new TypeError(`work-order receipt path needs the execution identity of ${ref}`);
+  return `${sha256Hex(`${ref}\n${execution}`)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
 

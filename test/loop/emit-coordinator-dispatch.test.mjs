@@ -426,7 +426,7 @@ test("C6a a coordinator pull prints the exact materialized order, writes a recei
     const { workOrderText, receiptPath } = await pullWorkOrder(pull);
     assert.equal(workOrderText, await readFile(orderFile(out), "utf8"));
     assert.match(workOrderText, /"nextAction": "Normalize the issue"/);
-    assert.equal(receiptPath, pullReceiptPath(ctx.dir, out.workOrderRef));
+    assert.equal(receiptPath, pullReceiptPath(ctx.dir, out.workOrderRef, out.executionIdentity));
     assert.equal(JSON.parse(readFileSync(receiptPath, "utf8")).role, "coordinator");
     // The short pull resolves the same unit through the execution index.
     assert.equal((await pullWorkOrder({ execution: out.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir })).workOrderText, workOrderText);

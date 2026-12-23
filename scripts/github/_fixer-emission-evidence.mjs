@@ -31,7 +31,7 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   const prompt = await read(path.join(path.dirname(canonical), "work-orders", `${executionIdentity}.md`));
   if (materializationHash(prompt) !== plan.materializationHash) refuse("original historical materialization hash mismatch");
   if (!promptEndsWithWorkOrder(prompt, order)) refuse("historical complete Work order JSON suffix differs");
-  const receiptBytes = await read(pullReceiptPath(receiptTmpRoot, workOrderRef)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+  const receiptBytes = await read(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
   if (!receiptBytes && !requireReceipt) return order;
   const pulled = await verifyPullReceipt({ receiptTmpRoot, role: "fixer", workOrderRef, workOrderDigest: digest, executionIdentity, requireTemplate });
   if (!pulled.ok) {
