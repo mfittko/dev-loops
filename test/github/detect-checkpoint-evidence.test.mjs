@@ -5499,3 +5499,21 @@ test("unit floor: without a base ref name the unit counts are not compared", asy
   const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]), { baseRefName: null });
   assert.ok(!result.failures.some((f) => f.includes("fewer than the") || f.includes("base gates.fanout.mode")), JSON.stringify(result.failures));
 });
+
+test("detect-checkpoint-evidence reports draftGate.roundStartedAt from a posted verdict body", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-round-started-"));
+  try {
+    const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: "abc1234", verdict: "clean", findingsSummary: "none", nextAction: "mark ready for review", round: 1, roundStartedAt: "2026-05-29T20:00:00.000Z" });
+    const env = await writeGhStub(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: '{"headRefOid":"abc1234"}\n' },
+      { assertArgs: ["api", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `${JSON.stringify([{ id: 42, body, updated_at: "2026-05-29T21:00:00Z" }])}\n` },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
+      { assertArgs: ["api", "graphql"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } })}\n` },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    // No pre_approval_gate comment, so the pre-merge check refuses and the payload goes to stderr.
+    assert.equal(JSON.parse(result.stderr).draftGate.roundStartedAt, "2026-05-29T20:00:00.000Z", result.stderr);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});

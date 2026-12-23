@@ -36,7 +36,7 @@ import { writeRunContext } from "@dev-loops/core/loop/run-context";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
 import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -9358,6 +9358,62 @@ test("--gate review renders no review-ledger line without a loggedAt or with one
       assert.doesNotMatch(body, /dev-loops:review-ledger/);
       assert.match(body, new RegExp(`round=1 -->\\n\\n\\*\\*Reviewed head SHA:\\*\\*`));
     }, { prefix: "dev-loops-upsert-review-ledger-marker-none-" });
+  }
+});
+
+// Posts a draft_gate ledger round over the given gate contexts, written in order on the same head; returns the POSTed body.
+async function postDraftGateRound(tempDir, contexts) {
+  await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
+  for (const context of contexts) {
+    const contextPath = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: VERDICT_LEDGER_HEAD }));
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(contextPath, JSON.stringify(context), "utf8");
+  }
+  const ledgerPath = await writeVerdictLedger(tempDir, { overallVerdict: "findings_present" });
+  const runChild = permissiveVerdictRunChild(VERDICT_LEDGER_HEAD);
+  let body = null;
+  await upsertCheckpointVerdict({
+    repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: VERDICT_LEDGER_HEAD, findingsLedger: ledgerPath,
+    findingsSummary: "findings present", nextAction: "stay draft and fix", inlineReason: "round-started test",
+  }, {
+    env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir,
+    runChild: async (cmd, args, env, stdin) => {
+      if (args.includes("POST") && args.includes("repos/owner/repo/pulls/17/reviews")) body = JSON.parse(stdin).body;
+      return runChild(cmd, args, env, stdin);
+    },
+  });
+  return body;
+}
+
+const roundStartedAfterHeader = (loggedAt) => new RegExp(`^### Gate review: \`draft_gate\`\\n<!-- dev-loops:gate-findings-review draft_gate ${VERDICT_LEDGER_HEAD} round=1 -->\\n<!-- dev-loops:round-started ${loggedAt.replace(/[.+]/g, "\\$&")} -->\\n\\n`);
+
+test("--gate draft_gate names the gate context loggedAt on the line after the header marker", async () => {
+  await withTempDir(async (tempDir) => {
+    assert.match(await postDraftGateRound(tempDir, [{ loggedAt: LEDGER_LOGGED_AT }]), roundStartedAfterHeader(LEDGER_LOGGED_AT));
+  }, { prefix: "dev-loops-upsert-round-started-" });
+});
+
+test("--gate draft_gate renders the newest loggedAt after a same-head context rewrite", async () => {
+  await withTempDir(async (tempDir) => {
+    const body = await postDraftGateRound(tempDir, [{ loggedAt: "2026-12-01T09:00:00.000Z" }, { loggedAt: LEDGER_LOGGED_AT }]);
+    assert.match(body, roundStartedAfterHeader(LEDGER_LOGGED_AT));
+  }, { prefix: "dev-loops-upsert-round-started-rewrite-" });
+});
+
+test("--gate draft_gate renders no round-started line without a gate context or with a bad loggedAt", async () => {
+  for (const contexts of [[], [{}], [{ loggedAt: "2026 --> forged" }], [{ loggedAt: 1765000000 }]]) {
+    await withTempDir(async (tempDir) => {
+      const body = await postDraftGateRound(tempDir, contexts);
+      assert.match(body, /dev-loops:gate-findings-review draft_gate/);
+      assert.doesNotMatch(body, /dev-loops:round-started/);
+    }, { prefix: "dev-loops-upsert-round-started-none-" });
+  }
+});
+
+test("a body without a round header, or for another gate, carries no round-started line", () => {
+  for (const options of [{ gate: "draft_gate" }, { gate: "pre_approval_gate", round: 1 }]) {
+    const body = renderGateReviewCommentBody({ ...options, headSha: SINGLE_SURFACE_HEAD, verdict: "clean", findingsSummary: "none", nextAction: "x", executionMode: "fanout_fanin", roundStartedAt: LEDGER_LOGGED_AT });
+    assert.doesNotMatch(body, /dev-loops:round-started/);
   }
 });
 

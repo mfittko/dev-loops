@@ -336,6 +336,7 @@ function normalizeGateSummary(summary) {
     surface: normalizeVerdictSurface(summary.surface),
     headSha: summary.headSha,
     ...(summary.converged ? { converged: summary.converged } : {}),
+    ...(summary.roundStartedAt ? { roundStartedAt: summary.roundStartedAt } : {}),
     verdict: summary.verdict,
     findingsSummary: summary.findingsSummary,
     nextAction: summary.nextAction,
