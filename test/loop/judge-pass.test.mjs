@@ -2790,4 +2790,3 @@ test("judgePassCli seals --ledger-out, stamps judgeExecution and replaces a stal
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
-
