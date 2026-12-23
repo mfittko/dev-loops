@@ -6,6 +6,8 @@ Accepted — 2026-11-03 ([issue 3028](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 4174](./4174-bounded-for-loops-that-sleep-are-allowed.md): a bounded `for` loop that sleeps is allowed; a sleep loop inside a backtick substitution is now denied.
 
+Amended by [ADR 4267](./4267-zsh-short-loop-sleep-deny-ceiling.md): the deny of zsh short loops that sleep has a stated ceiling.
+
 ## Context
 
 Issue [3028](https://github.com/mfittko/dev-loops/issues/3028) reports workers that polled for hours. They ran `until grep -q ...; do sleep 3; done` and `until ! pgrep -f "bun test ..."; do sleep 5; done`. The `pgrep -f` form never ends, because `pgrep -f` matches the loop's own command line. The old ban covered only `gh` and loop-state polls and file-marker polls, so neither loop was denied. The harness already notifies the agent when a background command exits, so a sleep loop has no use that a sanctioned wait does not cover.
