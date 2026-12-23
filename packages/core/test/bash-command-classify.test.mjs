@@ -2526,9 +2526,11 @@ test("commandContainsDetachedWaitTool stays fast on many case-arm, brace and pro
     [`${"{ a ".repeat(n)}; while true; do sleep 1; done; }`, true],
     [`while true; do echo ${"x) ".repeat(n)}; sleep 1; done`, true],
   ]) {
-    const start = performance.now();
+    // Thread CPU time, not wall time: CI runs more test workers than cores.
+    const start = process.threadCpuUsage();
     assert.equal(commandContainsDetachedWaitTool(cmd), verdict, cmd.slice(0, 40));
-    const ms = performance.now() - start;
-    assert.ok(ms < 500, `${cmd.slice(0, 40)} took ${Math.round(ms)} ms`);
+    const { user, system } = process.threadCpuUsage(start);
+    const ms = (user + system) / 1000;
+    assert.ok(ms < 500, `input ${cmd.slice(0, 40)}… (${cmd.length} chars) took ${Math.round(ms)} ms CPU`);
   }
 });
