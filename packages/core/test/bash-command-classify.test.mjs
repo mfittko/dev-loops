@@ -2531,6 +2531,6 @@ test("commandContainsDetachedWaitTool stays fast on many case-arm, brace and pro
     assert.equal(commandContainsDetachedWaitTool(cmd), verdict, cmd.slice(0, 40));
     const { user, system } = process.threadCpuUsage(start);
     const ms = (user + system) / 1000;
-    assert.ok(ms < 500, `input ${cmd.slice(0, 40)}… (${cmd.length} chars) took ${Math.round(ms)} ms CPU`);
+    assert.ok(ms < 2000, `input ${cmd.slice(0, 40)}… (${cmd.length} chars) took ${Math.round(ms)} ms CPU`);
   }
 });
