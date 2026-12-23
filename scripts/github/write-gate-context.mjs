@@ -32,7 +32,7 @@ import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
+import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
@@ -61,11 +61,11 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { REVIEW_GATE_MARKER_RE } from "./audit-review-marker-presence.mjs";
+import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
@@ -251,7 +251,7 @@ Optional:
   --validation-results <path>    Path to the run-gate-validation.mjs artifact (GATE-EXEC-VALIDATION-RESOLUTION) recording this round's validation suites, run once for every reviewer of this gate pass to read instead of re-running. Resolved to an absolute path and recorded at scope.validationResultsPath, and appends a trailing "## Validation results at this head" section to the rendered briefing evidence file, bound by sha256 as an optional read (read field by field with jq; the sentinel still verifies its hash) (self-rendered mode only — ignored under --prefix-file, whose bytes are recorded verbatim). Fails closed (exit 1) if the file is missing or unreadable. Omit for no validation-results section (byte-identical to before this flag existed).
   --full-label                   The PR carries the gate:full label: dynamic angle resolution skips diff-class tier reduction (resolveGateTier returns gate_full_label) and resolves the untriered angle set. Only meaningful when --angles is omitted. When this flag is absent (and --prefix-file is not in use), the label is derived from the live PR via a labels read; a failed read fails closed to the untriered set. Under --prefix-file the label read is skipped (only the PR base branch read for the base freshness check remains, plus the PR reviews and login reads of a --gate review build with a closed ledger of another head, except with --verify-pre-approval), so the label cannot be derived and an omitted flag likewise fails closed to the untriered set (pass --angles to force a specific set there).
   --available-reviewers <n>      Harness remaining reviewer budget for the #1507 reviewer-budget preflight (non-negative integer). When supplied, the artifact's fanout.preflight reports whether the budget covers this round's dispatch units; on a shortfall, fanout.preflight.dispatch is false and the conductor MUST NOT spawn any reviewer (the shortfall is a resumable state — the artifact records it). Omit when the harness does not expose a budget; the preflight then proceeds (no shortfall can be proven).
-  --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean head (mirrors consolidate-fanin.mjs's own --carried-angles vocabulary, minus its --carry-forward-plan-file proof check — the caller here IS the fail-closed carry-forward seam, resolve-angle-carry-forward.mjs, never a guess). Like consolidate-fanin.mjs's own mandatory-angle refusal, a name whose review surface always re-runs (a configured mandatory angle, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle) fails closed (exit 1) rather than being honored. A dispatch group whose angles are all carried-or-already-complete (already-complete: a terminal (clean or findings_present) per-angle artifact already stamped for this head, scanned automatically — see readCompletedAnglesForHead) is excluded from fanout.preflight.requiredReviewers and pendingGroups, and a carried angle in a mixed group is stripped from it (recorded membership stays whole), so a head-bump re-gate does not over-count angles Phase 1.2 is about to carry. A wrong/stale value can only shrink the dispatch plan, never grow it past the true group count — it can under-dispatch, never over-spend the budget or fabricate findings for an angle that DID run: the configured-mandatory coverage check and the fail-closed merge check's clean current-head merge marker requirement catch an under-dispatched round ONLY when the wrongly-carried angle is a CONFIGURED mandatory angle — neither ever unions the hardcoded ALWAYS_INCLUDE set, so a wrong value naming only a non-mandatory, non-ALWAYS_INCLUDE angle under-dispatches with no mechanical refusal, visible only in the ledger's own carried-angle provenance (an ALWAYS_INCLUDE name is already refused at this CLI's own entry, above). A carried body-reading angle is dropped (it re-runs) when the PR body digest differs from the head's sticky baseline (\`prBodyBaselineSha256\`, kept in \`<gate>-<headSha>.pr-body-baseline\` beside the context so a failed write keeps it). Omit for today's full-count behavior (nothing excluded).
+  --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean head (mirrors consolidate-fanin.mjs's own --carried-angles vocabulary, minus its --carry-forward-plan-file proof check — the caller here IS the fail-closed carry-forward seam, resolve-angle-carry-forward.mjs, never a guess). Like consolidate-fanin.mjs's own mandatory-angle refusal, a name whose review surface always re-runs (a configured mandatory angle, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle) fails closed (exit 1) rather than being honored. A dispatch group whose angles are all carried-or-already-complete (already-complete: a terminal (clean or findings_present) per-angle artifact that validateAngleResult accepts and that declares no carriedFromHead, already stamped for this head, scanned automatically — see readCompletedAnglesForHead) is excluded from fanout.preflight.requiredReviewers and pendingGroups, and a carried angle in a mixed group is stripped from it (recorded membership stays whole), so a head-bump re-gate does not over-count angles Phase 1.2 is about to carry. A wrong/stale value can only shrink the dispatch plan, never grow it past the true group count — it can under-dispatch, never over-spend the budget or fabricate findings for an angle that DID run: the configured-mandatory coverage check and the fail-closed merge check's clean current-head merge marker requirement catch an under-dispatched round ONLY when the wrongly-carried angle is a CONFIGURED mandatory angle — neither ever unions the hardcoded ALWAYS_INCLUDE set, so a wrong value naming only a non-mandatory, non-ALWAYS_INCLUDE angle under-dispatches with no mechanical refusal, visible only in the ledger's own carried-angle provenance (an ALWAYS_INCLUDE name is already refused at this CLI's own entry, above). A carried body-reading angle is dropped (it re-runs) when the PR body digest differs from the head's sticky baseline (\`prBodyBaselineSha256\`, kept in \`<gate>-<headSha>.pr-body-baseline\` beside the context so a failed write keeps it). Omit for today's full-count behavior (nothing excluded).
   --known-findings <path>        Default \`capture-review-threads.mjs --repo --pr\` output (every open or resolved thread, full bodies). The \`review\` gate lists only the threads the authenticated user opened and submitted (a pending draft review is left out) plus the open findings and not-addressed items of the previous posted ledger that no such thread covers (ADR 2149, ADR 4162). Rendered to the digest-keyed round-bound <gate>-<headSha>.known-findings-<digest12>.json and hash-bound as a required \`known-findings\` read (volatile tail and every work order; never the prefix) when at least one thread exists. Fails closed (exit 1) if unreadable or not that shape.
   --operator-focus-file <path>   GATE-EXEC-OPERATOR-FOCUS JSON with a fingerprint item carrying a decision for each act fingerprint of the latest effective closed round (draft_gate and pre_approval_gate only). Clears a round_cap_reached stop of the pre_approval_gate scoped final round for a set opened the first time.
   --verify-pre-approval         Require --base naming the fetched PR base for the full PR diff. Bind the review to the plan's exact angles and PR body, using the default artifact root and no suppression inputs.
@@ -579,6 +579,8 @@ export function readsPrBody(angle, config) {
  * correctness are not complete: they read the PR body, so they re-run (see
  * readsPrBody).
  *
+ * An artifact that `validateAngleResult` rejects or that declares `carriedFromHead` is not complete (the fan-in refuses the same artifact).
+ *
  * When `verifiedItemLabels` (the context's list) is given, an artifact with a `verifiedItems` entry outside it is not complete.
  *
  * @returns {Promise<string[]>} angle names with a terminal (clean or findings_present) artifact at this head
@@ -606,8 +608,7 @@ export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpR
     } catch {
       continue;
     }
-    if (parsed && (parsed.verdict === "clean" || parsed.verdict === "findings_present") && String(parsed.headSha ?? "").trim().toLowerCase() === want) {
-      if (typeof parsed.angle !== "string" || parsed.angle.length === 0) continue;
+    if (validateAngleResult(parsed) === null && parsed.carriedFromHead === undefined && String(parsed.headSha ?? "").trim().toLowerCase() === want) {
       if (bodyChanged && readsPrBody(parsed.angle, config)) continue;
       // A verifiedItems entry outside the context's labels ticks nothing, so the unit re-runs (the fan-in refuses the same artifact).
       if (Array.isArray(verifiedItemLabels) && VERIFIED_ITEMS_ANGLES.has(baseAngleName(parsed.angle.trim())) && findUnknownVerifiedItems(parsed.verifiedItems, verifiedItemLabels).length > 0) continue;
@@ -1386,14 +1387,15 @@ function pushExcludedFilesLines(lines, excludedFiles) {
  * @param {object[]|null} residue
  * @returns {string[]}
  */
-/** The scoped final round (GATE-EXEC-CAP-BRAKES): the prior act items and the round's facts. The review role template holds the verification procedure and the question. */
+/** The scoped final round (GATE-EXEC-CAP-BRAKES): the prior act items (none in a base-merge round) and the round's facts. The review role template holds the verification procedure and the question. */
 function renderScopedFinalRoundLines(closureRound) {
   if (!closureRound || typeof closureRound !== "object") return [];
   const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
   const lines = ["## Scoped final round", "", closureRound.baseMerge
     ? `The previous round at ${closureRound.fromHead} was clean and only the base merged since. The diff below is the whole PR-own diff against the base, not a fix delta.`
     : `The diff below is the PR-own change since ${closureRound.fromHead}.`];
-  for (const item of closureRound.priorActItems ?? []) lines.push(`- ${oneLine(item.fingerprint)} | ${oneLine(item.file ?? "(no file)")}${Number.isInteger(item.line) ? `:${item.line}` : ""} | ${oneLine(item.title)}`);
+  // The clean round already closed these items; the context artifact keeps them for the judge.
+  for (const item of closureRound.baseMerge ? [] : closureRound.priorActItems ?? []) lines.push(`- ${oneLine(item.fingerprint)} | ${oneLine(item.file ?? "(no file)")}${Number.isInteger(item.line) ? `:${item.line}` : ""} | ${oneLine(item.title)}`);
   lines.push("");
   return lines;
 }
@@ -2393,8 +2395,6 @@ export function renderReviewEarlierItems(capture, priorLog) {
   return items;
 }
 
-const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
-
 /**
  * The closed `review` ledgers that were posted (ADR 4162, 4167): the authenticated user holds a submitted review whose body carries the marker of the ledger's head,
  * directly followed by the review-ledger line with the ledger's `loggedAt`, and whose `submitted_at` is not earlier than that `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
@@ -2410,13 +2410,7 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
   } catch (error) {
     throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
   }
-  const own = reviews.filter((review) => review.author === login).map((review) => {
-    const body = review.body ?? "";
-    const header = REVIEW_GATE_MARKER_RE.exec(body);
-    // The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
-    const ledger = header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined;
-    return { marker: header?.[1], ledger, at: Date.parse(review.submitted_at) };
-  });
+  const own = reviews.filter((review) => review.author === login).map((review) => ({ ...readReviewLedgerLine(review.body ?? ""), at: Date.parse(review.submitted_at) }));
   return logs.filter((log, index) => {
     const head = String(log.headSha).trim().toLowerCase();
     // Only the newest closed ledger of a head can count as posted: an older ledger of the same head is superseded, so a finding that only the newer one holds is never skipped.
@@ -3615,7 +3609,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const text = renderPrBodyRead(options.prBody ?? null);
     const sha256 = prBodySha256(options.prBody);
     const prBodyPath = buildGateArtifactPath({
-      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: `.pr-body-${sha256.slice(0, 12)}.md`,
+      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: prBodyReadSuffix(sha256),
     });
     pendingPrBody = { path: prBodyPath, text };
     prBodyRead = { kind: "pr-body", path: prBodyPath, sha256, bytes: Buffer.byteLength(text), required: true };

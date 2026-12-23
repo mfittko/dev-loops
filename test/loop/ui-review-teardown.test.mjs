@@ -7,6 +7,7 @@ import { test } from "bun:test";
 
 import { teardown, ROW_STATUS, WORKTREE_STATUS, PROCESS_STATUS, GIST_STATUS } from "@dev-loops/core/loop/ui-review-teardown";
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mjs";
 
 // A Stage-1 provision result: a booted app (pid), applied migrations, a worktree.
@@ -551,7 +552,81 @@ test("runCli: confirmed manifest but no rowTeardown recipe fails closed (DROP_FA
   const result = JSON.parse(out);
   assert.equal(result.ledger.rows.status, ROW_STATUS.DROP_FAILED);
   assert.match(result.ledger.rows.detail, /no uiReview\.run\.rowTeardown\.deleteCommand/i);
+  assert.match(result.ledger.rows.detail, /uiReview\.run\.rowTeardown\.withWorktree/);
   assert.equal(result.ok, false);
+});
+
+test("rowsInWorktree + removed worktree => removed-with-worktree, dropRows never called, ok:true", async () => {
+  const { seams, calls } = makeSeams();
+  const res = await teardown(
+    { provisionResult: PROVISION, rowManifest: [{ id: 1 }], rowsInWorktree: true, confirm: true },
+    seams,
+  );
+  assert.equal(res.ledger.rows.status, ROW_STATUS.REMOVED_WITH_WORKTREE);
+  assert.equal(res.ledger.rows.candidates, 1);
+  assert.equal(calls.drop, 0);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.ok, true);
+});
+
+for (const [worktreeStatus, provisionResult, overrides] of [
+  ["remove-failed", PROVISION, { removeWorktree: async () => ({ removed: null, ok: true, detail: "skipped" }) }],
+  ["missing-path", { ...PROVISION, worktreePath: undefined }, {}],
+]) {
+  test(`rowsInWorktree + worktree ${worktreeStatus} => retained-with-worktree with a warning, ok:false`, async () => {
+    const { seams, calls } = makeSeams(overrides);
+    const res = await teardown({ provisionResult, rowManifest: [{ id: 1 }], rowsInWorktree: true, confirm: true }, seams);
+    assert.equal(res.ledger.rows.status, ROW_STATUS.RETAINED_WITH_WORKTREE);
+    assert.ok(res.ledger.rows.detail.includes(worktreeStatus));
+    assert.equal(
+      res.ledger.rows.detail.includes("scripts/loop/cleanup-worktree.mjs --repo-root <checkout> --path <worktree>"),
+      worktreeStatus === "remove-failed",
+    );
+    assert.ok(res.errors.some((e) => /dev-DB rows NOT verified removed/.test(e)));
+    assert.equal(calls.drop, 0);
+    assert.equal(res.ok, false);
+  });
+}
+
+test("runCli: withWorktree config + refused worktree removal => retained-with-worktree, runner never invoked", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "teardown-inworktree-"));
+  writeFileSync(join(dir, ".devloops.json"), JSON.stringify({
+    version: 1,
+    uiReview: { run: { command: "bin/app", readyUrl: "http://127.0.0.1:4000/healthz", rowTeardown: { withWorktree: true } } },
+  }));
+  const provisionPath = join(dir, "provision.json");
+  writeFileSync(provisionPath, JSON.stringify({ ...PROVISION, worktreePath: dir, boot: {} }));
+  const manifestPath = join(dir, "manifest.json");
+  writeFileSync(manifestPath, JSON.stringify([{ session: "sess-xyz", step: "save", action: "click" }]));
+
+  const runCalls = [];
+  const run = async (...a) => { runCalls.push(a); return { code: 0, stdout: "", stderr: "" }; };
+  let out = "";
+  const stdout = { write: (s) => { out += s; return true; } };
+  const argv = ["--repo-root", dir, "--provision-result", provisionPath, "--row-manifest", manifestPath, "--confirm", "--no-stop-app"];
+  await runCli(argv, { stdout, stderr: { write: () => true }, run });
+  process.exitCode = 0;
+
+  const result = JSON.parse(out);
+  assert.equal(result.ledger.rows.status, ROW_STATUS.RETAINED_WITH_WORKTREE);
+  assert.equal(runCalls.length, 0);
+  assert.equal(result.ok, false);
+});
+
+test("config: rowTeardown takes exactly one of deleteCommand or withWorktree", async () => {
+  const rowTeardownErrors = async (rowTeardown) => {
+    const dir = mkdtempSync(join(tmpdir(), "teardown-config-"));
+    writeFileSync(join(dir, ".devloops.json"), JSON.stringify({
+      version: 1,
+      uiReview: { run: { command: "bin/app", readyUrl: "http://127.0.0.1:4000/healthz", rowTeardown } },
+    }));
+    const { errors } = await loadDevLoopConfig({ repoRoot: dir });
+    return errors.map((e) => e.message).join("\n");
+  };
+  assert.equal(await rowTeardownErrors({ deleteCommand: "bin/x" }), "");
+  assert.equal(await rowTeardownErrors({ withWorktree: true }), "");
+  assert.match(await rowTeardownErrors({ deleteCommand: "bin/x", withWorktree: true }), /uiReview\.run\.rowTeardown/);
+  assert.match(await rowTeardownErrors({}), /uiReview\.run\.rowTeardown/);
 });
 
 // Fail closed: a configured recipe + a manifest with no single shared session

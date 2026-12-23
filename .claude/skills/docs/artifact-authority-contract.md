@@ -186,7 +186,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 
 - P0: a security defect, or a dead end with no solution. A solution is any sanctioned route that moves the work forward, including an operator decision, marker or command. A silent stall (a dead end nobody reports) is P0. A P0 issue takes the next free lane first, within `MAIN-AGENT-LANE-LIMIT` in the [main-agent contract](main-agent-contract.md).
 - P1: a dead end with a solution, or an efficiency defect or lever as `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) ranks it. It is fast-tracked ahead of feature work.
-- P2: a normal defect or feature in the current milestone.
+- P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
 Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.

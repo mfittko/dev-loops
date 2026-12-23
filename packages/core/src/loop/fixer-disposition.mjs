@@ -65,10 +65,6 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
   COMMIT_NOT_CONTAINED: "commit_not_contained",
   REPLY_MISSING: "reply_missing",
   NOT_RESOLVED: "not_resolved",
-  // The thread is resolved and its replies cite only a short SHA of the fixing commit.
-  RESOLVED_SHORT_SHA_REPLY: "resolved_short_sha_reply",
-  // A thread with a replyNote is resolved and carries no composed reply, so the verifier cannot post one.
-  RESOLVED_NOTE_REPLY_MISSING: "resolved_note_reply_missing",
   // A delivered tackled handoff for the live head with no verification checkpoint: verify-fixer-disposition never completed.
   NOT_VERIFIED: "not_verified",
   // A review-body marker comment exists for the fixing commit, but its author is not a trusted one (OWNER, MEMBER or COLLABORATOR human).
@@ -315,18 +311,9 @@ function formatIncompleteReason(incomplete) {
   const parts = incomplete.map((entry) => (
     `${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`} (expected commit ${entry.expectedCommit ?? "unknown"}, failed step: ${entry.failedStep})`
   ));
-  const shortSha = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.RESOLVED_SHORT_SHA_REPLY)
-    ? " A resolved thread whose replies cite only a short SHA needs the full 40-character SHA: run `dev-loops-run scripts/github/unresolve-review-thread.mjs --repo <owner/name> --pr <n> --thread-id <thread id>`, then re-run the verifier, which replies with the full SHA and resolves again."
-    : "";
-  const noteReply = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING)
-    ? " A resolved thread with a replyNote and no composed reply needs that reply: unresolve it (the same unresolve-review-thread.mjs command), then re-run the verifier, which posts the reply and resolves again."
-    : "";
   return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. `
-    + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.${shortSha}${noteReply}`;
+    + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.`;
 }
-
-// A short hex token in a reply that is a prefix of the fixing commit.
-const citesShortSha = (body, commit) => (String(body).toLowerCase().match(/\b[0-9a-f]{7,39}\b/g) ?? []).some((token) => commit.toLowerCase().startsWith(token));
 
 /**
  * PURE evaluator: given a normalized handoff, the live thread state, and an
@@ -393,12 +380,7 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
       typeof body === "string" && body.toLowerCase().includes(expectedCommit.toLowerCase())
     ));
     if (!hasEvidencedReply) {
-      // A resolved thread cannot take the verifier's reply: name the short-SHA cause so the remedy is runnable.
-      const shortOnly = liveThread?.isResolved === true && replyBodies.some((body) => citesShortSha(body, expectedCommit));
-      // A resolved thread with a noted entry cannot take the composed reply either: name the unresolve remedy.
-      const failedStep = composedBody && liveThread?.isResolved === true ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING
-        : shortOnly ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_SHORT_SHA_REPLY : FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING;
-      incomplete.push({ threadId, expectedCommit, failedStep });
+      incomplete.push({ threadId, expectedCommit, failedStep: FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING });
       continue;
     }
     if (liveThread?.isResolved !== true) {
@@ -410,8 +392,7 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
   for (const entry of threadEntries.filter((e) => !FIXER_COMMIT_CLAIM_KINDS.includes(e.disposition) && e.replyNote)) {
     const liveThread = liveByThreadId.get(entry.threadId) ?? null;
     const body = composeFixerReplyBody(entry);
-    const failedStep = !(liveThread?.replyBodies ?? []).includes(body)
-      ? (liveThread?.isResolved === true ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING : FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING)
+    const failedStep = !(liveThread?.replyBodies ?? []).includes(body) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
       : liveThread?.isResolved !== true ? FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED : null;
     if (failedStep) incomplete.push({ threadId: entry.threadId, expectedCommit: null, failedStep });
   }
@@ -457,14 +438,15 @@ export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAn
 
 /**
  * Body-only round (ADR 0271 as amended by ADR 0332, GATE-EXEC-NO-DEAD-END): a draft_gate round at any round, below the cap or at it, whose open act items are all PR-body items clears with no commit.
- * Hard checks cover narrow facts only: every item qualifies as a PR-body item, the live PR body digest differs from the
- * reviewed `pr-body` read, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
+ * Hard checks cover narrow facts only: every item qualifies as a PR-body item, the live PR body differs from the
+ * reviewed `pr-body` read by more than checkbox state and the deferral release, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
  * Whether the edit resolves an item stays with pre_approval_gate. `fixerCommit` may equal the reviewed head.
  * Throws a typed refusal (`body_item_locatable`, `body_unchanged`, `own_commit_in_range`, `body_read_unrecorded`, `blocked_item`); returns the converged marker.
- * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, ownCommits?: number }} input
+ * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, unchangedBodyShas: string[], liveNeutralBodySha: string, ownCommits?: number }} input
+ *   `unchangedBodyShas` holds the checkbox-neutral digests of the reviewed body and of its deferral release; `liveNeutralBodySha` is that digest of the live body.
  * @returns {{ fixerCommit: string, deltaDigest: string }}
  */
-export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, roundActItems, roundFindings, converged, reviewedBodySha, liveBodySha, ownCommits } = {}) {
+export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, roundActItems, roundFindings, converged, reviewedBodySha, liveBodySha, unchangedBodyShas, liveNeutralBodySha, ownCommits } = {}) {
   if (gate !== "draft_gate") throw new Error(`body-only converged verdict applies to draft_gate only, got ${JSON.stringify(gate)}`);
   if (!FULL_SHA_RE.test(headSha ?? "") || !FULL_SHA_RE.test(converged?.fixerCommit ?? "")) throw new Error("body-only converged verdict requires the full reviewed head sha and fixerCommit");
   const items = roundActItems ?? [];
@@ -482,7 +464,7 @@ export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, r
   if (!reviewedBodySha) {
     throw new Error(`body_read_unrecorded: no round context records a pr-body read at ${headSha}, so a body edit cannot be shown, and write-gate-context.mjs refuses a rerun at that head; fix the items with a commit and push it; the next draft_gate round runs at the new head`);
   }
-  if (reviewedBodySha === liveBodySha) throw new Error("body_unchanged: the live PR body digest equals the reviewed pr-body read; edit the PR body first");
+  if (unchangedBodyShas.includes(liveNeutralBodySha)) throw new Error("body_unchanged: the live PR body equals the reviewed pr-body read, ignoring checkbox state and the deferral release; edit the PR body first");
   if (ownCommits !== 0) throw new Error(`own_commit_in_range: ${headSha}..${converged.fixerCommit} holds ${ownCommits} PR-own commit(s); a fix commit needs the next draft_gate round at the pushed head, not a body-only exit`);
   return { fixerCommit: converged.fixerCommit, deltaDigest: sha256Hex({ bodyOnly: true, reviewedBodySha, liveBodySha, actList: converged.actList }) };
 }

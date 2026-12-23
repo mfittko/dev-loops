@@ -120,7 +120,9 @@ Computable accessibility facts (color contrast, missing accessible names or role
 
 The drive fills `console.json` by slicing its single walk-level listener buffer into the state that was active when each event fired. The slice does **not** clear the buffer. The same classified events still reach the drive's walk-level failure gate. A captured console or network error is therefore a **mechanical, mode-independent fail-closed signal**: it flips the drive's `ok` to false and keeps its source-line anchoring. A captured console or network error is never silently dropped.
 
-`console.json` and the walk-level failure set are two views of the same events. The `ui-review-report` stage posts only the diagnosed findings from the walk-level failure set and does not read `console.json`, so the report posts each error once. No stage deduplicates `console.json` entries against those findings. The [vision review template](../dev-loop/templates/ui-vision-review.md) tells the reviewer to read `console.json` as evidence and not to re-file its errors.
+The login window is the exception. Events captured before the confirmed login appear in no state's `console.json`. A 401 among them is a diagnostic line in `logs` and does not flip `ok`. Every other login-window error still reaches the walk-level failure set and sets `ok` to false.
+
+Outside the login window, `console.json` and the walk-level failure set are two views of the same events. The `ui-review-report` stage posts only the diagnosed findings from the walk-level failure set and does not read `console.json`, so the report posts each error once. No stage deduplicates `console.json` entries against those findings. The [vision review template](../dev-loop/templates/ui-vision-review.md) tells the reviewer to read `console.json` as evidence and not to re-file its errors.
 
 ## Relationship to the local harness and later reviewer loop
 

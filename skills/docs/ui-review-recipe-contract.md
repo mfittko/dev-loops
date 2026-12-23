@@ -79,7 +79,10 @@ drive your app.
    gist id is recorded in the report result). Row-drop deletes exactly the rows
    the drive's manifest tags with that run's drive-session id. An absent
    manifest, an untagged one, or a missing `rowTeardown` recipe **fails closed**
-   (rows may remain). A side-effect ledger is ALWAYS emitted, enumerating what
+   (rows may remain). With `rowTeardown.withWorktree: true` and a confirmed
+   manifest, no delete command runs: the ledger reports `removed-with-worktree`
+   only when the worktree was removed, otherwise `retained-with-worktree` with an
+   entry in `errors`. A side-effect ledger is ALWAYS emitted, enumerating what
    was done vs. left behind.
 
 ## Guardrails (non-negotiable)
@@ -142,11 +145,17 @@ worktree:
 - `uiReview.run.rowTeardown` — optional dev-DB row-teardown sub-recipe. The drive
   advertises a per-run drive-session id on the `X-UI-Review-Drive-Session` request
   header; instrument your create/edit/upload paths to tag the rows they persist
-  with that header value so teardown can remove exactly them.
+  with that header value so teardown can remove exactly them. Set exactly one of
+  the two keys below; both or neither fails config validation.
   - `uiReview.run.rowTeardown.deleteCommand` — shell command that deletes the rows
     tagged with a drive session. Teardown runs it in the provisioned worktree (dev
     DB) with the session id in the `UI_REVIEW_DRIVE_SESSION` env var, only on
     `--confirm`. Absent recipe means row-drop fails closed (rows may remain).
+  - `uiReview.run.rowTeardown.withWorktree` — `true` declares that the review
+    database lives inside the provisioned worktree, so removing the worktree
+    removes the rows. Teardown never infers this. Do not set it for an external
+    or shared database, or for a database that `worktree.entries` provides with
+    `mode: link`: removing the worktree deletes only the link and the rows survive.
 
 ```yaml
 uiReview:
@@ -161,6 +170,8 @@ uiReview:
       applyCommand: "bin/example-migrate up"         # example
     rowTeardown:
       deleteCommand: "bin/example-cleanup --session \"$UI_REVIEW_DRIVE_SESSION\""  # example
+      # or, instead, for a database inside the worktree:
+      # withWorktree: true
 ```
 
 ## `uiReview.login` — dev-login recipe
@@ -337,6 +348,7 @@ Every `uiReview.*` and `worktree.*` key this doc references.
 - `uiReview.run.migrate.applyCommand`
 - `uiReview.run.migrate.destructivePattern`
 - `uiReview.run.rowTeardown.deleteCommand`
+- `uiReview.run.rowTeardown.withWorktree`
 - `uiReview.login.loginUrl`
 - `uiReview.login.usernameSelector`
 - `uiReview.login.usernameValue`

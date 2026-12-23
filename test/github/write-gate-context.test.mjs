@@ -6848,6 +6848,22 @@ test("readCompletedAnglesForHead: an artifact with a verifiedItems entry outside
   }
 });
 
+test("readCompletedAnglesForHead: an artifact that validateAngleResult rejects or that declares carriedFromHead is not complete; a valid sibling is", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
+  try {
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const key = { repo: "owner/repo", pr: 65, gate: "draft_gate", headSha: "abc1234", tmpRoot };
+    const dir = buildGateReviewsDir(key);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "correctness.json"), JSON.stringify({ angle: "correctness", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC1"] }), "utf8");
+    await writeFile(path.join(dir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: "abc1234", findings: [] }), "utf8");
+    await writeFile(path.join(dir, "kiss.json"), JSON.stringify({ angle: "kiss", verdict: "clean", headSha: "abc1234", findings: [], carriedFromHead: "def5678" }), "utf8");
+    assert.deepEqual(await readCompletedAnglesForHead(key), ["scope"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("readCompletedAnglesForHead: collects a clean per-angle artifact stamped at this head", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
@@ -10806,6 +10822,11 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) {
       assert.notEqual(built.exitCode, 1, built.out);
       const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `${gate}-${mergedHead}.json`), "utf8"));
       assert.equal(artifact.scope.closureRound.baseMerge, true);
+      assert.deepEqual(artifact.scope.closureRound.priorActItems.map((item) => item.title), ["Guard is missing"]);
+      const evidence = await readFile(path.resolve(repoRoot, buildGateBriefingEvidencePath({ repo: "owner/repo", pr: 78, gate, headSha: mergedHead })), "utf8");
+      assert.match(evidence, /## Scoped final round/);
+      assert.match(evidence, /was clean and only the base merged since/);
+      assert.doesNotMatch(evidence, /Guard is missing/);
       const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 78, gate, headSha: mergedHead })), "utf8");
       assert.match(diff, /prOwn/);
     } finally {

@@ -34,10 +34,10 @@ function unitFixture(root, scope, angles, index) {
 }
 
 async function seedReceipt(root, identity, role = "review", seconds = 100) {
-  const file = pullReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
+  const file = pullReceiptPath(path.join(root, "tmp"), identity.workOrderRef, identity.executionIdentity);
   // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
   await writeJson(file, { ...identity, role, templateDigest: "sha256:template" });
-  const templateFile = templateReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
+  const templateFile = templateReceiptPath(path.join(root, "tmp"), identity.workOrderRef, identity.executionIdentity);
   await writeJson(templateFile, { ...identity, role, templateDigest: "sha256:template" });
   // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await setMtime(file, seconds);
@@ -370,7 +370,7 @@ test("a round retired while the unit checks are in flight is round_retired, not 
     // Zero-angle unit: its only check is one receipt read, which blocks on a FIFO until the test releases it.
     const { planPath, fixtures } = await seedPlan(root, [["g", []]]);
     await setMtime(planPath, 100);
-    const receipt = pullReceiptPath(path.join(root, "tmp"), fixtures[0].identity.workOrderRef);
+    const receipt = pullReceiptPath(path.join(root, "tmp"), fixtures[0].identity.workOrderRef, fixtures[0].identity.executionIdentity);
     await mkdir(path.dirname(receipt), { recursive: true });
     assert.equal(spawnSync("mkfifo", [receipt]).status, 0);
     const pending = run(root, planPath);

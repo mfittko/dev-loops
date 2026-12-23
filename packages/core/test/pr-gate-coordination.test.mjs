@@ -4261,6 +4261,45 @@ test("round_cap_reached with only stale gate act threads and pending CI waits fo
   assert.match(result.reason, /only left-out stale gate act threads/);
 });
 
+const operatorClosedCap = (ciStatus) => evaluatePrGateCoordination({ ...capBase, ciStatus, unresolvedThreadCount: 2, operatorClosedGateThreadsOnly: true, copilotConvergenceOk: true });
+const assertOperatorClosedWording = (text) => {
+  assert.match(text, /operator-closed gate thread/);
+  assert.doesNotMatch(text, /zero unresolved threads|stale/);
+};
+
+test("round_cap_reached with only operator-closed gate threads and green CI allows run_pre_approval_gate", () => {
+  const result = operatorClosedCap("success");
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assertOperatorClosedWording(result.reason);
+  assertOperatorClosedWording(result.gateEvidenceNote);
+});
+
+test("round_cap_reached with only operator-closed gate threads and failing CI keeps the failing-CI remedy", () => {
+  const result = operatorClosedCap("failure");
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(result.reason, /failing CI.*fix the failing required check/);
+  assertOperatorClosedWording(result.reason);
+});
+
+test("round_cap_reached with only operator-closed gate threads and pending CI waits for CI", () => {
+  const result = operatorClosedCap("pending");
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assertOperatorClosedWording(result.reason);
+});
+
+test("round_cap_reached with operator-closed gate threads still blocks await_final_human_approval on a clean current-head pre_approval_gate", () => {
+  const result = evaluatePrGateCoordination({
+    ...capBase,
+    ciStatus: "success",
+    unresolvedThreadCount: 2,
+    operatorClosedGateThreadsOnly: true,
+    copilotConvergenceOk: true,
+    preApprovalGate: gate({ visible: true, headSha: "8bc050da9deadbeef", verdict: "clean" }),
+    preApprovalGateMarker: gate({ visible: true, headSha: "8bc050da9deadbeef", verdict: "clean", contractComplete: true }),
+  });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
 test("round_cap_reached with an unknown thread count and the stale-only fact never opens run_pre_approval_gate", () => {
   const { unresolvedThreadCount, ...rest } = capBase;
   const result = evaluatePrGateCoordination({ ...rest, ciStatus: "success", copilotConvergenceOk: true, staleGateRoundThreadsOnly: true });
@@ -5483,12 +5522,15 @@ test("3651: a ready PR whose every open pre_approval_gate act item is declined n
   assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
   // The operator-closed gate threads stay open until a clean post, which gate:full withholds: the full round still runs.
   const openThread = { ...base, gateFullInvalidated: ["pre_approval_gate"], unresolvedThreadCount: 1, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0 };
-  for (const lifecycleState of [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]) {
-    const open = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true });
+  const atCap = { copilotReviewRoundCount: 2, maxCopilotRounds: 2, copilotConvergenceOk: true };
+  for (const lifecycleState of [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, STATE.ROUND_CAP_REACHED]) {
+    const input = { ...openThread, lifecycleState, sameHeadCleanConverged: true, ...(lifecycleState === STATE.ROUND_CAP_REACHED ? atCap : {}) };
+    const open = evaluatePrGateCoordination(input);
     assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, open.reason);
     for (const extra of [{ unresolvedUndeferredGateThreadCount: 1 }, { unresolvedThreadCount: 2 }]) {
-      const refused = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true, ...extra });
+      const refused = evaluatePrGateCoordination({ ...input, ...extra });
       assert.notEqual(refused.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, refused.reason);
+      if (lifecycleState === STATE.ROUND_CAP_REACHED) assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, refused.reason);
     }
   }
 });

@@ -6,6 +6,8 @@ Accepted, 2026-12-22 ([issue 4167](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 4162](./4162-review-follow-up-follows-a-posted-round.md) for decision items 1 and 5. Every other decision of that record stays in force.
 
+Amended by [4307](./4307-poster-replaces-an-older-round-pending-draft.md): the poster replaces a pending draft of an older round (rejected list).
+
 ## Context
 
 ADR 4162 item 1 binds a submitted review to a head and a time. It does not bind the review to the ledger whose findings the review holds. Round 1 can post a pending draft, round 2 can close its ledger at the same head, and `--submit pending` leaves the round 1 draft in place. When the operator then submits that draft, the round 2 ledger reads as posted although the author never saw its findings.

@@ -52,6 +52,9 @@ Required:
                                  operatorVisible on any OTHER severity fails closed (exit 1) — it has no meaning there.
   --findings-file <path>         Read the --findings JSON array from a file instead of an inline argument
                                  (mutually exclusive with --findings; identical validation)
+                                 A sealed file (<path>.seal) whose bytes changed is refused (gate_artifact_out_of_band_write).
+                                 With --judge-verdict, a judgeExecution stamp that differs from the verdict's execution
+                                 directory is refused (ledger_out_execution_mismatch).
 Optional:
   --verdict <clean|findings_present|blocked>
   --provenance <json>            Fan-out provenance object: { distinctReviewers: <int>, perAngle: [{ angle, reviewer?, dispatchId?, model?, carriedFromHead?, carriedVerdict?, group? }] }
@@ -904,7 +907,7 @@ async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, head
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
-  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -1012,9 +1015,12 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   }
   const roundIdentity = {
     roundId: planRoundId,
-    judgeExecution: /^j\d+-[0-9a-f]+$/.exec(path.basename(path.dirname(options.judgeVerdict ?? "")))?.[0] ?? null,
+    judgeExecution: options.judgeVerdict ? /^j\d+-[0-9a-f]+$/.exec(path.basename(path.dirname(path.resolve(repoRoot, options.judgeVerdict))))?.[0] ?? null : null,
     completed: options.gate === "review" || Boolean(options.judgeVerdict),
   };
+  if (options.judgeVerdict && inputJudgeExecution !== undefined && inputJudgeExecution !== roundIdentity.judgeExecution) {
+    throw Object.assign(new Error(`ledger_out_execution_mismatch: the findings input is stamped with judge execution ${inputJudgeExecution}, and --judge-verdict belongs to ${roundIdentity.judgeExecution}; no findings log is written`), { recovery: "pass the --ledger-out that judge-pass wrote for this verdict, or rerun judge-pass for it" });
+  }
   let roundCap;
   const roundCapState = async () => (roundCap ??= await resolveDraftRoundCap({ ...priorOptions, roundIdentity, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) }, { repoRoot, includeLiveCurrentHead: options.rejudgeSameRound !== true, contextTmpRoot: options.contextTmpRoot }));
   // A judged round must be written with its verdict: a write without --judge-verdict while a judge execution's verdict sits on disk would persist the unjudged severity verdict.
@@ -1143,7 +1149,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       // judge-pass validates the spec-authority verdict over the findings read only, so validate the same prefix and re-attach the appended Copilot cluster.
       findings = [...(await applySiblingSpecAuthorityVerdict(findings.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder)), ...findings.slice(prefixLength)];
     }
-    // A judge-pass --ledger-out input carries the bridge's coercions, but the file has no digest binding: take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
+    // A judge-pass --ledger-out input carries the bridge's coercions, bound by its seal and judgeExecution stamp; an unsealed or unstamped input has neither, so take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
     if (rawFindings.length === findings.length && rawFindings.every((f) => typeof f?.judgeDisposition === "string")) {
       const linkageRejected = findings.map((f) => ({ ...f }));
       rejectClosingRefRemoval(linkageRejected, judgePlan?.workOrder?.sliceLinkageIssues);

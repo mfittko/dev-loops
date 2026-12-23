@@ -123,13 +123,13 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
     currentHeadSha: "d5642cf",
     evidenceState: "not_established",
   });
-  const runChild = async (command, args) => {
+  const runChild = async (command, args, ...rest) => {
     // Default detectEvidence spawns `node detect-checkpoint-evidence.mjs ...`.
     if (args.some((a) => String(a).includes("detect-checkpoint-evidence.mjs"))) {
       return { code: 1, stdout: "", stderr: `${detectorStderrPayload}\n` };
     }
     if (command === "git" && args[0] === "fetch") {
-      fetchCalls.push(args);
+      fetchCalls.push([command, args, ...rest]);
       return { code: 0, stdout: "", stderr: "" };
     }
     if (command === "gh" && args[0] === "api") {
@@ -146,7 +146,14 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
 
   // The base ref is refreshed before the detector derives a patch-id from it.
   assert.equal(fetchCalls.length, 1);
-  assert.match(fetchCalls[0].at(-1), /^\+refs\/heads\/.+:refs\/remotes\/origin\/.+$/);
+  const [, fetchArgs, env, stdinText, options] = fetchCalls[0];
+  assert.match(fetchArgs.at(-2), /^\+refs\/heads\/.+:refs\/remotes\/origin\/.+$/);
+  // The PR head is fetched too: the detector fails closed on a head commit that is not local.
+  assert.equal(fetchArgs.at(-1), "refs/pull/1934/head");
+  // runChild(command, args, env, stdinText, options): the timeout is the fifth argument.
+  assert.equal(env, undefined);
+  assert.equal(stdinText, undefined);
+  assert.deepEqual(options, { timeoutMs: 120_000 });
   assert.equal(result.evidenceState, "not_established");
   assert.equal(result.action, "none");
   assert.equal(result.reason, "evidence-not-satisfied-fail-closed");

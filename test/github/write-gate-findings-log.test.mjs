@@ -4619,3 +4619,34 @@ test("writeGateFindingsLog records followUpFromHead of a review follow-up round 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("3308: the writer refuses a ledger-out stamped by another judge execution and accepts the matching stamp", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-ledger-out-stamp-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const current = "j2000000000000-bbbb";
+    const execDir = path.join(tmpDir, current);
+    await mkdir(execDir, { recursive: true });
+    await writeFile(path.join(execDir, "judge-verdict.json"), JSON.stringify({
+      headSha, scopeDrift: { verdict: "within_scope", rationale: "in scope", driftedAreas: [] },
+      dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }],
+    }), "utf8");
+    await writeFile(path.join(tmpDir, "judge-emit-plan.json"), JSON.stringify(judgePlanFor({ pr: 44, headSha, roundId: current })), "utf8");
+    const findingsFile = path.join(tmpDir, "enriched.json");
+    const write = async (judgeExecution) => {
+      await writeSealed(findingsFile, JSON.stringify({ judgeExecution, findings: [{ severity: "medium", angle: "correctness", summary: "null deref" }] }));
+      // A relative verdict path must bind the same execution id, whatever the caller cwd.
+      return writeGateFindingsLog({ repo: "owner/repo", pr: 44, gate: "pre_approval_gate", headSha, verdict: "findings_present", findingsFile, judgeVerdict: "judge-verdict.json", tmpRoot: tmpDir }, { repoRoot: execDir });
+    };
+    for (const stale of ["j1000000000000-aaaa", null]) {
+      await assert.rejects(() => write(stale), (error) => {
+        assert.match(error.message, new RegExp(`^ledger_out_execution_mismatch: .*${stale}.*${current}`));
+        assert.match(error.recovery, /pass the --ledger-out that judge-pass wrote for this verdict, or rerun judge-pass for it/);
+        return true;
+      });
+    }
+    assert.equal((await write(current)).ok, true);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});

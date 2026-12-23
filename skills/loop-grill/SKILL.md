@@ -95,6 +95,7 @@ Scan the loaded content and identify each gap. The minimum required gap detector
 | Missing scope boundary | No explicit in-scope / out-of-scope statement or non-goals section |
 | Unresolved primary actor | No named user, system, or role that is the main beneficiary of the feature |
 | Undocumented hard-to-reverse decision | Destructive or irreversible operations described without a rationale or rollback note |
+| Shell classifier rule without a ceiling | The spec adds or widens a shell-command classifier rule in a hook or guard that gates Bash commands and does not state its ceiling, the exact command forms the rule covers. Forms outside the ceiling are guidance plus later review (`PURPOSE-DETERMINISTIC-FIT`). |
 
 Additional gaps discovered through semantic reading of the spec are also recorded.
 

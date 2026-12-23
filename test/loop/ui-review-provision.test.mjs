@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
-import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines } from "../../scripts/loop/ui-review-provision.mjs";
+import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mjs";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
@@ -479,10 +479,18 @@ test("dependency install failure -> fail-closed stop before boot", async () => {
     detectDepDelta: async () => ({ changed: true, detail: "differs" }),
     installDeps: async () => ({ ok: false, detail: "npm ERR! boom" }),
     bootApp: async () => { booted = true; return { pid: 1, detail: "spawned" }; },
+    pinPrHead: async () => ({ ok: true, sha: "deadbeef" }),
   });
 
   const result = await provisionAndBoot({ repoRoot: "/main", pr: 20 }, seams);
 
+  assert.equal(result.headSha, "deadbeef");
+  assert.equal(result.worktreePath, root);
+  assert.equal(result.recovery, result.findings[0].recovery);
+  assert.ok(result.recovery.includes(`fix the cause in the worktree ${root},`));
+  assert.match(result.recovery, /re-run provision with a new --out path/);
+  assert.match(result.recovery, /ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true/);
+  assert.match(result.recovery, /remove that worktree's own node_modules so that the re-run installs again, then re-run provision/);
   assert.equal(result.ok, false);
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /dependency install failed/);
@@ -523,6 +531,7 @@ test("worktree guard: refuses to operate in the primary checkout", async () => {
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /primary checkout/);
   assert.ok(result.findings.some((f) => f.kind === "worktree-guard"));
+  assert.equal(result.headSha, null);
   assert.equal(booted, false);
 });
 
@@ -563,6 +572,35 @@ test("inspectMigrations: a failing statusCommand fails closed with a non-empty d
 
   assert.ok(result.destructive.length > 0);
   assert.match(result.destructive[0], /migration status failed/);
+});
+
+test("inspectMigrations: a stdout-only failure keeps its detail and exit status", async () => {
+  const worktree = mkdtempSync(path.join(tmpdir(), "ui-prov-migrate-stdout-"));
+  tempRoots.push(worktree);
+  const recipe = { migrate: { statusCommand: "echo db unreachable; exit 3", applyCommand: "true", destructivePattern: "drop" } };
+
+  const result = await inspectMigrations({ recipe, runCwd: worktree });
+
+  assert.equal(result.destructive[0], "migration status failed (exit 3): db unreachable");
+  assert.deepEqual(result.pending, ["<status-unavailable>"]);
+});
+
+test("pinPrHead: a failed fetch reports the exit status and git's error", async () => {
+  const worktree = mkdtempSync(path.join(tmpdir(), "ui-prov-pin-"));
+  tempRoots.push(worktree);
+  // pinPrHead's git children inherit process.env; an exported GIT_DIR would retarget another repository.
+  const saved = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map((key) => [key, process.env[key]]);
+  for (const [key] of saved) delete process.env[key];
+  try {
+    initGitFixture(worktree); // no origin remote
+
+    const result = await pinPrHead({ worktreePath: worktree, pr: 1 });
+
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /^git fetch refs\/pull\/1\/head failed \(exit \d+\): \S/);
+  } finally {
+    for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+  }
 });
 
 test("inspectMigrations: DEFAULT destructive pattern flags a real DROP TABLE line end-to-end", async () => {
@@ -666,8 +704,48 @@ test("installDeps: runs the frozen install matching the lockfile (injected exec,
   }
   const noLock = await installDeps({ worktreePath: lockFixture([]) }, () => assert.fail("must not exec"));
   assert.equal(noLock.ok, false);
-  const failing = await installDeps({ worktreePath: lockFixture(["yarn.lock"]) }, () => { throw Object.assign(new Error("x"), { stderr: "boom" }); });
-  assert.deepEqual(failing, { ok: false, detail: "boom" });
+  const failing = await installDeps({ worktreePath: lockFixture(["yarn.lock"]) }, () => { throw Object.assign(new Error("x"), { stderr: "boom", stdout: "out" }); });
+  assert.deepEqual(failing, { ok: false, detail: "yarn install --frozen-lockfile failed: boom" });
+});
+
+const PNPM_FAILED = "pnpm install --frozen-lockfile failed";
+
+/** Detail of a pnpm install whose exec throws `props`; also checks exec got no env. */
+async function failedInstallDetail(props) {
+  let options;
+  const r = await installDeps({ worktreePath: lockFixture(["pnpm-lock.yaml"]) }, (_b, _a, o) => {
+    options = o;
+    throw Object.assign(new Error("Command failed"), props);
+  });
+  assert.equal(r.ok, false);
+  assert.equal("env" in options, false);
+  return r.detail;
+}
+
+test("installDeps: an empty or whitespace-only stderr falls back to stdout with the exit status", async () => {
+  for (const stderr of ["", " \n "]) {
+    const detail = await failedInstallDetail({ stderr, stdout: "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY\n", status: 1 });
+    assert.equal(detail, `${PNPM_FAILED} (exit 1): ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`);
+  }
+});
+
+test("installDeps: empty stderr and stdout give the error message; nothing printable gives the label alone", async () => {
+  assert.equal(await failedInstallDetail({ stderr: "", stdout: "" }), `${PNPM_FAILED}: Command failed`);
+  assert.equal(await failedInstallDetail({ stderr: "", stdout: "", message: "", status: 2 }), `${PNPM_FAILED} (exit 2)`);
+});
+
+test("installDeps: the diagnostic keeps only the last 2000 characters", async () => {
+  const detail = await failedInstallDetail({ stderr: `${"x".repeat(5000)}\nlast line`, status: 1 });
+  const prefix = `${PNPM_FAILED} (exit 1): `;
+  assert.ok(detail.startsWith(prefix));
+  assert.equal(detail.length - prefix.length, 2000);
+  assert.ok(detail.endsWith("\nlast line"));
+});
+
+test("installDeps: the diagnostic drops ANSI escapes and control characters and redacts URL userinfo", async () => {
+  const stderr = "\x1b[31mERR\x1b[0m\x07\r\n\tGET https://u:p@ss@registry.example/pkg and git+ssh://tok@host.example";
+  const detail = await failedInstallDetail({ stderr });
+  assert.equal(detail, `${PNPM_FAILED}: ERR\n\tGET https://***@registry.example/pkg and git+ssh://***@host.example`);
 });
 
 test("boot-exited: an already-exited boot stops on the first poll with code, log tail and log path (not the timeout)", async () => {

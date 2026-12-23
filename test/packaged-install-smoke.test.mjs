@@ -13,6 +13,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,7 @@ test("registry outages skip locally but fail closed in CI", () => {
   assert.equal(shouldSkipForRegistryOutage({ ci: "", status: 1, detail: "ETIMEDOUT" }), true);
 });
 
-test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-loops/core export resolves and the queue CLIs run", { timeout: 180000 }, async () => {
+test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-loops/core export resolves, the queue CLIs run and UI review provisions and tears down", { timeout: 180000 }, async () => {
   const tmpRoot = mkdtempSync(path.join(tmpdir(), "dev-loops-pack-"));
   try {
     // 1. Pack both packages into the temp dir. `npm pack` prints the packed
@@ -185,6 +186,55 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       const output = execFileSync("node", [devLoopsBin, ...args], { cwd: installDir }).toString();
       assert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND/, `dev-loops ${args.join(" ")} failed to resolve @dev-loops/core`);
       assert.match(output, /Usage/i, `dev-loops ${args.join(" ")} printed no Usage/help output`);
+    }
+
+    // 6. Run UI review provision (server start included) and teardown from the
+    // installed tree against a throwaway consumer repo that is its own origin.
+    const consumer = path.join(tmpRoot, "consumer");
+    mkdirSync(consumer);
+    const port = await new Promise((resolve, reject) => {
+      const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+        const { port } = server.address();
+        server.close(() => resolve(port));
+      });
+    });
+    const readyUrl = `http://127.0.0.1:${port}/`;
+    writeFileSync(path.join(consumer, "server.mjs"), `import http from "node:http";\nhttp.createServer((req, res) => res.end("ok")).listen(${port}, "127.0.0.1");\n`);
+    writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n    readyTimeoutMs: 20000\n`);
+    // Inherited GIT_* would retarget the consumer's git calls; TMPDIR keeps boot.log inside tmpRoot.
+    // Host git config (hooks, signing, URL rewrites) stays out of the fixture.
+    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
+    const run = (bin, args) => {
+      const res = spawnSync(bin, args, { cwd: consumer, env: consumerEnv, encoding: "utf8", timeout: 60_000 });
+      assert.equal(res.status, 0, `${bin} ${args.join(" ")} failed: ${res.error?.message ?? ""}${res.stderr}${res.stdout}`);
+    };
+    for (const args of [
+      ["init", "--quiet", "--initial-branch=main"],
+      ["add", "server.mjs", ".devloops"],
+      ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", "fixture"],
+      ["remote", "add", "origin", consumer],
+      ["update-ref", "refs/pull/1/head", "HEAD"],
+    ]) run("git", args);
+
+    const provisionFile = path.join(tmpRoot, "provision.json");
+    const readProvision = () => JSON.parse(readFileSync(provisionFile, "utf8"));
+    const getReadyUrl = () => fetch(readyUrl, { signal: AbortSignal.timeout(5000) });
+    try {
+      run("node", [devLoopsBin, "loop", "ui-review-provision", "--repo-root", consumer, "--pr", "1", "--out", provisionFile, "--silent"]);
+      const provision = readProvision();
+      assert.equal(provision.ok, true);
+      assert.equal(provision.boot.ready, true);
+      assert.equal(typeof provision.boot.pid, "number");
+      assert.equal((await getReadyUrl()).status, 200);
+
+      run("node", [devLoopsBin, "loop", "ui-review-teardown", "--repo-root", consumer, "--provision-result", provisionFile, "--confirm", "--silent"]);
+      await assert.rejects(getReadyUrl(), "teardown must stop the booted app");
+      assert.ok(!existsSync(provision.worktreePath), "teardown must remove the provisioned worktree");
+    } finally {
+      try {
+        const pid = readProvision().boot?.pid;
+        if (Number.isInteger(pid) && pid > 0) process.kill(-pid, "SIGKILL");
+      } catch { /* no or truncated provision file, or already stopped */ }
     }
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });

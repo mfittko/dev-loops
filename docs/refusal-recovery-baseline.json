@@ -12,7 +12,6 @@
   "scripts/github/emit-reviewer-blocked.mjs": 1,
   "scripts/github/merge-pr.mjs": 11,
   "scripts/github/observe-head-ci.mjs": 2,
-  "scripts/github/post-gate-findings.mjs": 1,
   "scripts/github/pull-work-order.mjs": 1,
   "scripts/github/quarantine-gate-findings-log.mjs": 1,
   "scripts/github/record-dispatch-prompt-layout.mjs": 2,

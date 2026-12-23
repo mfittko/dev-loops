@@ -49,7 +49,7 @@ checkout, runs the frozen install for the present lockfile (`bun.lock`,
 worktree has no `node_modules`, runs pending dev-DB migrations,
 boots the app (output in `<tmpdir>/dev-loops-ui-review-pr-<n>-XXXXXX/boot.log`) and polls an HTTP
 readiness probe. It fails closed to a stated stop
-reason on: a primary-checkout target, a missing run recipe, a run-recipe `cwd`
+reason on: a primary-checkout target, a failed frozen install (`dependency install failed`, finding kind `dep-install`), a missing run recipe, a run-recipe `cwd`
 that resolves outside the provisioned worktree, a destructive migration lacking
 `--ack-destructive-migration`, a boot process that exits early (`boot-exited`,
 with exit code and log tail), a `readyUrl` that already answers before boot
@@ -59,6 +59,10 @@ logged. The `ready-url-in-use` stop carries a `recovery`: run
 holds the earlier boot pid, then re-run provision with a new `--out` path. When the refusing run reused the earlier
 `--out` path, it overwrote that file with this stop result, which has no boot pid; that case, like no earlier result
 file, falls to stopping the process that serves `<readyUrl>`.
+
+The dependency install stop also carries a `recovery` (read `depInstall.detail`, fix the cause in the worktree, remove that worktree's own `node_modules` so that the re-run installs again, re-run provision with a new `--out` path, and set `CI=true` on that re-run when the detail holds `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`); provision never sets `CI` itself.
+
+Do not start the app in the shell, because provision starts it. A shell start meets the `COPILOT-FOLLOWUP-WAIT-TOOLS` deny or the `ready-url-in-use` stop.
 
 Every stage (provision, drive, diagnose, report, teardown) accepts `--out <p>`. It writes the full result JSON
 to `<p>` (creating the parent directory, overwriting an existing file) whatever `--jq` or `--silent` do. Run a stage with
@@ -97,6 +101,8 @@ including errors the UI hides behind a success state. It emits ordered step
 screenshots plus a structured captured-failures list that feeds the next stage.
 A captured step-scoped error fails the drive closed. Every bounded cap (max
 screenshots, screens skipped, the fixed no-retry policy) is logged.
+
+A 401 captured before the success selector confirms the session is logged as a login-window diagnostic, and every later 401 is a must-fix.
 
 Flow selection is a bounded heuristic over an explicit allowlist, never an unbounded crawl. The project declares the drive recipe (`uiReview.login`, `interstitials`, `flows`, `caps`, `serverLogPath`) as described in the [UI-Review Run/Auth Recipe Contract](../docs/ui-review-recipe-contract.md#uireviewlogin--dev-login-recipe).
 
