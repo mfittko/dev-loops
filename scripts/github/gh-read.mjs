@@ -25,7 +25,9 @@ const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && 
   && !v.split("/").some((part) => part.startsWith("."));
 const text = (v) => v.trim() !== "" && !CONTROL.test(v);
 // gh quotes an argument that holds spaces, so each term is its own argument and the caller's quotes are stripped.
-const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? []).map((w) => w.replaceAll('"', "")).filter(Boolean);
+// A whole-quoted phrase loses its colons: gh would read "key: value" as a qualifier.
+const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
+  .map((w) => (/^"[^"]*"$/u.test(w) ? w.replaceAll(":", " ").replaceAll('"', "").trim() : w.replaceAll('"', ""))).filter(Boolean);
 const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
 const oneOf = (...values) => (v) => values.includes(v);
 const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
@@ -74,7 +76,7 @@ Ops:
   comments --issue <n>                    (issue or PR number; rows carry the numeric comment id)
   comment --comment-id <n>
   timeline --issue <n>                    (issue or PR number)
-  runs [--branch <b>] [--workflow <name|file>] [--commit <sha>]
+  runs [--branch <b>] [--workflow <name|file>] [--commit <sha>]  (pass the full 40-character SHA; an abbreviated SHA matches no run)
   run --run <id>
   run-jobs --run <id>
   search-issues --query <q>               (scoped to --repo; a repo:/org:/user: qualifier widens the results)
@@ -147,7 +149,8 @@ export function parseGhReadCliArgs(argv) {
       options[t.name] = true;
     } else {
       // An empty value reaches the validator, which names the flag.
-      const raw = typeof t.value === "string" ? t.value : value(t);
+      // A separate "--x" token is the next flag, so value() refuses it.
+      const raw = typeof t.value === "string" && (t.inlineValue || !t.value.startsWith("--")) ? t.value : value(t);
       if (!row.flags[t.name](raw)) throw parseError(`Invalid ${t.rawName} value: ${JSON.stringify(raw)}`);
       options[t.name] = raw;
     }

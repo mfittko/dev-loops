@@ -94,6 +94,25 @@ test("search-issues keeps a quoted phrase as one argument without the quotes", a
   assert.deepEqual(await terms('label:"good first issue" "exact phrase" x'), ["label:good first issue", "exact phrase", "x"]);
 });
 
+test("search-issues replaces colons in a whole-quoted phrase so it is not read as a qualifier", async () => {
+  assert.deepEqual(await terms('"TypeError: x" "is:open" ":" y'), ["TypeError  x", "is open", "y"]);
+});
+
+test("an inline or single-hyphen value that looks like a flag is kept", async () => {
+  assert.deepEqual(await terms("-label:bug"), ["-label:bug"]);
+  const r = await cli(["search-issues", ...R, "--query=--text"], [[]]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.calls[0].at(-1), "--text");
+});
+
+test("a missing flag value does not consume the next flag", async () => {
+  for (const [argv, name] of [
+    [["pr-list", "--search", "--silent"], "--search"],
+    [["search-issues", "--query", "--silent"], "--query"],
+    [["runs", "--workflow", "--silent"], "--workflow"],
+  ]) assert.match((await refused([...argv, ...R])).error, new RegExp(`Missing value for ${name}`));
+});
+
 test("repo drops temp_clone_token", async () => {
   const r = await cli(["repo", ...R], [{ full_name: "o/n", temp_clone_token: "secret" }]);
   assert.deepEqual(r.body().result, { full_name: "o/n" });
