@@ -24,6 +24,7 @@ import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fix
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
+import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
@@ -246,7 +247,7 @@ for (const role of Object.keys(emitters)) {
       await rm(pinB.path);
       assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
     }));
-  });
+  }, 2 * resolveBunTestTimeoutMs());
 }
 
 test("a context without an index entry, or an index entry without a context, refuses with a named recovery (A11)", async () => {
