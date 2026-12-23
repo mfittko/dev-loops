@@ -66,6 +66,7 @@ const PR_READY_GATE_TIMEOUT_MS = 30_000;
 type RepoContext = {
   repoRoot: string | null;
   repoSlug: string | null;
+  // If revalidation fails, only the previously verified managed status can survive.
   inManagedContext: boolean;
 };
 
@@ -168,7 +169,7 @@ function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
 // Git diagnostics are not used; preserve its failure status through the pipe.
 const MAX_ORIGIN_PROBE_BYTES = 16 * 1024;
 const LOCAL_GIT = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git';
-const ORIGIN_PROBE = `set -o pipefail; (${LOCAL_GIT} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir`
+const ORIGIN_PROBE = `set -o pipefail; (${LOCAL_GIT} rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
   + ` && ${LOCAL_GIT} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$')`
   + ` 2>/dev/null | head -c ${MAX_ORIGIN_PROBE_BYTES + 1}`;
 
@@ -176,8 +177,9 @@ function originCandidate(output: string, repoRoot: string) {
   if (Buffer.byteLength(output) > MAX_ORIGIN_PROBE_BYTES) return null;
   const fields = output.split('\0');
   if (fields.pop() !== '' || fields.length === 0 || fields.length % 3 !== 0) return null;
-  const [commonDir, gitDir, scope, ...extra] = fields[0].split('\n');
-  if (extra.length || !path.isAbsolute(commonDir) || !gitDir || !path.isAbsolute(gitDir)) return null;
+  const [commonDir, gitDir, topLevel, scope, ...extra] = fields[0].split('\n');
+  if (extra.length || !path.isAbsolute(commonDir) || !gitDir || !path.isAbsolute(gitDir)
+    || !topLevel || !path.isAbsolute(topLevel) || fs.realpathSync.native(topLevel) !== repoRoot) return null;
   fields[0] = scope;
   const local: string[] = [];
   const worktree: string[] = [];
@@ -213,7 +215,7 @@ function originCandidate(output: string, repoRoot: string) {
   }
   const effective = worktree.length > 0 ? worktree : local;
   const slug = effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
-  return slug ? { slug, paths } : null;
+  return slug ? { slug, paths, topLevel } : null;
 }
 
 function originSourceSnapshot(file: string, required: boolean) {
@@ -229,17 +231,19 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
   });
-  // bash -lc can print startup text. Accept only one absolute path plus its line terminator.
+  // bash -lc can print startup text. Only the operator path tolerates blank surrounding lines.
   const rootOutput = (rootResult.stdout ?? '').replace(/\r?\n$/, '');
-  const unresolved: RepoContext = { repoRoot: null, repoSlug: null, inManagedContext: false };
-  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(rootOutput) || /[\r\n\0]/.test(rootOutput)) {
+  const rootPath = strict ? rootOutput : rootOutput.split(/\r?\n/).filter(line => line.trim() !== '').join('\n');
+  let unresolved: RepoContext = { repoRoot: null, repoSlug: null, inManagedContext: false };
+  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(rootPath) || /[\r\n\0]/.test(rootPath)) {
     return unresolved;
   }
 
   try {
-    const repoRoot = fs.realpathSync.native(rootOutput);
+    const repoRoot = fs.realpathSync.native(rootPath);
     const before = inspectCheckout(repoRoot, cwd, strict);
     if (!before) return unresolved;
+    unresolved = { ...unresolved, inManagedContext: before.inManagedContext };
 
     let repoSlug: string | null = null;
     try {
@@ -250,12 +254,13 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
         // Confirm the live selector inputs as well as Git's captured selection.
         const sources = [...candidate.paths].map(([file, required]) => ({ file, required, before: originSourceSnapshot(file, required) }));
         const confirm = await exec(ORIGIN_PROBE, options);
-        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout && sources.every(({ file, required, before }) => {
-          const after = originSourceSnapshot(file, required);
-          if (!after || !before) return after === before;
-          return after.dev === before.dev && after.ino === before.ino && after.size === before.size
-            && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
-        })) repoSlug = candidate.slug;
+        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout
+          && fs.realpathSync.native(candidate.topLevel) === repoRoot && sources.every(({ file, required, before }) => {
+            const after = originSourceSnapshot(file, required);
+            if (!after || !before) return after === before;
+            return after.dev === before.dev && after.ino === before.ino && after.size === before.size
+              && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
+          })) repoSlug = candidate.slug;
       }
     } catch {
       // Keep the checkout when only the origin lookup fails.
@@ -607,7 +612,17 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       if (!ready && !isMergeCapableCommand(event.command)) return undefined;
 
       const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
-      if (!repoContext?.repoRoot) return undefined;
+      if (!repoContext?.repoRoot) {
+        if (!ready || !repoContext?.inManagedContext) return undefined;
+        return {
+          result: {
+            output: 'gh pr ready blocked: could not revalidate the managed checkout. Retry from a stable checkout.',
+            exitCode: 1,
+            cancelled: false,
+            truncated: false,
+          },
+        };
+      }
       const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
       const explicitRepo = ready
         ? extractRepoFlagFromGhPrReady(event.command)
