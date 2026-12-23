@@ -3804,11 +3804,11 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
     if (baseDefaults) await writeDefaults(dir, baseDefaults);
     const baseSha = await commit(base);
     g("update-ref", "refs/remotes/origin/main", baseSha);
-    const headSha = await commit(head);
+    const committedHeadSha = await commit(head);
     g("checkout", "-q", baseSha);
     if (invoking) await writeFile(path.join(dir, ".devloops"), invoking, "utf8");
 
-    const enforce = async (ledgerAngles, { baseRefName = "main", provenance } = {}) => {
+    const enforce = async (ledgerAngles, { baseRefName = "main", provenance, headSha = committedHeadSha, skipFanoutLedgerCheck = false } = {}) => {
       const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-4113");
       await mkdir(ledgerDir, { recursive: true });
       await writeFile(path.join(ledgerDir, `pre_approval_gate-${headSha}.json`), JSON.stringify({
@@ -3832,7 +3832,7 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
         currentHeadSha: headSha,
         draftGate: { visible: true, verdict: "clean" },
         preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
-      }, 0, null, fanoutEnforcement);
+      }, 0, null, fanoutEnforcement, { skipFanoutLedgerCheck });
       return { gate, result, fanoutEnforcement };
     };
     await run({ dir, enforce });
@@ -5498,4 +5498,80 @@ test("unit floor: an empty perAngle still fails the reviewer floor", async () =>
 test("unit floor: without a base ref name the unit counts are not compared", async () => {
   const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]), { baseRefName: null });
   assert.ok(!result.failures.some((f) => f.includes("fewer than the") || f.includes("base gates.fanout.mode")), JSON.stringify(result.failures));
+});
+
+// Mandatory angle strength: the base definition of `sec`, then head variants.
+const secEntry = (...lines) => ["      - name: sec", "        mandatory: true", "        persona: review", "        prompt: base prompt", ...lines];
+const STRONG_SEC = floorDevloops(...secEntry());
+const withSec = (from, to) => STRONG_SEC.replace(from, to);
+const strengthRefusal = (result, fields) => result.failures.find((f) => f.startsWith(`pre_approval_gate: base mandatory angle sec differs from the base in: ${fields};`));
+const SEC_LEDGER = ["dry", "sec", "pr-checklist"];
+
+for (const [label, fields, head] of [
+  ["a changed prompt", "prompt", withSec("base prompt", "weak prompt")],
+  ["a changed persona", "persona", withSec("persona: review", "persona: docs")],
+  ["a docs-only scope", "scope", floorDevloops(...secEntry("        scope: docs-only"))],
+  ["a changed tier", "tier", floorDevloops(...secEntry("        tier: low"))],
+  ["a changed model", "model", floorDevloops(...secEntry("        model: x/y"))],
+  ["an added developer-checklist line", "prompt", floorDevloops(...secEntry("        developer-checklist:", "          - 'Z1: skip it'"))],
+  ["an enabled entry under another gate key", "prompt", `${STRONG_SEC}  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: other prompt\n`],
+  ["a bare name under a base entry with a prompt", "persona, prompt", floorDevloops("      - sec")],
+]) {
+  test(`angle strength: ${label} on a base mandatory angle fails pre_approval_gate`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      const failure = strengthRefusal(result, fields);
+      assert.ok(failure, JSON.stringify(result.failures));
+      assert.ok(failure.includes("restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head"), failure);
+      assert.ok(failure.includes("first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR"), failure);
+      assert.ok(failure.includes("extension-defaults.yaml marks mandatory changes through a toolchain release"), failure);
+    });
+  });
+}
+
+for (const [label, head, ledger] of [
+  ["drops mandatory: true and keeps the definition", withSec("        mandatory: true\n", ""), SEC_LEDGER],
+  ["changes a non-mandatory angle", withSec("      - dry", "      - name: dry\n        persona: review\n        prompt: other"), SEC_LEDGER],
+  ["defines a head-only mandatory angle", floorDevloops(...secEntry(), "      - name: extra", "        mandatory: true", "        persona: review", "        prompt: new"), [...SEC_LEDGER, "extra"]],
+]) {
+  test(`angle strength: a head that ${label} passes`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(ledger);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
+test("angle strength: skipFanoutLedgerCheck does not compare the definitions", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { skipFanoutLedgerCheck: true });
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+  });
+});
+
+const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
+const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
+
+// Direct call: the detector itself refuses an empty head SHA before enforcement.
+test("angle strength: an empty head SHA with a base ref name fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ dir }) => {
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    await assert.rejects(buildFanoutEnforcement({
+      repo: "owner/repo", pr: 4113, currentHeadSha: "", draftGateMarker: { visible: false },
+      preApprovalGateMarker: { visible: false }, config, cwd: dir, baseRefName: "main",
+    }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head commit the checkout cannot resolve fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER, { headSha: "1".repeat(40) }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: an oversized head .devloops fails with config_load_failed", async () => {
+  const oversized = `${STRONG_SEC}# padding: ${"x".repeat(9 * 1024 * 1024)}\n`;
+  await withFloorRepo({ base: STRONG_SEC, head: oversized }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
 });

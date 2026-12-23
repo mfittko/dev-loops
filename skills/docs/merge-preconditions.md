@@ -267,6 +267,20 @@ worktree). The config sources of a valid fan-out are split per key:
   takes `.pi/dev-loop/defaults` from the invoking checkout's disk. An entry disabled there removes
   the angle from the head set. With `--base-ref-name`, the base set stays unchanged. Without it,
   the entry also leaves the base set.
+- The strength fields of a base mandatory angle come from the base: the persona, prompt (with the
+  `developer-checklist` lines), gate scope, `model` and `tier`. The merge check refuses a head angle
+  layer that resolves one of them differently, and names the gate, the angle and the fields. The
+  recovery is to restore the base definition at the PR head `.devloops`, or align the invoking
+  checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round at the new head. To
+  change the definition of an angle that `.devloops` marks `mandatory: true`, first merge a PR that
+  drops `mandatory: true` and keeps the base definition, then change the definition in a second PR.
+  An angle that the toolchain's `extension-defaults.yaml` marks mandatory changes through a
+  toolchain release. The check does not run under `--skip-fanout-ledger-check`.
+- With `--base-ref-name`, an unreadable head angle layer source fails closed with
+  `config_load_failed`. For an empty head SHA or a head commit that the invoking checkout cannot
+  resolve, run `git fetch origin pull/<N>/head`, then call `merge-pr` again. For a `.devloops` at
+  the head that cannot be read, fix it, push, then rerun the gate round. Without `--base-ref-name`,
+  the angle layer falls back to the policy config.
 - The angle pool and `gates.fanout.groups` come from the **PR HEAD commit's committed `.devloops`**.
 - With `--base-ref-name`, gate activation (`required`), the `gates.fanout.sizeTiers` switch and
   the reviewer floor come from `origin/<baseRefName>`. Without one, they come from the invoking
@@ -315,8 +329,8 @@ reads the head config via `git show <headSha>:.devloops` (same bare/`.yaml`/`.ym
 the disk loader) and re-parses it with `loadDevLoopConfig`'s `devloopsOverride` option.
 Extension defaults come from the running toolchain and `.pi/dev-loop/defaults` from the invoking
 checkout's disk.
-When the head commit is not resolvable locally, resolution falls back to the policy config,
-never to a looser or skipped check. When the head `.devloops` fails
+Without a base ref name, a head commit that is not resolvable locally makes resolution fall back
+to the policy config. With a base ref name, it fails with `config_load_failed`. When the head `.devloops` fails
 to parse/validate, `detect-checkpoint-evidence` fails closed with `config_load_failed`
 (`CONFIG-LOAD-FAIL-CLOSED`) and `merge-pr` refuses through its `gate_evidence` precondition
 with a refusal message that names `config_load_failed`. Neither uses a fallback. With a base ref

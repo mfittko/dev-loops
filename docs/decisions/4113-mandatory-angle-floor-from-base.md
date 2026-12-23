@@ -10,6 +10,8 @@ Amended by [4312](4312-merge-policy-defaults-from-base.md): with a base ref name
 
 Amended by [4302](4302-fanout-unit-floor-from-base.md): the base `gates.fanout` settings set a floor on the dispatch-unit count, so head `gates.fanout` settings can no longer lower it.
 
+Amended by [4301](4301-mandatory-angle-strength-from-base.md): the persona, prompt, scope, model and tier of a base mandatory angle must resolve to the base values, so the PR head can no longer weaken them.
+
 ## Context
 
 The gate-evidence detector took the angle contract of a PR from the PR head (issue 1972). A PR head could disable a mandatory angle, or drop its `mandatory: true` flag, and still pass the merge wrapper's gate-evidence check. A rename of a mandatory angle and its removal are the same config change at the head.
