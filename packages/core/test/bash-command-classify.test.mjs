@@ -923,8 +923,52 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "foreach k v (a 1) sleep 1; end",
     "foreach x(a b) sleep 1; end",
     "select x (a b) sleep 1",
+    // zsh word-list and arithmetic short loops: the body follows an unquoted `)`
+    "for x ($l) sleep 1",
+    'for x ("a b") sleep 1',
+    "select x ($l) sleep 1",
+    "foreach x ($l) sleep 1; end",
+    "for ((;;)) sleep 1",
+    "for ((i=0;i<9;i++)) sleep 1",
+    "for (( i=0; i<9; i++ )) sleep 1",
+    "for((;;)) sleep 1",
+    "for x ($l)sleep 1",
+    "for ((;;))sleep 1",
+    "for x ($l) do sleep 1; done",
+    "for x ($l) nice -n 10 sleep 1",
+    "for x ($l) /bin/sleep 1",
+    "for x ($l) sh -c 'sleep 1'",
+    "for ((;;)) eval sleep 1",
+    "f() { for x ($l) sleep 1; }; f",
+    "cat <(for ((;;)) sleep 1)",
+    "case y in a) for ((;;)) sleep 1;; esac",
+    "zsh -c 'for x ($l) sleep 1'",
+    "while true; do case x in a) sh -c 'sleep 1';; esac; done",
+    "while :; do case x in $'\\'') sleep 1;; esac; done",
+    "while :; do echo a\\\\) sleep 1; done",
+    `while true; do echo ${"a) ".repeat(1000)}s'l'eep 1; done`,
+    `while true; do s'l'eep 1; done; echo ${"a) ".repeat(1000)}`,
+    "case y in a) repeat 3\nsleep 1;; esac",
+    "echo a) sh -c y b) repeat 3\nsleep 1", // a body's payload scan keeps the segment's `repeat` read
+    `while true; do ${"a) eval ".repeat(100)}sleep 1; done`,
+    "while true; do case x in a) eval \"s'l'eep 1\";; esac; done",
+    "case x in a) eval 'while true; do sleep 1; done';; esac",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncase a in a) bash wait.sh;; esac", // a `case` label head runs a written script
+    "for f in a; do echo $(date) sleep; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
+    "for x ($l) echo sleep",
+    'for x ("a b") echo sleep',
+    "select x ($l) echo sleep",
+    "foreach x ($l) echo sleep; end",
+    "for ((;;)) echo sleep",
+    "for ((i=0;i<9;i++)) echo sleep",
+    "for x ($l)echo sleep",
+    'for x (a b) echo "x)" sleep',
+    `echo ${"b) ".repeat(1000)}sleep`,
+    // After a `)` that is no `case` label, no head runs a written script.
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncp $(mktemp) wait.sh",
     "bash q.sh 'select id from t'; sleep 5",
     "bash q.sh 'select count(*) from t'; sleep 5",
     "bash x.sh 'repeat 3'; sleep 5",
@@ -974,6 +1018,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "echo sudo -u root timeout 0.5 bash -c 'while true; do sleep 1; done'",
     "echo nice -n 10 timeout 0.5 bash -c 'while true; do sleep 1; done'",
     "for f in a b; do grep 'x)' sleep; done",
+    "for f in a b; do grep '`x`)' sleep; done", // a backtick in a single-quoted word starts no substitution
     "cat <<'EOF' > s.sh\nwhile true; do sleep 1; done\nEOF",
     "command -v sleep",
     "while true; do command -p ls; done",
@@ -1725,6 +1770,12 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
   ]) {
     assert.equal(commandContainsTimeoutWrappedSanctionedTool(cmd), false, cmd);
   }
+});
+
+test("the sleep-loop body read stays fast on a long run of `)` words", () => {
+  const started = performance.now();
+  for (const word of ["$(x) ", "<(x) ", "a) eval ", "a) sh "]) commandContainsDetachedWaitTool(`echo ${word.repeat(2000)}`); // 2000: a repeated mid-segment scan of `<(` words exceeds the bound
+  assert.ok(performance.now() - started < 5000, "a body read must not start another one");
 });
 
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {
