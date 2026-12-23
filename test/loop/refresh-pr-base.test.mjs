@@ -239,6 +239,14 @@ test("a failed push resets to the pre-merge head and refuses", async () => {
   assert.equal(r.children.length, 0);
 });
 
+test("a failed push with a failed reset refuses with the coordinator recovery", async () => {
+  const r = await run({ push: fail("rejected"), reset: fail("local changes") });
+  assert.equal(r.code, 1);
+  assert.match(r.out.error, /rejected/);
+  assert.match(r.out.error, /local changes/);
+  assert.equal(r.out.recovery, LOCAL);
+});
+
 test("a child currentHeadSha other than the local HEAD refuses", async () => {
   const r = await run({ child: ok(JSON.stringify({ currentHeadSha: PRE, preApprovalGate: GATE })) });
   assert.equal(r.code, 1);

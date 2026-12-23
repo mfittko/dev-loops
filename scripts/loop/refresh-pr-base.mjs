@@ -37,7 +37,8 @@ const LOCAL_STATE = "dispatch a coordinator for the lane; its base refresh handl
 const refusal = (error, recovery) => Object.assign(new Error(error), { recovery });
 
 async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconcile }) {
-  // Every child, the ones reconcile starts included, gets the lane cwd and a timeout.
+  // The children of this script and of reconcile get the lane cwd and a timeout.
+  // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child = (command, args, childEnv = env, stdinText, options) =>
     runChild(command, args, childEnv, stdinText, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...options })
       .catch((error) => ({ code: null, stdout: "", stderr: error.message }));
@@ -90,7 +91,7 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
   if (push.code !== 0) {
     const undone = await reset();
     const note = undone.code === 0 ? "" : `; git reset --keep ${preMergeHead} failed: ${undone.stderr.trim()}`;
-    throw refusal(`git push failed: ${push.stderr.trim() || `exit ${push.code}`}${note}`, REPEAT);
+    throw refusal(`git push failed: ${push.stderr.trim() || `exit ${push.code}`}${note}`, undone.code === 0 ? REPEAT : LOCAL_STATE);
   }
 
   const headSha = await read("git", ["rev-parse", "HEAD"]);
