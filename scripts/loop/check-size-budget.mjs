@@ -438,10 +438,10 @@ export function computeSizeBudget({
  * scripts/github/write-gate-context.mjs) so the byte-for-byte diff/LOC counts
  * a run produces don't depend on the operator's local git config.
  */
-function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024, twoDot = false }) {
+function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024 }) {
   base = anchorBaseRef(base, { repoRoot });
-  // workingTree diffs `base` against the working tree (committed plus uncommitted); twoDot lets `base` be a tree (no merge base to take).
-  const range = workingTree ? base : `${base}${twoDot ? ".." : "..."}${head}`;
+  // workingTree diffs `base` against the working tree (committed plus uncommitted).
+  const range = workingTree ? base : `${base}...${head}`;
   // Shared byte-identical flag set (see captureDiffFromBase in
   // scripts/github/write-gate-context.mjs); this path keeps its own runGit stdio
   // and three captured views below.
@@ -483,11 +483,10 @@ export async function evaluatePrSizeBudget({
   base,
   head = "HEAD",
   repoRoot = process.cwd(),
-  twoDot = false,
 } = {}) {
   const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
   const sizeConfig = config?.gates?.size ?? {};
-  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot, twoDot });
+  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
 }
 

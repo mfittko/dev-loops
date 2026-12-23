@@ -14,14 +14,16 @@ Reconciliation at PR base `1b30d57255603e1b2d99f1912745854f345ef0e2`. It gives a
 | --- | ---: | --- |
 | completed | 102 | An owner phase or its delivery slice shipped the cut or the selection change. |
 | retained | 177 | `git ls-files` at the PR base lists the path. No cut applies. |
-| deferred (proposed) | 66 | The planned cut did not ship. Each row needs operator approval. |
+| deferred | 66 | The planned cut did not ship. |
 | removed | 2 | The path is no longer tracked. |
+
+Operator approval of every deferral, including the eight policy candidates and the UI auxiliary stack, is a condition for merging PR 4403.
 
 A row under `.claude/**` takes the disposition of its source row. A `.claude/**` row without a source row has its own disposition.
 
 ### Completed rows by owner phase
 
-The completed disposition records a shipped change. It does not record a smaller file. Slice compare measures size. A phase line lists the PRs of the phase, so some listed PRs touch no row on that line.
+The completed disposition records a shipped change. Slice compare measures file size. A phase line lists the PRs of the phase, so some listed PRs touch no row on that line.
 
 - [Issue 3902](https://github.com/mfittko/dev-loops/issues/3902), completed, PRs 4021, 4110, 4128, 4134 and 4136 (17 rows): `agents/templates/coordinator.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `AGENTS.md`, `skills/dev-loop/SKILL.md`, `skills/copilot-pr-followup/SKILL.md`, `skills/docs/gate-coordinator-contract.md`, `skills/docs/gate-coordinator-fanout-contract.md`, `skills/docs/gate-review-sub-loop-contract.md`, `skills/docs/main-agent-contract.md`, `skills/docs/public-dev-loop-contract.md` and the `.claude/skills/**` copies of the last seven.
 - [Issue 3903](https://github.com/mfittko/dev-loops/issues/3903), completed, PRs 4074, 4076, 4079, 4081 and 4087 (7 rows): `agents/judge.agent.md`, `agents/review.agent.md`, `agents/templates/judge.md`, `agents/templates/review.md`, `scripts/loop/emit-judge-work-order.mjs`, `.claude/agents/judge.md` and `.claude/agents/review.md`. PR 4111 of issue 3904 removed the duplicate prose line from the two agent files.
@@ -38,7 +40,7 @@ PR 4066 (issue 3794) deleted both files.
 - `.claude/hooks/_main-checkout-ff.mjs`
 - `.claude/hooks/post-tool-use-merge.mjs`
 
-### Deferred rows (proposed, not yet approved)
+### Deferred rows
 
 Command sources and their projections (22 rows). The planned action was `shorten`. No PR changed these sources.
 
@@ -121,7 +123,7 @@ Contracts (22 rows). The planned action was `select at point of use`. No owner p
 - `.claude/skills/docs/tracker-seam-contract.md`
 - `.claude/skills/docs/workflow-handoff-contract.md`
 
-Issue 3906 also left the policy candidates r20a, r20 cap, r36, r37, r38, r39, r45 and r48 open. They are restrictions and not inventory rows. Their deferral is proposed here too.
+Issue 3906 also left the policy candidates r20a, r20 cap, r36, r37, r38, r39, r45 and r48 open. These restrictions have no inventory row. They are deferred.
 
 ### Retained rows
 
@@ -315,11 +317,11 @@ For rows with the 3901 action `refer`, issue 3906 shipped no change at the path.
 | npm CLI and installed `dev-loops-run` launcher | retained | The launcher contract stays. |
 | User-level instructions | retained | Native harness loading stays. Scope, content and hashes stay excluded. |
 | Doc / Q stack | completed | PRs 4028 and 4111 shortened the templates and made the `changes/README.md` read conditional. |
-| UI auxiliary stack | deferred (proposed) | No owner phase changed the UI route prose or the semantic UI review instructions. No live UI capture exists. |
+| UI auxiliary stack | deferred | No owner phase changed the UI route prose or the semantic UI review instructions. No live UI capture exists. |
 
 ### Reference search
 
-The search covered the removed mechanisms of issues 3782, 3784, 3785, 3793, 3794 and 3884 in `skills/`, `agents/`, `commands/`, `AGENTS.md`, `packages/core/src/config/`, `.claude/`, `extension/` and `scripts/`. It found one residue, the `paths` parameter of `captureSizeBudgetDiff` and `evaluatePrSizeBudget` in `scripts/loop/check-size-budget.mjs`. This change deletes it. The `capFixMaxLines` config key stays so that an existing `.devloops` still loads. Instructions for the live round cap, operator focus file, retrospective checkpoint and `ADR-TRIPWIRE-STANDING-WAIVER` stay.
+The search covered the removed mechanisms of issues 3782, 3784, 3785, 3793, 3794 and 3884 in `skills/`, `agents/`, `commands/`, `AGENTS.md`, `packages/core/src/config/`, `.claude/`, `extension/` and `scripts/`. It found three residues. Two are the `paths` and `twoDot` parameters of `captureSizeBudgetDiff` and `evaluatePrSizeBudget` in `scripts/loop/check-size-budget.mjs`. The third is the fix budget named in the JSDoc of `closureDeltaFrom` in `scripts/github/write-gate-context.mjs`. This change removes all three. It also removes the fix budget from two comments in `test/github/write-gate-context.test.mjs`. The `capFixMaxLines` config key stays so that an existing `.devloops` still loads. Instructions for the live round cap, operator focus file, retrospective checkpoint and `ADR-TRIPWIRE-STANDING-WAIVER` stay.
 
 ## Run 2026-12-13 (issue 3901)
 

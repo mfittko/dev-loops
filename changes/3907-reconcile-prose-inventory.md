@@ -1,1 +1,1 @@
-- The size budget check drops the unused `paths` input that the deleted cap fix budget left behind (#3907)
+- The size budget check drops the unused `paths` and `twoDot` inputs that the deleted cap fix budget left behind (#3907)
