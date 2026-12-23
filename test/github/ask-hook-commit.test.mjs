@@ -474,9 +474,38 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
 
 test("the diff file holds the raw bytes that the digest covers", () => {
   const f = fixture();
-  fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0xe9, 0x0a]));
+  fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0xe2, 0x82, 0xac, 0x0a]));
   const p = propose(f.root, "issue-1");
+  assert.equal(p.ok, true);
   assert.equal(`sha256:${createHash("sha256").update(fs.readFileSync(p.diffFile)).digest("hex")}`, p.digest);
+});
+
+// A lone C1 byte: decoding turns it into U+FFFD, so only a raw-byte UTF-8 check sees it.
+const writeNonUtf8Hook = (f) => fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0x9b, 0x0a]));
+
+test("the script refuses a non-UTF-8 hook diff on --lane and --commit, writes no diff file and commits nothing", async () => {
+  const f = fixture();
+  writeNonUtf8Hook(f);
+  const parent = run(f.lane, "rev-parse", "HEAD");
+  const cli = cliRunner(f);
+  for (const argv of [["--lane", "issue-1"], ["--lane", "issue-1", "--commit", `sha256:${"0".repeat(64)}`]]) {
+    const { code, json } = await cli(argv);
+    assert.equal(code, 1);
+    assert.equal(json.code, "control_characters");
+    assert.match(json.message, /not valid UTF-8/u);
+    assert.ok(json.recovery.includes("UTF-8") && json.recovery.includes(SCRIPT_ROUTE));
+  }
+  assert.equal(fs.existsSync(path.join(f.root, "tmp/hook-commit-proposals")), false);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), parent);
+});
+
+test("the answer-time commit refuses a non-UTF-8 hook diff with control_characters and commits nothing", () => {
+  const f = fixture();
+  writeNonUtf8Hook(f);
+  const parentSha = run(f.lane, "rev-parse", "HEAD");
+  const facts = { repo: "example/fixture", lane: "issue-1", branch: "issue-1", parentSha, digest: `sha256:${"0".repeat(64)}` };
+  assert.throws(() => commitApprovedHookDiff({ facts, yesDescription: "", mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "control_characters");
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), parentSha);
 });
 
 test("a Yes with a missing or changed diff file commits nothing and names the stale recovery", () => {

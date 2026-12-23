@@ -6,6 +6,7 @@
  * vendors this file unchanged. The ADR 0315 limits apply unchanged: a process that bypasses the
  * hooks can still answer for the operator.
  */
+import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -132,6 +133,8 @@ function proposalIn(ctx, env) {
   }
   if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${PROPOSED_NAMES.join(" or ")}`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
+  // Decoding turns an invalid byte such as a lone C1 CSI into U+FFFD, which CONTROL_RE passes, while the diff file keeps the raw byte.
+  if (!isUtf8(diff)) throw new HookCommitRefusal("control_characters", "the hook diff is not valid UTF-8, so a byte in it could act as a terminal control character", "Save the hook file as UTF-8, then run the proposal again.");
   const diffText = diff.toString("utf8");
   // A terminal escape or carriage return can hide a line in the ask dialog while the hook still commits it.
   const badPath = names.find((n) => CONTROL_RE.test(n) || n.includes("\n"));
