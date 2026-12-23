@@ -58,7 +58,8 @@
  *     fixer pull line (prefix, suffix, redirect, `cd`) is denied with the exact line to run.
  *     The fixer Bash commit/push boundary is owned by issue 2534.
  *   - a shell write to a repository file (`OPS-EDITOR-TOOL-WRITES`, issue 2683): a redirect, `tee`, `sed -i`, `perl -i`, a `cp`/`mv`/`rm`
- *     target, or a `tmp/` script run, from a coordinator (`DEVLOOPS_COORDINATOR_READONLY=1`) or a developer or fixer (always on).
+ *     target from a coordinator (`DEVLOOPS_COORDINATOR_READONLY=1`) or a developer or fixer (always on), and a coordinator-only script run
+ *     under `tmp/` or, for a direct `node`/`bun`/`python` run, outside every repository and the toolchain root (ADR 3600).
  *     `shellWriteTargets` reads the targets; the hook classifies each with `classifyRepoMutation`; `decideBashGate` applies the role table.
  *   - every command from the read-only `judge` subagent except its sanctioned work-order pull
  *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115, or its
@@ -328,7 +329,9 @@ const enforceCoordinator = process.env.DEVLOOPS_COORDINATOR_READONLY === "1";
 
 // OPS-EDITOR-TOOL-WRITES (issue 2683): resolve each shell write target against cwd and classify it with the Write guard's repo-mutation test.
 // Only the guarded roles pay the git calls. An unresolvable target stays unclassified (the decider denies it fail closed).
-// A `run` target counts only under the `tmp/` directory of the repository that holds the script (a worktree script is not a tmp script).
+// A `run` target counts under the `tmp/` directory of the repository that holds the script (a worktree script is not a tmp script).
+// A `direct` one also counts outside every repository and this hook's toolchain root (ADR 3600).
+const toolchainRoot = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$/.test(agentType ?? "") || (enforceCoordinator && /(?:^|:)(?:dev-loop|gate-coordinator)$/.test(agentType ?? "")))
   ? shellWriteTargets(command).flatMap((target) => {
     if (target.unresolvable) return [{ ...target, repoMutation: true, existingFile: false }];
@@ -338,7 +341,10 @@ const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$
     try {
       const abs = path.resolve(cwd, target.path);
       const { isRepoMutation, targetReal, repoRoot } = classifyRepoMutation(abs);
-      if (target.op === "run") return repoRoot !== null && targetReal.startsWith(`${repoRoot}/tmp/`) ? [{ ...target, repoMutation: true, existingFile: false }] : [];
+      if (target.op === "run") {
+        const unsanctioned = repoRoot === null ? target.direct && !targetReal.startsWith(`${toolchainRoot}/`) : targetReal.startsWith(`${repoRoot}/tmp/`);
+        return unsanctioned ? [{ ...target, repoMutation: true, existingFile: false }] : [];
+      }
       const stat = fs.statSync(abs, { throwIfNoEntry: false });
       // A copy into an existing directory lands on `<dir>/<basename(source)>`; a glob or `$` source names no file, so it is unresolvable.
       const into = target.op === "copy" && stat?.isDirectory() === true;
