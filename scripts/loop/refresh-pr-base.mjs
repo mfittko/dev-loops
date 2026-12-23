@@ -6,7 +6,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mjs";
 
@@ -47,13 +47,20 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
     return result.stdout.trim();
   };
 
-  const view = JSON.parse(await read("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,headRefName,baseRefName"]));
+  const view = JSON.parse(await read("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,headRefName,baseRefName,isCrossRepository"]));
+  // A fork head lives on another remote, so `git push origin` would not update the PR.
+  if (view.isCrossRepository !== false) {
+    throw refusal("the PR is cross-repository, or gh did not say that it is not", LOCAL_STATE);
+  }
+  if (![view.headRefOid, view.headRefName, view.baseRefName].every((value) => typeof value === "string" && value !== "")) {
+    throw refusal("gh pr view returned no headRefOid, headRefName or baseRefName", REPEAT);
+  }
   if (await read("git", ["status", "--porcelain", "--untracked-files=no"])) {
     throw refusal("the worktree has tracked changes", LOCAL_STATE);
   }
   const branch = await read("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-  // A leading "+" would turn the push argument into a force refspec.
-  if (branch !== view.headRefName || branch.startsWith("+")) {
+  // A leading "+" would turn the push argument into a force refspec, a leading "-" into a flag.
+  if (branch !== view.headRefName || /^[+-]/.test(branch)) {
     throw refusal(`checked-out branch ${branch} is not a pushable PR head branch ${view.headRefName}`, LOCAL_STATE);
   }
   const preMergeHead = await read("git", ["rev-parse", "HEAD"]);
@@ -68,6 +75,8 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
   try {
     merge = await resolve({ base: view.baseRefName, repoRoot: cwd, verify: true, push: false }, { env });
   } catch (error) {
+    const head = await read("git", ["rev-parse", "HEAD"]);
+    if (head !== preMergeHead) throw refusal(`the resolver failed and left HEAD at ${head}: ${error.message}`, LOCAL_STATE);
     return { ...notPushed, reason: "resolver_error", error: error.message, conflictFiles: error.conflictFiles };
   }
   // A resolved conflict records resolution_delta, so a gate must rerun.
@@ -143,6 +152,9 @@ export async function runCli(argv, {
       stdout.write(`${USAGE}\n`);
       return 0;
     }
+    const outputError = preflightFieldsSpec(fields, { jq, silent, stderr })
+      ?? preflightJqFilter(jq, { stderr });
+    if (outputError !== undefined) return outputError;
     const repo = values.repo?.trim() ?? "";
     parseRepoSlug(repo);
     options = { repo, pr: parsePrNumber(values.pr) };

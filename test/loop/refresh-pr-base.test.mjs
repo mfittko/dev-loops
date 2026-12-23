@@ -15,14 +15,16 @@ const LOCAL = "dispatch a coordinator for the lane; its base refresh handles the
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr = "boom") => ({ code: 1, stdout: "", stderr });
+const VIEW = { headRefOid: PRE, headRefName: BRANCH, baseRefName: "main", isCrossRepository: false };
 
 async function run({
   argv = ARGS,
-  view = { headRefOid: PRE, headRefName: BRANCH, baseRefName: "main" },
+  view = VIEW,
   porcelain = "",
   branch = BRANCH,
   localHead = PRE,
   merged = MERGED,
+  headAfterError = localHead,
   resolve = async () => ({ action: "clean_merge" }),
   push = ok(),
   reset = ok(),
@@ -46,12 +48,19 @@ async function run({
   };
   const code = await runCli(argv, {
     stdout: { write: (text) => { stdout += text; } },
+    stderr: { write: () => {} },
     cwd: "/lane",
     env: {},
     runChild,
     resolve: async (options) => {
       seen.resolve.push(options);
-      const result = await resolve(options);
+      let result;
+      try {
+        result = await resolve(options);
+      } catch (error) {
+        head = headAfterError;
+        throw error;
+      }
       head = merged;
       return result;
     },
@@ -170,7 +179,10 @@ for (const [name, setup, message] of [
   ["tracked changes", { porcelain: " M a.mjs\n" }, /tracked changes/],
   ["another branch", { branch: "other" }, /branch/],
   ["a head other than the PR head (crash between merge commit and push)", { localHead: MERGED }, /HEAD/],
-  ["a branch name that git push reads as a force refspec", { branch: "+x", view: { headRefOid: PRE, headRefName: "+x", baseRefName: "main" } }, /branch/],
+  ["a branch name that git push reads as a force refspec", { branch: "+x", view: { ...VIEW, headRefName: "+x" } }, /branch/],
+  ["a branch name that git push reads as a flag", { branch: "-f", view: { ...VIEW, headRefName: "-f" } }, /branch/],
+  ["a cross-repository PR", { view: { ...VIEW, isCrossRepository: true } }, /cross-repository/],
+  ["a PR view without isCrossRepository", { view: { ...VIEW, isCrossRepository: undefined } }, /cross-repository/],
 ]) {
   test(`${name} refuses before any merge`, async () => {
     const r = await run(setup);
@@ -189,6 +201,34 @@ test("a gh failure before the merge refuses with the repeat recovery", async () 
   assert.equal(r.out.recovery, REPEAT);
   assert.equal(r.resolve.length, 0);
 });
+
+test("a PR view with a missing or empty ref field refuses with the repeat recovery", async () => {
+  for (const key of ["headRefOid", "headRefName", "baseRefName"]) {
+    for (const value of ["", undefined, null]) {
+      const r = await run({ view: { ...VIEW, [key]: value } });
+      assert.equal(r.code, 1, key);
+      assert.equal(r.out.recovery, REPEAT, key);
+      assert.equal(r.resolve.length, 0, key);
+    }
+  }
+});
+
+test("a resolver error that moved HEAD refuses with the local-state recovery", async () => {
+  const r = await run({ resolve: async () => { throw new Error("verify failed"); }, headAfterError: MERGED });
+  assert.equal(r.code, 1);
+  assert.match(r.out.error, /verify failed/);
+  assert.equal(r.out.recovery, LOCAL);
+  assert.equal(r.pushes.length, 0);
+});
+
+for (const [name, flags] of [["--jq", ["--jq", "("]], ["--fields", ["--fields", "a", "--silent"]]]) {
+  test(`an invalid ${name} stops before any child runs`, async () => {
+    const r = await run({ argv: [...ARGS, ...flags] });
+    assert.equal(r.code, 2);
+    assert.equal(r.calls.length, 0);
+    assert.equal(r.resolve.length, 0);
+  });
+}
 
 test("a failed push resets to the pre-merge head and refuses", async () => {
   const r = await run({ push: fail("rejected") });
