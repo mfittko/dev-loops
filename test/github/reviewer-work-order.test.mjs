@@ -19,6 +19,7 @@ import {
   VALIDATION_POSTURE_MAX_LENGTH,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
+import { prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
 
@@ -348,7 +349,7 @@ test("work order: the worst case (maximal worktree path, every read kind, maxima
     gate: GATE, headSha: HEAD_SHA, loggedAt: new Date().toISOString(), validationPosture: "中".repeat(VALIDATION_POSTURE_MAX_LENGTH),
     priorDispositionsRead: { ...read("prior-dispositions", ".prior-dispositions.json", true), entries: 99999999 },
     knownFindingsRead: { ...read("known-findings", `.known-findings-${"a".repeat(12)}.json`, true), entries: 99999999 },
-    prBodyRead: read("pr-body", `.pr-body-${"a".repeat(12)}.md`, true), worktreeRoot,
+    prBodyRead: read("pr-body", prBodyReadSuffix("a".repeat(12)), true), worktreeRoot,
   }));
   const angles = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
   const suffixBytes = Buffer.byteLength(buildAngleNamingSuffix(

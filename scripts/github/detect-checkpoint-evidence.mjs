@@ -29,7 +29,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
@@ -61,7 +61,9 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>.
+                          Needs the PR head commit locally with a readable .devloops, and refuses a head that
+                          changes the definition of a base mandatory angle unless --skip-fanout-ledger-check is set
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -542,6 +544,12 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       if (skipFanoutLedgerCheck) {
         continue;
       }
+      for (const { angle, fields, variants = [] } of gate.weakenedMandatory ?? []) {
+        const variantNote = variants.length > 0 ? ` Differing name variants of ${angle}: ${variants.join(", ")}; remove each one or make it match the base definition.` : "";
+        failures.push(
+          `${gate.name}: base mandatory angle ${angle} differs from the base in: ${fields.join(", ")}; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release.${variantNote}`,
+        );
+      }
       if (!gate.ledgerExists) {
         failures.push(
           `${gate.name}: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (${gate.ledgerPath})`,
@@ -939,15 +947,15 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
  *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error) — either way the caller decides: the checkpoint
- *   detector falls back to its policy config for the head read
- *   and fails closed with `config_load_failed` for the base read, and merge-pr
+ *   object-store error, or a listed file whose blob is missing) — either way
+ *   the caller decides: the checkpoint detector fails with `config_load_failed`
+ *   for the base read and, with a base ref name, for the head read (without
+ *   one the head read falls back to its policy config), and merge-pr
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — the commit holds no such file, a legitimate state and not a
- *   failure. Limit: a `.devloops` that the tree lists but whose blob is
- *   missing also reads as absent and adds no layer.
+ *   failure.
  */
 export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
@@ -960,10 +968,9 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Absent at this extension for this ref — try the next. cat-file also
-      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // fails for a listed file whose blob is unreadable, so a file is
       // absent only when the tree does not list it. A listed file or a failed
       // tree check falls through to the content read, which fails closed.
-      if (baseName !== ".pi/dev-loop/defaults") continue;
       try {
         const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
           cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
@@ -988,14 +995,36 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       return { ok: false };
     }
   }
+  return commitResolves(repoRoot, headSha) ? { ok: true, raw: null, path: baseName } : { ok: false };
+}
+
+function commitResolves(repoRoot, sha) {
   try {
-    execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
-      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
+    execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
+      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
     });
-    return { ok: true, raw: null, path: baseName };
+    return true;
   } catch {
-    return { ok: false };
+    return false;
   }
+}
+
+/** The fields of one angle that decide review strength, read with the resolvers the dispatch side calls. */
+function angleStrength(config, gateKey, name) {
+  const { persona, prompt } = resolveReviewerRole(config, name);
+  const entries = [findAngleEntry(config, name), findAngleEntry(config, name, gateKey)];
+  return {
+    persona,
+    prompt,
+    scope: resolveGateAngleScope(config, gateKey, name),
+    model: entries.map((entry) => entry?.model ?? null),
+    tier: entries.map((entry) => entry?.tier ?? null),
+  };
+}
+
+// With a base ref name an unreadable head angle layer fails closed: the policy-config fallback would compare the base with itself.
+function headConfigUnreadable(message) {
+  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message }] }));
 }
 
 /**
@@ -1013,18 +1042,20 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  *
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
- * re-sourced from the head commit. Falls back to `policyConfig` only when the
- * head commit is not resolvable locally; an invalid head `.devloops` throws
- * config_load_failed. With `baseRefName`, an invalid disk
- * `.pi/dev-loop/defaults` throws it too.
+ * re-sourced from the head commit. An invalid head `.devloops` throws
+ * config_load_failed. With `baseRefName`, an empty head SHA, an unresolvable head
+ * commit, an unreadable head `.devloops` and an invalid disk
+ * `.pi/dev-loop/defaults` throw it too. Without `baseRefName`, the first three
+ * fall back to `policyConfig`.
  */
-async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [], baseRefName = null }) {
-  if (typeof headSha !== "string" || headSha.trim().length === 0) {
-    return policyConfig;
-  }
-  const source = readHeadDevloopsSource(repoRoot, headSha);
-  if (!source.ok) {
-    return policyConfig; // head commit unresolvable locally -> fall back.
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, headDeclaredKeys = [], baseRefName = null }) {
+  const hasHead = typeof headSha === "string" && headSha.trim().length > 0;
+  const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : null;
+  if (!source?.ok) {
+    if (!baseRefName) return policyConfig;
+    throw headConfigUnreadable(hasHead && commitResolves(repoRoot, headSha)
+      ? `.devloops at PR head ${headSha} could not be read; fix the head .devloops, push, then rerun the gate round`
+      : `PR head commit "${headSha ?? ""}" cannot be resolved; fetch the PR head with \`git fetch origin pull/${pr}/head\`, then call merge-pr again`);
   }
   let loaded = await loadDevLoopConfig({
     repoRoot,
@@ -1161,7 +1192,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
@@ -1179,8 +1210,25 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // buildPreMergeGateCheck reads off each gate entry.
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
-    const floor = resolveGateAngleContract(config, gateKey).mandatoryAngles;
-    return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool };
+    const { mandatoryAngles: floor, pool: basePool } = resolveGateAngleContract(config, gateKey);
+    const differing = (a, b) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
+    const matchName = (name) => baseAngleName(name).toLowerCase();
+    // Without a base ref name there is no base config to compare with.
+    const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
+      const base = angleStrength(config, gateKey, angle);
+      // Coverage accepts variant names (case, -delta-at-) and findAngleEntry resolves a name from any gate key, so compare each variant
+      // from the head pool and every gate section, unless the base pools or defines that name with the same values.
+      const headNames = ["draft", "preApproval", "spike"].flatMap((key) => {
+        const { angles, excludeAngles } = resolveGateConfig(angleConfig, key);
+        return [...(angles ?? []), ...excludeAngles];
+      });
+      const variants = [...new Set([...(pool ?? []), ...headNames])].filter((v) => v !== angle && matchName(v) === matchName(angle)
+        && !((basePool?.includes(v) || findAngleEntry(config, v)) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
+      const fields = [...new Set([angle, ...variants].flatMap((name) => differing(base, angleStrength(angleConfig, gateKey, name))))];
+      const differingVariants = variants.filter((name) => differing(base, angleStrength(angleConfig, gateKey, name)).length > 0);
+      return fields.length > 0 ? [{ angle, fields, variants: differingVariants }] : [];
+    });
+    return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
   };
   const GATE_ANGLE_CONFIG = {
     draft_gate: buildAngleFields("draft"),
