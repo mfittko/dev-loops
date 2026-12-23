@@ -78,7 +78,7 @@ Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions]
 
 When a worker hands back a pending hook diff, the orchestrator follows `HOOK-COMMIT-ASK-APPROVAL` in [merge preconditions](./merge-preconditions.md) and does not improvise the handoff.
 
-A review of a pending hook diff before the commit question tests only the command forms inside the ceiling the spec states, the generated `.claude/` mirrors and the base-branch differential (no new base-deny to head-allow; each base-allow to head-deny listed with a reason) under `PURPOSE-DETERMINISTIC-FIT`, and a bypass outside the stated ceiling is no finding.
+A review, before the commit question, of a pending hook diff that adds or widens a shell-command classifier rule tests only the command forms inside the ceiling the spec states, the generated `.claude/` mirrors and the base-branch differential (no new base-deny to head-allow; each base-allow to head-deny listed with a reason) under `PURPOSE-DETERMINISTIC-FIT`, and a bypass outside the stated ceiling is no finding.
 
 <!-- rule: MAIN-AGENT-ASK-NOT-BLOCK-LANES -->
 `MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The orchestrator uses the available question tool's interaction mode for decisions under `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
