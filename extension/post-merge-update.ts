@@ -218,9 +218,9 @@ function originCandidate(output: string, repoRoot: string) {
 
 function originSourceSnapshot(file: string, required: boolean) {
   const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  if (!entry && !required) return undefined;
-  const stat = entry?.isSymbolicLink() ? fs.statSync(file, { bigint: true }) : entry;
-  if (!stat?.isFile()) throw new Error('Git origin source is missing or not a regular file');
+  const stat = entry?.isSymbolicLink() ? fs.statSync(file, { bigint: true, throwIfNoEntry: false }) : entry;
+  // Optional selector paths are compared by metadata only; Git may not have opened them.
+  if (required && !stat?.isFile()) throw new Error('Git origin source is missing or not a regular file');
   return stat;
 }
 

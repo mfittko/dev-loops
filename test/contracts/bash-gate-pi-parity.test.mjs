@@ -350,6 +350,63 @@ test("Pi and Claude both use the linked worktree's origin ahead of its common or
   });
 });
 
+async function withInactiveOriginInclude(kind, check) {
+  await withLinkedWorktree(async (worktree, run) => {
+    run("switch", "-qc", "main");
+    run("config", "--worktree", "remote.origin.url", "https://github.com/acme/app.git");
+    const target = path.join(worktree, "missing-config");
+    const include = kind === "device" ? os.devNull : path.join(worktree, "included-config");
+    if (kind === "dangling link") fs.symlinkSync(target, include);
+    run("config", "--worktree", "includeIf.onbranch:release.path", include);
+    await check(worktree, target);
+  });
+}
+
+for (const [kind, command, rule] of [
+  ["device", "gh pr merge 5 -R other/project", undefined],
+  ["device", "gh pr merge 5 -R acme/app", "RAW-GH-PR-MERGE-BYPASS"],
+  ["dangling link", "gh pr ready 42 -R other/project", undefined],
+  ["dangling link", "gh pr ready 42 -R acme/app", "GATE-COMMENT-DRAFT-REQUIREMENTS"],
+]) {
+  test(`Pi retains the origin with an inactive ${kind} include: ${command}`, async () => {
+    await withInactiveOriginInclude(kind, async (worktree) => {
+      const facts = await resolvePiBashGateFacts(checkoutExec(worktree), worktree, command, null);
+      assert.equal(facts.inManagedContext, true);
+      assert.equal(facts.managedRepoSlug, "acme/app");
+      assert.equal(facts.humanMergeOnly, false);
+      assert.equal(facts.readyGate, null);
+      assert.equal(decideBashGateDeny(facts)?.ruleId, rule);
+    });
+  });
+}
+
+test("Pi preserves human-only merge policy with an inactive device include", async () => {
+  await withInactiveOriginInclude("device", async (worktree) => {
+    fs.writeFileSync(path.join(worktree, ".devloops.yaml"), "version: 1\nautonomy:\n  humanMergeOnly: true\n");
+    const facts = await resolvePiBashGateFacts(checkoutExec(worktree), worktree, "gh pr merge 5 -R other/project", null);
+    assert.equal(facts.managedRepoSlug, "acme/app");
+    assert.equal(decideBashGateDeny(facts)?.ruleId, "STOP-HUMAN-MERGE-001");
+  });
+});
+
+test("Pi discards the origin when an inactive include link gains a target after the second Git capture", async () => {
+  await withInactiveOriginInclude("dangling link", async (worktree, target) => {
+    let targetCreated = false;
+    const piExec = checkoutExec(worktree, (read, result) => {
+      if (read !== 2) return;
+      assert.equal(result.code, 0, result.stderr);
+      assert.match(result.stdout, /github\.com\/acme\/app/);
+      fs.writeFileSync(target, '[remote "origin"]\n  url = https://github.com/other/project.git\n');
+      targetCreated = true;
+    });
+    const facts = await resolvePiBashGateFacts(piExec, worktree, "gh pr ready 42 -R other/project", null);
+    assert.equal(targetCreated, true);
+    assert.equal(facts.inManagedContext, true);
+    assert.equal(facts.managedRepoSlug, null);
+    assert.equal(decideBashGateDeny(facts)?.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
+  });
+});
+
 for (const source of ["absent worktree config", "worktree config without an origin", "empty worktree include", "absent relative include", "branch selector"]) {
   test(`Pi treats the origin as unknown when confirmation invalidates ${source}`, async () => {
     await withLinkedWorktree(async (worktree, run) => {
