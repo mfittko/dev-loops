@@ -229,6 +229,8 @@ dev-loops-run cli/index.mjs gate judge-pass --repo <owner/name> --pr <N> --gate 
 jq -c '{counts, scopeDrift, overridden, questions}' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
 ```
 
+On exit 1, run `jq -r '.humanDecisionRequired' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json`; when it prints `true`, stop at the human spec decision instead of re-running the judge.
+
 `--judge-plan` is the emitter's printed `planPath`. `--prior-approvals`/`--approvals-out` thread across re-entry rounds (the first round on a fresh
 approval chain has no prior-approvals record to pass yet); `--changed-paths`/`--coverage-map` are
 supplied together only when a coverage map exists for the linked issue and this round is a
