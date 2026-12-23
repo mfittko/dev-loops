@@ -2514,3 +2514,20 @@ test("commandContainsDetachedWaitTool denies a detached wait inside a bounded lo
     assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   }
 });
+
+test("commandContainsDetachedWaitTool stays fast on many case-arm, brace and process-substitution words", () => {
+  const n = 2000;
+  for (const [cmd, verdict] of [
+    [`echo ${"a) ".repeat(n)}`, false],
+    [`while true; do echo ${"x) ".repeat(n)}; done`, false],
+    [`bash -c ${"a) ".repeat(n)}`, false],
+    [`cat ${"<(a ".repeat(n)}`, false],
+    [`${"{ a ".repeat(n)}; while true; do sleep 1; done; }`, true],
+    [`while true; do echo ${"x) ".repeat(n)}; sleep 1; done`, true],
+  ]) {
+    const start = performance.now();
+    assert.equal(commandContainsDetachedWaitTool(cmd), verdict, cmd.slice(0, 40));
+    const ms = performance.now() - start;
+    assert.ok(ms < 500, `${cmd.slice(0, 40)} took ${Math.round(ms)} ms`);
+  }
+});
