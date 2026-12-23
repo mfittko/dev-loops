@@ -41,7 +41,8 @@ export class HookCommitRefusal extends Error {
 }
 
 const childEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), ...extra });
-const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, env: childEnv(env), timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
+// LC_ALL=C keeps git's error text English; proposalIn matches it.
+const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, env: childEnv({ LC_ALL: "C", ...env }),timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
 const gitText = (cwd, args, env) => git(cwd, args, env).toString("utf8").trim();
 const firstLine = (error) => String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0];
 
@@ -254,7 +255,7 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
     }
     if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
-    const under = PROPOSED_NAMES.filter((name) => paths.some((p) => p.startsWith(name))).join(" and ");
+    const under = PROPOSED_NAMES.filter((_, i) => paths.some((p) => p === PROPOSED_PATHS[i] || p.startsWith(`${PROPOSED_PATHS[i]}/`))).join(" and ");
     return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${under}). Nothing was pushed. Resume the lane.`;
   } catch (error) {
     // index_sync_failed is thrown after the ref moved: the commit exists.
