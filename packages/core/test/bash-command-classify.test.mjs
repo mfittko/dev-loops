@@ -67,6 +67,13 @@ test("gitCommitTargets reads the target of each `git commit` and `git -C <path> 
     ["cd /p && git log --grep commit", []],
     ['git -C "$WT" commit', []],
     ["git -C ~/p commit", []],
+    ["cat <<'EOF'\ngit -C <worktree> commit is checked\nEOF", []],
+    ["echo 'note\ngit -C <worktree> commit is checked'", []],
+    ["git -C /wt commit -F - <<'EOF'\ngit -C <worktree> commit is checked\nEOF", ["/wt"]],
+    ['git -C /wt commit -m "a\ngit -C <worktree> commit is checked"', ["/wt"]],
+    ["git -C /p add -A\ngit -C /p commit -m x", ["/p"]],
+    ["git -C /p add -A && \\\n  git -C /p commit -m x", ["/p"]],
+    ["echo 'open\ngit commit", ["/cwd"]],
   ]) assert.deepEqual(gitCommitTargets(command, "/cwd"), targets, command);
 });
 

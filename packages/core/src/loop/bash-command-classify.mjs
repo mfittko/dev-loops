@@ -238,7 +238,12 @@ const GIT_COMMIT_SEGMENT = /^git\s+(?:-C\s+("[^"$`]*"|'[^']*'|(?!~)[^\s'"$`]+)\s
  * @param {string} command @param {string} cwd @returns {string[]}
  */
 export function gitCommitTargets(command, cwd) {
-  return shellSegments(command).flatMap((segment) => {
+  // Source text of each top-level segment, so quoted text and heredoc bodies start no segment; a leading line continuation is dropped.
+  const tok = tokenizeShellCommand(command);
+  const segments = tok.incomplete
+    ? shellSegments(command)
+    : tok.segments.filter((s) => s.words.length).map((s) => command.slice(s.words[0].start, s.words.at(-1).end).replace(/^(?:\\\r?\n\s*)+/, ""));
+  return segments.flatMap((segment) => {
     const match = segment.match(GIT_COMMIT_SEGMENT);
     return match ? [match[1] ? stripSurroundingQuotes(match[1]) : cwd] : [];
   });
