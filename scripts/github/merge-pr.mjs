@@ -47,6 +47,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
+import { resolveOperatorPathRefusal } from "./_operator-path-commits.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mjs";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
@@ -168,7 +169,7 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   refusal JSON is the last stderr line),
   human_approver, mergeable, ci_green, title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
-  secret_scan, deferral_target_closing (a same-repository closing issue holds a
+  secret_scan, operator_path_commit, deferral_target_closing (a same-repository closing issue holds a
   trusted deferral comment from this PR and the PR body has a Non-goals reopen line
   naming that issue, a non-last slice; ADR 3892, ADR 4122: replace a body closing reference
   with "Refs #N [slice: <id>]" through edit-pr.mjs, or remove a manual issue link,
@@ -185,6 +186,11 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   with secretlint. It refuses on any hit (file, line, rule) or when the scan
   fails. Exits: remove and rotate the credential, or add a same-line
   "secret-scan:allow <reason>" marker for a public value.
+  operator_path_commit reuses that fetch. It refuses when a non-merge commit of
+  origin/<base>..<head> changes this script or a .claude/hooks/ path without the
+  operator hook commit subject, when such a path in origin/<base>...<head> is in
+  no commit with that subject, or when git cannot evaluate it. The refusal
+  carries the recovery.
   copilot_convergence refuses a current-head Copilot "Changes recommended" (🟡)
   or unrecognized non-approval disposition (🔵 "Needs a closer look" is
   conductor-overridable; unresolved threads still gate it). A trusted
@@ -992,6 +998,7 @@ export async function mergePr(options, runtime = {}) {
     detectOriginSlug = detectRepoSlug,
     evaluateAdrTripwire = defaultEvaluateAdrTripwire,
     readMergeDiff = defaultReadMergeDiff,
+    checkOperatorPathCommits = resolveOperatorPathRefusal,
     isAncestor = defaultIsAncestor,
     computePatchId = defaultComputePatchId,
     postMergeComment = defaultPostMergeComment,
@@ -1315,6 +1322,8 @@ export async function mergePr(options, runtime = {}) {
       if (adrCheckReason !== null) checkFailures.push({ precondition: "adr_tripwire", reason: adrCheckReason });
       const secretCheckReason = await resolveSecretScanRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, readMergeDiff });
       if (secretCheckReason !== null) checkFailures.push({ precondition: "secret_scan", reason: secretCheckReason });
+      const operatorPathCheck = checkOperatorPathCommits({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot });
+      if (operatorPathCheck !== null) checkFailures.push({ precondition: "operator_path_commit", reason: `${operatorPathCheck.reason}; ${operatorPathCheck.recovery}` });
       const ancestryCheckReason = resolveBaseNotIntegratedRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, isAncestor });
       if (ancestryCheckReason !== null) checkFailures.push({ precondition: "base_not_integrated", reason: ancestryCheckReason });
     }
@@ -1388,6 +1397,17 @@ export async function mergePr(options, runtime = {}) {
     error.mergePrFailure = {
       ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
       mergeClass: verdict.mergeClass, failures: [{ precondition: "secret_scan", reason: secretReason }],
+    };
+    throw error;
+  }
+
+  const operatorPathRefusal = checkOperatorPathCommits({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot });
+  if (operatorPathRefusal !== null) {
+    const { reason, recovery } = operatorPathRefusal;
+    const error = new Error(`Merge preconditions not satisfied: operator_path_commit (${reason}; ${recovery})`);
+    error.mergePrFailure = {
+      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
+      mergeClass: verdict.mergeClass, failures: [{ precondition: "operator_path_commit", reason }], recovery,
     };
     throw error;
   }
