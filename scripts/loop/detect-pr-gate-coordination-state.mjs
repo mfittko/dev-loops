@@ -1228,7 +1228,8 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   // still carries the finding.
   let copilotBodyJudgeFile = null;
   let copilotBodyJudgeFileError = null;
-  try {
+  // `runtime.readOnly` leaves the judge file as it is.
+  if (!runtime.readOnly) try {
     const judgeFilePath = copilotBodyJudgePath({
       tmpRoot: resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())),
       repo: options.repo,

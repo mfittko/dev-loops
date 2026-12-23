@@ -71,7 +71,7 @@ export async function buildLoopBoard({ now = Date.now(), readCoordinationStates,
     } catch (error) {
       unit.error ??= message(error);
     }
-    if (lane?.lastActivityAt) unit.idleSeconds = Math.floor((now - Date.parse(lane.lastActivityAt)) / 1000);
+    if (lane?.lastActivityAt) unit.idleSeconds = Math.max(0, Math.floor((now - Date.parse(lane.lastActivityAt)) / 1000));
     if (state.activeRun && lane?.stale) {
       operatorActions.push({ pr, action: "check or take over stale run", detail: `no activity for ${lane.ageMinutes} min`, source: "runner-coordination" });
     }

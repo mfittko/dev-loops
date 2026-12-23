@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
@@ -47,9 +47,59 @@ test("reads the coordination files, degrades a refused unit, exits 0 and cannot 
     assert.ok(out.units[2].error);
     assert.deepEqual(runtime.env, { KEEP: "1" });
     assert.deepEqual(await runtime.releaseAsyncRunnerOwnershipImpl(), {});
-    for (const args of [["api", "-X", "POST", "repos/o/r/issues/1/comments"], ["api", "--method", "PATCH", "x"], ["api", "graphql", "-f", "query=mutation { a }"]]) {
-      await assert.rejects(runtime.runChild("gh", args), /read-only/);
+    assert.equal(runtime.readOnly, true);
+    for (const args of [
+      ["api", "-X", "POST", "repos/o/r/issues/1/comments"],
+      ["api", "--method", "PATCH", "x"],
+      ["api", "-XPOST", "x"],
+      ["api", "--method=POST", "x"],
+      ["api", "-iXDELETE", "x"],
+      ["api", "x", "-f", "body=a"],
+      ["api", "x", "-F", "n=1"],
+      ["api", "x", "-fbody=a"],
+      ["api", "x", "--field", "a=b"],
+      ["api", "x", "--raw-field=a=b"],
+      ["api", "x", "--input", "file"],
+      ["api", "graphql", "-f", "query=mutation { a }"],
+      ["api", "graphql", "--field=query=mutation { a }"],
+      ["pr", "comment", "1", "--body", "a"],
+      ["pr", "ready", "1"],
+      ["issue", "edit", "1"],
+      ["run", "rerun", "1"],
+    ]) {
+      await assert.rejects(runtime.runChild("gh", args), /read-only/, args.join(" "));
     }
+  });
+});
+
+test("the gh reads the detector makes reach gh", async () => {
+  await withTempDir(async (dir) => {
+    await writeState(dir, 1, claim(1));
+    let runtime;
+    await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {}, detect: async (_options, received) => { runtime = received; return {}; }, laneInfo: async () => null });
+    const bin = path.join(dir, "gh");
+    await writeFile(bin, "#!/bin/sh\n", { mode: 0o755 });
+    for (const args of [
+      ["pr", "view", "1"],
+      ["issue", "view", "1"],
+      ["api", "user"],
+      ["api", "--paginate", "--slurp", "repos/o/r/issues/1/comments"],
+      ["api", "-X", "GET", "x", "-f", "a=b"],
+      ["api", "graphql", "--field", "query=query { a }", "--field", "n=1"],
+    ]) {
+      assert.equal((await runtime.runChild("gh", args, { PATH: dir })).code, 0, args.join(" "));
+    }
+  });
+});
+
+test("a coordination file that loads no state gives an error row", async () => {
+  await withTempDir(async (dir) => {
+    await writeState(dir, 1, "null");
+    await symlink(path.join(dir, "gone"), path.join(dir, ".pi", "runner-coordination", "o", "r", "pr-2.json"));
+    const stdout = sink();
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null });
+    const out = JSON.parse(stdout.text());
+    assert.deepEqual(out.units.map((u) => [u.pr, /holds no state/.test(u.error)]), [[1, true], [2, true]]);
   });
 });
 

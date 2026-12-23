@@ -21,6 +21,8 @@ const USAGE = `Usage:
   dev-loops loop board [--repo <owner/name>] [--json]
 Read-only board of every unit with an active runner claim or a coordination history entry in the
 last 24 hours, plus the pending operator actions. It writes nothing to GitHub. Prints JSON.
+It runs no git fetch. A board read does not record a base-only carried verdict, so it can show a
+gate as needed.
 Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
   --json         Accepted for symmetry; the output is always JSON
@@ -60,13 +62,28 @@ function parseCliArgs(argv) {
   return opts;
 }
 
+// The non-api gh reads the detector makes.
+const GH_READS = new Set(["pr view", "issue view"]);
+
+function isGhWrite(args) {
+  if (args[0] !== "api") return !GH_READS.has(`${args[0]} ${args[1]}`);
+  const methods = args.flatMap((arg, i) => {
+    if (arg === "-X" || arg === "--method") return [args[i + 1]];
+    const attached = /^(?:-i*X=?|--method=)(.*)$/.exec(arg);
+    return attached ? [attached[1]] : [];
+  });
+  if (methods.some((method) => method !== "GET")) return true;
+  if (args[1] === "graphql") return args.some((arg) => /^(?:-[fF]=?|--(?:raw-)?field=)?query=\s*mutation\b/.test(arg));
+  // Without an explicit GET, a field or input flag makes gh send a POST.
+  return methods.length === 0 && args.some((arg) => /^(?:-i*[fF]|--(?:field|raw-field|input)(?:=|$))/.test(arg));
+}
+
 // The detector records a carried verdict as a PR comment; this runner refuses every gh write, so that record fails closed.
-function readOnlyRunChild(command, args, ...rest) {
-  const method = args.findIndex((arg) => arg === "-X" || arg === "--method");
-  if (command === "gh" && ((method !== -1 && args[method + 1] !== "GET") || args.some((arg) => /^query=\s*mutation\b/.test(arg)))) {
+function readOnlyRunChild(command, args, env, stdinText, options) {
+  if (command === "gh" && isGhWrite(args)) {
     return Promise.reject(new Error("loop board is read-only: refused a gh write"));
   }
-  return runChild(command, args, ...rest);
+  return runChild(command, args, env, stdinText, { timeoutMs: 60_000, ...options });
 }
 
 async function readStates(repo, cwd) {
@@ -79,7 +96,7 @@ async function readStates(repo, cwd) {
   return Promise.all(prs.map(async (pr) => {
     try {
       const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
-      return { pr, state };
+      return state ? { pr, state } : { pr, error: "runner coordination file holds no state" };
     } catch (error) {
       return { pr, error: error instanceof Error ? error.message : String(error) };
     }
@@ -114,8 +131,10 @@ export async function runCli(argv = process.argv.slice(2), {
     cwd: mainRoot,
     env: Object.fromEntries(Object.entries(env).filter(([key]) => !ASYNC_CONTEXT_ENV_MARKERS.includes(key))),
     runChild: readOnlyRunChild,
+    // Skips the detector's local judge-file write and its stale or exited runner claim refusal.
+    readOnly: true,
     // The detector drops these two checks for an injected runChild unless they are passed.
-    checkBaseFreshness,
+    checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
     evaluateEarlySurface,
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };

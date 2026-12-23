@@ -88,6 +88,11 @@ test("degrades one unit on a failed gate read, a failed round count or an unread
   assert.deepEqual(result.units[2], { pr: 3, claim: { runId: null, active: false, claimedAt: null }, idleSeconds: null, ...nulls, error: "bad json" });
 });
 
+test("idle seconds are never negative", async () => {
+  const result = await board([{ pr: 1, state: active() }], { lanes: { 1: { lastActivityAt: hoursAgo(-1), stale: false } } });
+  assert.equal(result.units[0].idleSeconds, 0);
+});
+
 test("a unit without a head has null rounds and a failed lane read is reported on the unit", async () => {
   const result = await buildLoopBoard({
     now: NOW,

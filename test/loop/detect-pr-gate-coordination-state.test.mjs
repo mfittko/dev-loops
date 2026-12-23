@@ -4540,6 +4540,27 @@ test("the detector writes the body finding to the derived judge file and removes
   }
 });
 
+test("a readOnly runtime neither writes nor removes the derived judge file", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-body-judge-ro-"));
+  try {
+    await writeFile(path.join(root, ".devloops"), await readFile(path.join(capFixtureRepoRoot, ".devloops"), "utf8"), "utf8");
+    const load = (reviewBody, readOnly) => loadPrGateCoordinationContext(
+      { repo: "owner/repo", pr: 266 },
+      buildMockRuntime(writeGhStub(null, pathAGhEntries({ reviewBody, atCap: false })), { repoRoot: root, readOnly }),
+    );
+    const body = "### 🟡 Changes recommended\n\nActionable feedback in the body.";
+    const found = await load(body, true);
+    const file = copilotBodyJudgePath({ tmpRoot: path.join(root, "tmp"), repo: "owner/repo", pr: 266, headSha: found.currentHeadSha });
+    assert.equal(found.copilotBodyJudgeFile, null);
+    await assert.rejects(readFile(file, "utf8"), { code: "ENOENT" });
+    await load(body, false);
+    await load("### 🟢 Approval recommended\n\nFindings: None", true);
+    assert.ok(await readFile(file, "utf8"), "the stale file stays under readOnly");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 // ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed, no delta or cover record exists, and a blocked round 5 sits at the head.
 // It returns the head and cap-round head the fixture uses.
 async function seedCapFixedRepo(repoRoot, { headSha }) {
@@ -4650,7 +4671,7 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
 });
 
 // GATE-EXEC-BASE-REFRESH: a draft PR with no gate evidence sits at run_draft_gate; the injected check decides staleness.
-async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false }) {
+async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-base-fresh-"));
   try {
     const headSha = "abc1234567";
@@ -4675,7 +4696,8 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
     ]);
     // Issue 3341: pin the Copilot round cap to 0 so the routing here does not depend on the ambient .devloops cap.
     await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness }));
+    if (staleClaim) await claimRunnerOwnership({ repo: "owner/repo", pr: 10, runId: "run-stale", cwd: tempDir, now: "2000-01-01T00:00:00.000Z" });
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -5332,6 +5354,13 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     assert.equal(result.loopDisposition, "action_required");
     const baseline = await runBaseFreshnessFixture({ isDraft: false, withCleanDraftGate: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
     assert.equal(baseline.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  });
+
+  it("a stale runner claim throws, but not under a readOnly runtime", async () => {
+    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, staleClaim: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) };
+    await assert.rejects(runBaseFreshnessFixture(fixture), /is stale/);
+    const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
   });
 
   it("base_current leaves the action unchanged", async () => {
