@@ -70,7 +70,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Pass `--ci-file`, the result of step 6.
    `dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"`
 <!-- /section -->
-   Never re-run it with `--jq` to view output: that breaks the round. Read `jq -r '.count, .maxConcurrent, (.units[]|.scope,.dispatchPrompt)' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
+   Never re-run it to view output, `--jq` or not: that breaks the round. Read `jq -r '.count, .maxConcurrent, (.units[]|.scope,.dispatchPrompt)' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Join each wave before the next.
 9. Dispatch and join one wave.
    Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). Pass a non-null model only, and dispatch only on exit 0 (step 12 too).
