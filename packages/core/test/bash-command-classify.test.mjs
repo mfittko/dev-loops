@@ -1773,9 +1773,14 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
 });
 
 test("the sleep-loop body read stays fast on a long run of `)` words", () => {
-  const started = performance.now();
-  for (const word of ["$(x) ", "<(x) ", "a) eval ", "a) sh "]) commandContainsDetachedWaitTool(`echo ${word.repeat(2000)}`); // 2000: a repeated mid-segment scan of `<(` words exceeds the bound
-  assert.ok(performance.now() - started < 5000, "a body read must not start another one");
+  for (const word of ["$(x) ", "<(x) ", "a) eval ", "a) sh "]) {
+    // Thread CPU time, not wall time: the publish runner starts several suites at once.
+    const start = process.threadCpuUsage();
+    commandContainsDetachedWaitTool(`echo ${word.repeat(2000)}`); // 2000: a repeated mid-segment scan of `<(` words exceeds the bound
+    const { user, system } = process.threadCpuUsage(start);
+    const ms = (user + system) / 1000;
+    assert.ok(ms < 5000, `a body read must not start another one: ${word}took ${Math.round(ms)} ms CPU`);
+  }
 });
 
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {
