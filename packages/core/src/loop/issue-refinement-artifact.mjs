@@ -20,7 +20,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { extractSection, stepFence, stripFencedCode }from "./markdown-sections.mjs";
+import { extractSection, stepFence, stripFencedCode, unfencedLines } from "./markdown-sections.mjs";
 import {
   SPEC_CHANGED_SINCE_GRILL_REASON,
   detectGrillProvenance,
@@ -145,20 +145,7 @@ const EXACT_PATTERN_INDEX = 0;
  * earlier alias-only match. Falls back to the first alias match, else null.
  */
 function findSectionByPatterns(sections, patterns) {
-  const exact = patterns[EXACT_PATTERN_INDEX];
-  for (const section of sections) {
-    if (exact.test(section.name)) {
-      return section;
-    }
-  }
-  for (const section of sections) {
-    for (let i = 1; i < patterns.length; i += 1) {
-      if (patterns[i].test(section.name)) {
-        return section;
-      }
-    }
-  }
-  return null;
+  return findAllSectionsByPatterns(sections, patterns)[0] ?? null;
 }
 
 /**
@@ -291,15 +278,8 @@ function parseChecklistItems(sectionBody) {
   }
 
   const items = [];
-  const lines = sectionBody.split(/\r?\n/u);
-  let fence = null;
 
-  for (const line of lines) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) {
-      continue;
-    }
+  for (const line of unfencedLines(sectionBody.split(/\r?\n/u))) {
     // Checklist item: GFM/CommonMark task-list markers (`-`/`*`/`+` bullets,
     // ordered `N.`/`N)`, blockquote-nested `> - [ ]`) — marker grammar as in
     // CHECKBOX_ROW_RE (this file); the gate parser keeps its own `.+?` label
@@ -1066,14 +1046,7 @@ export function extractClosingIssueNumbers(body) {
 export function stripFencesAndCodeSpans(body) {
   // Same fence-skip as sectionHasBody: a `Closes #N` line quoted inside a
   // ```fenced``` example (e.g. a PR-template sample) must not spoof the gate.
-  let fence = null;
-  const unfenced = [];
-  for (const line of body.split("\n")) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) continue;
-    unfenced.push(line);
-  }
+  const unfenced = unfencedLines(body.split("\n"));
   // Inline `code` spans don't auto-close on GitHub either: blank out any
   // backtick-run-delimited span (equal-length runs pair, so ``a `b` c`` works).
   // ponytail: not full CommonMark span matching; an unbalanced stray backtick
@@ -1109,14 +1082,7 @@ function sectionHasBody(section) {
   // it cannot spoof the narrative-invariant gate (same stepFence as
   // parseMarkdownSections + extractChecklistItems).
   if (!section) return false;
-  let fence = null;
-  for (const line of section.bodyLines) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) continue;
-    if (line.trim().length > 0) return true;
-  }
-  return false;
+  return unfencedLines(section.bodyLines).some((line) => line.trim().length > 0);
 }
 
 // A top-level list marker line (any GFM/CommonMark family: `-`/`*`/`+`,
@@ -1151,17 +1117,13 @@ const THEMATIC_BREAK_RE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
 /**
  * Scan a flattened section body for top-level non-checkbox bullet lines
  * (`TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN`). Fence-skipped via the shared
- * `stepFence` so a fenced fake bullet cannot spoof this check. Thematic-break
+ * `unfencedLines` so a fenced fake bullet cannot spoof this check. Thematic-break
  * divider lines (`THEMATIC_BREAK_RE`) are excluded — see its docstring.
  */
 function scanTopLevelNonCheckboxBulletLines(text) {
   if (typeof text !== "string" || text.length === 0) return [];
   const found = [];
-  let fence = null;
-  for (const line of text.split(/\r?\n/u)) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) continue;
+  for (const line of unfencedLines(text.split(/\r?\n/u))) {
     const match = TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN.exec(line);
     if (!match || match[1].trim().length === 0) continue;
     const strippedLine = line.replace(/^(?:>\s*)*/u, "").trim();
@@ -1172,64 +1134,15 @@ function scanTopLevelNonCheckboxBulletLines(text) {
 }
 
 /**
- * Scan every section the completeness block would read (ALL sections matching
- * `patterns`, deep-flattened past `###` sub-headings via
- * `findAllSectionsByPatterns` + `flattenSectionDeep` — the same union
- * `extractPrBodyUncheckedChecklistItems` reads) for top-level plain bullets
- * of ANY marker (no checkbox). Shares the section-set read with the
- * completeness block on purpose: `validatePrBodySpec` and the
- * completeness block read the same section union (a duplicate AC/DoD heading,
- * or a bullet nested under a `###` sub-heading), so a plain bullet must reject
- * here, or the two surfaces diverge on the same checkbox-marker fail-open
- * class this module closes for the simple single-section case. Local `scanTopLevelNonCheckboxBulletLines` scan, not
- * `parseChecklistItems`'s `checked: null` state, so a non-dash plain bullet
- * (`*`/`+`/ordered) is caught too — `parseChecklistItems` and the shared
- * deterministic pre-approval completeness-block logic it backs (see
- * acceptance-criteria-verification.md) stay untouched.
+ * Run `parse` over every section matching `patterns`, deep-flattened past `###`
+ * sub-headings: the same section union `extractPrBodyUncheckedChecklistItems`
+ * reads. A checkbox or plain bullet under a sub-heading or a duplicate heading
+ * therefore counts, and the two surfaces cannot diverge.
  */
-function scanPlainBullets(sections, patterns) {
+function collectDeep(sections, patterns, parse) {
   const matched = findAllSectionsByPatterns(sections, patterns);
-  const items = [];
-  for (let i = 0; i < sections.length; i += 1) {
-    if (!matched.includes(sections[i])) continue;
-    items.push(...scanTopLevelNonCheckboxBulletLines(flattenSectionDeep(sections, i)));
-  }
-  return items;
+  return sections.flatMap((section, i) => (matched.includes(section) ? parse(flattenSectionDeep(sections, i)) : []));
 }
-
-// Parsed checklist items from the same section union `scanPlainBullets` reads,
-// so a checkbox under a `###` sub-heading or a duplicate heading counts.
-function parseChecklistItemsDeep(sections, patterns) {
-  const matched = findAllSectionsByPatterns(sections, patterns);
-  return sections.flatMap((section, i) => (matched.includes(section) ? parseChecklistItems(flattenSectionDeep(sections, i)) : []));
-}
-
-/**
- * Validate that a PR body carries every invariant required to serve as the
- * lightweight spec-of-record: Objective/why, in-scope, explicit non-goals,
- * testable Acceptance criteria (>=1 checkbox item), Definition of done
- * (>=1 checkbox item), Open questions/risks, and — unless issue-less mode is
- * requested — a GitHub closing-keyword issue reference. Reuses the generic
- * markdown logic so there is no parallel validator. Fails closed: every missing
- * invariant is reported under its distinct `missing_*` code (plus the two
- * `*_not_checkboxes` codes for a plain-bullet AC/DoD section — see
- * `scanPlainBullets`). Pure; no I/O.
- *
- * Issue-less mode (`issueLess: true`): the closing-issue linkage flips from
- * REQUIRED to FORBIDDEN (the PR is the sole artifact), failing closed under
- * `unexpected_closing_issue_reference` — distinct from
- * `missing_closing_issue_reference` (tracker-backed, the default).
- * `expectedIssue` and `issueLess` are mutually exclusive; callers pick exactly
- * one mode.
- *
- * `requireOpenQuestions` (default `true`): the tracker-backed PR-description
- * contract does not name an Open questions/risks section; pass `false` (see
- * `validateTrackerBackedPrBodySpec`) to skip that check without touching any
- * other invariant.
- *
- * @param {{ body?: string, expectedIssue?: number, issueLess?: boolean, requireOpenQuestions?: boolean }} input
- * @returns {{ checker: "validate-pr-body-spec", ok: boolean, errors: { code: string, message: string }[], sections: string[], acItems: string[], dodItems: string[], closesIssues: number[] }}
- */
 
 // ---------------------------------------------------------------------------
 // Grill sub-loop body predicates (GRILL-SUBLOOP-*)
@@ -1273,6 +1186,31 @@ export function detectGrillEmbedHeading(body = "") {
   return null;
 }
 
+/**
+ * Validate that a PR body carries every invariant required to serve as the
+ * lightweight spec-of-record: Objective/why, in-scope, explicit non-goals,
+ * testable Acceptance criteria (>=1 checkbox item), Definition of done
+ * (>=1 checkbox item), Open questions/risks, and — unless issue-less mode is
+ * requested — a GitHub closing-keyword issue reference. Reuses the generic
+ * markdown logic so there is no parallel validator. Fails closed: every missing
+ * invariant is reported under its distinct `missing_*` code (plus the two
+ * `*_not_checkboxes` codes for a plain-bullet AC/DoD section). Pure; no I/O.
+ *
+ * Issue-less mode (`issueLess: true`): the closing-issue linkage flips from
+ * REQUIRED to FORBIDDEN (the PR is the sole artifact), failing closed under
+ * `unexpected_closing_issue_reference` — distinct from
+ * `missing_closing_issue_reference` (tracker-backed, the default).
+ * `expectedIssue` and `issueLess` are mutually exclusive; callers pick exactly
+ * one mode.
+ *
+ * `requireOpenQuestions` (default `true`): the tracker-backed PR-description
+ * contract does not name an Open questions/risks section; pass `false` (see
+ * `validateTrackerBackedPrBodySpec`) to skip that check without touching any
+ * other invariant.
+ *
+ * @param {{ body?: string, expectedIssue?: number, issueLess?: boolean, requireOpenQuestions?: boolean }} input
+ * @returns {{ checker: "validate-pr-body-spec", ok: boolean, errors: { code: string, message: string }[], sections: string[], acItems: string[], dodItems: string[], closesIssues: number[] }}
+ */
 export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess = false, requireOpenQuestions = true } = {}) {
   if (issueLess && Number.isInteger(expectedIssue)) {
     // Fail closed at the library boundary too (not just the CLI): the two modes
@@ -1295,44 +1233,38 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   // block (extractPrBodyUncheckedChecklistItems) only ever sees checkbox
   // items, so a plain bullet here would fail-open the completeness check
   // even though this validator accepted it. The plain-bullet scan reads the
-  // SAME section set the completeness block reads (scanPlainBullets), not
-  // just the first section, so a duplicate heading or a bullet nested under a
-  // `###` sub-heading cannot hide from this check either. The scan runs
-  // INDEPENDENTLY of parseChecklistItems (not gated on it finding items) and
-  // is checked FIRST: an AC/DoD section made entirely of non-dash plain
-  // bullets (`* plain`, `1. plain`) yields zero parsed checkbox items, so
+  // SAME section set the completeness block reads (collectDeep), not just the
+  // first section. The plain-bullet scan runs INDEPENDENTLY of the checkbox
+  // parse and is checked FIRST: an AC/DoD section made entirely of non-dash
+  // plain bullets (`* plain`, `1. plain`) yields zero parsed checkbox items, so
   // gating the scan on "items found" would misreport that case as
   // missing_acceptance_criteria/missing_definition_of_done instead of the
   // distinct *_not_checkboxes code.
-  const acParsed = parseChecklistItemsDeep(sections, ACCEPTANCE_SECTION_PATTERNS);
-  const acItems = acParsed.filter((item) => item.checked !== null).map((item) => item.text);
-  const acPlainBullets = scanPlainBullets(sections, ACCEPTANCE_SECTION_PATTERNS);
-  if (acPlainBullets.length > 0) {
-    errors.push({
-      code: "acceptance_criteria_not_checkboxes",
-      message: `Acceptance criteria must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found ${acPlainBullets.length} plain bullet(s)); plain bullets fail-open the completeness block.`,
-    });
-  } else if (acParsed.length === 0) {
-    errors.push({
-      code: "missing_acceptance_criteria",
-      message: "Missing testable Acceptance criteria (no checkbox items found).",
-    });
-  }
-
-  const dodParsed = parseChecklistItemsDeep(sections, DOD_SECTION_PATTERNS);
-  const dodItems = dodParsed.filter((item) => item.checked !== null).map((item) => item.text);
-  const dodPlainBullets = scanPlainBullets(sections, DOD_SECTION_PATTERNS);
-  if (dodPlainBullets.length > 0) {
-    errors.push({
-      code: "definition_of_done_not_checkboxes",
-      message: `Definition of done must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found ${dodPlainBullets.length} plain bullet(s)); plain bullets fail-open the completeness block.`,
-    });
-  } else if (dodParsed.length === 0) {
-    errors.push({
-      code: "missing_definition_of_done",
-      message: "Missing Definition of done (no checkbox items found).",
-    });
-  }
+  const checkChecklist = (patterns, label, [plainCode, missingCode], missingMessage) => {
+    const parsed = collectDeep(sections, patterns, parseChecklistItems);
+    const plainBullets = collectDeep(sections, patterns, scanTopLevelNonCheckboxBulletLines);
+    if (plainBullets.length > 0) {
+      errors.push({
+        code: plainCode,
+        message: `${label} must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found ${plainBullets.length} plain bullet(s)); plain bullets fail-open the completeness block.`,
+      });
+    } else if (parsed.length === 0) {
+      errors.push({ code: missingCode, message: missingMessage });
+    }
+    return parsed.filter((item) => item.checked !== null).map((item) => item.text);
+  };
+  const acItems = checkChecklist(
+    ACCEPTANCE_SECTION_PATTERNS,
+    "Acceptance criteria",
+    ["acceptance_criteria_not_checkboxes", "missing_acceptance_criteria"],
+    "Missing testable Acceptance criteria (no checkbox items found).",
+  );
+  const dodItems = checkChecklist(
+    DOD_SECTION_PATTERNS,
+    "Definition of done",
+    ["definition_of_done_not_checkboxes", "missing_definition_of_done"],
+    "Missing Definition of done (no checkbox items found).",
+  );
 
   const closesIssues = extractClosingIssueNumbers(bodyText);
   // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body only when no closing keyword is present.
@@ -1514,7 +1446,7 @@ export function extractPrBodyUncheckedChecklistItems({ body = "" } = {}) {
 // duplicate section is the same box).
 function collectPrBodyChecklistItems(body, patterns, keep) {
   if (typeof body !== "string" || body.length === 0) return [];
-  const items = parseChecklistItemsDeep(parseMarkdownSections(body), patterns).filter(keep).map((item) => item.text);
+  const items = collectDeep(parseMarkdownSections(body), patterns, parseChecklistItems).filter(keep).map((item) => item.text);
   return [...new Set(items)];
 }
 
@@ -1733,11 +1665,7 @@ export async function runPickupRefinementGate({ issueNumber, repo, env, runChild
 function extractComparableItems(body) {
   const items = [];
   let open = false;
-  let fence = null;
-  for (const line of body.split(/\r?\n/u)) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) continue;
+  for (const line of unfencedLines(body.split(/\r?\n/u))) {
     if (line.trim() === "") {
       open = false;
       continue;

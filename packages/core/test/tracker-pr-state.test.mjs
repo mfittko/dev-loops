@@ -96,6 +96,12 @@ test("normalizeTrackerPrSnapshot trims whitespace from trackerItemId", () => {
   assert.equal(result.trackerItemId, "STORY-7");
 });
 
+test("normalizeTrackerPrSnapshot reads NaN, 2, an object and a padded \"1\" as boolean-like input", () => {
+  for (const [value, expected] of [[NaN, false], [2, false], [{}, false], [" 1 ", true]]) {
+    assert.equal(normalizeTrackerPrSnapshot({ trackerItemExists: value }).trackerItemExists, expected, String(value));
+  }
+});
+
 test("normalizeTrackerPrSnapshot normalizes prNumber independently as a positive integer", () => {
   const withPr = normalizeTrackerPrSnapshot({ prExists: true, prNumber: 17 });
   assert.equal(withPr.prNumber, 17);
