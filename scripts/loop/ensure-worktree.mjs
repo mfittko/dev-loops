@@ -5,7 +5,8 @@
  * worktree, then copy/link the configured gitignored files in one step.
  *
  * - Canonical path comes from the shared resolveWorktreePath (namespaced
- *   `tmp/worktrees/dev-loops/<kind>-<n>`), so create/provision/cleanup agree.
+ *   `tmp/worktrees/dev-loops/<kind>-<n>`, or `.../<name>` for `--slug <name>`),
+ *   so create/provision/cleanup agree.
  * - `git fetch --prune` every candidate remote (see branchRemoteCandidates)
  *   then `git worktree add` if absent. An existing worktree at the exact path
  *   is REUSED (idempotent); one on a DIFFERENT branch is a hard conflict (we
@@ -59,16 +60,21 @@ import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
-  ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) [--branch <name>] [--base <ref>]
+  ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>]
 Create (or reuse) a loop-owned worktree at its canonical namespaced path
-(tmp/worktrees/dev-loops/<kind>-<n>) and provision it in one step.
+(tmp/worktrees/dev-loops/<kind>-<n>, or tmp/worktrees/dev-loops/<name> for
+--slug) and provision it in one step.
 Required:
   --repo-root <p>   Absolute path to the main checkout (git runs here).
   one of:
   --issue <n>       Issue number (resolves the canonical path).
   --pr <n>          PR number (resolves the canonical path).
+  --slug <name>     Name for work with no issue or PR (path
+                     tmp/worktrees/dev-loops/<name>). Must match
+                     ^[A-Za-z0-9][A-Za-z0-9._-]*$.
 Optional:
   --branch <name>   Branch to create/check out (default: issue-<n> for --issue;
+                     <name> for --slug;
                      the PR head branch for --pr, read with gh. A lookup
                      failure exits 1: re-run with --branch <head branch>).
                      A prefixed value is stripped to the bare name — same
@@ -153,6 +159,7 @@ export function parseEnsureWorktreeCliArgs(argv) {
     repoRoot: undefined,
     issue: undefined,
     pr: undefined,
+    slug: undefined,
     branch: undefined,
     // Undefined (not a literal "origin/main"): ensureWorktree() resolves the
     // real default via resolveBaseBranch when no --base is given, so a
@@ -167,6 +174,7 @@ export function parseEnsureWorktreeCliArgs(argv) {
       "repo-root": { type: "string" },
       issue: { type: "string" },
       pr: { type: "string" },
+      slug: { type: "string" },
       branch: { type: "string" },
       base: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -194,6 +202,11 @@ export function parseEnsureWorktreeCliArgs(argv) {
       options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
       continue;
     }
+    if (token.name === "slug") {
+      // An empty value reaches resolveWorktreePath, whose refusal names the allowed form.
+      options.slug = token.value ?? "";
+      continue;
+    }
     if (token.name === "branch") {
       options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
       continue;
@@ -206,9 +219,9 @@ export function parseEnsureWorktreeCliArgs(argv) {
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
-  const selectors = [options.issue, options.pr].filter((v) => v !== undefined);
-  if (selectors.length === 0) throw parseError("One of --issue or --pr is required");
-  if (selectors.length > 1) throw parseError("Provide exactly one of --issue or --pr");
+  const selectors = [options.issue, options.pr, options.slug].filter((v) => v !== undefined);
+  if (selectors.length === 0) throw parseError("One of --issue, --pr or --slug is required");
+  if (selectors.length > 1) throw parseError("Provide exactly one of --issue, --pr or --slug");
   return options;
 }
 
@@ -599,7 +612,7 @@ function dirtyAfterProvision(gitCommand, target) {
 }
 
 export async function ensureWorktree(
-  { repoRoot, issue, pr, branch, base },
+  { repoRoot, issue, pr, slug, branch, base },
   { gitCommand = "git", provision = provisionWorktree, installDeps = defaultInstallDeps } = {},
 ) {
   const root = path.resolve(repoRoot);
@@ -625,7 +638,7 @@ export async function ensureWorktree(
   }
   const kind = issue !== undefined ? "issue" : "pr";
   const number = issue !== undefined ? issue : pr;
-  const target = resolveWorktreePath({ repoRoot: root, kind, number });
+  const target = resolveWorktreePath({ repoRoot: root, kind, number, slug });
   // resolveRemoteAndBranch (not a bare normalizeToBareBranch) so an explicit
   // --branch is ALSO stripped of a configured-remote prefix ("upstream/
   // feature-x" → "feature-x" when "upstream" is a real remote, not just
@@ -637,7 +650,7 @@ export async function ensureWorktree(
   // "", never a valid branch name).
   const trimmedBranch = typeof branch === "string" ? branch.trim() : "";
   const normalizedBranch = trimmedBranch ? resolveRemoteAndBranch(gitCommand, root, trimmedBranch).branch : "";
-  const wantBranch = normalizedBranch || `${kind}-${number}`;
+  const wantBranch = normalizedBranch || (slug ?? `${kind}-${number}`);
   // No explicit --base: auto-detect the real default branch at `root` (origin/HEAD,
   // else main/master) instead of a hardcoded "origin/main" guess. This script stays
   // a config-agnostic primitive — it never loads .devloops itself; a configured

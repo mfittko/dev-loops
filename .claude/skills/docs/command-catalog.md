@@ -52,6 +52,7 @@ Output filtering:
 - `scripts/github/emit-reviewer-blocked.mjs`: ` Usage: emit-reviewer-blocked.mjs --head-sha <sha> --angles <csv> --model-turns <n> --tool-calls <n> --findings-dir <dir> [--run <id>] [--completed-angles <csv>] [--max-model-turns <n> --max-tool-calls <n>] [--harness <pi|claude|codex>] [--unit-bound <n>] [--help] `
 - `scripts/github/fetch-ci-logs.mjs`: ` Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>] `
 - `scripts/github/fetch-head-declared-keys.mjs`: ` Usage: fetch-head-declared-keys.mjs --repo <owner/name> --pr <number> --head-sha <full sha> `
+- `scripts/github/gh-read.mjs`: ` Usage: gh-read.mjs <op> --repo <owner/name> [op flags] [--limit <n>] [--jq <f> | --silent | --fields <a,b>] `
 - `scripts/github/lint-workflows.mjs`: ` Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root) `
 - `scripts/github/list-issues.mjs`: ` Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>] `
 - `scripts/github/list-review-threads.mjs`: ` Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>] `
@@ -126,7 +127,7 @@ Output filtering:
 - `scripts/loop/emit-gate-coordinator-work-order.mjs`: ` Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>] `
 - `scripts/loop/emit-judge-work-order.mjs`: ` Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/loop/emit-worker-work-order.mjs`: ` Usage: emit-worker-work-order.mjs --role <developer|docs|quality|refiner> --harness <claude|pi|codex> --repo <owner/name> `
-- `scripts/loop/ensure-worktree.mjs` (`loop ensure-worktree`: Create/reuse and provision a loop-owned worktree): ` Usage: ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) [--branch <name>] [--base <ref>] `
+- `scripts/loop/ensure-worktree.mjs` (`loop ensure-worktree`: Create/reuse and provision a loop-owned worktree): ` Usage: ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>] `
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
@@ -136,6 +137,7 @@ Output filtering:
 - `scripts/loop/inspect-run-viewer.mjs` (`inspect viewer`: Start inspection viewer): ` Usage: inspect-run-viewer.mjs [--repo <owner/name>] `
 - `scripts/loop/inspect-run.mjs` (`inspect run`: Inspect run state): ` Usage: inspect-run.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/judge-pass.mjs` (`gate judge-pass`: Derive the fixer act list from the judge verdict (fan-in → judge → fixer)): ` Usage: judge-pass.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --findings-file <path> --judge-verdict <path> --judge-plan <path> [--out <act-list-path>] [--ledger-out <path>] [--repo-root <path>] [--tmp-root <path>] [--context-tmp-root <path>] `
+- `scripts/loop/loop-board.mjs` (`loop board`: Print the read-only loop board: live or recent PR units and pending operator actions): ` Usage: loop board [--repo <owner/name>] [--json] `
 - `scripts/loop/match-copilot-threads-to-gate-findings.mjs`: ` Usage: match-copilot-threads-to-gate-findings.mjs --threads <jsonl> --repo <owner/name> [--findings-root <dir>] [--repo-root <dir>] `
 - `scripts/loop/outer-loop.mjs` (`loop outer`: Run outer-loop detection): ` Usage: outer-loop.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/path-exists.mjs` (`loop path-exists`: Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)): ` Usage: path-exists.mjs --path <path> `
@@ -147,6 +149,7 @@ Output filtering:
 - `scripts/loop/print-gates.mjs`: ` Usage: print-gates.mjs (no flags; prints the configured gates and their angles for the current directory) `
 - `scripts/loop/provision-worktree.mjs`: ` Usage: provision-worktree.mjs --worktree-path <p> --repo-root <p> `
 - `scripts/loop/record-pre-pr-review.mjs` (`loop pre-pr-review`: Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only): ` Usage: record-pre-pr-review.mjs --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> [--rationale-file <file>] [sweep flags] `
+- `scripts/loop/refresh-pr-base.mjs`: ` Usage: refresh-pr-base.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/rendered-artifact-ci-changes.mjs`: ` Usage: rendered-artifact-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/resolve-dev-loop-startup.mjs` (`loop startup`: Resolve dev-loop startup bundle): ` Usage: resolve-dev-loop-startup.mjs --issue <number> | resolve-dev-loop-startup.mjs --pr <number> | resolve-dev-loop-startup.mjs --input <path> | resolve-dev-loop-startup.mjs --plan-file <path> | resolve-dev-loop-startup.mjs --spike <path> `
 - `scripts/loop/resolve-gate-dispatch.mjs`: ` Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>] `
@@ -159,6 +162,7 @@ Output filtering:
 - `scripts/loop/run-post-merge-actions.mjs`: ` Usage: run-post-merge-actions.mjs --repo-root <p> [--pr <n>] `
 - `scripts/loop/run-queue.mjs` (`queue run`: Run queue driver): ` Usage: queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>] `
 - `scripts/loop/run-refinement-audit.mjs`: ` Usage: run-refinement-audit.mjs --paths <comma-separated paths> [--root <path>] [--max-lines <n>] [--duplicate-window-lines <n>] [--branch-threshold <n>] [--thin-wrapper-max-lines <n>] [--output <path>] | run-refinement-audit.mjs --paths-file <file> [--root <path>] [--max-lines <n>] [--duplicate-window-lines <n>] [--branch-threshold <n>] [--thin-wrapper-max-lines <n>] [--output <path>] `
+- `scripts/loop/run-second-model-review.mjs`: ` Usage: run-second-model-review.mjs --repo <owner/name> --pr <n> --head-sha <sha> --diff-file <path> --spec-file <path> [--operator-focus-file <path>] `
 - `scripts/loop/run-watch-cycle.mjs` (`loop watch-cycle`: Run Copilot wait cycle): ` Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/spec-context.mjs`: ` Usage: spec-context.mjs --repo <owner/name> (--issue <number> | --pr <number> | --body-file <path>) --content-file <path> [--head-sha <sha>] [--spec-out <path>] [--identity-out <path>] | spec-context.mjs changed-paths --base <ref> --head <ref> [--repo-root <path>] `
 - `scripts/loop/spec-lint.mjs` (`loop spec-lint`: Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions): ` Usage: loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>] `

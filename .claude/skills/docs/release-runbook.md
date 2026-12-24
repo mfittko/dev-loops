@@ -55,8 +55,9 @@ Everything after the tag is hands-off.
    workflow before the GitHub Release is created if the lockfile is out of
    lockstep. The bump lands on `main` through a release PR, because the
    ruleset of `main` requires a pull request and passing checks. Commit the
-   bump on a release branch in a worktree (see
-   [Worktree guidance](worktree-guidance.md)) and open the PR with
+   bump on a release branch in a worktree, created with
+   `dev-loops-run cli/index.mjs loop ensure-worktree --repo-root <checkout> --slug release-v<version>`
+   (see [Worktree guidance](worktree-guidance.md)), and open the PR with
    `dev-loops-run cli/index.mjs pr create`. The release PR
    runs the pre-PR review and both gates (`draft_gate` and
    `pre_approval_gate`) like any other PR, and it lands as a squash merge.

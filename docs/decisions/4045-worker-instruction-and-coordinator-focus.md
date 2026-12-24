@@ -8,6 +8,8 @@ Amends [ADR 0205](./0205-operator-focus-work-order-field.md): the operator focus
 
 Amended by [4129](./4129-create-time-checks-warn-the-ready-flip-refuses.md): decision item 3, the `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create`. `pr create` now warns, and the ready flip refuses with the `--instruction-file` recovery.
 
+Amended by [4422](./4422-refresh-order-authorizes-merge-commit-and-push.md): decision items 1 and 3, the base-refresh order. The orchestrator authors its fixed instruction, and that instruction authorizes the merge commit and push of `refresh-pr-base.mjs`.
+
 ## Context
 
 A coordinator could not give a worker one correction or one extra command, and an orchestrator decision could not reach the next coordinator. Three lanes stopped on 2026-12-14: a `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create` that the developer order could not carry, a gate remedy that asked for two validation outcomes that the quality order could not take, and an orchestrator decision on a PR that coordinators never read. Each case needed an operator workaround.

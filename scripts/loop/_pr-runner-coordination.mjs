@@ -110,7 +110,7 @@ const coordinationRootCache = new Map();
  * makes both sides converge, and doubles as the cache key so symlink-variant cwd
  * spellings share one cache entry. Cached per canonical cwd for the process.
  */
-function resolveRepoCoordinationRoot(cwd) {
+export function resolveRepoCoordinationRoot(cwd) {
   let canonicalCwd = cwd;
   try {
     canonicalCwd = fs.realpathSync(cwd);

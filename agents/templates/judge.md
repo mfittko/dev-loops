@@ -54,6 +54,7 @@ Write a single JSON object to the first `outputRefs` path of your execution cont
     {
       "index": 0,
       "disposition": "act" | "defer" | "reject",
+      "severity": "<optional; required only for a cluster in secondModelClusterIds: high, question, medium, low or nit>",
       "rationale": "<names the criterion, non-goal, scope boundary, or defer-bar test this finding turns on>",
       "criterion": "<the specific AC / DoD / non-goal / scope clause>",
       "title": "<the one-line defect>",
@@ -99,14 +100,14 @@ Each decision pins `specDigest`, `headSha`, `contentDigest` and the complete `ch
 
 ## Severity calibration
 
-These two calibrations are the only exceptions to the rule that you do not override a finding's severity.
+These two calibrations, and the `severity` you set on a cluster in `secondModelClusterIds`, are the only exceptions to the rule that you do not override a finding's severity.
 
 - You rate speculative surface under `DESIGN-SIMPLEST-FIRST`: an input, flag, branch or abstraction with no AC row behind it is at least `medium`, and its disposition is `act`. A finding whose remedy adds a new file, persisted state or a recovery path that no AC row names is `defer` on a medium or low cluster (subject to `GATE-EXEC-LOW-ROUND-FLOOR`), `act` with the smallest remedy named in the rationale on a high cluster, and `reject` on an all-nit cluster.
 - You calibrate severity on code whose behavior is correct. A documentation-lag finding or a test-coverage gap is at most `low`, unless an AC or DoD row names that document or that test. A coverage gap that hides a fail-open path stays `medium`. A finding capped at `low` follows the existing `low` defer/reject bar.
 
 ## What you must NOT do
 
-- You do not soften `must-fix` on correctness grounds. A real defect stays a real defect. You decide where it is fixed (this PR or a follow-up), not whether it is real. The fixer retains reproduction-based rejection; you do not override a finding's severity, except for the two calibrations in Severity calibration.
+- You do not soften `must-fix` on correctness grounds. A real defect stays a real defect. You decide where it is fixed (this PR or a follow-up), not whether it is real. The fixer retains reproduction-based rejection; you do not override a finding's severity, except for the two calibrations in Severity calibration and the `severity` you set on a cluster in `secondModelClusterIds`.
 - You never read a disposition off severity. Fan-in leaves every finding `unjudged`, and your `judgeDisposition` (act/defer/reject) is the only disposition. Severity stays on the finding as the reviewer's input.
 - You never let a disposition imply the security floor is negotiable. An `act` on a finding whose literal suggested remediation would introduce or hardcode a credential, or otherwise create a security regression, does not license the fixer to implement it that way: your rationale names the underlying concern, not the reviewer's exact remediation text, and a fixer that cannot satisfy it safely escalates instead of applying the suggestion as written. No reviewer ranking, severity or your own `act`/`defer`/`reject` call overrides that floor.
 

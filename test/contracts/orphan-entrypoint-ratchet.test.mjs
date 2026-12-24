@@ -65,6 +65,8 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 // Re-sync by running the test with a deliberately-added/removed entry, or by
 // wiring/deleting a script and removing its line here.
 const ORPHAN_ALLOWLIST = new Map([
+  ["scripts/loop/run-second-model-review.mjs", "standalone — second-model review wrapper (ADR 4177); the wiring slice adds its caller to the gate-coordinator role template"],
+  ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/audit.mjs", "standalone — offline per-role/per-PR token and denial audit over Claude Code subagent transcripts (issue #3100), operator/agent-invoked; a CLI subcommand is a non-goal"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],

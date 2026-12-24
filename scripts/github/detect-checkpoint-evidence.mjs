@@ -1361,7 +1361,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
 export const carriedFanoutMarker = (candidate, carried) => (carried.convergedFromHeadSha
   ? { ...candidate, headSha: carried.carriedFrom, convergedFromHeadSha: candidate.headSha, carriedFrom: carried.carriedFrom }
   : { ...candidate, carriedFrom: carried.carriedFrom });
-async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false } = {}) {
+async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false, readOnly = false } = {}) {
   const runnerOwnership = await ensureAsyncRunnerOwnership({
     repo: options.repo,
     pr: options.pr,
@@ -1381,7 +1381,8 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     pr: options.pr,
     cwd,
   });
-  if (!staleRunnerDetection.ok) {
+  // A read-only caller (the loop board) reports the unit; it proceeds with no merge or write.
+  if (!staleRunnerDetection.ok && !readOnly) {
     const error = new Error(staleRunnerDetection.message);
     error.staleRunner = staleRunnerDetection;
     throw error;
