@@ -68,10 +68,11 @@ test("evaluateJqFilter: missing path equals null (jq-faithful)", () => {
   assert.deepEqual(evaluateJqFilter(sample, ".missing.a.b == null"), [true]);
 });
 
-test("evaluateJqFilter: keys and length leave out a key that holds undefined", () => {
+test("evaluateJqFilter: keys, length and .[] leave out a key that holds undefined", () => {
   const refusal = { ok: false, error: "e", recovery: undefined };
   assert.deepEqual(evaluateJqFilter(refusal, "keys"), [["error", "ok"]]);
   assert.deepEqual(evaluateJqFilter(refusal, "length"), [2]);
+  assert.deepEqual(evaluateJqFilter(refusal, ".[]"), [false, "e"]);
 });
 
 test("evaluateJqFilter: fails closed on unsupported syntax", () => {

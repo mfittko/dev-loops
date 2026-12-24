@@ -310,7 +310,7 @@ function validateStageSyntax(stage) {
 
 function iterate(v) {
   if (Array.isArray(v)) return v;
-  if (v && typeof v === "object") return Object.values(v);
+  if (v && typeof v === "object") return Object.values(v).filter((x) => x !== undefined);
   throw new JqFilterError("Cannot iterate (.[]) over a non-array/object value");
 }
 
