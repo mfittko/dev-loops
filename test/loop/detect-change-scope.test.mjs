@@ -26,7 +26,7 @@ async function makeRepo() {
   return dir;
 }
 
-test("detectScope reports the base..head diff scope for the head", async () => {
+test("detectScope reports the base...head diff scope for the head", async () => {
   const dir = await makeRepo();
   try {
     await writeFile(path.join(dir, "a.txt"), "one\n", "utf8");
@@ -176,7 +176,7 @@ test("detectScope skips a changes/*.md fragment from both counts", async () => {
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "head");
     for (const detect of [detectScope]) {
-      assert.deepEqual(detect({ base, head: "HEAD", cwd: dir }), { ok: true, filesChanged: 2, linesChanged: 5, rawFilesChanged: 3, rawLinesChanged: 9 }, detect.name);
+      assert.deepEqual(detect({ base, head: "HEAD", cwd: dir }), { ok: true, filesChanged: 2, linesChanged: 5 }, detect.name);
       assert.equal(detect({ base, head: "does-not-exist", cwd: dir }).ok, false, detect.name);
     }
   } finally {

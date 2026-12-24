@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import process from "node:process";
-import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { parsePrNumber, rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import {
@@ -9,23 +8,22 @@ import {
   resolveLightMode,
   GATE_FULL_LABEL,
 } from "@dev-loops/core/config";
-import { detectScope, detectVersionOnlyManifests } from "./detect-change-scope.mjs";
+import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
-import { DIFF_ISOLATION_FLAGS, readFullLabel } from "../github/write-gate-context.mjs";
+import { readFullLabel } from "../github/write-gate-context.mjs";
 import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
 
 const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>]
 Compute the gate-coordinator-owned deterministic review-proportionality plan
 (GATE-EXEC-PROPORTIONALITY, resolveReviewProportionality): mode (inline vs
-full fan-out) + resolved angle set + fan-out grouping, from lightMode config +
-PR facts. Under the size cap, ALSO fails closed to full_fanout DISPATCH (keeping the
-matched tier's reduced set, or the mandatory-floor-plus-justified-lenses best-effort
-set — never the full untiered pool, except the gate:full escape hatch) when the diff
-touches a risk path, its size-budget outcome is not a clean non-T1 pass, or the diff
-is unclassifiable — see gate-review-sub-loop-contract.md.
+full fan-out), its reason and the fired floors, from lightMode config + PR facts.
+The round's angle set and grouping are resolvedAngles and fanout.groups of the gate
+context (write-gate-context.mjs). Under the size cap, ALSO fails closed to
+full_fanout DISPATCH when the diff touches a risk path, its size-budget outcome is
+not a clean non-T1 pass, or the diff is unclassifiable — see
+gate-coordinator-fanout-contract.md. With --base and --head the diff is base...head.
 Options:
   --gate <draft|preApproval>   Gate to resolve dispatch for (required)
   --base <ref>                 Base ref for scope detection (default: HEAD~1)
@@ -38,15 +36,14 @@ Options:
   --help, -h                   Show this help
 The light-mode cap reads the weighted wholeLogicLoc from the size budget and the non-doc file
 count. It is the shared lightModeCapState predicate, which --lightweight startup eligibility
-also uses. "scope" is informational only and does not decide the outcome; the examples below
-show its raw counts for illustration.
+also uses. "scope" is informational only and does not decide the outcome.
 Output (stdout, JSON):
-  { "ok": true, "gate": "draft", "scope": { "ok": true, "filesChanged": 1, "linesChanged": 5 }, "mode": "inline", "reason": "under_threshold", "threshold": { "maxFiles": 2, "maxLines": 20, "riskPaths": [] }, "angles": [...], "groups": [...], "floors": { "sizeCap": false, "riskPath": false, "sizeOutcome": false, "ambiguity": false, "unclassifiable": false } }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, "filesChanged": 9, "linesChanged": 300 }, "mode": "full_fanout", "reason": "over_threshold", "threshold": { "maxFiles": 2, "maxLines": 20, "riskPaths": [] }, "angles": [...], "groups": [...], "floors": {...} }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "risk_path_touch"|"config_source_touch", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "inline", "reason": "operator_light_track", "source": "issue #42"|"PR #7", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": true, "source": "issue #42", "recovery": null } }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "over_threshold", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": false, "source": null, "recovery": "ask the light-track question for ..." } }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, "filesChanged": 1, "linesChanged": 5 }, "mode": "inline", "reason": "under_threshold", "threshold": { "maxFiles": 2, "maxLines": 20, "riskPaths": [] }, "floors": { "sizeCap": false, "riskPath": false, "sizeOutcome": false, "ambiguity": false, "unclassifiable": false } }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, "filesChanged": 9, "linesChanged": 300 }, "mode": "full_fanout", "reason": "over_threshold", "threshold": { "maxFiles": 2, "maxLines": 20, "riskPaths": [] }, "floors": {...} }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "risk_path_touch"|"config_source_touch", "threshold": {...}, "floors": {...} }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "floors": {...} }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "inline", "reason": "operator_light_track", "source": "issue #42"|"PR #7", "threshold": {...}, "floors": {...}, "lightTrack": { "granted": true, "source": "issue #42", "recovery": null } }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "over_threshold", "threshold": {...}, "floors": {...}, "lightTrack": { "granted": false, "source": null, "recovery": "ask the light-track question for ..." } }
   { "ok": true, "gate": "draft", "scope": { "ok": false, ... }, "mode": "full_fanout", "reason": "scope_detection_failed", "threshold": null }
 The "lightTrack" key appears only when the grant was read (an over_threshold result with --repo and --pr that a grant could lift to inline).
 An operator_light_track result changes the gate execution mode only: pass no --lightweight flag downstream.
@@ -121,37 +118,6 @@ function parseCliArgs(argv) {
   };
 }
 
-// Mirrors detectScope's own two-dot range construction (detect-change-scope.mjs)
-// so the changed-file list this resolver evaluates the risk-path floor against
-// is the SAME diff detectScope already measured the informational scope from
-// — never a different (e.g. three-dot merge-base) range that could silently
-// disagree with the scope this round already committed to.
-function diffRange(base, head) {
-  if (base && head) return `${base}..${head}`;
-  if (base) return base;
-  return "HEAD~1..HEAD";
-}
-
-/**
- * List changed files for the same range detectScope measures, isolated from
- * ambient git config the same way write-gate-context.mjs's diff capture is.
- * Returns `null` (never throws) on any git failure — a caller-side ambiguity
- * signal, not a crash: resolveGateDispatchMode fails CLOSED on a non-array
- * changedFiles.
- */
-function detectChangedFiles({ base, head, cwd }) {
-  try {
-    const output = execFileSync(
-      "git",
-      [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "--no-renames", diffRange(base, head)],
-      { cwd: cwd || undefined, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] },
-    );
-    return output.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
-  } catch {
-    return null;
-  }
-}
-
 export async function run(argv, { run: runner, env = process.env } = {}) {
   let opts;
   try {
@@ -188,34 +154,14 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
       return;
     }
     const threshold = !opts.hasFullLabel ? resolveLightMode(config) : null;
-    // The changed-file list feeds BOTH the risk-path floor AND resolveGateTier's
-    // diff-classification (which the composer needs for its angle set — an
-    // over-cap diff can still legitimately match a reduced tier, and an
-    // unclassifiable diff must force full_fanout DISPATCH while keeping the
-    // mandatory-floor best-effort angle set, never the full untiered pool) —
-    // so it is always read, unlike the heavier size-budget evaluation below.
-    const changedFiles = detectChangedFiles({ base: opts.base, head: opts.head, cwd: process.cwd() });
+    // The changed-file list feeds the risk-path floor and the unclassifiable-file
+    // check, so it is always read. A failed read gives `files: null`, which
+    // fails closed. Same range as detectScope.
+    const { files: changedFiles } = opts.base && !opts.head
+      ? detectWorkingTreeChangedFiles({ base: opts.base, cwd: process.cwd() })
+      : detectMergeBaseChangedFiles({ base: opts.base ?? "HEAD~1", head: opts.base ? opts.head : "HEAD", cwd: process.cwd() });
     // Invariant: the size-budget outcome supplies the weighted-LOC cap, so it is
     // read whenever light mode is on. The disabled path skips this heavier read.
-    // KNOWN, bounded range asymmetry: `changedFiles` above is the two-dot
-    // `base..head` diff (diffRange, matching the scope facts exactly).
-    // evaluatePrSizeBudget below is the SHARED size-budget reader
-    // (check-size-budget.mjs) and always diffs `base...head` (the three-dot
-    // merge-base form) — its own contract, reused as-is everywhere else it is
-    // called (never re-derived here) rather than duplicating its diff-capture
-    // internals for a narrower two-dot variant. When `base` has moved forward
-    // independently of `head` (commits landed on base's branch after this
-    // round's diff started), the two ranges genuinely describe different
-    // diffs and this round's plan CAN disagree with itself (e.g. angles
-    // resolved against one range, mode against the other). This is bounded,
-    // not fail-open: the merge-gate re-verify (detect-checkpoint-evidence.mjs)
-    // NEVER trusts this round's recorded plan — it independently RECOMPUTES
-    // every floor from its OWN merge-base diff at merge time — so a
-    // coordinator/merge-gate range mismatch here can only cost an extra
-    // reject-and-redo round-trip, never let a genuinely risky diff merge on a
-    // stale or lenient coordinator decision. A future unification would read both
-    // facts from ONE captured diff object (mirroring write-gate-context.mjs's
-    // build-once bundle) rather than two independent git reads.
     let sizeOutcome = null;
     // Base without head diffs the working tree, which the three-dot size reader cannot
     // measure: leave the outcome null so it fails closed.
@@ -231,11 +177,8 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
         sizeOutcome = null; // fails CLOSED — the composer treats null as ambiguous
       }
     }
-    // GATE-EXEC-PROPORTIONALITY: the composer is the ONE place mode, the
-    // provisional angle set, and grouping are combined. Its no-tier set is a
-    // file-kind-based lower bound of write-gate-context.mjs's authoritative
-    // category-aware set, except that gate:full returns the full static pool
-    // here. Both entry points still share this composer's floor determination.
+    // GATE-EXEC-PROPORTIONALITY: the composer owns mode and floors, shared with
+    // write-gate-context.mjs's angle resolution.
     const facts = {
       scope,
       changedFiles,
@@ -254,7 +197,7 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
       if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
     }
     process.exitCode = emitResult(
-      { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },
+      { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },
       { jq: opts.jq, silent: opts.silent, fields: opts.fields },
     );
   } catch (err) {

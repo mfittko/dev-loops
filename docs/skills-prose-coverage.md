@@ -552,7 +552,7 @@ Owners below are source or workflow owners. Action applies to the instruction at
 | `scripts/loop/judge-pass.mjs` | 62542 | Judge acceptance | Gate coordinator | Post-fan-in, verify verdict against the pinned round | Authoritative outcome and projection | retain | 3903 |
 | `scripts/loop/print-gates.mjs` | 1777 | CLI presentation | Operator, coordinator | Inspect selected gate configuration | Projected status | retain | 3902 |
 | `scripts/loop/resolve-dev-loop-startup.mjs` | 106534 | Startup routing | Coordinator | Fresh start or authoritative state reconstruction | Projected route instructions and reads | shorten | 3902 |
-| `scripts/loop/resolve-gate-dispatch.mjs` | 12904 | Gate configuration | Gate coordinator | Resolve selected gate roles and angles | Authoritative validation and projection | retain | 3903 |
+| `scripts/loop/resolve-gate-dispatch.mjs` | 12904 | Gate configuration | Gate coordinator | Resolve the gate dispatch mode and floors | Authoritative validation and projection | retain | 3903 |
 | `scripts/loop/sanctioned-commands.mjs` | 7263 | Workflow selectors | Coordinator | Recognize documented successor command shape | Authoritative parser syntax | retain | 3902 |
 | `scripts/loop/validate-coordinator-handback.mjs` | 6075 | Coordinator acceptance CLI | MAIN | Coordinator returns | Authoritative acceptance | retain | 3902 |
 | `scripts/loop/verify-worker-handback.mjs` | 1911 | Implementation hand-back | Coordinator | Worker returns a result | Authoritative acceptance and receipts | retain | 3904 |
