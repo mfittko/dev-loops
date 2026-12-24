@@ -254,9 +254,9 @@ test("runCli: creates the issue and idempotently/fail-open attempts the Backlog 
     assert.equal(out.issueNumber, 42);
     assert.equal(out.board.enqueued, false);
     assert.equal(out.board.reason, "no-board-configured");
-    // Only the gh issue create call happened; no board-add gh calls for an
-    // unconfigured board.
-    assert.equal(calls.length, 1);
+    // Only the create and the duplicate-check list calls happened; no board-add
+    // gh calls for an unconfigured board.
+    assert.equal(calls.length, 2);
     assert.ok(stderr.get().includes("not enqueued"));
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -276,7 +276,7 @@ test("runCli: skips the board add when --repo differs from the checkout's origin
   assert.equal(out.ok, true);
   assert.deepEqual(out.board, { enqueued: false, reason: "cross-repo" });
   assert.ok(stderr.get().includes("not enqueued (cross-repo)"));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test("runCli: still attempts the board add when --repo matches the origin case-insensitively", async () => {
