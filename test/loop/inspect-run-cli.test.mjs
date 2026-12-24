@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "bun:test";
@@ -19,69 +19,6 @@ import {
   writeGhStub,
   writeJson,
 } from "./inspect-run-test-helpers.mjs";
-test("inspect-run CLI: complete snapshot inputs -> partial sourceMode (degraded trust)", async () => {
-  await withTempDir(async (tempDir) => {
-    const copilotPath = path.join(tempDir, "copilot.json");
-    const reviewerPath = path.join(tempDir, "reviewer.json");
-
-    await writeJson(copilotPath, {
-      prExists: true,
-      prNumber: 55,
-      prDraft: false,
-      prMerged: false,
-      prClosed: false,
-      copilotReviewRequestStatus: "requested",
-      copilotReviewPresent: false,
-      copilotReviewOnCurrentHead: false,
-      unresolvedThreadCount: 0,
-      actionableThreadCount: 0,
-      ciStatus: "success",
-      agentFixStatus: null,
-    });
-
-    await writeJson(reviewerPath, {
-      prExists: true,
-      prNumber: 55,
-      prDraft: false,
-      prMerged: false,
-      prClosed: false,
-      prHeadSha: "abc123",
-      reviewRequested: false,
-      submittedReviewPresent: true,
-      submittedReviewCommitSha: "abc123",
-    });
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "55",
-      "--copilot-input", copilotPath,
-      "--reviewer-input", reviewerPath,
-    ]);
-
-    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    assert.equal(output.schemaVersion, 1);
-    assert.deepEqual(output.target, { repo: "owner/repo", pr: 55 });
-    assert.equal(output.activeStateFamily, "copilot-pr-outer-loop");
-    assert.equal(output.outerAction, output.activeFamilyState);
-    assert.ok(["active", "waiting", "blocked", "done", "unknown"].includes(output.statusClass));
-    assert.ok(typeof output.needsAttention === "boolean");
-    assert.equal(output.sourceMode, "partial");
-    assert.equal(output.trust, "degraded");
-    assert.ok(typeof output.evidence.summary === "string");
-    assert.ok(Array.isArray(output.markers.missing));
-    assert.ok(Array.isArray(output.markers.stale));
-    assert.ok(Array.isArray(output.markers.conflicts));
-    assert.deepEqual(output.loopIterations, {
-      available: false,
-      source: "github_pr_timeline",
-      reason: "requires_live_github_facts",
-    });
-  });
-});
-
 test("inspect-run CLI: mixed live + input coverage can still derive a degraded top-level state", async () => {
   await withTempDir(async (tempDir) => {
     const gh = await writeGhStub(tempDir);
@@ -159,95 +96,28 @@ test("inspect-run CLI: successful live detectors still derive authoritative top-
 
 test("inspect-run CLI: live PR counts a pending round when the current head differs from the latest Copilot review sha", async () => {
   await withTempDir(async (tempDir) => {
-    const ghPath = path.join(tempDir, "gh");
-    await writeFile(
-      ghPath,
-      `#!/usr/bin/env node
-const args = process.argv.slice(2);
-const out = (value) => process.stdout.write(JSON.stringify(value));
-const apiPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : null;
-
-if (args[0] === "pr" && args[1] === "view") {
-  const fields = args[args.indexOf("--json") + 1] || "";
-  if (fields.includes("reviews")) {
-    out({
-      headRefOid: "newsha",
-      isDraft: false,
-      state: "OPEN",
-      number: 55,
-      reviews: [{ id: 40, state: "COMMENTED", author: { login: "copilot-pull-request-reviewer[bot]" }, commit: { oid: "oldsha" } }],
-      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
-    });
-  } else {
-    out({ isDraft: false, state: "OPEN", number: 55, headRefOid: "newsha" });
-  }
-  process.exit(0);
-}
-
-if (args[0] === "api" && args[1] === "repos/owner/repo/pulls/55/requested_reviewers") {
-  out({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] });
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/reviews" || apiPath === "repos/owner/repo/pulls/55/reviews?per_page=100") {
-  out([{ id: 40, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "oldsha" }]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/issues/55/timeline?per_page=100") {
-  out([{ event: "review_requested", created_at: "2026-05-20T08:55:00Z", requested_reviewer: { login: "copilot-pull-request-reviewer[bot]" } }]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/comments?per_page=100") {
-  out([]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/commits/newsha/check-runs?per_page=100") {
-  out({ check_runs: [] });
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/commits/newsha/status?per_page=100") {
-  out({ statuses: [] });
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/commits?per_page=100") {
-  out([{ sha: "newsha", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } }]);
-  process.exit(0);
-}
-
-if (args[0] === "api" && args[1] === "graphql") {
-  out({
-    data: {
-      repository: {
-        pullRequest: {
-          reviewThreads: {
-            nodes: [],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        },
+    const gh = await writeGhStub(tempDir, {
+      prView: {
+        headRefOid: "newsha",
+        isDraft: false,
+        state: "OPEN",
+        number: 55,
+        reviews: [{ id: 40, state: "COMMENTED", author: { login: "copilot-pull-request-reviewer[bot]" }, commit: { oid: "oldsha" } }],
+        statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
       },
-    },
-  });
-  process.exit(0);
-}
-
-process.stderr.write("unexpected gh args: " + args.join(" ") + "\\n");
-process.exit(1);
-`,
-      "utf8",
-    );
-    await chmod(ghPath, 0o755);
+      requestedReviewers: { users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] },
+      reviews: [{ id: 40, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "oldsha" }],
+      timeline: [{ event: "review_requested", created_at: "2026-05-20T08:55:00Z", requested_reviewer: { login: "copilot-pull-request-reviewer[bot]" } }],
+      comments: [],
+      commits: [{ sha: "newsha", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } }],
+    });
 
     const result = await runNode([
       "--repo", "owner/repo",
       "--pr", "55",
     ], {
       cwd: tempDir,
-      env: { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) },
+      env: gh.env,
     });
 
     assert.equal(result.code, 0, `stderr: ${result.stderr}`);
@@ -260,55 +130,24 @@ process.exit(1);
 
 test("inspect-run CLI: truncated sources surface degraded loopIterations metadata", async () => {
   await withTempDir(async (tempDir) => {
-    const ghPath = path.join(tempDir, "gh");
-    await writeFile(
-      ghPath,
-      `#!/usr/bin/env node
-const args = process.argv.slice(2);
-const out = (value) => process.stdout.write(JSON.stringify(value));
-const apiPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : null;
-
-if (args[0] === "pr" && args[1] === "view") {
-  const fields = args[args.indexOf("--json") + 1] || "";
-  if (fields.includes("reviews")) {
-    out({ headRefOid: "abc123", isDraft: false, state: "OPEN", number: 55, reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
-  } else {
-    out({ isDraft: false, state: "OPEN", number: 55, headRefOid: "abc123" });
-  }
-  process.exit(0);
-}
-if (args[0] === "api" && args[1] === "repos/owner/repo/pulls/55/requested_reviewers") {
-  out({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] });
-  process.exit(0);
-}
-if (apiPath === "repos/owner/repo/pulls/55/reviews" || apiPath === "repos/owner/repo/pulls/55/reviews?per_page=100") {
-  out(Array.from({ length: 100 }, (_, index) => ({ id: index + 1, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "abc123" })));
-  process.exit(0);
-}
-if (apiPath === "repos/owner/repo/issues/55/timeline?per_page=100") { out([]); process.exit(0); }
-if (apiPath === "repos/owner/repo/pulls/55/comments?per_page=100") { out([]); process.exit(0); }
-if (apiPath === "repos/owner/repo/pulls/55/commits?per_page=100") { out([]); process.exit(0); }
-if (args[0] === "api" && args[1] === "graphql") {
-  // Two-page walk: proves the fetcher paginates to completion (the old
-  // single-shot code would have stopped after page 1 and, before the
-  // pagination change, reported review_threads_has_next_page as degraded).
-  if (args.some((a) => a === "after=cursor-1")) {
-    out({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } });
-  } else {
-    out({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "cursor-1" } } } } } });
-  }
-  process.exit(0);
-}
-process.stderr.write("unexpected gh args: " + args.join(" ") + "\\n");
-process.exit(1);
-`,
-      "utf8",
-    );
-    await chmod(ghPath, 0o755);
+    const gh = await writeGhStub(tempDir, {
+      requestedReviewers: { users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] },
+      reviews: Array.from({ length: 100 }, (_, index) => ({ id: index + 1, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "abc123" })),
+      timeline: [],
+      comments: [],
+      commits: [],
+      // Two-page walk: proves the fetcher paginates to completion (the old
+      // single-shot code would have stopped after page 1 and, before the
+      // pagination change, reported review_threads_has_next_page as degraded).
+      threads: [
+        { nodes: [], pageInfo: { hasNextPage: true, endCursor: "cursor-1" } },
+        { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+      ],
+    });
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "55"], {
       cwd: tempDir,
-      env: { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) },
+      env: gh.env,
     });
 
     assert.equal(result.code, 0, `stderr: ${result.stderr}`);
@@ -323,85 +162,20 @@ process.exit(1);
 
 test("inspect-run CLI: live PR with no Copilot review history marks loopIterations unavailable", async () => {
   await withTempDir(async (tempDir) => {
-    const ghPath = path.join(tempDir, "gh");
-    await writeFile(
-      ghPath,
-      `#!/usr/bin/env node
-const args = process.argv.slice(2);
-const out = (value) => process.stdout.write(JSON.stringify(value));
-const apiPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : null;
-
-if (args[0] === "pr" && args[1] === "view") {
-  const fields = args[args.indexOf("--json") + 1] || "";
-  if (fields.includes("reviews")) {
-    out({
-      headRefOid: "abc123",
-      isDraft: false,
-      state: "OPEN",
-      number: 55,
+    const gh = await writeGhStub(tempDir, {
+      requestedReviewers: { users: [], teams: [] },
       reviews: [],
-      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+      timeline: [],
+      comments: [],
+      commits: [{ sha: "abc123", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } }],
     });
-  } else {
-    out({ isDraft: false, state: "OPEN", number: 55, headRefOid: "abc123" });
-  }
-  process.exit(0);
-}
-
-if (args[0] === "api" && args[1] === "repos/owner/repo/pulls/55/requested_reviewers") {
-  out({ users: [], teams: [] });
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/reviews" || apiPath === "repos/owner/repo/pulls/55/reviews?per_page=100") {
-  out([]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/issues/55/timeline?per_page=100") {
-  out([]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/comments?per_page=100") {
-  out([]);
-  process.exit(0);
-}
-
-if (apiPath === "repos/owner/repo/pulls/55/commits?per_page=100") {
-  out([{ sha: "abc123", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } }]);
-  process.exit(0);
-}
-
-if (args[0] === "api" && args[1] === "graphql") {
-  out({
-    data: {
-      repository: {
-        pullRequest: {
-          reviewThreads: {
-            nodes: [],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        },
-      },
-    },
-  });
-  process.exit(0);
-}
-
-process.stderr.write("unexpected gh args: " + args.join(" ") + "\\n");
-process.exit(1);
-`,
-      "utf8",
-    );
-    await chmod(ghPath, 0o755);
 
     const result = await runNode([
       "--repo", "owner/repo",
       "--pr", "55",
     ], {
       cwd: tempDir,
-      env: { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) },
+      env: gh.env,
     });
 
     assert.equal(result.code, 0, `stderr: ${result.stderr}`);
@@ -442,15 +216,32 @@ test("inspect-run CLI: waiting copilot → continue_wait, statusClass waiting", 
       "--pr", "55",
       "--copilot-input", copilotPath,
       "--reviewer-input", reviewerPath,
-    ]);
+    ], { cwd: tempDir });
 
-    assert.equal(result.code, 0);
+    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
     const output = JSON.parse(result.stdout);
+    assert.equal(output.ok, true);
+    assert.equal(output.schemaVersion, 1);
+    assert.deepEqual(output.target, { repo: "owner/repo", pr: 55 });
+    assert.equal(output.activeStateFamily, "copilot-pr-outer-loop");
+    assert.equal(output.activeFamilyState, "continue_wait");
     assert.equal(output.outerAction, "continue_wait");
     assert.equal(output.statusClass, "waiting");
     assert.equal(output.needsAttention, false);
     assert.equal(output.sourceMode, "partial");
     assert.equal(output.trust, "degraded");
+    assert.deepEqual(output.loopIterations, {
+      available: false,
+      source: "github_pr_timeline",
+      reason: "requires_live_github_facts",
+    });
+    assert.equal(output.layers.steering.status, "unavailable");
+    assert.equal(output.layers.steering.reason, "no_steering_locator");
+
+    // The inspector is read-only: it must not have created a checkpoint in its cwd.
+    const entries = await readdir(tempDir);
+    const checkpointDirs = entries.filter((e) => e.startsWith("tmp") || e === "outer-loop-state.json");
+    assert.deepEqual(checkpointDirs, [], `Unexpected checkpoint entries: ${checkpointDirs.join(", ")}`);
   });
 });
 
@@ -502,41 +293,6 @@ test("inspect-run CLI: PR not found → structured output with statusClass unkno
     assert.equal(output.needsAttention, true);
     assert.match(output.evidence.summary, /not found/i);
     assert.ok(output.markers.missing.some((entry) => /explicit target PR was not found/i.test(entry)));
-  });
-});
-
-test("inspect-run CLI: no steering file → steering unavailable with no_steering_locator", async () => {
-  await withTempDir(async (tempDir) => {
-    const copilotPath = path.join(tempDir, "copilot.json");
-    const reviewerPath = path.join(tempDir, "reviewer.json");
-
-    await writeJson(copilotPath, {
-      prExists: true,
-      prNumber: 55,
-      copilotReviewRequestStatus: "requested",
-      copilotReviewPresent: false,
-      unresolvedThreadCount: 0,
-      ciStatus: "success",
-    });
-    await writeJson(reviewerPath, {
-      prExists: true,
-      prNumber: 55,
-      submittedReviewPresent: true,
-      submittedReviewCommitSha: "abc123",
-      prHeadSha: "abc123",
-    });
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "55",
-      "--copilot-input", copilotPath,
-      "--reviewer-input", reviewerPath,
-    ]);
-
-    assert.equal(result.code, 0);
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.layers.steering.status, "unavailable");
-    assert.equal(output.layers.steering.reason, "no_steering_locator");
   });
 });
 
@@ -885,44 +641,6 @@ test("inspect-run CLI: ignores legacy fallback checkpoint when repo does not mat
     const output = JSON.parse(result.stdout);
     assert.equal(output.sourceMode, SOURCE_MODE.UNAVAILABLE);
     assert.deepEqual(output.evidence.checkpoint, []);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// CLI integration tests: read-only — no checkpoint creation
-// ---------------------------------------------------------------------------
-
-test("inspect-run CLI: does not create or update a checkpoint (read-only)", async () => {
-  await withTempDir(async (tempDir) => {
-    const copilotPath = path.join(tempDir, "copilot.json");
-    const reviewerPath = path.join(tempDir, "reviewer.json");
-
-    await writeJson(copilotPath, {
-      prExists: true, prNumber: 55,
-      copilotReviewRequestStatus: "requested",
-      copilotReviewPresent: false,
-      unresolvedThreadCount: 0, ciStatus: "success",
-    });
-    await writeJson(reviewerPath, {
-      prExists: true, prNumber: 55, prHeadSha: "abc123",
-      submittedReviewPresent: true, submittedReviewCommitSha: "abc123",
-    });
-
-    // Run from a dedicated cwd so any tmp writes would be relative to tempDir
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "55",
-       "--copilot-input", copilotPath,
-       "--reviewer-input", reviewerPath],
-      { cwd: tempDir },
-    );
-
-    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
-
-    // The inspector must not have created a checkpoint file
-    const { readdir } = await import("node:fs/promises");
-    const entries = await readdir(tempDir);
-    const checkpointDirs = entries.filter((e) => e.startsWith("tmp") || e === "outer-loop-state.json");
-    assert.deepEqual(checkpointDirs, [], `Unexpected checkpoint entries: ${checkpointDirs.join(", ")}`);
   });
 });
 

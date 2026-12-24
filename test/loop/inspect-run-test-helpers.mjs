@@ -12,84 +12,58 @@ const scriptPath = path.resolve("scripts/loop/inspect-run.mjs");
 export const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 export const writeJson = writeJsonHelper;
 
-export async function writeGhStub(tempDir) {
-  const prViewEntry = {
-    assertArgs: ["pr", "view", "55", "--repo", "owner/repo", "--json"],
-    stdout: JSON.stringify({
-      headRefOid: "abc123",
-      isDraft: false,
-      state: "OPEN",
-      number: 55,
-      reviews: [],
-      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
-    }) + "\n",
-  };
-  const requestedReviewersEntry = {
-    assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-    stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }, { login: "reviewer-user" }, { login: "second-reviewer-user" }] }) + "\n",
-  };
-  const reviewsEntry = {
-    assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],
-    stdout: JSON.stringify([
-      { id: 40, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "oldsha", html_url: "https://example.test/review/40" },
-      { id: 41, state: "COMMENTED", user: { login: "reviewer-user" }, submitted_at: "2026-05-20T10:00:00Z", commit_id: "abc123", html_url: "https://example.test/review/41" },
-    ]) + "\n",
-  };
-  const reviewsEntryWithPage = { ...reviewsEntry, assertArgs: ["api", "repos/owner/repo/pulls/55/reviews?per_page=100"] };
-  const timelineEntry = {
-    assertArgs: ["api", "repos/owner/repo/issues/55/timeline"],
-    stdout: JSON.stringify([
-      { event: "review_requested", created_at: "2026-05-20T08:55:00Z", requested_reviewer: { login: "copilot-pull-request-reviewer[bot]" } },
-      { event: "review_requested", created_at: "2026-05-20T11:00:00Z", requested_reviewer: { login: "copilot-pull-request-reviewer[bot]" } },
-    ]) + "\n",
-  };
-  const timelineEntryWithPage = { ...timelineEntry, assertArgs: ["api", "repos/owner/repo/issues/55/timeline?per_page=100"] };
-  const commentsEntry = {
-    assertArgs: ["api", "repos/owner/repo/pulls/55/comments"],
-    stdout: JSON.stringify([
-      { id: 101, created_at: "2026-05-20T09:01:00Z", user: { login: "copilot-pull-request-reviewer[bot]" } },
-      { id: 102, created_at: "2026-05-20T09:02:00Z", user: { login: "copilot-pull-request-reviewer[bot]" } },
-    ]) + "\n",
-  };
-  const commentsEntryWithPage = { ...commentsEntry, assertArgs: ["api", "repos/owner/repo/pulls/55/comments?per_page=100"] };
-  const commitsEntry = {
-    assertArgs: ["api", "repos/owner/repo/pulls/55/commits"],
-    stdout: JSON.stringify([
-      { sha: "oldsha", commit: { committer: { date: "2026-05-20T08:00:00Z" } }, author: { login: "copilot-swe-agent" } },
-      { sha: "abc123", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } },
-    ]) + "\n",
-  };
-  const commitsEntryWithPage = { ...commitsEntry, assertArgs: ["api", "repos/owner/repo/pulls/55/commits?per_page=100"] };
-  const graphqlEntry = {
-    assertArgs: ["api", "graphql"],
-    stdout: JSON.stringify({
-      data: {
-        repository: {
-          pullRequest: {
-            reviewThreads: {
-              nodes: [],
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          },
-        },
-      },
-    }) + "\n",
-  };
+const COPILOT = "copilot-pull-request-reviewer[bot]";
+
+// Each override replaces one payload. `threads` is a list of reviewThreads pages.
+export async function writeGhStub(tempDir, {
+  prView = {
+    headRefOid: "abc123",
+    isDraft: false,
+    state: "OPEN",
+    number: 55,
+    reviews: [],
+    statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+  },
+  requestedReviewers = { users: [{ login: COPILOT }, { login: "reviewer-user" }, { login: "second-reviewer-user" }] },
+  reviews = [
+    { id: 40, state: "COMMENTED", user: { login: COPILOT }, submitted_at: "2026-05-20T09:00:00Z", commit_id: "oldsha", html_url: "https://example.test/review/40" },
+    { id: 41, state: "COMMENTED", user: { login: "reviewer-user" }, submitted_at: "2026-05-20T10:00:00Z", commit_id: "abc123", html_url: "https://example.test/review/41" },
+  ],
+  timeline = [
+    { event: "review_requested", created_at: "2026-05-20T08:55:00Z", requested_reviewer: { login: COPILOT } },
+    { event: "review_requested", created_at: "2026-05-20T11:00:00Z", requested_reviewer: { login: COPILOT } },
+  ],
+  comments = [
+    { id: 101, created_at: "2026-05-20T09:01:00Z", user: { login: COPILOT } },
+    { id: 102, created_at: "2026-05-20T09:02:00Z", user: { login: COPILOT } },
+  ],
+  commits = [
+    { sha: "oldsha", commit: { committer: { date: "2026-05-20T08:00:00Z" } }, author: { login: "copilot-swe-agent" } },
+    { sha: "abc123", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } },
+  ],
+  threads = [{ nodes: [], pageInfo: { hasNextPage: false, endCursor: null } }],
+} = {}) {
+  const entries = (count, assertArgs, payload) =>
+    Array.from({ length: count }, () => ({ assertArgs, stdout: JSON.stringify(payload) + "\n" }));
+  // The stub takes the first match, so a later page stands before the page that precedes it.
+  const threadPages = threads.map((page, index) => entries(
+    6,
+    ["api", "graphql", ...(index > 0 ? [`after=${threads[index - 1].pageInfo.endCursor}`] : [])],
+    { data: { repository: { pullRequest: { reviewThreads: page } } } },
+  )).reverse();
 
   return await writeGhStubHelper(
     tempDir,
     [
-      ...Array.from({ length: 6 }, () => prViewEntry),
-      ...Array.from({ length: 4 }, () => requestedReviewersEntry),
-      ...Array.from({ length: 6 }, () => reviewsEntry),
-      ...Array.from({ length: 6 }, () => reviewsEntryWithPage),
-      ...Array.from({ length: 4 }, () => timelineEntry),
-      ...Array.from({ length: 4 }, () => timelineEntryWithPage),
-      ...Array.from({ length: 4 }, () => commentsEntry),
-      ...Array.from({ length: 4 }, () => commentsEntryWithPage),
-      ...Array.from({ length: 4 }, () => commitsEntry),
-      ...Array.from({ length: 4 }, () => commitsEntryWithPage),
-      ...Array.from({ length: 6 }, () => graphqlEntry),
+      ...entries(6, ["pr", "view", "55", "--repo", "owner/repo", "--json"], prView),
+      ...entries(4, ["api", "repos/owner/repo/pulls/55/requested_reviewers"], requestedReviewers),
+      ...entries(6, ["api", "repos/owner/repo/pulls/55/reviews"], reviews),
+      ...entries(6, ["api", "repos/owner/repo/pulls/55/reviews?per_page=100"], reviews),
+      ...entries(4, ["api", "repos/owner/repo/issues/55/timeline"], timeline),
+      ...entries(4, ["api", "repos/owner/repo/issues/55/timeline?per_page=100"], timeline),
+      ...entries(4, ["api", "repos/owner/repo/pulls/55/comments?per_page=100"], comments),
+      ...entries(4, ["api", "repos/owner/repo/pulls/55/commits?per_page=100"], commits),
+      ...threadPages.flat(),
     ],
     { matchMode: "claims" },
   );
