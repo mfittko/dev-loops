@@ -542,6 +542,7 @@ workflow:
     - v2-input
     - "deslag:superseded"
     - "deslag:rescope"
+    - "refine:discuss"
     - "rfc:draft"
     - "rfc:proposed"
     - "rfc:submitted"
