@@ -5293,3 +5293,14 @@ test("a blocked artifact and a declared-carried angle need no execution stamp", 
   });
 });
 
+
+test("the toolchain_root_mismatch refusal names its rerun as recovery", async () => {
+  await withTempDir(async (dir) => {
+    await mkdir(path.join(dir, "scripts"), { recursive: true });
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
+    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url));
+    const run = await runNode(script, ["--findings-dir", dir, "--repo-root", dir], { cwd: dir });
+    assert.equal(run.code, 1, run.stderr);
+    assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run --repo-root ${dir} scripts/loop/consolidate-fanin.mjs --findings-dir ${dir} --repo-root ${dir}`);
+  });
+});

@@ -303,19 +303,20 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * Receipt-verification seam for every result consumer (gate fan-in first).
  * Returns { ok: true, receipt } or { ok: false, reason } where reason is one of
  * receipt_missing, unit_mismatch, role_mismatch, execution_mismatch, digest_mismatch,
- * template_not_pinned, template_receipt_missing, template_receipt_mismatch. The three template refusals also carry
- * `recovery`, the command that fixes them ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
+ * template_not_pinned, template_receipt_missing, template_receipt_mismatch. Each refusal carries
+ * `recovery`, the command that fixes it ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
  * step): a context that pinned no template (its receipt carries no `templateDigest`) is refused, and a pinning context needs a
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
  * A query without `executionIdentity` throws a TypeError.
  */
 export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
   const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
-  if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery: `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}` };
-  if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch" };
-  if (receipt.role !== role) return { ok: false, reason: "role_mismatch" };
-  if (receipt.executionIdentity !== executionIdentity) return { ok: false, reason: "execution_mismatch" };
-  if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch" };
+  const recovery = `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}`;
+  if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery };
+  if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch", recovery };
+  if (receipt.role !== role) return { ok: false, reason: "role_mismatch", recovery };
+  if (receipt.executionIdentity !== executionIdentity) return { ok: false, reason: "execution_mismatch", recovery };
+  if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch", recovery };
   if (requireTemplate && typeof receipt.templateDigest !== "string") return { ok: false, reason: "template_not_pinned", recovery: `re-emit the context of ${executionIdentity} with its emitter: it pins no role template` };
   if (requireTemplate) {
     const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);

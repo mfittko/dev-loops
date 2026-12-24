@@ -203,7 +203,9 @@ test("J1: the producer derives the work order from the round's sources, pins the
     for (const flag of ["--brief", "--payload", "--summary-file"]) assert.equal(cli([flag, "x"]).status, 2, `${flag} is not an input`);
     assert.equal(JSON.parse(cli(["--tmp-root", "tmp"]).stdout).ok, true, "the checkout's own tmp root is accepted");
     for (const tmpRoot of ["scripts/tmp", path.join(root, "..", "elsewhere")]) {
-      assert.match(JSON.parse(cli(["--tmp-root", tmpRoot]).stdout).error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      const refused = JSON.parse(cli(["--tmp-root", tmpRoot]).stdout);
+      assert.match(refused.error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      assert.match(refused.recovery, /re-run the same emit-judge-work-order\.mjs command without --tmp-root/);
     }
     const ok = JSON.parse(cli([]).stdout);
     assert.equal(ok.ok, true);

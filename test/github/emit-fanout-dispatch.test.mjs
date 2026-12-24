@@ -1707,6 +1707,7 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
     );
     assert.equal(refused.status, 1, refused.stderr);
     assert.match(JSON.parse(refused.stdout).error, /no gate-context artifact/);
+    assert.ok(JSON.parse(refused.stdout).recovery.includes(`write-gate-context.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --head-sha ${HEAD_SHA}`), refused.stdout);
 
     // 3. The earlier round's keyed plan is GONE even on the missing-artifact path.
     await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
