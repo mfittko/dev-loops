@@ -12,6 +12,8 @@ Amends [ADR 0138](./0138-gate-verdict-body-visibility-by-judge-disposition.md) f
 
 Amended by [ADR 3918](./3918-human-review-severity-labels.md) for decision 2 (the inline labels, the severity emoji and the source of the problem and fix text) and decision 3 (the list item text, the place of a question and the rejected group of the collapsed block). Every other decision of this record stays in force.
 
+Amended by [ADR 3157](./3157-amend-review-ledger-text.md) for decision 4 (the recovery for a hit in finding text). Every other decision of this record stays in force.
+
 Amended by [ADR 4130](./4130-human-review-cluster-items.md) for decision 3 (the list item text: one item per judge cluster). Every other decision of this record stays in force.
 
 Corrected 2026-12-23 ([issue 3917](https://github.com/mfittko/dev-loops/issues/3917)): in decision 2, a further merged member's problem sits in paragraph 1 and only its fix on the `**Suggested fix:**` line.
