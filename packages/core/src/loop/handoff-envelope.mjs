@@ -572,17 +572,26 @@ function deriveCwd(bundle, options = {}) {
 export const WORKTREE_NAMESPACE = "tmp/worktrees/dev-loops";
 
 /**
- * Resolve the canonical, namespaced worktree path for an issue/PR. Sole source
- * of truth shared by create, provision, and cleanup. No branch suffix, so the
- * path is recomputable from the issue/PR number alone.
+ * Resolve the canonical, namespaced worktree path for an issue/PR or a slug.
+ * Sole source of truth shared by create, provision, and cleanup. No branch
+ * suffix, so the path is recomputable from the issue/PR number or slug alone.
  *
- * @param {{ repoRoot: string, kind: "issue"|"pr", number: number }} args
- * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<kind>-<number>`
+ * @param {{ repoRoot: string, kind?: "issue"|"pr", number?: number, slug?: string }} args
+ * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<slug or kind-number>`
  */
-export function resolveWorktreePath({ repoRoot, kind, number } = {}) {
+export function resolveWorktreePath({ repoRoot, kind, number, slug } = {}) {
   const root = trimmedOrNull(repoRoot);
   if (!root) throw new Error("resolveWorktreePath: repoRoot is required and must be a non-empty string");
-  const k = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  if (slug !== undefined) {
+    // No "/" and no leading ".", so a slug cannot leave the namespace.
+    if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
+      const error = new Error(`resolveWorktreePath: invalid slug "${slug}"`);
+      error.recovery = "Rerun with a slug that matches ^[A-Za-z0-9][A-Za-z0-9._-]*$";
+      throw error;
+    }
+    return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, slug);
+  }
+  const k =typeof kind === "string" ? kind.trim().toLowerCase() : "";
   if (k !== DEV_LOOP_TARGET_KIND.ISSUE && k !== DEV_LOOP_TARGET_KIND.PR) {
     throw new Error(`resolveWorktreePath: kind must be "issue" or "pr", got "${kind}"`);
   }

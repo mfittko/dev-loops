@@ -43,3 +43,19 @@ test("resolveWorktreePath: rejects bad kind", () => {
 test("resolveWorktreePath: rejects non-positive number", () => {
   assert.throws(() => resolveWorktreePath({ repoRoot: "/r", kind: "issue", number: 0 }), /number/);
 });
+
+test("resolveWorktreePath: slug → namespaced path", () => {
+  for (const slug of ["x", "release-v1.3.0", "A_b.c-1"]) {
+    assert.equal(resolveWorktreePath({ repoRoot: "/repo", slug }), `/repo/tmp/worktrees/dev-loops/${slug}`);
+  }
+});
+
+test("resolveWorktreePath: rejects a slug outside the allowed form and names it as the recovery", () => {
+  for (const slug of ["", "../x", "a/b", "a\\b", ".x", "-x", "a b", "x\n", 7]) {
+    assert.throws(
+      () => resolveWorktreePath({ repoRoot: "/repo", slug }),
+      (err) => err.recovery === "Rerun with a slug that matches ^[A-Za-z0-9][A-Za-z0-9._-]*$" && /slug/.test(err.message),
+      JSON.stringify(slug),
+    );
+  }
+});
