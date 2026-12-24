@@ -245,6 +245,10 @@ function extractCopilotNodes(payload, connection) {
     .filter((node) => node.id.length > 0);
 }
 function parseCopilotActivity(payload, threadNodes) {
+  const pullRequest = payload?.data?.repository?.pullRequest;
+  if (!pullRequest || typeof pullRequest !== "object") {
+    throw new Error("The Copilot activity payload holds no pull request");
+  }
   const parsedThreads = parseReviewThreads(threadNodes);
   const newComments = (parsedThreads?.comments ?? [])
     .filter((comment) => isSanctionedCopilotReviewerLogin(comment.author?.login) && comment.trusted === true)

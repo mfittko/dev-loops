@@ -562,5 +562,18 @@ test("probe-copilot-review activity query asks for the newest 100 reviews and co
   assert.match(queries[0], /comments\(last: 100\)/);
 });
 
+test("probe-copilot-review fails when the activity read holds no pull request", async () => {
+  for (const activity of [{}, { data: { repository: { pullRequest: null } } }]) {
+    const runChild = async (_command, args) => {
+      const isThreadRead = args.some((arg) => arg.includes("reviewThreads(first: 100, after: $after)"));
+      return { code: 0, stdout: JSON.stringify(isThreadRead ? createActivityPayload() : activity), stderr: "" };
+    };
+    await assert.rejects(
+      watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild }),
+      /holds no pull request/,
+    );
+  }
+});
+
 
 
