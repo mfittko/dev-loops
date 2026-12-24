@@ -103,14 +103,14 @@ function findRepositoryRoot(startPath) {
   }
 }
 
-function canonicalRepositoryRoot(repositoryCwd) {
+export function canonicalRepositoryRoot(repositoryCwd) {
   const repositoryRoot = findRepositoryRoot(repositoryCwd);
   const worktreeMarker = `${path.sep}tmp${path.sep}worktrees${path.sep}`;
   const markerIndex = repositoryRoot.indexOf(worktreeMarker);
   return markerIndex === -1 ? repositoryRoot : repositoryRoot.slice(0, markerIndex);
 }
 
-function piSessionDirectoryPrefix(repositoryRoot) {
+export function piSessionDirectoryPrefix(repositoryRoot) {
   return `--${repositoryRoot.replace(/^[/\\]+/, "").split(path.sep).join("-")}--`;
 }
 
