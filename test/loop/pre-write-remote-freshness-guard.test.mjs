@@ -489,3 +489,28 @@ test("staleBaseReason propagates an unexpected checker failure instead of procee
   const check = async () => { throw new Error("checker blew up"); };
   await assert.rejects(staleBaseReason({ base: "main", head: "abc", cwd: process.cwd(), check }), /checker blew up/u);
 });
+
+for (const [name, line, recoverable] of [
+  ["a denied FETCH_HEAD", "error: cannot open '/r/.git/worktrees/wt/FETCH_HEAD': Operation not permitted", true],
+  ["a network error", "fatal: unable to access 'https://example.test/r.git/': Could not resolve host", false],
+  ["another error on FETCH_HEAD", "error: cannot open '/r/.git/worktrees/wt/FETCH_HEAD': No space left on device", false],
+]) {
+  test(`checkBaseFreshness ${recoverable ? "adds the operator recovery for" : "adds no recovery for"} ${name}`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "freshness-denied-"));
+    try {
+      const stub = path.join(dir, "git");
+      await writeFile(stub, `#!/bin/sh\ncat >&2 <<'EOF'\n${line}\nEOF\nexit 1\n`);
+      await chmod(stub, 0o755);
+      const result = await checkBaseFreshness({ base: "main", cwd: dir, gitCommand: stub, trusted: true });
+      const { recovery, ...rest } = result;
+      assert.deepEqual(rest, { ok: false, error: "base_fetch_failed", base: "main", message: line });
+      assert.equal(Object.hasOwn(result, "recovery"), recoverable);
+      if (recoverable) {
+        assert.match(recovery, /^operator: /u);
+        assert.ok(recovery.includes('sandbox_workspace_write.writable_roots to ["<repo>/.git","<repo>/.git/worktrees/<name>"]'));
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}

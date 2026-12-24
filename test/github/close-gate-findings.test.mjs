@@ -3576,3 +3576,22 @@ test("a pr_body act thread closes when run from the reviewed worktree that holds
     },
   )).finally(() => rm(worktreeRoot, { recursive: true, force: true }));
 });
+
+test("--verify-pre-approval refuses an amended review ledger, calls no gh and prints the recovery", async () => {
+  const headSha = "b".repeat(40);
+  const ledger = makeLedger({
+    gate: "review", headSha, verdict: "clean", executionMode: "fanout_fanin", roundIdentity: { completed: true, roundId: "r1" },
+    prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: [{ angle: "perf", dispatchId: "perf" }], distinctReviewers: 1 },
+    amendments: [{ amendedBy: "operator x", amendedAt: "2026-12-24T00:00:00.000Z", originalPath: "x.original-000000000000", changes: [] }],
+  });
+  await withLedgerFile(ledger, async (ledgerPath) => {
+    await writeSealed(ledgerPath, JSON.stringify(ledger));
+    await withCliGhStub([], async ({ env, repoRoot }) => {
+      const { code, stderr } = await runNode(SCRIPT_PATH, ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", headSha, "--ledger", ledgerPath], { env, cwd: repoRoot });
+      assert.equal(code, 1);
+      const payload = JSON.parse(stderr);
+      assert.match(payload.error, /Amended review ledger refused/);
+      assert.match(payload.recovery, new RegExp(`gate write-findings-log --repo ${REPO} --pr ${PR} --gate review --head-sha ${headSha} --findings-file <the round's fan-in ledger\\.json>.*--ledger`));
+    });
+  });
+});
