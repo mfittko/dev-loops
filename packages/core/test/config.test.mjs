@@ -1026,10 +1026,11 @@ describe("BUILT_IN_DEFAULTS", () => {
     });
   });
 
-  test("workflow.labelAllowlist (#3796): the default holds the 12 labels, a .devloops value replaces it, and assertLabelsAllowed refuses others", async () => {
+  test("workflow.labelAllowlist (#3796): the default holds the 16 labels, a .devloops value replaces it, and assertLabelsAllowed refuses others", async () => {
     assert.deepEqual([...DEFAULT_LABEL_ALLOWLIST], [
       "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
       "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+      "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
     ]);
     const dir = await mkdtemp(path.join(os.tmpdir(), "label-allowlist-"));
     try {
