@@ -11,6 +11,7 @@ import {
   parseEnsureWorktreeCliArgs,
   runCli,
 } from "../../scripts/loop/ensure-worktree.mjs";
+import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mjs";
 
 // Scrubbed at the PROCESS level, not just the test's own git() helper: the
 // module under test (ensureWorktree's installGuard) spawns its own git
@@ -109,14 +110,62 @@ function publishBranch(git, branch, message, startPoint) {
 // ---------------------------------------------------------------------------
 
 test("parseEnsureWorktreeCliArgs: requires a selector", () => {
-  assert.throws(() => parseEnsureWorktreeCliArgs(["--repo-root", "/r"]), /issue|pr/);
+  assert.throws(() => parseEnsureWorktreeCliArgs(["--repo-root", "/r"]), /--issue, --pr or --slug/);
 });
 
-test("parseEnsureWorktreeCliArgs: rejects both selectors", () => {
-  assert.throws(
-    () => parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--issue", "1", "--pr", "2"]),
-    /exactly one/,
-  );
+test("parseEnsureWorktreeCliArgs: rejects two selectors", () => {
+  for (const pair of [["--issue", "1", "--pr", "2"], ["--slug", "x", "--issue", "1"], ["--slug", "x", "--pr", "2"], ["--slug", "", "--pr", "2"]]) {
+    assert.throws(
+      () => parseEnsureWorktreeCliArgs(["--repo-root", "/r", ...pair]),
+      /exactly one of --issue, --pr or --slug/,
+    );
+  }
+});
+
+test("parseEnsureWorktreeCliArgs: --slug is kept verbatim, an empty or missing value included", () => {
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug", "x"]).slug, "x");
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug", ""]).slug, "");
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug"]).slug, "");
+});
+
+test("runCli: a rejected --slug refuses with the recovery and creates no worktree or branch", async () => {
+  const repo = makeRepo();
+  try {
+    for (const slug of ["../x", "a/b", ".x", ""]) {
+      await assert.rejects(
+        runCli(["--repo-root", repo.root, "--slug", slug]),
+        (err) => /invalid slug/.test(err.message) && /matches/.test(err.recovery),
+      );
+    }
+    assert.equal(existsSync(path.join(repo.root, "tmp")), false);
+    assert.equal(repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads").trim(), "main");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: --slug creates and provisions a worktree that branch cleanup removes", async () => {
+  const repo = makeRepo({ devloops: "version: 1\nworktree:\n  entries:\n    - path: secret.env\n      mode: copy\n" });
+  try {
+    writeFileSync(path.join(repo.root, ".gitignore"), "secret.env\n");
+    writeFileSync(path.join(repo.root, "secret.env"), "hi");
+    repo.git("add", "-A");
+    repo.git("commit", "-q", "-m", "ignore");
+    repo.git("fetch", "-q", "origin");
+
+    const res = await ensureWorktree({ repoRoot: repo.root, slug: "x" });
+    assert.equal(res.path, path.join(repo.root, "tmp/worktrees/dev-loops/x"));
+    assert.equal(res.created, true);
+    assert.equal(res.provision.summary.copied, 1);
+    assert.equal(res.guard.ok, true);
+    assert.equal(res.commitMsgGuard.ok, true);
+    const headSha = repo.git("rev-parse", "refs/heads/x").trim();
+
+    cleanupWorktree({ repoRoot: repo.root, branch: "x", headSha });
+    assert.equal(existsSync(res.path), false);
+  } finally {
+    repo.cleanup();
+  }
 });
 
 test("parseEnsureWorktreeCliArgs: leaves base undefined when --base is omitted (ensureWorktree auto-detects it)", () => {
