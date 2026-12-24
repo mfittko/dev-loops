@@ -90,7 +90,7 @@ async function setup(plan = READY_PLAN, ghEntries = [PR_CREATE_ENTRY], { withRem
     // A real bare remote so the promote path's `git push -u origin <branch>`
     // (the pre-PR push) succeeds against an actual ref store.
     const remoteDir = path.join(tempDir, "remote.git");
-    const init =spawnSync("git", ["init", "-q", "--bare", remoteDir], { env: ghStub.env, encoding: "utf8" });
+    const init = spawnSync("git", ["init", "-q", "--bare", remoteDir], { env: ghStub.env, encoding: "utf8" });
     assert.equal(init.status, 0, init.stderr);
     const add = spawnSync("git", ["remote", "add", "origin", remoteDir], { cwd: repoDir, env: ghStub.env, encoding: "utf8" });
     assert.equal(add.status, 0, add.stderr);
