@@ -222,10 +222,13 @@ const SANCTIONED_ABSENT_REVIEW_DISPOSITIONS = new Set(Object.values(COPILOT_ABSE
  *      threads — the conductor's override is choosing to run the merge on a
  *      thread-clean 🔵.
  *   unrecognized disposition -> BLOCK (fail closed on a Copilot format change).
- *   🟢 clean / headerless -> PASS.
+ *   🟢 clean / headerless -> PASS, except a headerless review that states
+ *      Copilot reviewed no files, which classifies as unrecognized and blocks
+ *      (the zero-file exception, ADR 0237; COPILOT-STATE-CARRIED-CONVERGENCE).
  *
  * Three distinct states (`state` on the result):
- *   current_head_clean     a current-head review passes (🟢 / headerless / 🔵);
+ *   current_head_clean     a current-head review passes (🟢 / headerless other
+ *                          than zero-file / 🔵);
  *   current_head_findings  a current-head review blocks (🟡 / unrecognized);
  *   no_current_head_review no current-head Copilot review exists (none yet, or
  *                          every review is on an earlier head). This state

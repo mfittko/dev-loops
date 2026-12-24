@@ -24,6 +24,14 @@
 // the gate stays blocked either way. The case it fixes is the forced re-request
 // on a head that already carries a clean submitted review.
 //
+// AT-CAP MERGE WAIT: one at-cap shape still waits, at merge rather than at the
+// gate. The current head has its own clean review, a later converged Copilot
+// review sits on an earlier commit, and a request is outstanding. A converged
+// review needs no outstanding request (ADR 0090), so merge-pr refuses with
+// `copilot_convergence` until Copilot delivers the outstanding review or this
+// withdrawal clears the request. The head's pre_approval_gate evidence stays
+// valid while it waits.
+//
 // It is deliberately NOT automatic. "Copilot will not re-engage this" is a
 // human judgement about a model's behavior, so it stays an explicit, audited
 // operator action rather than an inference the loop makes about its own gate.

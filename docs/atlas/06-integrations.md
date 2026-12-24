@@ -437,7 +437,7 @@ flowchart LR
 
 Type: `flowchart`
 
-The diagram shows how the Claude Code plugin is built from the Pi sources. Agents, skills and commands are authored once for Pi; the generator maps tool names, strips `pi-only` blocks and rewrites CLI calls to the `dev-loops-run` launcher. It also copies `skills/docs`, the dev-loop templates and the hook bundle, and stamps the version into `plugin.json`. The marketplace manifest points its plugin source at `./.claude`. Agent counts come from `ls agents/*.agent.md | wc -l` (9) and `ls .claude/agents/*.md | wc -l` (9). Derived from `scripts/claude/generate-claude-assets.mjs`, `packages/core/src/claude/asset-generation.mjs` and `.claude-plugin/marketplace.json`.
+The diagram shows how the Claude Code plugin is built from the Pi sources. Agents, skills and commands are authored once for Pi; the generator maps tool names, strips `pi-only` blocks and rewrites CLI calls to the `dev-loops-run` launcher. It also copies `skills/docs`, the dev-loop templates and the hook bundle, and stamps the version into `plugin.json`. The marketplace manifest points its plugin source at `./.claude`. Agent counts come from `ls agents/*.agent.md | wc -l` (10) and `ls .claude/agents/*.md | wc -l` (10). Derived from `scripts/claude/generate-claude-assets.mjs`, `packages/core/src/claude/asset-generation.mjs` and `.claude-plugin/marketplace.json`.
 
 ```mermaid
 flowchart LR

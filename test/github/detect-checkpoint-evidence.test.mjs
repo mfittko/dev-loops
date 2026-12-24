@@ -4790,6 +4790,10 @@ test("detect-checkpoint-evidence requireFanoutEvidence=true fails closed for inl
       payload.preMergeGateCheck.failures.some((f) => f.includes("inline_single_agent") && f.includes("requireFanoutEvidence")),
       JSON.stringify(payload.preMergeGateCheck.failures),
     );
+    // The failed-check payload keeps the gate entries: merge-pr reads the pre_approval_gate entry to verify --lightweight.
+    const entry = payload.fanoutEnforcement.gates.find((g) => g.name === "pre_approval_gate");
+    assert.equal(entry.executionMode, "inline_single_agent");
+    assert.equal(typeof entry.scopeUnderThreshold, "boolean");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

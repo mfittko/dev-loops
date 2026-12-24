@@ -95,24 +95,19 @@ test("copilot review gates keep phase-specific angle ownership in one canonical 
     }
     assert.doesNotMatch(section, /Gate role:/i, `${label} should not introduce extra template-only fields that drift across gates`);
   }
-  const draftAnglePatterns = [/resolveGateAngles\(config, "draft"\)/i];
-  const preApprovalAnglePatterns = [/resolveGateAngles\(config, "preApproval"\)/];
+  const roundAngleSource = /`resolvedAngles` of the gate-context bundle/;
   const devLoopDraftOwnedAnglesMatch = devLoopDraftGate.match(/Review angles:[\s\S]*?(?=\n- \*\*Pass criteria)/i);
   const devLoopDraftOwnedAngles = devLoopDraftOwnedAnglesMatch ? devLoopDraftOwnedAnglesMatch[0] : "";
   const devLoopPreApprovalOwnedAnglesMatch = devLoopPreApproval.match(/Review angles:[\s\S]*?(?=\n- \*\*Pass criteria)/i);
   const devLoopPreApprovalOwnedAngles = devLoopPreApprovalOwnedAnglesMatch ? devLoopPreApprovalOwnedAnglesMatch[0] : "";
-  for (const pattern of draftAnglePatterns) {
-    assert.match(devLoopDraftOwnedAngles, pattern);
-  }
-  for (const pattern of preApprovalAnglePatterns) {
-    assert.match(devLoopPreApprovalOwnedAngles, pattern);
-  }
+  assert.match(devLoopDraftOwnedAngles, roundAngleSource);
+  assert.match(devLoopDraftOwnedAngles, /each gate owns its own angle list/);
+  assert.match(devLoopPreApprovalOwnedAngles, roundAngleSource);
+  assert.match(devLoopDraftOwnedAngles, /configured draft gate angle families/);
+  assert.match(devLoopPreApprovalOwnedAngles, /configured pre-approval gate angle families/);
   // Pre-approval angles must NOT appear in draft gate section
   for (const pattern of [/\bDRY\b/, /\bKISS\b/, /\bYAGNI\b/]) {
     assert.doesNotMatch(devLoopDraftOwnedAngles, pattern);
-  }
-  for (const pattern of draftAnglePatterns) {
-    assert.doesNotMatch(devLoopPreApprovalOwnedAngles, pattern);
   }
 });
 
