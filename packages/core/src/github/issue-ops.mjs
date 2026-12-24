@@ -17,8 +17,9 @@ export { viewIssue, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssuePar
  * detect-linked-issue-pr) so both the CLI scripts and the GitHub tracker
  * adapter (`../tracker/github-adapter.mjs`) call one implementation instead
  * of duplicating gh-command construction. The CLI scripts keep their own
- * arg parsing/USAGE/runCli; this module owns the actual `gh` calls and output
- * shaping. Mirrors the existing `../projects/move-queue-item.mjs` /
+ * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list `gh`
+ * calls; this module re-exports `viewIssue`, normalizes the list, and owns the
+ * other `gh issue` calls and output shaping. Mirrors the existing `../projects/move-queue-item.mjs` /
  * `../projects/list-queue-items.mjs` split (core logic + thin CLI wrapper).
  */
 

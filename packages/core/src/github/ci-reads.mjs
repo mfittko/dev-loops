@@ -26,8 +26,8 @@ function mergePagedArray(result, key) {
  */
 export async function readHeadCi({ repo, headSha }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const [checkRunsResult, statusesResult] = await Promise.all([
-    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-runs?per_page=100`], env), // spawn-timeout:allow moved read, stays unbounded as before
-    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/status?per_page=100`], env), // spawn-timeout:allow moved read, stays unbounded as before
+    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-runs?per_page=100`], env), // spawn-timeout:allow no timeout: a killed read would return null, the same as a failed call
+    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/status?per_page=100`], env), // spawn-timeout:allow no timeout: a killed read would return null, the same as a failed call
   ]);
   return {
     checkRuns: mergePagedArray(checkRunsResult, "check_runs"),
