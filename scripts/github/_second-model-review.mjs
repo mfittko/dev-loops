@@ -2,6 +2,7 @@
 // (the wrapper's once-per-PR check, the judge intake and the draft_gate verdict line). The finding text is untrusted.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
@@ -25,8 +26,8 @@ export const secondModelResultPath = ({ tmpRoot, repo, pr, headSha }) => {
 // Marks a same-head reuse for the verdict line, so the pinned result bytes never change.
 export const secondModelReusedPath = (resultPath) => resultPath.replace(/\.json$/, ".reused");
 
-// One line, no comment delimiter (so no dev-loops marker), no summon token.
-const neutralize = (text) => sanitizeCopilotSummonTokens(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;")).trim();
+// One line, no bare issue id (the post guard refuses it), no comment delimiter (so no dev-loops marker), no summon token.
+const neutralize = (text) => sanitizeCopilotSummonTokens(neutralizeBareIssuePrIds(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;")).trim();
 const boundedText = (value, max) => (typeof value === "string" && value.length <= max ? neutralize(value) || null : null);
 
 /** The reviewer's raw stdout as bounded, neutralized findings, or null when it is malformed or oversized. A verdict field is dropped. */

@@ -117,7 +117,7 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
   const answer = (status, reason, extra = {}) => ({ ok: true, status, reason, findings: 0, elapsedSeconds: null, resultPath: null, ...extra });
   let live;
   try {
-    // One deadline for the whole read, retry included; a signal leaves no time for a further attempt.
+    // One deadline for the whole read. It leaves no room for the 30 second gh backoff, so a rate-limited read fails at once as pr_unreadable.
     const deadline = Date.now() + prReadTimeoutMs;
     const remainingMs = () => (signal.aborted ? 0 : Math.max(0, deadline - Date.now()));
     const boundedRun = (command, args, childEnv) => runChild(command, args, childEnv, undefined, { timeoutMs: prReadTimeoutMs, remainingMs });
