@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
+import { ASYNC_CONTEXT_ENV_MARKERS, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatIssueSummary } from "../../scripts/loop/info.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
@@ -923,4 +923,124 @@ test("info.mjs ghJson keeps the RATE_LIMITED code from the gh seam", async () =>
   const { ghJson } = await import("../../scripts/loop/info.mjs");
   const limited = Object.assign(new Error("gh command failed: secondary rate limit"), { code: "RATE_LIMITED", resetAt: null });
   assert.throws(() => ghJson(["x"], undefined, () => { throw limited; }), (error) => error.code === "RATE_LIMITED" && error.cause === limited);
+});
+
+// ── Gate state ───────────────────────────────────────────────────────
+
+const GATE_PR = { number: 2586, title: "t", state: "OPEN" };
+const HEAD = "abc1234def5678";
+const gateFixture = (overrides = {}) => ({
+  ok: true,
+  currentHeadSha: HEAD,
+  draftGate: { verdict: "clean", headSha: "abc1234", currentHead: true },
+  preApprovalGate: { verdict: "clean", headSha: "abc1234", currentHead: true },
+  gateBoundary: "final_approval_ready",
+  nextAction: "await_final_human_approval",
+  ...overrides,
+});
+
+test("formatPrSummary prints the head, both gate verdicts with heads, the boundary and the next action", async () => {
+  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const out = formatPrSummary({ ...GATE_PR, mergeable: "MERGEABLE" }, { snapshot: { unresolvedThreadCount: 0 } }, null, gateFixture());
+  for (const line of [
+    `Head: ${HEAD}`,
+    "draft_gate: clean at abc1234",
+    "pre_approval_gate: clean at abc1234",
+    "Gate boundary: final_approval_ready",
+    "Next: await_final_human_approval",
+    "Mergeable: ✅ MERGEABLE",
+    "Unresolved threads: 0",
+  ]) assert.ok(out.split("\n").includes(`  ${line}`), `missing "${line}" in:\n${out}`);
+});
+
+test("formatPrSummary marks an older verdict head as earlier and a gate without a head as none", async () => {
+  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const out = formatPrSummary(GATE_PR, null, null, gateFixture({
+    draftGate: { verdict: "clean", headSha: "c94679e", currentHead: false },
+    preApprovalGate: { verdict: null, headSha: null, currentHead: false },
+  }));
+  assert.match(out, /^ {2}draft_gate: clean at earlier head c94679e$/m);
+  assert.match(out, /^ {2}pre_approval_gate: none$/m);
+});
+
+test("formatPrSummary prints a multi-line gate readback error on one line and no handoff Next", async () => {
+  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const out = formatPrSummary(GATE_PR, { nextAction: "continue to pre_approval_gate" }, null, { error: "Command failed: node x\n{\"ok\":false}\n" });
+  assert.match(out, /^ {2}Gate: unavailable \(Command failed: node x \{"ok":false\}\)$/m);
+  assert.doesNotMatch(out, /continue to pre_approval_gate|Next:/);
+});
+
+async function runPrCli(extraArgs, readback) {
+  const { runCli } = await import("../../scripts/loop/info.mjs");
+  let out = "";
+  await runCli(["--pr", "2586", "--repo", "o/r", ...extraArgs], {
+    stdout: { write: (chunk) => { out += chunk; } },
+    gh: () => JSON.stringify({ number: 2586, title: "t", state: "CLOSED" }),
+    readback,
+  });
+  return out;
+}
+
+test("info.mjs --pr takes gate and Next from the detector stdout and keeps handoff.nextAction in JSON only", async () => {
+  const handoff = { nextAction: "continue to pre_approval_gate" };
+  const calls = [];
+  const readback = (scriptPath, args) => {
+    calls.push([path.basename(scriptPath), args]);
+    return scriptPath.endsWith("copilot-pr-handoff.mjs") ? handoff : gateFixture();
+  };
+  const json = JSON.parse(await runPrCli(["--json"], readback));
+  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mjs"), [["detect-pr-gate-coordination-state.mjs", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
+  assert.deepEqual(json.gate, gateFixture());
+  assert.equal(json.handoff.nextAction, handoff.nextAction);
+  const text = await runPrCli([], readback);
+  assert.match(text, /^ {2}Next: await_final_human_approval$/m);
+  assert.doesNotMatch(text, /continue to pre_approval_gate/);
+});
+
+test("runReadback spawns the script from the main checkout without run-id markers and with a timeout", async () => {
+  const { runReadback } = await import("../../scripts/loop/info.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "info-test-readback-"));
+  const saved = Object.fromEntries(ASYNC_CONTEXT_ENV_MARKERS.map((marker) => [marker, process.env[marker]]));
+  try {
+    initGitFixture(root);
+    mkdirSync(path.join(root, "sub"));
+    for (const marker of RUN_ID_MARKERS) process.env[marker] = `${marker}-run`;
+    const calls = [];
+    const script = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
+    const result = runReadback(script, ["--repo", "o/r", "--pr", "7"], path.join(root, "sub"), (...call) => { calls.push(call); return "{\"ok\":true}"; });
+    assert.deepEqual(result, { ok: true });
+    const [[bin, argv, options]] = calls;
+    assert.equal(bin, process.execPath);
+    assert.deepEqual(argv, [script, "--repo", "o/r", "--pr", "7"]);
+    assert.equal(realpathSync(options.cwd), realpathSync(root));
+    for (const marker of ASYNC_CONTEXT_ENV_MARKERS) assert.ok(!(marker in options.env), marker);
+    assert.equal(options.timeout, 120_000);
+  } finally {
+    for (const [marker, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[marker];
+      else process.env[marker] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("info.mjs --pr reports a timed-out or non-JSON gate readback as gate.error", async () => {
+  const { runReadback } = await import("../../scripts/loop/info.mjs");
+  for (const [exec, expected] of [
+    [() => { throw new Error("spawnSync node ETIMEDOUT"); }, /ETIMEDOUT/],
+    [() => "not json", /JSON/i],
+  ]) {
+    const out = await runPrCli(["--json"], (scriptPath, args, cwd) => runReadback(scriptPath, args, cwd, exec));
+    assert.match(JSON.parse(out).gate.error, expected);
+  }
+});
+
+test("info.mjs --pr exits 0 with Gate: unavailable and gate.error when the detector child fails", async () => {
+  const text = await runPrInfoWithRollup("CLEAN", []);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mjs.*\)$/m);
+  assert.doesNotMatch(text.stdout, /Next:/);
+  const json = await runPrInfoWithRollup("CLEAN", [], [], ["--json"]);
+  assert.equal(json.code, 0, json.stderr);
+  assert.match(JSON.parse(json.stdout).gate.error, /detect-pr-gate-coordination-state/);
 });
