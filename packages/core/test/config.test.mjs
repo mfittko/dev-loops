@@ -919,6 +919,26 @@ describe("schema validation", () => {
 
 });
 
+describe("decisions config", () => {
+  test("loads decisions.triggerPaths and rejects an unknown key or a bad list", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "decisions-config-"));
+    try {
+      const load = async (decisions) => {
+        await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, decisions }));
+        return loadDevLoopConfig({ repoRoot: dir });
+      };
+      const ok = await load({ triggerPaths: ["infra/**"] });
+      assert.deepEqual(ok.errors, []);
+      assert.deepEqual(ok.config.decisions.triggerPaths, ["infra/**"]);
+      for (const bad of [{ dir: "docs/adr" }, { triggerPaths: ["  "] }, { triggerPaths: "infra/**" }]) {
+        assert.match(JSON.stringify((await load(bad)).errors), /decisions/u);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // ============================================================================
 // DevLoopConfigSchema.safeParse tests
 // ============================================================================
