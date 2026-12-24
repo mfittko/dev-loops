@@ -43,7 +43,7 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
 import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
@@ -1567,6 +1567,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (preflightError !== undefined) return preflightError;
   try {
     const result = await mergePr(options, runtime);
     // --check exits 0 whenever the preconditions could be evaluated; ok:false in the JSON carries the failures.
