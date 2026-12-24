@@ -264,6 +264,8 @@ test("4225: --ux-refine applies only to --entry fresh", async () => {
 test("coordinator pulls deliver only the current entry and harness with the hand-back contract", async () => {
   const harnessHeading = { claude: "Claude CLI invocation", pi: "Pi CLI invocation", codex: "Codex bootstrap" };
   await withDirs(async (ctx) => {
+    const packet = path.join(ctx.dir, "handback.json");
+    await writeFile(packet, JSON.stringify({ pr: 7, head: "0".repeat(40), nextAction: "run_draft_gate", workerRunning: false, status: "gate_round_end", routineBoundaries: 3 }));
     for (const [harness, heading] of Object.entries(harnessHeading)) {
       for (const entry of ["fresh", "direct", "queue"]) {
         const args = entry === "fresh" ? ["--issue", "42"] : ["--input", ctx.input];
@@ -276,6 +278,10 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         assert.match(context.stdout, /--role coordinator/);
         const template = await pull("--role", "coordinator");
         assert.equal(template.code, 0, template.stderr);
+        // A valid cap packet hands back with the receipts of this execution.
+        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mjs"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
+        assert.equal(handback.code, 0, handback.stdout + handback.stderr);
+        assert.deepEqual(JSON.parse(handback.stdout), { ok: true });
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
         assert.deepEqual(Object.values(harnessHeading).filter((title) => template.stdout.includes(`## ${title}`)), [heading]);
         assert.match(template.stdout, /After reading the handoff, apply these `dev-loop` skill rules before executing `nextAction`: `DEV-LOOP-PREFLIGHT-PR-GATE`/);
