@@ -20,7 +20,7 @@ import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coord
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { existsSync } from "node:fs";
 import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
-import { toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
@@ -4657,13 +4657,13 @@ const AMEND_HEAD = "a".repeat(40);
 const amendFinding = (extra) => ({ severity: "medium", angle: "dry", summary: "Backoff takes about 0.8 days", recommendation: "Say about 0.8 days", files: ["src/a.mjs"], line: 4, clusterId: 0, judgeDisposition: "act", judgeDetail: "It waits about 0.8 days.", judgeFix: "Correct about 0.8 days.", failingCase: "about 0.8 days", judgeTitle: "about 0.8 days", judgeReason: "about 0.8 days", ...extra });
 const AMEND_FINDINGS = [amendFinding({ fingerprint: fingerprintFinding(amendFinding()) }), amendFinding({ summary: "Retry text is wrong", files: ["src/b.mjs"] })];
 
-async function withAmendLedger(run) {
+async function withAmendLedger(run, findings = AMEND_FINDINGS) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "amend-text-"));
   try {
     const tmpRoot = path.join(dir, "tmp");
     const target = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, tmpRoot };
     const ledgerPath = path.resolve(dir, buildLogPath(target));
-    const ledger = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, verdict: "findings_present", loggedAt: "2026-12-24T00:00:00.000Z", roundIdentity: { roundId: "r1", completed: true }, findings: structuredClone(AMEND_FINDINGS) };
+    const ledger = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, verdict: "findings_present", loggedAt: "2026-12-24T00:00:00.000Z", roundIdentity: { roundId: "r1", completed: true }, findings: structuredClone(findings) };
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     await writeSealed(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
     const amend = async (input, options = {}) => {
@@ -4705,12 +4705,25 @@ const bothChange = (from, to) => ({ amendedBy: "operator x", changes: AMEND_FIND
 
 test("--amend-text replaces the cluster judge text once when two changes of one cluster extend it", async () => {
   await withAmendLedger(async ({ amend, read }) => {
-    await amend(bothChange("about 0.8 days", "about 0.8 days (19 hours)"));
-    for (const f of (await read()).findings) {
+    const input = bothChange("about 0.8 days", "about 0.8 days (19 hours)");
+    input.changes.push(input.changes[0]);
+    await amend(input);
+    const { findings } = await read();
+    for (const f of findings) {
       assert.deepEqual([f.judgeDetail, f.judgeFix], ["It waits about 0.8 days (19 hours).", "Correct about 0.8 days (19 hours)."]);
       assert.equal(f.recommendation, "Say about 0.8 days (19 hours)");
     }
+    assert.deepEqual([findings[0].summary, findings[0].failingCase], ["Backoff takes about 0.8 days (19 hours)", "about 0.8 days (19 hours)"]);
   });
+});
+
+test("--amend-text leaves the fixed question defer reason, which the review compares exactly", async () => {
+  const question = amendFinding({ severity: "question", judgeDisposition: "defer", judgeDetail: "Is this in the PR?", judgeReason: QUESTION_DEFER_REASON });
+  await withAmendLedger(async ({ amend, change, read }) => {
+    await amend(change(question, "the PR", "the pull request"));
+    const [after] = (await read()).findings;
+    assert.deepEqual([after.judgeDetail, after.judgeReason], ["Is this in the pull request?", QUESTION_DEFER_REASON]);
+  }, [question]);
 });
 
 test("--amend-text accepts a second change whose text sits only in the already-replaced judge text", async () => {

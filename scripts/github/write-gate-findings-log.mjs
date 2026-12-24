@@ -12,7 +12,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { resolveFindingsInput } from "./_findings-input.mjs";
-import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
@@ -979,7 +979,7 @@ async function amendFindingText(options, repoRoot) {
   }
   const ledger = JSON.parse(liveText);
   const fingerprints = ledger.findings.map((f) => fingerprintFinding(f));
-  // Judge-text replacements already made: a second change of the same cluster finds the field done, not missing.
+  // Replacements already made: a repeated change finds the field done, neither missing nor to be replaced again.
   const applied = new Set();
   for (const { fingerprint, from, to } of changes) {
     const appliedKey = (f, key) => JSON.stringify([ledger.findings.indexOf(f), key, from, to]);
@@ -992,12 +992,15 @@ async function amendFindingText(options, repoRoot) {
     const targets = [
       ...members.flatMap((f) => AMENDABLE_FINDING_FIELDS.map((key) => [f, key])),
       ...ledger.findings.filter((f) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f) => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
-    ].filter(([f, key]) => applied.has(appliedKey(f, key)) || (typeof f[key] === "string" && f[key].includes(from)));
+    ]
+      // QUESTION_DEFER_REASON is compared exactly by the review poster, so it is never amended.
+      .filter(([f, key]) => !(key === "judgeReason" && f[key] === QUESTION_DEFER_REASON))
+      .filter(([f, key]) => applied.has(appliedKey(f, key)) || (typeof f[key] === "string" && f[key].includes(from)));
     const fromLedger = `copy the text from the ledger at ${logPath}`;
     if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)}.`, fromLedger);
     for (const [f, key] of targets) {
       if (applied.has(appliedKey(f, key))) continue;
-      if (AMENDABLE_CLUSTER_FIELDS.includes(key)) applied.add(appliedKey(f, key));
+      applied.add(appliedKey(f, key));
       // A function replacement keeps `$` sequences in `to` literal.
       f[key] = f[key].replaceAll(from, () => to).trim();
       if (f[key].length === 0) throw refuse(`the change leaves ${key} of finding ${fingerprint} empty.`, fromLedger);
