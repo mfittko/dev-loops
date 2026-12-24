@@ -150,8 +150,8 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
 
   try {
     // Reviewer scope is auto-resolved from PR requested reviewers (no
-    // --reviewer-login flag exists): the requested_reviewers endpoint is
-    // consulted once to resolve scope and again by fetchReviewRequested.
+    // --reviewer-login flag exists): one requested_reviewers read resolves the
+    // scope and serves fetchReviewRequested.
     const { env } = await writeGhStub(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
@@ -161,10 +161,6 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
           number: 17,
           headRefOid: "abc123",
         }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[{"login":"pi-reviewer"}],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -205,10 +201,6 @@ test("detect-reviewer-loop-state auto-detect returns waiting_for_user_submit for
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -264,10 +256,6 @@ test("detect-reviewer-loop-state auto-detect treats missing local state as empty
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: "[]\n",
       },
@@ -305,10 +293,6 @@ test("detect-reviewer-loop-state auto-detect keeps fresh pending review ahead of
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -370,10 +354,6 @@ test("detect-reviewer-loop-state auto-detect marks stale draft as review_invalid
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           { id: 101, state: "PENDING", user: { login: "pi-reviewer" }, commit_id: "oldsha", html_url: "u" },
@@ -400,10 +380,6 @@ test("detect-reviewer-loop-state counts only canonical submitted-review states",
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -457,6 +433,7 @@ test("detect-reviewer-loop-state auto-detect fails when gh stub call budget is e
     assert.equal(parsed.ok, false);
     // The stub reports the overflowing call's index and args; only the budget-exceeded prefix is stable.
     assert.match(parsed.error, /^gh command failed: unexpected extra gh call #2: /);
+    assert.match(parsed.error, /requested_reviewers/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -508,7 +485,6 @@ test("detect-reviewer-loop-state auto-detect reads every review page and exclude
     const pageTwo = [{ id: 31, state: "APPROVED", user: { login: "pi-reviewer" }, commit_id: "abc123" }];
     const { env } = await writeGhStub(tempDir, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify([pageOne, pageTwo]) + "\n" },
     ]);

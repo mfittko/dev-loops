@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import process from "node:process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isDirectCliRun } from "../_core-helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngles, resolveReviewerRole } from "@dev-loops/core/config";
@@ -33,7 +32,7 @@ async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
     stdout.write("\n");
   }
 }
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = isDirectCliRun(import.meta.url);
 const USAGE = "Usage: print-gates.mjs (no flags; prints the configured gates and their angles for the current directory)";
 if (isDirectRun && process.argv.includes("--help")) {
   process.stdout.write(`${USAGE}\n`);
