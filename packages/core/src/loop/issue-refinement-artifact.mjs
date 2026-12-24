@@ -20,7 +20,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { extractSection, stripFencedCode } from "./markdown-sections.mjs";
+import { extractSection, stepFence, stripFencedCode }from "./markdown-sections.mjs";
 import {
   SPEC_CHANGED_SINCE_GRILL_REASON,
   detectGrillProvenance,
@@ -211,37 +211,6 @@ function flattenSectionDeep(sections, startIndex, skip = () => false) {
     parts.push(sections[i].bodyLines.join("\n"));
   }
   return parts.join("\n");
-}
-
-/**
- * Fenced-code-span tracker. Given the previous fence state and the current
- * line, returns { fence, insideFence } where:
- *   - `fence` is the next state ({ char, len } while open, else null)
- *   - `insideFence` is true when the line's CONTENT is inside a code span
- *     (i.e. a fence line, or a line between an open and its close)
- *
- * CommonMark: an N-marker fence (``` or ~~~) closes only on a line of >= N
- * markers of the SAME char with no info string. This is the single source of
- * truth shared by parseMarkdownSections (headings) and extractChecklistItems
- * (checkboxes) so the two anti-spoof layers cannot drift.
- */
-function stepFence(fence, line) {
-  const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
-  if (openMatch) {
-    const char = openMatch[1][0];
-    const len = openMatch[1].length;
-    // A closing fence is a bare run of >= N markers of ONLY the opening char
-    // (CommonMark: no mixed markers, no info string).
-    const isBareRun = new RegExp(`^\\s*${char}+\\s*$`, "u").test(line);
-    if (fence === null) {
-      return { fence: { char, len }, insideFence: true };
-    }
-    if (fence.char === char && len >= fence.len && isBareRun) {
-      return { fence: null, insideFence: true };
-    }
-    return { fence, insideFence: true };
-  }
-  return { fence, insideFence: fence !== null };
 }
 
 /**
