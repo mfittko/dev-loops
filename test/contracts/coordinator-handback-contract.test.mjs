@@ -125,6 +125,7 @@ test("AC1 the Unit coordinator boundaries paragraph scopes continue to draft_pr_
   assert.match(content, /The `draft_pr_opened` report point never forces a successor/);
   assert.doesNotMatch(content, /draft PR creation or a verdict/);
   assert.match(await rule(), /run `validate-coordinator-handback\.mjs`, release the runner claim[^\n]*only after exit 0, then hand back/);
+  assert.match(await rule(), /never hands back a refused packet, with one exception: the `execution_required` refusal of a run that no work order pull started[^\n]*genuine recovery[^\n]*Unit coordinator boundaries[^\n]*never a result/);
   assert.match(await rule(), /`gate_round_end`, `fix_pass_end` or `gate_verdict_posted` at a round boundary/);
 });
 
@@ -201,6 +202,8 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     const noExecution = sink();
     assert.equal(await handbackCli({ argv: ["--packet", file], stdout: noExecution, stderr: sink() }), 1);
     assert.equal(JSON.parse(noExecution.text).refusal, "execution_required");
+    const { recovery } = JSON.parse(noExecution.text);
+    for (const part of [/If no work order pull started this run/, /release your runner claim under RUNNER-HANDOFF-TEARDOWN/, /hand back the packet with this refusal JSON/, /COORDINATOR-ROUND-BOUNDARY-HANDBACK/, /--execution <executionIdentity>` again, with that identity/, /do not emit or pull a work order for this run yourself/]) assert.match(recovery, part);
     const noTemplate = sink();
     assert.equal(await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
     assert.deepEqual({ refusal: JSON.parse(noTemplate.text).refusal, recovery: JSON.parse(noTemplate.text).recovery }, { refusal: "template_receipt_missing", recovery: "pull the role template" });

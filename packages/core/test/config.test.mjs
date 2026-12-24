@@ -2252,6 +2252,21 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
     }
   });
 
+  test("queue.statusColumns.on_hold validates, reaches loadStateColumnMap and is no stateColumnMap target", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-on-hold-"));
+    try {
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, undefined, "no default");
+      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    on_hold: Waiting\n");
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      assert.deepEqual((await loadDevLoopConfig({ repoRoot: tmpDir })).errors, []);
+      assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, "Waiting");
+      assert.ok(!FileConfigSchema.safeParse({ version: 1, queue: { stateColumnMap: { pr_draft: "on_hold" } } }).success);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("the schema's logical-column allow-list stays in lockstep with LOGICAL_COLUMN", async () => {
     // Pins the inline QueueLogicalColumn enum to queue-board-sync's LOGICAL_COLUMN:
     // if a 5th logical column is added there without updating the schema, the

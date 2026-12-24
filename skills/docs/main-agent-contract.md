@@ -131,13 +131,38 @@ For a signed owner decision blocked in Codex, follow the [handoff and bounded ob
 
 For issue, PR-body and local-plan synthesis, including artifact-only refiners, run `dev-loops-run --repo-root <checkout> scripts/loop/emit-worker-work-order.mjs --role refiner --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)` and dispatch its exact `dispatchPayload`. The refiner pulls the context and its bound template, then reads the pinned inputs before synthesis. Verify both pulls at hand-back with `dev-loops-run --repo-root <checkout> scripts/loop/verify-worker-handback.mjs --role refiner <executionIdentity>`. The dispatcher retains writeback authority.
 
+## Issue discussion
+
+Two agents can discuss an open question in the comments of an issue (ADR 4168). Only the operator starts a discussion, and gives the other agent the issue link. The main session dispatches the `discussion` role (`dev-loops:discussion` on Claude Code, `discussion` on Pi). The questions below belong to this operator-started flow, so `MAIN-AGENT-OPERATOR-QUESTION-SCOPE` allows them.
+
+Model. Resolve `--role discussion` and pass the printed model as [Model tier at dispatch](#model-tier-at-dispatch-pi-and-claude) states. The role inherits unless `.devloops` sets `models.roleTiers.discussion`. A change of `.devloops` applies at the next dispatch, without a new render. Codex uses its own role settings ([Generic Codex dispatch](#generic-codex-dispatch)).
+
+Brief. The main session writes it, without an emitter. It holds:
+
+- the issue;
+- the question;
+- the position of its side, with evidence;
+- the replies that are left (10 for each side by default);
+- the posting command, `dev-loops-run --repo-root <checkout> scripts/github/comment-issue.mjs --repo <owner/name> --issue <n> --body-file -`;
+- the closing lines of both sides. They only help to see who wrote a comment, because both agents can post with the same account.
+
+Run time. All waits of one agent run share 20 minutes, and the agent returns when they are used up. The main session then decides about a new run. It counts the replies that its side already posted and gives the new agent the rest. The new agent reads the thread, answers if the other side wrote last, and otherwise waits from the newest comment. The main session does not wait or poll for comments itself.
+
+Grill after the discussion. The main session does this step after the agent returned, for an issue without a grill and for one whose grill is older than the discussion:
+
+- If a point is open, ask the operator about that point first. Start no grill.
+- If everything is settled, ask one question: accept the result and grill the issue? A yes covers the update of the issue body with the result (`scripts/github/edit-issue.mjs`) and the run of `loop-grill --auto`. Without a yes, change nothing.
+- If the operator asked for "discuss and grill" at the start and no point is open, ask nothing and do both.
+
+A discussion starts no implementation, moves no board item, files no issue and replaces no review gate.
+
 ## Generic Codex dispatch
 
 Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
 For dispatches without a work-order emitter (the
-pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
+pre-push-reviewer and `discussion`), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and
@@ -328,8 +353,8 @@ The rule binds the coordinator on every harness, so it stays outside the section
 - A gate round ends when the coordinator records the round's verdict. A fix pass ends after a draft or pre_approval fixer pass with its push and its CI wait. On a round whose open act items are all PR-body items, the fix pass ends only after the body-only `--converged-json` post.
 - When `gate upsert-verdict` refuses the post because current-head CI is red, the round still ends. The hand-back adds `verdictRefusal` (`{ reason: "ci_red", actListPath }`, the round's judge-pass act list) and sets `nextAction` to `fix_ci_failure`. The next fix pass runs `emit-fixer-work-order.mjs --phase full --ci-file <wait-pr-checks JSON> --act-list-file <act list> --gate <gate>`, where the fresh coordinator locates `<act list>` from state it derives: the judge-pass act list at `tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json` for the refused round (never a copy in the brief, `actListPath` only records it), so the act items and the CI failure feed one fixer order and the round is not repeated (issue 3414). The validator refuses a `ci_red` refusal without the route and answers with a `recovery` field (issue 3420).
 - The hand-back is the run's one `SubagentHandback` report under `COORDINATOR-HANDBACK-ONE-REPORT`. Its packet adds four typed fields to the compact relay packet, which still carries `status` and the startup-output path. The `status` names the run-ending case: `gate_round_end`, `fix_pass_end` or `gate_verdict_posted` at a round boundary, any other non-empty value for another run-ending case. The four typed fields are: `pr` (the PR number), `head` (the PR head SHA), `nextAction` (the next action from `loop gate-coordination`, or the hand-back-only route token `fix_ci_failure` that `loop gate-coordination` never returns) and `workerRunning` (true while any worker the coordinator dispatched still runs). A pre-PR decision stop, a hand-back before any PR exists, sets a non-round-boundary `status` and omits `pr` and `head`; every other packet carries all four.
-- A coordinator never sends a round-boundary or fix-pass hand-back while a worker it dispatched runs; the interim hand-back under `GATE-EXEC-HARNESS-JOIN` is unchanged. Before the hand-back, the coordinator writes the packet to a file and runs `dev-loops-run --repo-root <checkout> scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` (the same launcher prefix as its dispatch pointer; it drops `--repo-root <checkout>` when the pointer names no root), naming the identity of its coordinator work order. Exit 1 means a refusal (its `message` or `recovery` field names the fix) or an unreadable packet. On exit 1 it fixes the cause and runs the check again; it never hands back a refused packet.
-- The order before a hand-back is fixed: join every dispatched worker, run `validate-coordinator-handback.mjs`, release the runner claim under `RUNNER-HANDOFF-TEARDOWN` only after exit 0, then hand back. A coordinator releases its runner claim before every run-ending hand-back.
+- A coordinator never sends a round-boundary or fix-pass hand-back while a worker it dispatched runs; the interim hand-back under `GATE-EXEC-HARNESS-JOIN` is unchanged. Before the hand-back, the coordinator writes the packet to a file and runs `dev-loops-run --repo-root <checkout> scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` (the same launcher prefix as its dispatch pointer; it drops `--repo-root <checkout>` when the pointer names no root), naming the identity of its coordinator work order. Exit 1 means a refusal (its `message` or `recovery` field names the fix) or an unreadable packet. On exit 1 it fixes the cause and runs the check again; it never hands back a refused packet, with one exception: the `execution_required` refusal of a run that no work order pull started (its dispatch named none) is handed back with the packet, the orchestrator treats it as genuine recovery and emits the successor under the replacement rule of Unit coordinator boundaries, and the refused hand-back is never a result. The coordinator never emits or pulls a work order for that run itself.
+- The order before a hand-back is fixed: join every dispatched worker, run `validate-coordinator-handback.mjs`, release the runner claim under `RUNNER-HANDOFF-TEARDOWN` only after exit 0, then hand back (the one exception is the `execution_required` hand-back above). A coordinator releases its runner claim before every run-ending hand-back.
 - The fresh coordinator re-resolves state with `loop startup --pr <n>` and `loop gate-coordination`. The hand-back names the startup-output path under the compact relay packet rule. A coordinator that started from an issue target runs `loop startup --pr <n>` before the hand-back once a PR exists and names that output; a pre-PR decision stop names its issue-target startup output. The work order cites this rule under `ruleReferences.stateDerivation`, and the coordinator follows that reference to derive state. When the current head carries a `findings_present` gate verdict whose judge verdict has a non-empty act list, the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`, unless `loop gate-coordination` returns `resolve_merge_conflicts` (that action goes first) or the head already has an authenticated `no_commit` fixer result (the saved act list is spent, so it takes the no-commit route of the [pre-push review contract](pre-pr-review-contract.md#gate-fix-pass): a full gate round with the open threads as `--known-findings`, not `nextAction`, because `loop gate-coordination` returns `address_review_feedback` while those threads are open).
 - `COORDINATOR-CONTINUITY-SOFT-CAP` stays advisory.
 
@@ -376,6 +401,7 @@ because "the user said yes," not because it is running from a worktree.
 - PR listing through `scripts/github/gh-read.mjs pr-list` and issue search through `scripts/github/gh-read.mjs search-issues` (read-only GitHub API; the raw `gh pr list` and `gh search issues` reads still pass the Bash hook)
 - Write to `/tmp` or other non-repo paths (e.g., issue body drafts)
 - Delegate to the `dev-loop` agent (async, with worktree cwd)
+- Dispatch the `discussion` agent as [Issue discussion](#issue-discussion) states
 - Report findings, ask questions, get confirmation
 - Targeted read-only validation under the repository-pinned Bun 1.4.1 toolchain; local full-repository validation goes only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` inside `dev-loop`
 
@@ -431,9 +457,9 @@ retune `models.roleTiers` / `models.roles`) in `.devloops`.
 `{ok, role, harness: "claude", model, configErrors}`, and passes `model` as the Agent `model` parameter
 **only when non-null**. Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch and reports the `configErrors`. The fixer and coordinator (`dev-loop`) emitters add it to the printed
 `dispatchPayload`. The worker emitter also passes the resolved role model in its printed `dispatchPayload` for `developer`, `docs`, `quality` and `refiner`. The gate-coordinator emitter (`scripts/loop/emit-gate-coordinator-work-order.mjs`) passes it in its printed `dispatchPayload` as well. Every other Claude dispatch (
-`review`, `judge`, the pre-push reviewer) passes it from the dispatching
+`review`, `judge`, the pre-push reviewer, `discussion`) passes it from the dispatching
 agent: the `dev-loop` agent for its own sub-delegates, the `gate-coordinator` for its review and
-judge dispatches. A review dispatch uses its angles' resolved model
+judge dispatches, the main session for `discussion`. A review dispatch uses its angles' resolved model
 (`gate resolve-role --gate <operation> --angle <angle> --harness claude`, default: the repo's `models.roles.review` or `models.roleTiers.review`, else the high tier); a unit whose angles resolve to different models uses the `review` role model (`gate resolve-role --role review --harness claude`), per ADR 0278. The Agent `model` parameter takes an alias (`sonnet`, `opus`, `haiku`,
 `fable`), so `.devloops` Claude tier values (`models.tiers.<alias>.claude`) should be aliases
 for dispatch; no code maps a full model id to an alias.

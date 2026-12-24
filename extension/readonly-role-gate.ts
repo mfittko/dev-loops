@@ -131,7 +131,7 @@ export type PiToolCallDecision = { block: false } | { block: true; reason: strin
 
 /** Every dev-loops agent role: the `name` frontmatter of `agents/*.agent.md`. */
 export const DEV_LOOPS_ROLES = Object.freeze([
-  'review', 'judge', 'fixer', 'developer', 'refiner', 'docs', 'quality', 'dev-loop', 'gate-coordinator',
+  'review', 'judge', 'fixer', 'developer', 'refiner', 'docs', 'quality', 'dev-loop', 'gate-coordinator', 'discussion',
 ]);
 const ACTIVE_AGENT_RE = /<active_agent name="([^"]*)"\/>/g;
 

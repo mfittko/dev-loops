@@ -208,7 +208,8 @@ export function loadBoardConfig(repoRoot) {
  * Reads two optional config keys, both gated behind the same opt-in `queue`
  * section as `loadBoardConfig` (AC2/AC6):
  *   - `queue.statusColumns`  — logical-column → display-name overrides
- *     (keys: next_up, in_progress, ready_for_review, done)
+ *     (keys: next_up, in_progress, ready_for_review, done), plus on_hold: the
+ *     On hold column's display name. It has no default and no loop state maps to it.
  *   - `queue.stateColumnMap` — loop-state → logical-column overrides
  *
  * Returns a `{ stateColumnMap, columnNames }` shape consumable by
@@ -234,7 +235,7 @@ export function loadStateColumnMap(repoRoot) {
     for (const logical of Object.keys(statusColumns)) {
       if (DANGEROUS_KEYS.has(logical)) continue;
       // Allow-list: only recognized logical columns may be renamed.
-      if (!KNOWN_LOGICAL_COLUMNS.has(logical)) continue;
+      if (!KNOWN_LOGICAL_COLUMNS.has(logical) && logical !== "on_hold") continue;
       const name = statusColumns[logical];
       if (typeof name === "string" && name.trim().length > 0) {
         columnNames[logical] = name.trim();
