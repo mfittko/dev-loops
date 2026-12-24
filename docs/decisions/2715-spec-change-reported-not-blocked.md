@@ -22,4 +22,4 @@ Rejected: sending every digest change to the open human-decision stop of [ADR 41
 
 ## Consequences
 
-Findings logs are local to one host. A lane that resumes on another host takes its first round there as the baseline. The rule relies on the coordinator and the orchestrator, and the merge approver sees the line even when they do not follow it. Revisit the blocking design when a release retrospective finds a merged spec change with the line and without a covering decision.
+Findings logs are local to one host. A lane that resumes on another host takes its first round there as the baseline. A same-head rerun replaces an inline `draft_gate` log whose findings have no `judgeDisposition` and keeps no retained copy. When that log held the baseline, the rerun's digest becomes the baseline and an earlier spec change is not reported. The rule relies on the coordinator and the orchestrator, and the merge approver sees the line even when they do not follow it. Revisit the blocking design when a release retrospective finds a merged spec change with the line and without a covering decision.
