@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-01 ([issue 3212](https://github.com/mfittko/dev-loops/issues/3212)).
 
+Amended by [4173](./4173-simplest-first-from-the-recommendation-in-a-stretch-spike.md): in a spike with a stretch target, `DESIGN-SIMPLEST-FIRST` applies from the Recommendation on.
+
 ## Context
 
 `DESIGN-SIMPLEST-FIRST` bound only the planner. The other roles added complexity on their own. An `--auto` grill grew an issue by about 200 wloc. Reviewers proposed guards for cheap, self-correcting failures, the judge disposed them `act`, and fixers implemented them with no human decision. Two consumer PRs grew about 10 times past their forecast and were closed.
