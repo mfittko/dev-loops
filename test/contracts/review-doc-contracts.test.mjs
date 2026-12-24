@@ -220,7 +220,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
   const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
   assertClaims(focus, [
-    ["pre-approval gate", "`resolveGateAngles(config, \"preApproval\")`"],
+    ["pre-approval gate", "cli/index.mjs gates"],
     ["configured angle", "fresh context", "parallel"],
     ["parallel", "impractical", "limitation", "verdict"],
   ], "review agent angle duties");
