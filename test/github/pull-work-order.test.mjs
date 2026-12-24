@@ -349,6 +349,9 @@ test("a receipt under the former ref-only name reads as receipt_missing, and the
     await pullBoth(unit, receiptTmpRoot, [receiptTmpRoot]);
     assert.equal(existsSync(pullReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity)), true);
     assert.equal((await verifyPullReceipt(query)).ok, true);
+    const mismatch = await verifyPullReceipt({ ...query, workOrderDigest: "other" });
+    assert.equal(mismatch.reason, "digest_mismatch");
+    assert.match(mismatch.recovery, new RegExp(`pull-work-order\\.mjs ${unit.executionIdentity}$`));
   });
 });
 

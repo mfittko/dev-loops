@@ -68,6 +68,13 @@ test("evaluateJqFilter: missing path equals null (jq-faithful)", () => {
   assert.deepEqual(evaluateJqFilter(sample, ".missing.a.b == null"), [true]);
 });
 
+test("evaluateJqFilter: keys, length and .[] leave out a key that holds undefined", () => {
+  const refusal = { ok: false, error: "e", recovery: undefined };
+  assert.deepEqual(evaluateJqFilter(refusal, "keys"), [["error", "ok"]]);
+  assert.deepEqual(evaluateJqFilter(refusal, "length"), [2]);
+  assert.deepEqual(evaluateJqFilter(refusal, ".[]"), [false, "e"]);
+});
+
 test("evaluateJqFilter: fails closed on unsupported syntax", () => {
   assert.throws(() => evaluateJqFilter(sample, "ciStatus"), JqFilterError);
   assert.throws(() => evaluateJqFilter(sample, ".items | bogusfn"), JqFilterError);
@@ -288,6 +295,14 @@ test("emitResult: --fields fails closed on an unknown field (exit 2 + stderr env
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /^--fields \(BASE-JQ-OUTPUT-GUARANTEE\):/);
   assert.match(parsed.error, /unknown field: nope/);
+});
+
+test("emitResult: --fields treats an own property holding undefined as an unknown field", () => {
+  const out = sink();
+  const err = sink();
+  assert.equal(emitResult({ ok: false, error: "e", recovery: undefined }, { fields: "error,recovery", stdout: out, stderr: err }), 2);
+  assert.equal(out.get(), "");
+  assert.match(JSON.parse(err.get().trim()).error, /unknown field: recovery/);
 });
 
 test("emitResult: --fields fails closed on a non-scalar (object/array) field (exit 2)", () => {

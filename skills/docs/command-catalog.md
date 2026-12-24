@@ -102,7 +102,7 @@ Output filtering:
 - `scripts/loop/check-comment-discipline.mjs`: ` Usage: check-comment-discipline.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/check-judge-decision.mjs`: ` Usage: check-judge-decision.mjs --file <spec-authority-verdict.json> [--jq <filter>] [--silent] `
 - `scripts/loop/check-operator-focus.mjs` (`gate check-operator-focus`: Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)): ` Usage: check-operator-focus.mjs --operator-focus-file <path> [--jq <filter>] [--silent] `
-- `scripts/loop/check-refusal-recovery.mjs`: ` Usage: check-refusal-recovery.mjs [--write-baseline | --write-audit | --help] `
+- `scripts/loop/check-refusal-recovery.mjs`: ` Usage: check-refusal-recovery.mjs [--write-baseline | --help] `
 - `scripts/loop/check-retro-tooling.mjs`: ` Usage: node scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json] `
 - `scripts/loop/check-size-budget.mjs` (`gate size-budget`: Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)): ` Usage: check-size-budget.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/check-spawn-timeout.mjs`: ` Usage: check-spawn-timeout.mjs --base <ref> [--head <ref>] `
