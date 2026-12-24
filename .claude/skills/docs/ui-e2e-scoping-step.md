@@ -50,7 +50,7 @@ The detect layer reads the changed-file set from `gh pr view --json files` and d
 
 Each rendered-artifact family has a satisfiable CI job in `.github/workflows/ci.yml`. The `changes` job path-conditions each one, and each is named to match `UI_E2E_CHECK_NAMES`:
 
-- `viewer-smoke` → inspect-run viewer spec (triggered by the viewer source set).
+- `viewer-smoke` → inspect-run viewer spec and UI review drive spec (triggered by the viewer source set, the drive spec and the two drive modules).
 - `deck-smoke` → every registered deck fit spec (triggered by `docs/presentations/**` and the deck specs/harness/configs).
 - `article-smoke` → every registered article fit spec (triggered by `docs/articles/**` and the article specs/harness/configs).
 

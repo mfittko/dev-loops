@@ -396,7 +396,7 @@ export async function runCli(argv = process.argv.slice(2), {
   const stopped = (stopReason, extra = {}) => {
     const result = {
       ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
-      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], recovery: "operator", ...extra,
+      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], ...extra,
     };
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   };
@@ -419,28 +419,16 @@ export async function runCli(argv = process.argv.slice(2), {
   const recipe = resolveUiReviewDriveRecipe(config);
   if (!recipe) {
     // Fail closed: no dev-login recipe => cannot authenticate => drive nothing.
-    const result = {
-      ok: false,
-      stopped: true,
-      stopReason: "no drive recipe: the branch declares no uiReview.login recipe (cannot authenticate)",
-      steps: [],
-      captures: [],
+    stopped("no drive recipe: the branch declares no uiReview.login recipe (cannot authenticate)", {
       failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.login (loginUrl + submitSelector + successSelector) in .devloops" }],
-      caps: {},
-      appUrl: options.appUrl ?? null,
-      // Keep the envelope shape stable across every return path: no drive ran, so
-      // there is no session and nothing to tag.
-      driveSession: null,
-      rowManifest: [],
-      logs: [],
-    };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
+    });
     return;
   }
 
   if (light && !recipe.light) {
     stopped("no light recipe: the branch declares no uiReview.light matrix (states + viewports)", {
       failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.light (states + viewports, optional locales) in .devloops" }],
+      recovery: "operator",
     });
     return;
   }
@@ -465,20 +453,7 @@ export async function runCli(argv = process.argv.slice(2), {
     // The EMPTY `failures` is what makes this contribute nothing downstream —
     // `stopped` alone is not that signal, since the missing-recipe stop above is
     // also `stopped: true` and its must-fix is only surfaced by threading it on.
-    const result = {
-      ok: false,
-      stopped: true,
-      stopReason: toStopReason(err),
-      steps: [],
-      captures: [],
-      failures: [],
-      caps: {},
-      appUrl: options.appUrl ?? null,
-      driveSession: null,
-      rowManifest: [],
-      logs: [],
-    };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
+    stopped(toStopReason(err));
     return;
   }
   try {
