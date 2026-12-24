@@ -95,13 +95,14 @@ Output filtering:
 - `scripts/github/write-gate-context.mjs`: ` Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/github/write-gate-findings-log.mjs` (`gate write-findings-log`: Write disposition ledger): ` Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>] `
 - `scripts/loop/apply-thread-judge.mjs`: ` Usage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap] `
+- `scripts/loop/ask-second-refiner.mjs`: ` Usage: ask-second-refiner.mjs --input-file <path> `
 - `scripts/loop/audit-pi-session.mjs` (`loop audit-session`: Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing): ` Usage: audit-pi-session.mjs [session-path] [options] `
 - `scripts/loop/build-handoff-envelope.mjs` (`loop build-envelope`: Build handoff envelope from startup output): ` Usage: build-handoff-envelope.mjs --input <path> `
 - `scripts/loop/check-adr-tripwire.mjs`: ` Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>] `
 - `scripts/loop/check-comment-discipline.mjs`: ` Usage: check-comment-discipline.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/check-judge-decision.mjs`: ` Usage: check-judge-decision.mjs --file <spec-authority-verdict.json> [--jq <filter>] [--silent] `
 - `scripts/loop/check-operator-focus.mjs` (`gate check-operator-focus`: Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)): ` Usage: check-operator-focus.mjs --operator-focus-file <path> [--jq <filter>] [--silent] `
-- `scripts/loop/check-refusal-recovery.mjs`: ` Usage: check-refusal-recovery.mjs [--write-baseline | --write-audit | --help] `
+- `scripts/loop/check-refusal-recovery.mjs`: ` Usage: check-refusal-recovery.mjs [--write-baseline | --help] `
 - `scripts/loop/check-retro-tooling.mjs`: ` Usage: node scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json] `
 - `scripts/loop/check-size-budget.mjs` (`gate size-budget`: Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)): ` Usage: check-size-budget.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/check-spawn-timeout.mjs`: ` Usage: check-spawn-timeout.mjs --base <ref> [--head <ref>] `

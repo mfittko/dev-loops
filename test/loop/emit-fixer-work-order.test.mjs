@@ -2276,7 +2276,7 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
 });
 
 test("operator focus: an item binds by fingerprint on an act list; a threads source carries only a round", async () => {
-  await withFixture(async ({ root, files, emit }) => {
+  await withFixture(async ({ root, head, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, decision: "pick B" }] }));
     const act = await emit({ operatorFocusFile: focusFile });
@@ -2285,6 +2285,8 @@ test("operator focus: an item binds by fingerprint on an act list; a threads sou
     const threads = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
     assert.equal(threads.workOrder.operatorFocus.round, "check the null guard");
     assert.ok(typeof threads.workOrder.operatorFocusDigest === "string");
+    const reviewBody = await emitReview(emit, [reviewFor(head)], { operatorFocusFile: focusFile });
+    assert.equal(reviewBody.workOrder.operatorFocus.round, "check the null guard");
     // Accepted form: an empty items array is absent, as normalizeOperatorFocus reads it.
     await writeFile(focusFile, JSON.stringify({ round: "x", items: [] }));
     const emptyItems = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });

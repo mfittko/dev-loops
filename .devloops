@@ -6,6 +6,8 @@ inputSource: tracker
 
 refinement:
   maxCopilotRounds: 0
+  # An --auto grill led by Claude Code asks the refiner on pi once (GRILL-SECOND-REFINER).
+  secondModel: pi
 
 ci:
   # Every PR head of this repository gains the unfiltered CI workflow, so a

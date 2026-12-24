@@ -9,10 +9,9 @@
  *
  * Angle resolution is NOT re-implemented here. The single source of truth is
  * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/config:
- * it honors the mandatory-angle floor, keeps the static pool when dynamic
- * resolution is disabled, and lets floor-aware no-diff callers use mandatory-
- * floor best-effort selection. This module only maps that resolver's output
- * (see `rationaleFromResolver`).
+ * it honors the mandatory-angle floor and keeps the static pool when dynamic
+ * resolution is disabled or no diff exists. This module only maps that
+ * resolver's output (see `rationaleFromResolver`).
  *
  * The artifact records the resolved angle set + rationale + change scope
  * (branch, head SHA, touched files, acceptance-criteria pointer, validation
@@ -4554,7 +4553,7 @@ export async function main(
     }
     // GATE-EXEC-PROPORTIONALITY: with a genuine --base diff to hand, also read
     // this same diff's size-budget outcome so angle resolution below can opt
-    // into the composer's floor-vs-tier precedence (resolveReviewProportionality,
+    // into the composer's floor precedence (resolveReviewProportionality,
     // via resolveGateAnglesDynamic's checkFloors). A fired floor forces
     // full_fanout dispatch but leaves the angle set at the matched tier or
     // dynamic best-effort selection. A --prefix-file/no-base thin briefing has

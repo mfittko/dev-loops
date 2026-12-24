@@ -10,7 +10,7 @@ import { afterAll, test } from "bun:test";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
-import { initGitFixture, makeGhMock, runIdFreeEnv } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, runIdFreeEnv, runNode } from "../_helpers.mjs";
 import {
   parseVerifyFixerDispositionCliArgs,
   verifyFixerDisposition,
@@ -1969,3 +1969,18 @@ test("a noted deferred thread resolved without the composed reply gets the note 
   });
 });
 
+
+test("the CLI prints a thrown refusal's recovery on stderr and in the refused report", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ fingerprint: "fp1", severity: "high", summary: "s", file: "skills/docs/x.md", judgeDisposition: "act", remedyKind: "doc_lag", siteQuery: "git grep -n x", statedSurfaces: ["skills/docs/x.md Resumed units bullet"] }];
+    const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
+    const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
+    const reportPath = fixerReportPath(JSON.parse(await readFile(path.resolve(repoRoot, fixerPlan), "utf8")).workOrder.outputRefs[0]);
+    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mjs");
+    const run = await runNode(script, ["--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--fixer-plan", fixerPlan, "--tmp-root", "tmp", "--check", "--report-path", reportPath], { cwd: repoRoot, env: runIdFreeEnv(gitEnvNoDirOverrides()) });
+    assert.equal(run.code, 1, run.stderr);
+    const { recovery } = JSON.parse(run.stderr);
+    assert.match(recovery, /loop gate-coordination --repo owner\/repo --pr 1975/);
+    assert.equal(JSON.parse(await readFile(reportPath, "utf8")).recovery, recovery);
+  });
+});
