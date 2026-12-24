@@ -696,7 +696,10 @@ Optional:
                                             checkedCriteria } (ADR 0061). A clean
                                             draft_gate or pre_approval_gate post is
                                             refused while a human-decision record pins
-                                            the round's specDigest. The judge's
+                                            the round's specDigest. A clean post with no
+                                            known specDigest is refused while the PR has
+                                            any human-decision record, an answered one
+                                            included. The judge's
                                             spec-authority-verdict.json is NOT accepted.
                                             When supplied, stamps the RETURNED result
                                             (the durable verdict record this call reports;

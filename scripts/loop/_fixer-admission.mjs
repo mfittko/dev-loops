@@ -98,7 +98,7 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
   if (badFingerprint) {
     throw new Refusal(`act list ${guardFile} has an act item (${JSON.stringify(badFingerprint.summary)}) whose fingerprint is ${badFingerprint.fingerprint === undefined ? "missing" : "not the canonical fingerprintFinding value"}; re-run judge-pass to regenerate it`);
   }
-  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds,
+  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds, except a finding with an open pendingHumanDecision mark, which refuses human_decision_pending (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT),
   // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint in no finding of that ledger still refuses at the binding below.
   if (actListFile && operatorFocusRaw?.items) {
     const listed = new Set(source.parsed.map((item) => item.fingerprint));

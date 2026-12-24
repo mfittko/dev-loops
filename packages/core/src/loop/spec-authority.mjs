@@ -114,9 +114,10 @@ export const SPEC_AUTHORITY_CONFLICT_OUTCOMES = Object.freeze([
 ]);
 
 /**
- * Does an outcome require the loop to stop at the human-spec-decision state?
+ * Does an outcome need a human spec decision?
  * Only `spec_cannot_decide` does — a finding/remediation conflict alone never
  * justifies escalation (the judge rejects it or routes to a compliant remedy).
+ * The loop stops only when no decidable open act cluster remains.
  * @param {string} outcome
  * @returns {boolean}
  */
