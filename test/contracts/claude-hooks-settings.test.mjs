@@ -1059,7 +1059,7 @@ test("agent-guard hook denies a dev-loop gate-pointer review dispatch, allows a 
   assert.equal(allowed.json, null, "no deny output for a main-session dispatch");
 });
 
-test("agent-guard hook resolves a short judge pointer through the execution index: only a review-gate ref is allowed (ADR 0267)", () => {
+test("agent-guard hook resolves a short judge pointer through the execution index: only a review-gate or external_threads ref is allowed (ADR 0267)", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-guard-judge-index-")));
   try {
     for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "init"]]) {
@@ -1082,6 +1082,8 @@ test("agent-guard hook resolves a short judge pointer through the execution inde
     assert.equal(decide(id(1)), "allow", "review-gate ref resolved through the index");
     assert.equal(decide(id(2)), "deny", "lifecycle-gate ref");
     assert.equal(decide(id(3)), "deny", "identity with no index entry");
+    seed(id(6), `judge:o/r#7:external_threads:${"a".repeat(40)}:${id(6)}`);
+    assert.equal(decide(id(6)), "allow", "thread-mode ref resolved through the index");
     // The guard refuses what the pull refuses: conflicting entries across checkouts, and a malformed entry.
     const wt = path.join(root, "wt");
     const added = gitFixture(["worktree", "add", "-q", "-b", "wt", wt], root);
