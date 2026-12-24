@@ -52,6 +52,7 @@ Output filtering:
 - `scripts/github/emit-reviewer-blocked.mjs`: ` Usage: emit-reviewer-blocked.mjs --head-sha <sha> --angles <csv> --model-turns <n> --tool-calls <n> --findings-dir <dir> [--run <id>] [--completed-angles <csv>] [--max-model-turns <n> --max-tool-calls <n>] [--harness <pi|claude|codex>] [--unit-bound <n>] [--help] `
 - `scripts/github/fetch-ci-logs.mjs`: ` Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>] `
 - `scripts/github/fetch-head-declared-keys.mjs`: ` Usage: fetch-head-declared-keys.mjs --repo <owner/name> --pr <number> --head-sha <full sha> `
+- `scripts/github/gh-read.mjs`: ` Usage: gh-read.mjs <op> --repo <owner/name> [op flags] [--limit <n>] [--jq <f> | --silent | --fields <a,b>] `
 - `scripts/github/lint-workflows.mjs`: ` Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root) `
 - `scripts/github/list-issues.mjs`: ` Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>] `
 - `scripts/github/list-review-threads.mjs`: ` Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>] `
@@ -126,7 +127,7 @@ Output filtering:
 - `scripts/loop/emit-gate-coordinator-work-order.mjs`: ` Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>] `
 - `scripts/loop/emit-judge-work-order.mjs`: ` Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/loop/emit-worker-work-order.mjs`: ` Usage: emit-worker-work-order.mjs --role <developer|docs|quality|refiner> --harness <claude|pi|codex> --repo <owner/name> `
-- `scripts/loop/ensure-worktree.mjs` (`loop ensure-worktree`: Create/reuse and provision a loop-owned worktree): ` Usage: ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) [--branch <name>] [--base <ref>] `
+- `scripts/loop/ensure-worktree.mjs` (`loop ensure-worktree`: Create/reuse and provision a loop-owned worktree): ` Usage: ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>] `
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
