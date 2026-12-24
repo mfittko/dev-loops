@@ -41,6 +41,20 @@ test("validatePrBodySpec: a complete PR body passes with no errors", () => {
   assert.deepEqual(result.dodItems, ["npm run verify is green"]);
 });
 
+test("validatePrBodySpec: pins the four AC and DoD messages, AC before DoD", () => {
+  const withSections = (ac, dod) => COMPLETE_BODY
+    .replace("- [ ] The PR body is the spec-of-record", ac)
+    .replace("- [ ] npm run verify is green", dod);
+  assert.deepEqual(validatePrBodySpec({ body: withSections("* a", "* b\n* c") }).errors, [
+    { code: "acceptance_criteria_not_checkboxes", message: "Acceptance criteria must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found 1 plain bullet(s)); plain bullets fail-open the completeness block." },
+    { code: "definition_of_done_not_checkboxes", message: "Definition of done must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found 2 plain bullet(s)); plain bullets fail-open the completeness block." },
+  ]);
+  assert.deepEqual(validatePrBodySpec({ body: withSections("prose", "prose") }).errors, [
+    { code: "missing_acceptance_criteria", message: "Missing testable Acceptance criteria (no checkbox items found)." },
+    { code: "missing_definition_of_done", message: "Missing Definition of done (no checkbox items found)." },
+  ]);
+});
+
 const MISSING_CASES = [
   ["## Objective", "missing_objective"],
   ["## In scope", "missing_in_scope"],
