@@ -239,7 +239,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const auto = options.profile === "auto";
     if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
       const diffBase = options.base ? `refs/remotes/origin/${options.base}` : "origin/HEAD";
-      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
+      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).split("\0").filter(Boolean).sort();
       let selected;
       try {
         const changed = diff();
