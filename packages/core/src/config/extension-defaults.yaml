@@ -526,6 +526,7 @@ workflow:
     - v2-input
     - "deslag:superseded"
     - "deslag:rescope"
+    - "refine:discuss"
 
 # Light-mode threshold for small local changes.
 localImplementation:

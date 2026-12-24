@@ -106,6 +106,29 @@ function runIsolated(command, args, { env, cwd, input, timeoutMs, signal }) {
   });
 }
 
+// The one launch both second-model scripts share: version floor, empty directory, time and output limits, group kill.
+export async function launchSecondModel({ harness, model, input, env, signal, timeoutMs = TIMEOUT_MS }) {
+  const answer = (status, reason, extra = {}) => ({ status, reason, stdout: "", elapsedSeconds: null, ...extra });
+  const cli = SECOND_MODEL_CLIS[harness];
+  const scratch = await mkdtemp(path.join(tmpdir(), "dev-loops-second-model-"));
+  try {
+    const options = { env: { ...env, ...cli.env }, cwd: scratch, signal };
+    const probe = await runIsolated(harness, ["--version"], { ...options, timeoutMs: VERSION_TIMEOUT_MS });
+    if (probe.failure === "cli_missing") return answer("skipped", "cli_missing");
+    if (probe.failure === "interrupted") return answer("failed", "interrupted");
+    const version = probe.failure ? undefined : /^\s*(\d+\.\d+\.\d+)(?![\w.-])/.exec(probe.stdout)?.[1];
+    if (!version || !atLeast(version, cli.floor)) return answer("skipped", "isolation_unavailable");
+
+    const startedAt = Date.now();
+    const run = await runIsolated(harness, cli.argv(model), { ...options, timeoutMs, input });
+    const elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
+    if (run.failure) return answer("failed", run.failure, { elapsedSeconds });
+    return answer("ok", null, { stdout: run.stdout, elapsedSeconds });
+  } finally {
+    await rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function writeResult(file, record) {
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}`;
@@ -155,26 +178,12 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
     const model = resolveRoleModel(config, { role: "adversarial-reviewer", harness });
     if (!model) return await finish("skipped", "model_missing");
 
-    const cli = SECOND_MODEL_CLIS[harness];
-    const scratch = await mkdtemp(path.join(tmpdir(), "dev-loops-second-model-"));
-    try {
-      const options = { env: { ...env, ...cli.env }, cwd: scratch, signal };
-      const probe = await runIsolated(harness, ["--version"], { ...options, timeoutMs: VERSION_TIMEOUT_MS });
-      if (probe.failure === "cli_missing") return await finish("skipped", "cli_missing");
-      if (probe.failure === "interrupted") return await finish("failed", "interrupted");
-      const version = probe.failure ? undefined : /^\s*(\d+\.\d+\.\d+)(?![\w.-])/.exec(probe.stdout)?.[1];
-      if (!version || !atLeast(version, cli.floor)) return await finish("skipped", "isolation_unavailable");
-
-      const startedAt = Date.now();
-      const run = await runIsolated(harness, cli.argv(model), { ...options, timeoutMs, input: buildBrief({ diff, spec, prBody: live.body ?? "", operatorFocus }) });
-      const elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
-      if (run.failure) return await finish("failed", run.failure, { elapsedSeconds });
-      const findings = parseReviewerOutput(run.stdout);
-      if (!findings) return await finish("failed", "malformed_output", { elapsedSeconds });
-      return await finish("completed", null, { findings, elapsedSeconds });
-    } finally {
-      await rm(scratch, { recursive: true, force: true }).catch(() => {});
-    }
+    const run = await launchSecondModel({ harness, model, env, signal, timeoutMs, input: buildBrief({ diff, spec, prBody: live.body ?? "", operatorFocus }) });
+    const { elapsedSeconds } = run;
+    if (run.status !== "ok") return await finish(run.status, run.reason, { elapsedSeconds });
+    const findings = parseReviewerOutput(run.stdout);
+    if (!findings) return await finish("failed", "malformed_output", { elapsedSeconds });
+    return await finish("completed", null, { findings, elapsedSeconds });
   } catch {
     // The review never blocks the gate, and the raw error stays out of the output.
     return Promise.resolve(finish("failed", "internal_error")).catch(() => answer("failed", "internal_error"));

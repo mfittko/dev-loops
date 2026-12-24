@@ -330,6 +330,11 @@
             "additionalProperties": false
           },
           "description": "Personas the grill UX study runs, one fresh review agent each; an empty list skips the study."
+        },
+        "secondModel": {
+          "type": "string",
+          "const": "pi",
+          "description": "Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent."
         }
       },
       "additionalProperties": false,
