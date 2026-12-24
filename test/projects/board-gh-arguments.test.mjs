@@ -47,15 +47,18 @@ function recorder({ lookup = null } = {}) {
   return { calls, deps: { env: {}, runChild, cwd } };
 }
 
+// One line per gh call keeps the record small.
+const lines = (calls) => calls.map((args) => JSON.stringify(args));
+
 describe("board gh argument lists", () => {
   it("queue list, project by number", async () => {
     const { calls, deps } = recorder();
     assert.equal((await list({ repo, project: "1" }, deps)).ok, true);
-    expect(calls).toMatchSnapshot();
+    expect(lines(calls)).toMatchSnapshot();
   });
 
   it("queue move by number into Next Up, project by title", async () => {
-    const { calls, deps } = recorder({ lookup: "Issue" });
+    const { calls, deps } = recorder();
     const node = boardItem(10, "Issue");
     node.fieldValues.nodes[0].name = "Backlog";
     const inner = deps.runChild;
@@ -66,27 +69,27 @@ describe("board gh argument lists", () => {
     };
     const result = await move({ repo, projectTitle: "Dev Loop Queue", item: "10", toColumn: "Next Up" }, deps);
     assert.equal(result.placement.ok, true);
-    expect(calls).toMatchSnapshot();
+    expect(lines(calls)).toMatchSnapshot();
   });
 
   it("queue move by node id, organization board address", async () => {
     const { calls, deps } = recorder();
     const result = await move({ repo, project: "https://github.com/orgs/acme/projects/1", item: "PVTI_10", toColumn: "Done" }, deps);
     assert.equal(result.item.newColumn, "Done");
-    expect(calls).toMatchSnapshot();
+    expect(lines(calls)).toMatchSnapshot();
   });
 
   it("queue add --next-up for a PR, project by number", async () => {
     const { calls, deps } = recorder();
     const result = await add({ repo, project: "1", item: 10, nextUp: true }, deps);
     assert.equal(result.placement.ok, true);
-    expect(calls).toMatchSnapshot();
+    expect(lines(calls)).toMatchSnapshot();
   });
 
   it("queue reorder order, project by title", async () => {
     const { calls, deps } = recorder({ lookup: "Issue" });
     const result = await reorder({ repo, projectTitle: "Dev Loop Queue", _subcommand: "order", _positional: ["10", "11"] }, deps);
     assert.equal(result.moves.length, 2);
-    expect(calls).toMatchSnapshot();
+    expect(lines(calls)).toMatchSnapshot();
   });
 });

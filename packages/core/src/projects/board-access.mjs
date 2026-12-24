@@ -118,8 +118,8 @@ const LIST_ORG_PROJECTS = [
 /**
  * Discover every ProjectV2 (id/number/title/url) owned by `login`, resolving
  * the user vs organization query from `kind` ("org" selects the organization
- * root, anything else the user root). Traverses all pages. Returns raw nodes;
- * callers that need null filtering (board-sync) filter the result themselves.
+ * root, anything else the user root). Traverses all pages. Returns raw nodes,
+ * which can include null entries.
  */
 export function discoverProjects(login, kind, env, runChild) {
   const isOrg = kind === "org";
@@ -187,10 +187,9 @@ const GET_PROJECT_FIELDS = [
 
 /**
  * List every single-select field (id/name + `options{id name}`) on a project,
- * traversing all pages. This is the identical field projection used by the
- * list/move/add callers. Operations that need a wider option projection (e.g.
- * ensure-queue-board, which also reads option color/description for repair)
- * call `paginateNodes` with their own field query instead.
+ * traversing all pages. An operation that needs a wider option projection
+ * (such as option color or description) calls `paginateNodes` with its own
+ * field query.
  */
 export function listProjectFields(projectId, env, runChild) {
   return paginateNodes({
@@ -204,8 +203,9 @@ export function listProjectFields(projectId, env, runChild) {
 }
 
 /**
- * Resolve the board for `selector` (from resolveProjectSelector). A board URI
- * encodes its owner and kind, which skips the owner lookup and overrides the
+ * Resolve the board for `selector` (`{ projectRef, projectTitle }`, where
+ * `projectRef` is `{ kind, value }` or a URI's `{ kind, number, owner, ownerKind }`).
+ * A board URI encodes its owner and kind, which skips the owner lookup and overrides the
  * repo-derived owner so cross-scope boards resolve unambiguously.
  */
 export async function resolveBoardProject({ owner, selector, env, runChild }) {
@@ -246,6 +246,8 @@ export async function resolveFieldOption({ project, fieldName, optionName = null
 
 /**
  * Read the value of `fieldName` on a resolved item or scan a board listing's field values.
+ * A resolved item holds only the field that resolveProjectItem read, so the
+ * caller passes the same `fieldName`.
  */
 export function readFieldValue(node, fieldName) {
   if (node?.fieldValueByName !== undefined) return node.fieldValueByName?.name ?? null;
@@ -436,7 +438,7 @@ export function assertOnlyNotFoundErrors(payload) {
  * @param {string} opts.projectId
  * @param {string} [opts.projectTitle]  shown in ITEM_NOT_FOUND messages when present
  * @param {string} opts.repo  validated `owner/name`
- * @param {{kind:"number"|"id", value:number|string}} opts.itemRef  from parseItemRef
+ * @param {{kind:"number"|"id", value:number|string}} opts.itemRef  content number or item node id
  * @param {string} opts.fieldName  single-select field to read
  * @param {object} opts.env
  * @param {Function} opts.runChild
