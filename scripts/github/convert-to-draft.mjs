@@ -4,7 +4,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { convertPrToDraft } from "./_draft-transition.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: convert-to-draft.mjs --repo <owner/name> --pr <number>
 Sanctioned wrapper for the ready->draft transition. Converts a ready PR to
@@ -63,6 +63,8 @@ export async function convertToDraft(options, { env = process.env, ghCommand = "
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseConvertToDraftCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
+  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (preflightError !== undefined) return preflightError;
   const result = await convertToDraft(options, runtime);
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
