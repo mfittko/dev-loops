@@ -121,7 +121,7 @@ const EXCLUDED = new Map([
   ],
   [
     "github/fetch-head-declared-keys.mjs",
-    "Step of gate-evidence.yml: the workflow reads its one JSON line as data and pipes it to jq; no operator or agent calls it.",
+    "Step of gate-evidence.yml: the workflow reads its one JSON line as data and writes it to $GITHUB_OUTPUT; no operator or agent calls it.",
   ],
   [
     "github/report-head-declared-keys.mjs",
