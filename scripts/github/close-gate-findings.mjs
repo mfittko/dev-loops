@@ -30,7 +30,8 @@ import {
   readGateFindingsLedger,
   resolveGateRound,
 } from "./_gate-finding-surface.mjs";
-import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, resolveThread, validateReplyTarget } from "./_review-thread-mutations.mjs";
+import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mjs";
+import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
@@ -870,9 +871,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
         await assertCurrentEvidence();
         if (!(await readTarget())) return;
       }
-      if (!(await resolveThread(target.threadId, runtime))?.isResolved) {
-        throw new Error(`Review thread did not resolve successfully: ${target.threadId}`);
-      }
+      await resolveThread(target.threadId, runtime);
     } catch (error) {
       const reason = ["head_changed", "thread_changed"].includes(error?.code) ? error.code : "close_failed";
       for (const member of selectors.get(target.threadId)) record(target.threadId, member, reason);

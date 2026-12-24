@@ -13,6 +13,7 @@ import {
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
+import { editPullRequest } from "@dev-loops/core/github/pr-writes";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -99,7 +100,6 @@ Exit codes:
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
-const WENT_WRONG = "Something went wrong";
 
 export function parseEditPrCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -341,40 +341,6 @@ async function defaultFetchPrContext(options, { run, ghCommand, env }) {
   }
 }
 
-// Build the `gh pr edit` args and the parallel `edited` list (which fields were
-// touched) so callers get a stable summary without re-reading the PR.
-function buildEditArgs(options, body) {
-  const args = ["pr", "edit", String(options.pr), "--repo", options.repo];
-  const edited = [];
-  if (options.title !== undefined) {
-    args.push("--title", options.title);
-    edited.push("title");
-  }
-  // The body was resolved and checked once; forward that text inline so gh
-  // never re-reads a caller path (or an exhausted stdin) whose bytes could differ.
-  if (body !== undefined) {
-    args.push("--body", body);
-    edited.push("body");
-  }
-  for (const u of options.addAssignees) {
-    args.push("--add-assignee", u);
-  }
-  if (options.addAssignees.length > 0) edited.push("add-assignee");
-  for (const u of options.removeAssignees) {
-    args.push("--remove-assignee", u);
-  }
-  if (options.removeAssignees.length > 0) edited.push("remove-assignee");
-  if (options.milestone !== undefined) {
-    args.push("--milestone", options.milestone);
-    edited.push("milestone");
-  }
-  if (options.base !== undefined) {
-    args.push("--base", options.base);
-    edited.push("base");
-  }
-  return { args, edited };
-}
-
 // Labels of `[x]` rows in currentBody that nextBody no longer carries as `[x]`:
 // unticked, deleted, reworded or moved between scopes rows, across every checkbox in the body. Counts
 // per label, so one lost occurrence of a duplicated label is reported.
@@ -437,7 +403,7 @@ export async function editPr(
   // at the wrong issue. A body with no closing reference, a PR with no
   // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
   // the body here also consumes `--body-file -` (stdin) once; it is forwarded
-  // inline so the grill check and buildEditArgs never re-read the exhausted fd 0.
+  // inline so the grill check and the write never re-read the exhausted fd 0.
   let guardBody;
   if (options.body !== undefined || options.bodyFile !== undefined) {
     guardBody = await resolveBody(options);
@@ -477,26 +443,12 @@ export async function editPr(
       );
     }
   }
-  const { args, edited } = buildEditArgs(options, guardBody);
-  const result = await run(ghCommand, args, env);
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    if (!detail.includes(WENT_WRONG)) throw new Error(`gh pr edit failed: ${detail}`);
-    // GitHub can land the write and still return this error: read a body-only edit back once before reporting a failure.
-    if (edited.length === 1 && edited[0] === "body") {
-      const view = await run(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], env).catch(() => null);
-      let live;
-      try { live = view?.code === 0 ? JSON.parse(view.stdout).body : undefined; } catch { live = undefined; }
-      const normalize = (text) => text.replace(/\r\n/gu, "\n").trimEnd();
-      if (typeof live === "string" && normalize(live) === normalize(guardBody)) {
-        return { ok: true, repo: options.repo, pr: options.pr, edited, readBack: true };
-      }
-    }
-    throw Object.assign(new Error(`gh pr edit failed: ${detail}`), {
-      recovery: `Read PR #${options.pr} with view-pr.mjs and rerun edit-pr only when the change is missing.`,
-    });
+  try {
+    return await editPullRequest({ ...options, body: guardBody }, { env, ghCommand, runChild: run });
+  } catch (error) {
+    if (error.unconfirmed) error.recovery = `Read PR #${options.pr} with view-pr.mjs and rerun edit-pr only when the change is missing.`;
+    throw error;
   }
-  return { ok: true, repo: options.repo, pr: options.pr, edited };
 }
 
 export async function runCli(

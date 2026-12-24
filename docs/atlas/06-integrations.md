@@ -16,7 +16,7 @@ dev-loops reaches the outside world through a small set of seams. GitHub is reac
 
 Type: `flowchart`
 
-The diagram shows each external system and the module family that reaches it. The insight is that GitHub and Copilot share one exit point, the `gh` binary, and most callers spawn it through `runChild` in `packages/core/src/github/run-child.mjs` (re-exported by `cli/primitives.mjs`), so auth, rate limits and test doubles are handled at one seam. The raw issue reads live in `packages/core/src/github/issue-reads.mjs` and the raw CI reads in `packages/core/src/github/ci-reads.mjs`; both import only the transport, and the dev-loops callers apply the policy to their results. `grep -l runChild scripts/github/*.mjs | wc -l` gives 54 scripts and `grep -lE 'github/gh(\.mjs)?"' scripts/github/*.mjs | wc -l` gives 20 scripts that import the `gh.mjs` helpers. Derived from `packages/core/src/cli/primitives.mjs`, `packages/core/src/github/gh.mjs`, `packages/core/src/github/issue-ops.mjs`, `packages/core/src/github/issue-reads.mjs`, `packages/core/src/github/ci-reads.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `scripts/github/request-copilot-review.mjs`, `scripts/claude/headless-dev-loop.mjs`, `packages/core/src/github/run-child.mjs`, `extension/pi-extension-adapter.ts` and `packages/core/src/loop/codex-execution-evidence.mjs`.
+The diagram shows each external system and the module family that reaches it. The insight is that GitHub and Copilot share one exit point, the `gh` binary, and most callers spawn it through `runChild` in `packages/core/src/github/run-child.mjs` (re-exported by `cli/primitives.mjs`), so auth, rate limits and test doubles are handled at one seam. The raw issue reads live in `packages/core/src/github/issue-reads.mjs` and the raw CI reads in `packages/core/src/github/ci-reads.mjs`; both import only the transport, and the dev-loops callers apply the policy to their results. The pull request, review thread and CI writes live in `packages/core/src/github/pr-writes.mjs`, which imports only the transport too; the dev-loops callers apply their guards before each write. `grep -l runChild scripts/github/*.mjs | wc -l` gives 54 scripts and `grep -lE 'github/gh(\.mjs)?"' scripts/github/*.mjs | wc -l` gives 20 scripts that import the `gh.mjs` helpers. Derived from `packages/core/src/cli/primitives.mjs`, `packages/core/src/github/gh.mjs`, `packages/core/src/github/issue-ops.mjs`, `packages/core/src/github/issue-reads.mjs`, `packages/core/src/github/ci-reads.mjs`, `packages/core/src/github/pr-writes.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `scripts/github/request-copilot-review.mjs`, `scripts/claude/headless-dev-loop.mjs`, `packages/core/src/github/run-child.mjs`, `extension/pi-extension-adapter.ts` and `packages/core/src/loop/codex-execution-evidence.mjs`.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,7 @@ flowchart LR
     IO["github/issue-ops"]
     IR["github/issue-reads"]
     CR["github/ci-reads"]
+    PW["github/pr-writes"]
     TR["tracker adapter"]
     HA["harness adapters"]
     CX["codex-execution-evidence"]
@@ -45,6 +46,9 @@ flowchart LR
   IR --> GH
   CR --> RC
   CR --> GH
+  SC --> PW
+  PW --> RC
+  PW --> GH
   GH --> RC
   RC -->|"spawn gh"| GHCLI(("gh CLI"))
   GHCLI -->|"REST"| GHAPI["GitHub API"]

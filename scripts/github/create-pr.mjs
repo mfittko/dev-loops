@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
-import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { promisify } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import {
@@ -18,8 +17,7 @@ import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
+import { spawnCreatePr } from "@dev-loops/core/github/pr-writes";
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mjs";
@@ -428,43 +426,6 @@ export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig }
     config = null;
   }
   return resolveBaseBranch(config, { cwd });
-}
-// captureStdout tees gh's stdout to a buffer (still writing it straight through to
-// process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
-// changing what a caller/terminal sees. Only enabled for the issue-less lightweight
-// path; every other caller keeps the plain "inherit" byte-identical behavior.
-export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = {}, { captureStdout = false } = {}) {
-  // Spawn-based helper: no in-process `run` seam, so pass undefined (treated as
-  // the live executor). In test mode this fails closed unless gh is stubbed at
-  // the process boundary (writeGhStub sets DEV_LOOPS_GH_STUB).
-  assertGithubWriteStubbedInTestMode(undefined, "pr create", { env });
-  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise((resolve, reject) => {
-    // `gh pr create` never reads stdin (body comes from --body/--body-file), so
-    // the captured path ignores it rather than inheriting: inheriting a
-    // never-closing stdin (e.g. an in-process test runner) would hang any child
-    // that waits for stdin to end.
-    const child = spawnRecorded(ghCommand, ghArgs, {
-      env,
-      stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    if (captureStdout) {
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk;
-        process.stdout.write(chunk);
-      });
-    }
-    // Tee stderr: the caller still sees it unchanged, and main keeps a copy to spot the GraphQL error.
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-      process.stderr.write(chunk);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ code: typeof code === "number" ? code : 1, stdout, stderr });
-    });
-  }));
 }
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   // --help/-h short-circuits BEFORE wrapper-owned validation (Copilot

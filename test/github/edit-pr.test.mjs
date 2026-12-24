@@ -85,7 +85,7 @@ test("editPr: throws when gh fails", async () => {
   const { run } = stubGh({ code: 1, stderr: "forbidden" });
   await assert.rejects(
     () => editPr({ repo: "o/n", pr: 1, title: "x", addAssignees: [], removeAssignees: [] }, { run }),
-    /gh pr edit failed: forbidden/,
+    (error) => /gh pr edit failed: forbidden/.test(error.message) && error.recovery === undefined,
   );
 });
 

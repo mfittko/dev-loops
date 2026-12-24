@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -194,8 +195,7 @@ async function rerunCheckStateMismatch(options, run, runtime) {
   if (!checkRuns.ok) throw refuse(`no_check_state_mismatch: the check-run read of head ${options.headSha} failed, so no mismatch for CI run ${run.databaseId} is confirmed; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
   const names = checkRuns.checkStateMismatches.filter((entry) => entry.runId === run.databaseId).map((entry) => entry.name);
   if (names.length === 0) throw refuse(`no_check_state_mismatch: a fresh read of head ${options.headSha} shows no in_progress check with a success conclusion in CI run ${run.databaseId}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
-  const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo], env);
-  if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);
+  await rerunWorkflowRun({ repo: options.repo, runId: run.databaseId }, { env, ghCommand, runChild });
   return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1, checkStateMismatches: names };
 }
 
@@ -213,8 +213,7 @@ export async function rerunFailedCi(options, runtime = {}) {
     const named = new Set(options.jobs);
     if (failed.size !== named.size || ![...failed].every((name) => named.has(name))) throw refuse(`job_mismatch: CI run ${run.databaseId} failed jobs ${JSON.stringify([...failed])} differ from the named jobs ${JSON.stringify([...named])}; name every failed job once, or emit the ci-failure fixer order`, fixerRecovery(options));
   } else if (!await isSmokeTimeoutOnlyRun({ repo: options.repo, runId: run.databaseId }, runtime)) throw refuse(`not_smoke_timeout: CI run ${run.databaseId} has a failed job that is not a timed-out smoke job; emit the ci-failure fixer order instead; a fixer that found no defect re-runs it with --job <name> --reason <text>`, fixerRecovery(options));
-  const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo, "--failed"], env);
-  if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);
+  await rerunWorkflowRun({ repo: options.repo, runId: run.databaseId, failedOnly: true }, { env, ghCommand, runChild });
   return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1, ...(options.jobs?.length ? { jobs: options.jobs, reason: options.reason } : {}) };
 }
 

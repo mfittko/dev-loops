@@ -6,7 +6,7 @@ import { assertGhSuccess, booleanFlagValue, parsePrNumber, requireTokenValue, ru
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
+import { closePullRequest, reopenPullRequest } from "@dev-loops/core/github/pr-writes";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,
@@ -143,7 +143,8 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
   const data = await graphql(PR_QUERY, { owner: slug.owner, name: slug.name, number: options.pr }, ctx);
   const pr = data?.repository?.pullRequest;
   const base = { ok: true, repo: options.repo, pr: options.pr, reason: options.reason ?? null, commentUrl: null, branchDeleted: false, branchKeptReason: null };
-  const ghArgs = (verb) => ["pr", verb, String(options.pr), "--repo", options.repo];
+  const target = { repo: options.repo, pr: options.pr };
+  const writeCtx = { env, ghCommand, runChild: run };
   if (!pr) {
     throw refusal("pr_not_found", `PR ${options.pr} was not found in ${options.repo}`, "Check the number with scripts/github/view-pr.mjs.");
   }
@@ -157,8 +158,7 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
     if (!pr.headRef) {
       throw refusal("head_branch_missing", `The head branch of PR ${options.pr} no longer exists`, "Restore the branch, or open a new PR.");
     }
-    assertGithubWriteStubbedInTestMode(run, "pr reopen", { env });
-    assertGhSuccess(await run(ghCommand, ghArgs("reopen"), env), "gh pr reopen");
+    await reopenPullRequest(target, writeCtx);
     return { ...base, action: "reopened" };
   }
   if (pr.state !== "OPEN") {
@@ -173,7 +173,7 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
     throw refusal("comment_refused", error instanceof Error ? error.message : String(error), "Remove the operator-owned line or bare hash reference from --comment-file, then rerun; the PR is still open.");
   }
   const comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
-  assertGhSuccess(await run(ghCommand, ghArgs("close"), env), "gh pr close");
+  await closePullRequest(target, writeCtx);
   const result = { ...base, action: "closed", commentUrl: comment.commentUrl };
   if (options.deleteBranch && pr.headRef) {
     try {

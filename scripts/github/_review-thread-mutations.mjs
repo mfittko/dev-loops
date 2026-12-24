@@ -1,4 +1,5 @@
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
 import { fetchPrHeadRefOid } from "../lib/head-sha.mjs";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
@@ -77,34 +78,6 @@ export async function assertFixedReplyShas(
     }
   }
 }
-function parseJson(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${text.trim() || "<empty>"}`);
-  }
-}
-export function parseReplyPayload(payload) {
-  const replyId = payload?.id;
-  const replyUrl = payload?.html_url;
-  if (!Number.isFinite(replyId) || typeof replyUrl !== "string" || replyUrl.trim().length === 0) {
-    throw new Error("Reply payload from gh did not include both id and html_url");
-  }
-  return {
-    replyId,
-    replyUrl,
-  };
-}
-const RESOLVE_REVIEW_THREAD_MUTATION = [
-  "mutation($threadId: ID!) {",
-  "  resolveReviewThread(input: { threadId: $threadId }) {",
-  "    thread {",
-  "      id",
-  "      isResolved",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
 export async function captureParsedReviewThreads(
   { repo, pr },
   { env = process.env, ghCommand = "gh", runChild } = {},
@@ -142,43 +115,6 @@ export async function validateReplyTarget(
     ...assertReplyTargetFromSnapshot(parsed, { repo, pr, commentId, threadId }),
   };
 }
-export async function postReply(
-  { repo, pr, commentId, body },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      "-X",
-      "POST",
-      `repos/${repo}/pulls/${pr}/comments/${commentId}/replies`,
-      "--input",
-      "-",
-    ],
-    env,
-    `${JSON.stringify({ body })}\n`,
-  );
-  assertGhSuccess(result);
-  return parseJson(result.stdout);
-}
-export async function resolveThread(threadId, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      "graphql",
-      "--field",
-      `threadId=${threadId}`,
-      "--field",
-      `query=${RESOLVE_REVIEW_THREAD_MUTATION}`,
-    ],
-    env,
-  );
-  assertGhSuccess(result);
-  const payload = parseJson(result.stdout);
-  return payload?.data?.resolveReviewThread?.thread;
-}
 export async function replyAndMaybeResolve(
   {
     repo,
@@ -200,7 +136,7 @@ export async function replyAndMaybeResolve(
   // Neutralize any bare @copilot/`/copilot`* tokens the reply text quotes (e.g.
   // a dismissal reason citing the anti-summon rule) so posting this reply can
   // never arm request-copilot-review.mjs's anti-summon guard.
-  const reply = parseReplyPayload(await postReply(
+  const reply = await postReply(
     {
       repo,
       pr,
@@ -213,7 +149,7 @@ export async function replyAndMaybeResolve(
       }),
     },
     { env, ghCommand, runChild },
-  ));
+  );
   if (!resolve) {
     return {
       replyId: reply.replyId,
@@ -221,10 +157,7 @@ export async function replyAndMaybeResolve(
       resolved: false,
     };
   }
-  const resolvedThread = await resolveThread(threadId, { env, ghCommand, runChild });
-  if (!resolvedThread?.isResolved) {
-    throw new Error(`Review thread did not resolve successfully: ${threadId}`);
-  }
+  await resolveThread(threadId, { env, ghCommand, runChild });
   return {
     replyId: reply.replyId,
     replyUrl: reply.replyUrl,
