@@ -34,6 +34,7 @@ import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
+import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
@@ -1100,15 +1101,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
 // gh plumbing
 // ---------------------------------------------------------------------------
 
-// The one spelling of the reviews endpoint every reader shares (the path is
-// exported separately for callers that also need a REST fallback URL).
-export const prReviewsApiPath = (repo, pr) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
-export const prReviewsApiArgs = (repo, pr) => ["api", "--paginate", "--slurp", prReviewsApiPath(repo, pr)];
-
-/** The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review. */
-export async function listRestPrReviews({ repo, pr }, runtime) {
-  return flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), runtime));
-}
+export { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath };
 
 export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });

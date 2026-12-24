@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { runChild } from "../_cli-primitives.mjs";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
+import "../_cli-primitives.mjs"; // loads config/gh-settings for the gh throttle
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mjs";
 import { parseViewCliArgs } from "./view-issue.mjs";
 
@@ -38,22 +39,7 @@ export function parseViewPrCliArgs(argv) {
   return parseViewCliArgs(argv, "pr", DEFAULT_FIELDS, parseError);
 }
 
-export async function viewPr(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
-  const result = await run(
-    ghCommand,
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", options.ghFields ?? options.fields],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh pr view failed: ${detail}`);
-  }
-  const pr = parseJsonText(result.stdout, { label: "gh pr view" });
-  if (pr === null || typeof pr !== "object" || Array.isArray(pr)) {
-    throw new Error("gh pr view did not return a JSON object");
-  }
-  return { ok: true, pr };
-}
+export { viewPr };
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   return runReadCommandCli({ parse: parseViewPrCliArgs, operate: viewPr, usage: USAGE, jqRootKey: "pr" }, argv, io);

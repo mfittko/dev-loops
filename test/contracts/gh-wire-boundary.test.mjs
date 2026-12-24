@@ -11,8 +11,14 @@ import { describe, test } from "bun:test";
 import ts from "typescript";
 
 import * as primitives from "../../packages/core/src/cli/primitives.mjs";
-import { ghJson, parseJsonText } from "../../packages/core/src/github/gh.mjs";
+import { flattenPaginatedSlurp, ghJson, parseJsonText } from "../../packages/core/src/github/gh.mjs";
 import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log.mjs";
+import * as prReads from "../../packages/core/src/github/pr-reads.mjs";
+import * as surfaceScript from "../../scripts/github/_gate-finding-surface.mjs";
+import * as captureScript from "../../scripts/github/capture-review-threads.mjs";
+import * as listScript from "../../scripts/github/list-review-threads.mjs";
+import * as postScript from "../../scripts/github/post-gate-findings.mjs";
+import * as viewPrScript from "../../scripts/github/view-pr.mjs";
 import * as reviewThreads from "../../packages/core/src/github/review-threads.mjs";
 import { runChild } from "../../packages/core/src/github/run-child.mjs";
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
@@ -30,6 +36,7 @@ const GH_WIRE_MODULES = [
   "github/gh-throttle-slot.mjs",
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
+  "github/pr-reads.mjs",
 ].map((file) => path.join(CORE, "src", file));
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;
@@ -128,6 +135,15 @@ test("runChild has exactly one instance", async () => {
 test("the old import paths return the same functions", () => {
   assert.equal(primitives.runChild, runChild);
   assert.equal(reviewThreads.parseJsonText, parseJsonText);
+});
+
+test("the old import paths of the reads return the same functions and constants", () => {
+  assert.equal(viewPrScript.viewPr, prReads.viewPr);
+  assert.equal(captureScript.REVIEW_THREADS_QUERY, prReads.REVIEW_THREADS_QUERY);
+  assert.equal(listScript.LIST_REVIEW_THREADS_QUERY, prReads.LIST_REVIEW_THREADS_QUERY);
+  assert.equal(postScript.flattenPaginatedSlurp, flattenPaginatedSlurp);
+  assert.equal(postScript.listIssueComments, prReads.listIssueComments);
+  for (const name of ["listRestPrReviews", "prReviewsApiPath", "prReviewsApiArgs"]) assert.equal(surfaceScript[name], prReads[name], name);
 });
 
 describe("the call log resolves the same main checkout as parseMainWorktreePath", () => {

@@ -2,7 +2,8 @@
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
-import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
+import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
+import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { loadDevLoopConfig, resolveGatePostFindingsComments } from "@dev-loops/core/config";
 // Severity vocabulary and its most-urgent-first ordering are owned by gate-fanin.
 import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
@@ -686,23 +687,7 @@ export function renderBoundedFindingsCommentBody({ gate, headSha, findings, maxC
   return best;
 }
 
-// Shared by every sibling GitHub script that reads a `--paginate --slurp`
-// endpoint (an array of per-page arrays) rather than hand-rolling the same
-// flatten check at each call site.
-export function flattenPaginatedSlurp(payload) {
-  if (Array.isArray(payload) && payload.every(p => Array.isArray(p))) {
-    return payload.flat();
-  }
-  return Array.isArray(payload) ? payload : [];
-}
-
-export async function listIssueComments({ repo, pr }, { env, ghCommand, runChild: run }) {
-  const payload = await runGhJson(
-    ["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments?per_page=100`],
-    { env, ghCommand, runChild: run },
-  );
-  return flattenPaginatedSlurp(payload);
-}
+export { flattenPaginatedSlurp, listIssueComments };
 
 // Line-start anchored: every marker this module renders is always the FIRST
 // character of its own line. Matching `body.includes(marker)` alone would
