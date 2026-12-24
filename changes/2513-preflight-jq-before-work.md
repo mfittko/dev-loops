@@ -1,3 +1,3 @@
 ### Fixed
 
-- Commands that write to GitHub or to gate artifacts now reject a bad `--jq` or `--fields` before they do any work (#2513)
+- Ten PR and review commands, such as `edit-pr.mjs` and `merge-pr.mjs`, now reject a bad `--jq` or `--fields` before they change a PR or write an output file (#2513)
