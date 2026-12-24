@@ -161,6 +161,6 @@ export function runSubagentStopHook({
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathNearestExisting(fileURLToPath(import.meta.url)) === realpathNearestExisting(process.argv[1])) {
   process.exitCode = runSubagentStopHook();
 }
