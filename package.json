@@ -74,7 +74,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.0",
-    "@playwright/test": "^1.60.0"
+    "@playwright/test": "^1.60.0",
+    "typescript": "5.9.3"
   },
   "pi": {
     "extensions": [
