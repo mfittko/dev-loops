@@ -105,20 +105,24 @@ for (const [name, body, reason] of [
     const failure = out.lines.find((line) => line.file !== undefined);
     assert.equal(failure.file, join(outbox, "001-a.json"));
     assert.match(failure.reason, reason);
-    assert.match(failure.recovery, /Write the file again with `to` set to a live session id from the session list/u);
+    assert.match(failure.recovery, /Write the message under a new file name with `to` set to a live session id from the session list/u);
   });
 }
 
-for (const [name, send] of [
-  ["an unconfirmed delivery", async () => ({ delivered: false, outcomeKnown: false, reason: "no receipt" })],
-  ["a send timeout while connected", async () => { throw new Error("Send timeout"); }],
+for (const [name, send, reason] of [
+  ["an unconfirmed delivery", async () => ({ delivered: false, outcomeKnown: false, reason: "no receipt" }), /no receipt/u],
+  ["a send timeout while connected", async () => { throw new Error("Send timeout"); }, /Send timeout/u],
+  ["a message queued for a disconnected session", async () => ({ delivered: true, delivery: "queued" }), /queued for a disconnected session/u],
 ]) {
   test(`${name} renames the file to .failed with a check-first recovery`, async () => {
     const { listener, outbox, out } = await start(stubBroker({ send }));
     put(outbox, "001-a.json", { to: "pi", text: "x" });
     await listener.drain();
     assert.deepEqual(readdirSync(outbox), ["001-a.json.failed"]);
-    assert.match(out.lines.find((line) => line.file !== undefined).recovery, /Check GitHub and the Pi session before writing the file again, because the message may still arrive/u);
+    const failure = out.lines.find((line) => line.file !== undefined);
+    assert.match(failure.reason, reason);
+    assert.match(failure.recovery, /Check GitHub and the Pi session before writing the file again, because the message may still arrive/u);
+    assert.equal(sessionLines(out.lines).length, 2);
   });
 }
 

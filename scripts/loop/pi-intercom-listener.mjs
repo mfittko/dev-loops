@@ -21,6 +21,8 @@ const USAGE = `Usage: pi-intercom-listener.mjs [--help]
 Hold the \`${NAME}\` intercom session, send each <main checkout>/tmp/intercom/outbox/NNN-<slug>.json
 ({ "to": "<session name or id>", "text": "<text>" }) in name order, and print each inbound message as one JSON line.
 A sent file gets the suffix .sent, a malformed or undelivered one .failed. Stdout is JSON lines.
+Each connected session is one line { session, id, cwd, model, status }, printed at start and after each delivery failure.
+Each failed file is one line { file, reason, recovery }.
 A refusal prints { ok: false, error, recovery } and exits 1.`;
 
 const refusal = (error, recovery) => Object.assign(new Error(error), { recovery });
@@ -95,7 +97,11 @@ export async function startListener({ createClient, outbox, write = (text) => pr
       // The id depends on name and bytes only, so a resend after a crash is a duplicate the receiver drops.
       const messageId = createHash("sha256").update(`${name}\0`).update(bytes).digest("hex");
       const result = await client.send(to, { text: `${SENDER_LINE}\n${text}`, messageId });
-      if (!result.delivered) {
+      // The broker drops a queued message after 24 hours, so "queued" is no delivery.
+      if (result.delivery === "queued") {
+        reason = "the message is queued for a disconnected session";
+        unconfirmed = true;
+      } else if (!result.delivered) {
         reason = result.reason ?? "delivery failed";
         unconfirmed = result.outcomeKnown === false;
       }
@@ -108,7 +114,7 @@ export async function startListener({ createClient, outbox, write = (text) => pr
     if (reason === undefined) return;
     print({ file, reason, recovery: unconfirmed
       ? "Check GitHub and the Pi session before writing the file again, because the message may still arrive."
-      : "Write the file again with `to` set to a live session id from the session list." });
+      : "Write the message under a new file name with `to` set to a live session id from the session list." });
     await printSessions();
   };
 
