@@ -183,9 +183,11 @@ Output (stdout, JSON):
   so a run that fails one of THOSE checks leaves an earlier successful run's
   plan untouched; every later refusal or error — including the strict flag
   parse and an empty --ci-file value — leaves NO plan file on disk even when
-  an earlier successful run at the same key wrote one, with two exceptions:
+  an earlier successful run at the same key wrote one, with three exceptions:
   a --pending run whose .prior sidecar write fails refuses before the rm, so
-  the keyed plan stays; and a full emission refused by round retirement (a
+  the keyed plan stays; a --pending run whose every pending unit already
+  finished at this head writes the prior plan back before it refuses; and
+  a full emission refused by round retirement (a
   reviewer may still be running, or the round has a posted verdict) writes
   the removed plan back; a failed persist exits 2 (a persist failure is an
   IO failure, not a plan-semantics refusal).
@@ -414,7 +416,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  // Lenient read first: a refusal must still remove the stale keyed emit plan, so the strict parse runs after that removal.
+  // Lenient read first: a strict-parse refusal must still remove the stale keyed emit plan, so the strict parse runs after that removal.
   const lenientParsed = parseArgs({ args: argv, options: FLAG_OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const lenient = lenientParsed.values;
   const optionTokens = lenientParsed.tokens.filter((token) => token.kind === "option");
@@ -506,8 +508,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // gate-context artifact is read/parsed — so every non-success exit after
   // this point (missing artifact, malformed/unparseable JSON, no fanout
   // plan, zero units, any per-unit refusal) leaves it ABSENT, except the
-  // round retirement refusal below (line ~1012), which writes the removed
-  // plan back because the live round needs no recovery step. Without this,
+  // stale.refusal branch after retireStaleRound below, which writes the
+  // removed plan back because the live round needs no recovery step, and
+  // the --pending refusal when every pending unit already finished, which
+  // also writes the prior plan back. Without this,
   // a successful earlier run at the same gate/head key survives a failed
   // re-run, and a later fan-in (which key-checks that file) can accept the
   // stale plan as this round's — the exact stale-plan hazard the key guard
@@ -820,7 +824,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       && normalizeUnitAngles(unit).every((angle) => carried.has(angle.trim().toLowerCase())));
   if (Array.isArray(units) && pendingOnly && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
     // Every unit is delivered, also on a context rebuilt after the artifacts (liveCompleted is then empty).
-    // The start-of-flow rm deleted the keyed plan: restore it so fan-in still finds the round's units.
+    // The keyed-plan rm deleted the keyed plan: restore it so fan-in still finds the round's units.
     try {
       await persistPlan(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), priorText, "utf8");
     } catch (error) {
@@ -1146,10 +1150,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
 
   // GATE-EXEC-FANOUT-DISPATCH-EMIT: success-only persist of the emitted round
-  // plan at this point — every refusal/error return above already left NO plan
-  // file (the start-of-flow rm removed any prior plan at this key before the
-  // artifact was even read, so "leaves NO plan file" holds even across
-  // re-runs). A re-run at the same key overwrites deterministically (the same
+  // plan at this point — every refusal/error return above already left the
+  // plan in the state the keyed-plan rm comment above names (ABSENT, except
+  // its listed exceptions), so a re-run at the same key either finds no
+  // stale plan or the deliberately restored one, never a FAILED one. A
+  // re-run at the same key overwrites deterministically (the same
   // round). Two gates at one head write distinct files by path construction.
   // The persist is unconditional on the
   // success path (--pending/--jq/--silent shape stdout only); the --jq filter
@@ -1165,7 +1170,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // valid `length` input) makes finish() exit 2 AFTER the plan was persisted,
   // and a throw is the same tier. That leaves a key-valid plan from a FAILED
   // invocation that a later fan-in key-check would accept as this round's —
-  // the exact stale-plan hazard the start-of-flow rm protects every earlier
+  // the exact stale-plan hazard the keyed-plan rm protects every earlier
   // refusal against. Remove the plan (ENOENT-tolerant force rm) on either
   // failure shape, then propagate the exit-2/throw unchanged. Only the final
   // success emit runs after the persist, so guarding here (rather than around
