@@ -10,7 +10,7 @@ import { ValidationConfig, resolveValidationConfig } from "@dev-loops/core/confi
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
-import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
+import { isPlainBranchName, parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -22,7 +22,7 @@ import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mjs";
 import { readDefaultBranchConfig } from "./standing-authorization.mjs";
 
-const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n${JQ_OUTPUT_USAGE}`;
+const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
 
 async function removeParseFailedArtifact(argv) {
   const identity = {};
@@ -57,6 +57,14 @@ export function parseResolveValidationArgs(argv) {
   if (indices.length !== 1 || !profile) throw new Error("exactly one --profile is required");
   if (!["targeted", "full-repository", "auto"].includes(profile)) throw new Error("--profile must be targeted, full-repository or auto");
   args.splice(indices[0], inline ? 1 : 2);
+  const baseIndices = args.flatMap((arg, index) => arg === "--base" || arg.startsWith("--base=") ? [index] : []);
+  let base;
+  if (baseIndices.length > 0) {
+    const inlineBase = args[baseIndices[0]].startsWith("--base=");
+    base = inlineBase ? args[baseIndices[0]].slice("--base=".length) : args[baseIndices[0] + 1];
+    if (baseIndices.length !== 1 || !isPlainBranchName(base)) throw new Error("--base takes one plain branch name");
+    args.splice(baseIndices[0], inlineBase ? 1 : 2);
+  }
   const hasSuite = args.some((arg) => arg === "--suite" || arg.startsWith("--suite="));
   if (profile === "auto" && hasSuite) throw new Error("--profile auto takes no --suite: the resolver selects the suites");
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
@@ -67,7 +75,7 @@ export function parseResolveValidationArgs(argv) {
   if (profile === "full-repository" && options.suites.join(",") !== "verify") {
     throw new Error("full-repository profile requires the single verify suite");
   }
-  return { ...options, profile };
+  return { ...options, profile, ...(base ? { base } : {}) };
 }
 
 // The PR's head and status rollup, for ci-only mode (ADR 0137).
@@ -197,14 +205,14 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const beforeProblem = currentTreeProblem();
     if (beforeProblem) return incomplete(beforeProblem.reason, beforeProblem);
     // A draft_gate round runs at a stale head; only pre_approval_gate needs the current base.
-    const stale = options.gate === "draft_gate" ? null : await staleBaseReason({ head: options.headSha, cwd: repoRoot, env });
+    const stale = options.gate === "draft_gate" ? null : await staleBaseReason({ base: options.base, head: options.headSha, cwd: repoRoot, env });
     if (stale) return incomplete(stale);
     const checkout = readCheckoutValidation(repoRoot);
     if (checkout.reason) return incomplete(checkout.reason);
     const base = readBaseValidation(repoRoot);
     if (base.state === "fetch_failed") {
       const suites = options.profile === "targeted" ? options.suites.flatMap((s) => ["--suite", s]) : [];
-      const argv = ["--profile", options.profile, "--repo", options.repo, "--pr", options.pr, "--gate", options.gate, "--head-sha", options.headSha, ...suites, ...(options.tmpRoot !== "tmp" ? ["--tmp-root", options.tmpRoot] : [])];
+      const argv = ["--profile", options.profile, "--repo", options.repo, "--pr", options.pr, "--gate", options.gate, "--head-sha", options.headSha, ...(options.base ? ["--base", options.base] : []), ...suites,...(options.tmpRoot !== "tmp" ? ["--tmp-root", options.tmpRoot] : [])];
       const recovery = ["dev-loops-run", "--repo-root", repoRoot, "cli/index.mjs", "gate", "resolve-validation", ...argv].map(shellQuote).join(" ");
       return incomplete(`trusted_base_fetch_failed: ${base.reason}`, { recovery });
     }
@@ -213,7 +221,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const refusal = validationDifferenceRefusal(checkout.validation, base.validation);
     if (refusal) {
       // GATE-EXEC-BASE-REFRESH: a stale draft_gate head can differ from the base block because the base moved on or because the PR edited it; the reason names both.
-      const staleDraft = options.gate === "draft_gate" ? await staleBaseReason({ head: options.headSha, cwd: repoRoot, env }) : null;
+      const staleDraft = options.gate === "draft_gate" ? await staleBaseReason({ base: options.base, head: options.headSha, cwd: repoRoot, env }) : null;
       return incomplete(staleDraft ? `${refusal} The head is also stale: ${staleDraft}` : refusal);
     }
     const { mode, fullCommand } = base.validation;
@@ -224,7 +232,8 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     // `--profile auto` always selects from the changed paths, in every mode (ADR 0165).
     const auto = options.profile === "auto";
     if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
-      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `origin/HEAD...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
+      const diffBase = options.base ? `refs/remotes/origin/${options.base}` : "origin/HEAD";
+      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`],{ cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
       let selected;
       try {
         const changed = diff();

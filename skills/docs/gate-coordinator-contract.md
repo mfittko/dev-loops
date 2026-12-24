@@ -217,7 +217,7 @@ Cache priming is an optional, non-semantic execution optimization. A harness or 
 <!-- rule: GATE-EXEC-VALIDATION-RESOLUTION -->
 `GATE-EXEC-VALIDATION-RESOLUTION`: The preamble MUST resolve the round's validation set exactly
 once, before any reviewer is dispatched, via `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation`
-with `--profile auto` and no `--suite`: the resolver reads the changed paths from `git diff origin/HEAD...<head>`,
+with `--profile auto`, `--base <PR base branch>` and no `--suite`: the resolver reads the changed paths from `git diff origin/<base>...<head>` (`origin/HEAD` without `--base`), and the stale-base check of a non-`draft_gate` run uses the same base;
 matches them against the base `validation.paths` with `resolveTargetedValidation` from
 `@dev-loops/core/loop/validation-classify`, and selects the targeted `gateSuites` or, when a changed path is deleted
 (the diff runs with `--no-renames`, so a rename counts as a deleted path), matches no targeted rule, the selection has an
