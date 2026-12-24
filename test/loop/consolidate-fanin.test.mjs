@@ -638,6 +638,21 @@ test("consolidateGateFanin keeps today's behavior when the context holds no veri
   });
 });
 
+test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 before it writes any output", async () => {
+  await withFindingsDir({ "correctness.json": { angle: "correctness", verdict: "clean", findings: [], headSha: VERIFIED_HEAD } }, async (dir) => {
+    const out = path.join(dir, "out", "findings.json");
+    const ledgerOut = path.join(dir, "out", "ledger.json");
+    const { code, stderr } = await runNode(
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      ["--findings-dir", dir, "--gate", "review", "--head-sha", VERIFIED_HEAD, "--repo", "owner/repo", "--pr", "45", "--tmp-root", path.join(dir, "tmp"), "--out", out, "--ledger-out", ledgerOut, "--jq", "{a:.b}"],
+    );
+    assert.equal(code, 2, stderr);
+    assert.match(stderr, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    assert.equal(existsSync(out), false);
+    assert.equal(existsSync(ledgerOut), false);
+  });
+});
+
 test("consolidate-fanin CLI: the verified_items_mismatch refusal prints its typed JSON on stderr and exits 1", async () => {
   await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
     const cliResult = await runNode(
