@@ -526,6 +526,10 @@ workflow:
     - v2-input
     - "deslag:superseded"
     - "deslag:rescope"
+    - "rfc:draft"
+    - "rfc:proposed"
+    - "rfc:submitted"
+    - "rfc:approved"
 
 # Light-mode threshold for small local changes.
 localImplementation:
