@@ -71,8 +71,8 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 // gate-coordination counterpart: it fires at every run-completion/stop
 // boundary the agent reaches via this detector. `releaseAsyncRunnerOwnership`
 // is env-aware (no-op without DEVLOOPS_RUN_ID) and best-effort/non-fatal, so
-// it is safe for the conductor (polls all PRs with no run id) and read-only
-// inspections — it only ever clears a claim THIS run owns.
+// it is safe for the conductor (polls all PRs with no run id). It only ever
+// clears a claim THIS run owns. A readOnly reader releases nothing.
 export const TERMINAL_RUNNER_RELEASE_ACTIONS = new Set([
   PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
   PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
@@ -99,9 +99,9 @@ Optional:
   --read-only     Post and edit no PR comment (a base-merge carry that is not
                   yet recorded reports at its earlier head), write no Copilot
                   body judge file and no coordination snapshot, read no local
-                  conflict files and skip the stale or exited runner claim
-                  refusal. The base ref fetch and the terminal runner release
-                  are unchanged.
+                  conflict files, skip the stale or exited runner claim
+                  refusal and release no runner claim. The base ref fetch is
+                  unchanged.
   --operator-focus-file <path>
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
@@ -2006,7 +2006,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   // boundaries — see TERMINAL_RUNNER_RELEASE_ACTIONS above for the rationale
   // (success-or-stop release vs 30-min TTL; env-aware, best-effort,
   // fail-closed competitor preserved).
-  if (TERMINAL_RUNNER_RELEASE_ACTIONS.has(result.nextAction)) {
+  if (!runtime.readOnly && TERMINAL_RUNNER_RELEASE_ACTIONS.has(result.nextAction)) {
     const releaseImpl = runtime.releaseAsyncRunnerOwnershipImpl ?? releaseAsyncRunnerOwnership;
     try {
       const released = await releaseImpl({
