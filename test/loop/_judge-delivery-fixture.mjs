@@ -10,6 +10,7 @@ import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderBriefingEvidence, renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 
 export const JUDGE_SPEC = { acceptanceCriteria: ["Fix the finding"], definitionOfDone: ["Verdicts are valid"], nonGoals: ["No new schema"] };
 
@@ -67,6 +68,30 @@ export async function writeVerdictAfterPull(filePath, bytes) {
   await writeFile(filePath, bytes);
   const later = new Date(Date.now() + 5_000);
   await utimes(filePath, later, later);
+}
+
+/**
+ * judgePassCli behind a freshly dispatched judge (ADR 0106): emit its work order over the caller's ledger and spec,
+ * pull it, then write the verdicts after the pull to the work order's outputRefs, as the judge does.
+ * `pinned` overrides the spec file or content digest the work order pins (default: the options' own).
+ */
+export async function deliveredJudgePassCli(options, { pinned = {}, ...deps } = {}) {
+  const root = options.repoRoot ? path.resolve(deps.repoRoot ?? process.cwd(), options.repoRoot) : deps.repoRoot ?? process.cwd();
+  const sources = await seedJudgeSources(root, {
+    repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha,
+    findingsFile: options.findingsFile, specFile: pinned.specFile ?? options.specFile, contentDigest: pinned.contentDigest ?? options.contentDigest,
+  });
+  if (pinned.operatorFocusFile) sources.operatorFocusFile = path.resolve(root, pinned.operatorFocusFile);
+  if (pinned.prBodyFile) await bindEvidenceToPrBody(root, sources, await readFile(path.resolve(root, pinned.prBodyFile), "utf8"));
+  const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
+  const delivered = { judgePlan: plan.planPath, ...options };
+  for (const [key, ref] of [["judgeVerdict", plan.workOrder.outputRefs[0]], ["specAuthorityVerdict", plan.workOrder.outputRefs[1]]]) {
+    if (options[key] === undefined) continue;
+    const bytes = await readFile(path.resolve(root, options[key])).catch(() => null);
+    if (bytes !== null) await writeVerdictAfterPull(ref, bytes);
+    delivered[key] = ref;
+  }
+  return judgePassCli(delivered, { receiptTmpRoot, ...deps });
 }
 
 /** Emit and pull; returns the emitted plan (with planPath) and the receipt tmp root. */

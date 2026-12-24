@@ -1397,6 +1397,9 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
 /** Whether one finding is an open act item (judge act, not evidence-only). */
 export const isOpenActItem = (f) => Boolean(f) && f.judgeDisposition === "act" && f.remedyKind !== "evidence_only";
 
+/** Whether an open act item reaches the fixer: one pending a human spec decision stays open and is left out. */
+export const isFixerActItem = (f) => isOpenActItem(f) && !f.pendingHumanDecision;
+
 /**
  * The judge's act list: the findings this PR must still fix. Pure.
  * @param {unknown} findings

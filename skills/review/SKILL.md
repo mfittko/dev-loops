@@ -139,8 +139,8 @@ Every command of this route runs with the round's checkout as the launcher root 
       step 6 reads the pre-judge `<ledger-out-path>` and re-applies the judgment itself. The review
       gate never feeds a fixer, and `judge-pass` posts no deferral comment, so a `defer`
       finding is recorded on the review body and in the findings log only.
-   5. When `judge-pass.mjs` exits 1 (the judge failed, or returned
-      `spec_cannot_decide`), never abort the post. Post the review unjudged with
+   5. When `judge-pass.mjs` exits 1 (the judge failed, or no decidable open act
+      cluster remains beside the `spec_cannot_decide` clusters), never abort the post. Post the review unjudged with
       `--judge-spec-source unavailable --judge-unavailable-reason spec_cannot_decide`
       (`jq -r '.humanDecisionRequired' <checkout>/tmp/gate-judge/<repo-slug>/pr-<n>/review-<sha>/judge-pass.json` prints
       `true`) or `judge_failed` (any other failure). Every finding stays visible in its normal track.
