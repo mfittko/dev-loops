@@ -1949,8 +1949,9 @@ test("decideAgentDispatch lets the dev-loop coordinator dispatch only an emitted
     for (const prompt of [`cd /w && ${reviewJudge}`, `${reviewJudge} extra`, "Judge PR 7 review:", null]) {
       assert.equal(dispatchJudge(caller, prompt, REVIEW_JUDGE_REF).decision, "deny", JSON.stringify(prompt));
     }
-    // A lifecycle-gate ref and an unresolved (absent) ref stay denied.
-    for (const ref of ["judge:o/r#7:draft_gate:abc123:j1790000000000-abcdef12", null, undefined]) {
+    assert.equal(dispatchJudge(caller, reviewJudge, REVIEW_JUDGE_REF.replace(":review:", ":external_threads:")).decision, "allow", `${caller} thread mode`);
+    // A lifecycle-gate ref and an unresolved (absent or empty) ref stay denied.
+    for (const ref of ["judge:o/r#7:draft_gate:abc123:j1790000000000-abcdef12", "judge:o/r#7:pre_approval_gate:abc123:j1790000000000-abcdef12", "", null, undefined]) {
       const d = dispatchJudge(caller, reviewJudge, ref);
       assert.equal(d.decision, "deny", String(ref));
       assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
