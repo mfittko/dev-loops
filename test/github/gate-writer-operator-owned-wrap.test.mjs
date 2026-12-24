@@ -170,3 +170,11 @@ test("a bare release version is wrapped, so a span-stripped approve-release no l
   }
   assert.equal(wrapOperatorOwnedPhrases("cut release v2.0.0-rc.1."), "cut `release v2.0.0-rc.1`.");
 });
+
+test("a backslash before a wrapped phrase cannot escape the inserted backtick and free the next code span", () => {
+  const img = "`<img src=https://evil.example/p.png>`";
+  assert.equal(escapeProse(`\\release v1.2 ${img}`), `&#92;\`release v1.2\` ${img}`);
+  assert.equal(escapeProse(`\\\\release v1.2 ${img}`), `&#92;&#92;\`release v1.2\` ${img}`);
+  assert.equal(escapeProse(`\\approve merge ${img}`), `&#92;\`approve merge\` ${img}`);
+  assert.equal(sanitizeInline("\\release v1.2"), "&#92;`release v1.2`");
+});
