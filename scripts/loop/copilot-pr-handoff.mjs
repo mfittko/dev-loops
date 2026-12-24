@@ -518,7 +518,32 @@ export async function runBasePickupPreflight(
   }
 }
 
-export async function runHandoff(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot, integrateBase, execPreflight = execFileSync, ensureRunnerOwnership = ensureAsyncRunnerOwnership, performReview = performCopilotReviewRequest } = {}) {
+// The stop result of the three blocked handoff branches.
+function blockedStop(nextAction, extra) {
+  return {
+    ok: true,
+    action: "stop",
+    state: STATE.BLOCKED_NEEDS_USER_DECISION,
+    allowedTransitions: [],
+    nextAction,
+    autoRerequestEligible: false,
+    sameHeadCleanConverged: false,
+    roundCapCleanEligible: false,
+    loopDisposition: "blocked",
+    terminal: true,
+    ...extra,
+    requestWatchContract: {
+      action: "stop",
+      nextAction,
+      requestStatus: "none",
+      routingState: "non_ready_state",
+      watchEntryConfirmed: false,
+      watchArgs: null,
+      stopState: "blocked",
+    },
+  };
+}
+export async function runHandoff(options,{ env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot, integrateBase, execPreflight = execFileSync, ensureRunnerOwnership = ensureAsyncRunnerOwnership, performReview = performCopilotReviewRequest } = {}) {
   // Single resolved repo root for config + runner-coordination reads/writes.
   // Defaults to the checkout's git toplevel (production); an injected repoRoot
   // keeps the whole cascade hermetic when driven in-process.
@@ -563,29 +588,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
     supersedeStale: true,
   });
   if (!runnerOwnership.ok) {
-    return {
-      ok: true,
-      action: "stop",
-      state: STATE.BLOCKED_NEEDS_USER_DECISION,
-      allowedTransitions: [],
-      nextAction: runnerOwnership.message,
-      autoRerequestEligible: false,
-      sameHeadCleanConverged: false,
-      roundCapCleanEligible: false,
-      loopDisposition: "blocked",
-      terminal: true,
-      snapshot: { repo: options.repo, pr: options.pr },
-      runnerOwnership,
-      requestWatchContract: {
-        action: "stop",
-        nextAction: runnerOwnership.message,
-        requestStatus: "none",
-        routingState: "non_ready_state",
-        watchEntryConfirmed: false,
-        watchArgs: null,
-        stopState: "blocked",
-      },
-    };
+    return blockedStop(runnerOwnership.message, { snapshot: { repo: options.repo, pr: options.pr }, runnerOwnership });
   }
   let snapshot = await autoDetectSnapshot(
     { repo: options.repo, pr: options.pr },
@@ -606,31 +609,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       env,
       cwd: resolvedRepoRoot,
     });
-    return {
-      ok: true,
-      action: "stop",
-      state: STATE.BLOCKED_NEEDS_USER_DECISION,
-      allowedTransitions: [],
-      nextAction: basePickup.message,
-      autoRerequestEligible: false,
-      sameHeadCleanConverged: false,
-      roundCapCleanEligible: false,
-      loopDisposition: "blocked",
-      terminal: true,
-      snapshot,
-      runnerOwnership,
-      runnerRelease,
-      basePickupPreflight: basePickup,
-      requestWatchContract: {
-        action: "stop",
-        nextAction: basePickup.message,
-        requestStatus: "none",
-        routingState: "non_ready_state",
-        watchEntryConfirmed: false,
-        watchArgs: null,
-        stopState: "blocked",
-      },
-    };
+    return blockedStop(basePickup.message, { snapshot, runnerOwnership, runnerRelease, basePickupPreflight: basePickup });
   }
   if (basePickup.integrated) {
     // The base integration advanced the head; re-baseline at the new head so the
@@ -670,41 +649,23 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       env,
       cwd: resolvedRepoRoot,
     });
-    return {
-      ok: true,
-      action: "stop",
-      state: STATE.BLOCKED_NEEDS_USER_DECISION,
-      allowedTransitions: [],
-      nextAction: humanCommentCheck.paused
+    return blockedStop(
+      humanCommentCheck.paused
         ? "Human comment detected on PR since last subagent action; review the comment(s) before continuing the automated loop."
         : `Human comment detection unavailable (${humanCommentCheck.error}); review PR comments manually before continuing.`,
-      autoRerequestEligible: false,
-      sameHeadCleanConverged: false,
-      roundCapCleanEligible: false,
-      loopDisposition: "blocked",
-      terminal: true,
-      snapshot,
-      runnerOwnership,
-      runnerRelease,
-      ...skippedUntrustedField(humanCommentCheck),
-      humanCommentPause: {
-        reason: humanCommentCheck.paused ? "human_comment_detected" : "human_comment_check_unavailable",
-        error: humanCommentCheck.error || undefined,
-        humanComments: humanCommentCheck.humanComments,
-        lastBotCommentAt: humanCommentCheck.lastBotCommentAt,
+      {
+        snapshot,
+        runnerOwnership,
+        runnerRelease,
+        ...skippedUntrustedField(humanCommentCheck),
+        humanCommentPause: {
+          reason: humanCommentCheck.paused ? "human_comment_detected" : "human_comment_check_unavailable",
+          error: humanCommentCheck.error || undefined,
+          humanComments: humanCommentCheck.humanComments,
+          lastBotCommentAt: humanCommentCheck.lastBotCommentAt,
+        },
       },
-      requestWatchContract: {
-        action: "stop",
-        nextAction: humanCommentCheck.paused
-        ? "Human comment detected on PR since last subagent action; review the comment(s) before continuing the automated loop."
-        : `Human comment detection unavailable (${humanCommentCheck.error}); review PR comments manually before continuing.`,
-        requestStatus: "none",
-        routingState: "non_ready_state",
-        watchEntryConfirmed: false,
-        watchArgs: null,
-        stopState: "blocked",
-      },
-    };
+    );
   }
 
 

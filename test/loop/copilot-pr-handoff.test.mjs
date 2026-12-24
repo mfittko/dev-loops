@@ -1968,14 +1968,33 @@ test("copilot-pr-handoff stops cleanly when another run already owns the PR", as
     assert.equal(result.stderr, "");
 
     const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    assert.equal(output.action, "stop");
-    assert.equal(output.state, "blocked_needs_user_decision");
-    assert.equal(output.loopDisposition, "blocked");
-    assert.equal(output.terminal, true);
-    assert.equal(output.runnerOwnership.ok, false);
-    assert.equal(output.runnerOwnership.error, "ownership_lost");
-    assert.equal(output.runnerOwnership.activeRun.runId, "run-active");
+    const { runnerOwnership } = output;
+    assert.deepEqual(output, {
+      ok: true,
+      action: "stop",
+      state: "blocked_needs_user_decision",
+      allowedTransitions: [],
+      nextAction: runnerOwnership.message,
+      autoRerequestEligible: false,
+      sameHeadCleanConverged: false,
+      roundCapCleanEligible: false,
+      loopDisposition: "blocked",
+      terminal: true,
+      snapshot: { repo: "owner/repo", pr: 17 },
+      runnerOwnership,
+      requestWatchContract: {
+        action: "stop",
+        nextAction: runnerOwnership.message,
+        requestStatus: "none",
+        routingState: "non_ready_state",
+        watchEntryConfirmed: false,
+        watchArgs: null,
+        stopState: "blocked",
+      },
+    });
+    assert.equal(runnerOwnership.ok, false);
+    assert.equal(runnerOwnership.error, "ownership_lost");
+    assert.equal(runnerOwnership.activeRun.runId, "run-active");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
