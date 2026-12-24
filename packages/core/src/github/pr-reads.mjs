@@ -34,7 +34,7 @@ export async function viewPr(options, { env = process.env, ghCommand = "gh", run
   return { ok: true, pr };
 }
 
-/** All comments per thread: the snapshot read. */
+/** Snapshot read: the first 100 comments per thread; `comments.pageInfo.hasNextPage` marks a cut. */
 export const REVIEW_THREADS_QUERY = [
   "query($owner: String!, $name: String!, $pr: Int!, $after: String) {",
   "  repository(owner: $owner, name: $name) {",
