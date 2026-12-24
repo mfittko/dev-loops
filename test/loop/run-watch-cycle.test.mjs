@@ -1492,3 +1492,37 @@ test("execution-record telemetry: a blocked CI gate attaches a record whose outc
   );
   assert.equal(result.executionRecord.outcome, result.cycleDisposition);
 });
+
+test("execution-record telemetry: toolCalls counts each gh call of the real Copilot watch", async () => {
+  const gh = makeWatchCycleGhRunner();
+  const calls = [];
+  const result = await runWatchCycle(
+    { repo: "owner/repo", pr: 17 },
+    {
+      env: SINGLE_RUNNER_ENV,
+      runChild: async (command, args, env) => { calls.push(args); return gh(command, args, env); },
+      runHandoffImpl: copilotWatchHandoffWithHead("e".repeat(40)),
+    },
+  );
+  assert.equal(result.watchStatus, "no_review_pending");
+  // Two activity reads of two calls each, plus the two request-status reads.
+  assert.equal(calls.length, 6);
+  assert.equal(result.executionRecord.metrics.toolCalls, calls.length);
+});
+
+test("execution-record telemetry: the record names the codex, claude and pi harness", async () => {
+  for (const [env, harness] of [
+    [{ CODEX_THREAD_ID: "thread-1" }, "codex"],
+    [{ CLAUDECODE: "1" }, "claude"],
+    [{}, "pi"],
+  ]) {
+    const result = await runWatchCycle(
+      { repo: "owner/repo", pr: 17 },
+      {
+        env: { DEVLOOPS_RUN_ID: "", ...env },
+        runHandoffImpl: async () => ({ ...(await copilotWatchHandoffWithHead("f".repeat(40))()), action: "stop" }),
+      },
+    );
+    assert.equal(result.executionRecord.harness, harness);
+  }
+});

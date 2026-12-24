@@ -153,9 +153,9 @@ function pickLatestById(items) {
     return bid - aid;
   })[0] ?? null;
 }
-async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOverride }, deps) {
+async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOverride, requestedPayload }, deps) {
   if (typeof reviewRequestedOverride === "boolean") return reviewRequestedOverride;
-  const payload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
+  const payload = requestedPayload ?? await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
   const users = Array.isArray(payload?.users) ? payload.users : [];
   if (reviewerLogin) {
     return users.some((user) => {
@@ -199,10 +199,11 @@ export async function autoDetectReviewerSnapshot(
   const prView = await fetchPrView({ repo, pr }, deps);
   if (prView === null) return normalizeReviewerSnapshot({ prExists: false, reviewerLogin });
   let effectiveReviewerLogin = reviewerLogin;
+  let requestedPayload;
   if (effectiveReviewerLogin === undefined) {
     try {
-      const reviewersPayload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
-      const users = Array.isArray(reviewersPayload?.users) ? reviewersPayload.users : [];
+      requestedPayload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
+      const users = Array.isArray(requestedPayload?.users) ? requestedPayload.users : [];
       const humanReviewers = users.filter((user) => {
         const login = typeof user?.login === "string" ? user.login : "";
         return login.length > 0 && !isSanctionedCopilotReviewerLogin(login);
@@ -220,7 +221,7 @@ export async function autoDetectReviewerSnapshot(
   if (prMerged || prClosed) {
     return normalizeReviewerSnapshot({ ...localState, prExists: true, prNumber: typeof prView.number === "number" ? prView.number : pr, prMerged, prClosed, prHeadSha: typeof prView.headRefOid === "string" ? prView.headRefOid : null, reviewerLogin: effectiveReviewerLogin });
   }
-  const reviewRequested = await fetchReviewRequested({ repo, pr, reviewerLogin: effectiveReviewerLogin, reviewRequestedOverride }, deps);
+  const reviewRequested = await fetchReviewRequested({ repo, pr, reviewerLogin: effectiveReviewerLogin, reviewRequestedOverride, requestedPayload }, deps);
   const reviewState = await fetchReviewState({ repo, pr, reviewerLogin: effectiveReviewerLogin }, deps);
   return normalizeReviewerSnapshot({ ...localState, prExists: true, prNumber: typeof prView.number === "number" ? prView.number : pr, prDraft: Boolean(prView.isDraft), prMerged: false, prClosed: false, prHeadSha: typeof prView.headRefOid === "string" ? prView.headRefOid : null, reviewerLogin: effectiveReviewerLogin, reviewRequested, ...reviewState });
 }
