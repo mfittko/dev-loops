@@ -27,32 +27,10 @@ import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../sc
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { createHash } from "node:crypto";
-import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
+import { deliveredJudgePassCli as judgePassCli, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "0123456789abcdef".padEnd(40, "0");
 
-// Every CLI fixture is a freshly dispatched judge (ADR 0106): emit its work order
-// over the fixture's own ledger and spec, pull it, then write the verdicts after
-// the pull to the work order's outputRefs, as the judge does.
-// `pinned` overrides the spec file or content digest the work order pins (default: the options' own).
-async function judgePassCli(options, { pinned = {}, ...deps } = {}) {
-  const root = options.repoRoot ? path.resolve(deps.repoRoot ?? process.cwd(), options.repoRoot) : deps.repoRoot ?? process.cwd();
-  const sources = await seedJudgeSources(root, {
-    repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha,
-    findingsFile: options.findingsFile, specFile: pinned.specFile ?? options.specFile, contentDigest: pinned.contentDigest ?? options.contentDigest,
-  });
-  if (pinned.operatorFocusFile) sources.operatorFocusFile = path.resolve(root, pinned.operatorFocusFile);
-  if (pinned.prBodyFile) await bindEvidenceToPrBody(root, sources, await readFile(path.resolve(root, pinned.prBodyFile), "utf8"));
-  const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
-  const delivered = { judgePlan: plan.planPath, ...options };
-  for (const [key, ref] of [["judgeVerdict", plan.workOrder.outputRefs[0]], ["specAuthorityVerdict", plan.workOrder.outputRefs[1]]]) {
-    if (options[key] === undefined) continue;
-    const bytes = await readFile(path.resolve(root, options[key])).catch(() => null);
-    if (bytes !== null) await writeVerdictAfterPull(ref, bytes);
-    delivered[key] = ref;
-  }
-  return judgePassCliRaw(delivered, { receiptTmpRoot, ...deps });
-}
 const HEAD_8 = HEAD.slice(0, 8);
 
 function ledger(...findings) {
@@ -284,6 +262,7 @@ test("validateCliArgs fails closed on bad gate / head-sha / missing required", (
 test("judge-pass.mjs --help prints usage and exits 0 without the required arguments", () => {
   const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mjs"), "--help"], { encoding: "utf8" });
   assert.match(stdout, /^Usage: judge-pass\.mjs/);
+  assert.match(stdout, /no decidable open act\s+cluster remains, the pass FAILS CLOSED/);
   assert.equal(parseJudgePassCliArgs(["-h"]).help, true);
 });
 
@@ -1327,6 +1306,58 @@ test("judgePassCli writes the open human-decision record at the stop and replace
   assert.equal(JSON.parse(await readFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), "utf8")).specDigest, second);
   assert.deepEqual(await readdir(dir), [`pre_approval_gate-${HEAD}.json`]);
 });
+
+// One spec-authority decision per outcome, over distinct findings judged `act`; the CLI writes --out and --ledger-out.
+async function runMixedOutcomes(outcomes) {
+  const { computeSpecDigest, computeContentDigest, specCriterionIds } = await import("@dev-loops/core/loop/spec-authority");
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-partial-"));
+  const specDigest = computeSpecDigest(SPEC_FIXTURE);
+  const contentDigest = computeContentDigest("reviewed-impl");
+  const pinned = { specDigest, headSha: HEAD, contentDigest };
+  const extra = {
+    spec_cannot_decide: {},
+    valid_compliant: { authorizedRemediation: "x", defectClass: "c", siteQuery: "q" },
+    finding_conflicts: { conflictingCriteria: [specCriterionIds(SPEC_FIXTURE)[0]] },
+  };
+  const findings = outcomes.map((_, i) => finding({ severity: "medium", summary: `defect ${i}`, files: [`src/${i}.mjs`] }));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: outcomes.map((_, index) => ({ index, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in scope" })) })));
+  await writeFile(path.join(tmpDir, "spec.json"), JSON.stringify(SPEC_FIXTURE));
+  await writeFile(path.join(tmpDir, "spec-authority.json"), JSON.stringify({ ...pinned, decisions: outcomes.map((outcome, index) => ({ index, outcome, ...pinned, checkedCriteria: specCriterionIds(SPEC_FIXTURE), rationale: `why ${index}`, ...extra[outcome] })) }));
+  const payload = await judgePassCli({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest, specAuthorityVerdict: "./spec-authority.json", tmpRoot: "./ledger-root", out: "./act.json", ledgerOut: "./enriched.json" }, { repoRoot: tmpDir });
+  const record = () => readFile(path.join(tmpDir, "ledger-root", "gate-human-decisions", "mfittko-dev-loops", "pr-2000", `pre_approval_gate-${HEAD}.json`), "utf8").then(JSON.parse);
+  return { tmpDir, payload, record };
+}
+
+test("judgePassCli keeps the decidable act clusters moving beside a spec_cannot_decide cluster and records the decision (issue 3056)", async () => {
+  const { tmpDir, payload, record } = await runMixedOutcomes(["valid_compliant", "spec_cannot_decide", "valid_compliant", "valid_compliant"]);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.specAuthority.humanDecisionRequired, true);
+  assert.deepEqual(payload.specAuthority.humanDecisionIndices, [1]);
+  assert.equal(payload.counts.act, 3);
+  assert.equal(payload.actCount, 3);
+  const act = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
+  assert.deepEqual(act.map((f) => f.summary), ["defect 0", "defect 2", "defect 3"]);
+  const { findings } = JSON.parse(await readSealed(path.join(tmpDir, "enriched.json")));
+  assert.equal(findings[1].pendingHumanDecision, true);
+  assert.equal(findings[1].judgeDisposition, "act");
+  assert.match(findings[1].judgeRationale, /^spec-authority spec_cannot_decide: pending human spec decision/);
+  assert.deepEqual((await record()).findings, payload.specAuthority.humanDecisionFindings);
+  assert.equal((await record()).findings[0].rationale, "why 1");
+  assert.match((await record()).findings[0].fingerprint, /^[0-9a-f]{16}$/);
+});
+
+for (const [label, outcomes] of [["alone", ["spec_cannot_decide"]], ["beside only a finding_conflicts cluster", ["spec_cannot_decide", "finding_conflicts"]]]) {
+  test(`judgePassCli stops with an operator recovery when a spec_cannot_decide cluster is ${label} (issue 3056)`, async () => {
+    const { tmpDir, payload, record } = await runMixedOutcomes(outcomes);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.humanDecisionRequired, true);
+    assert.equal(payload.recovery, "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round");
+    assert.equal(existsSync(path.join(tmpDir, "act.json")), false);
+    assert.equal(existsSync(path.join(tmpDir, "enriched.json")), false);
+    assert.equal((await record()).findings.length, 1);
+  });
+}
 
 // A spec-authority verdict for one finding, pinned to `spec`.
 async function specVerdictFor(spec, outcome) {

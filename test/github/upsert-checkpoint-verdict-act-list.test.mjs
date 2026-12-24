@@ -162,6 +162,41 @@ test("medium and low findings all rejected or deferred derive clean", async () =
   }, { prefix: "dev-loops-act-list-clean-" });
 });
 
+test("3056: an open human-decision record refuses a clean post whose ledger holds no pending item and only a deferred act item", async () => {
+  const specDigest = `sha256:${"d".repeat(64)}`;
+  const recordPath = path.join(repoRoot, "tmp", "gate-human-decisions", "owner-repo", "pr-17", `draft_gate-${"9".repeat(40)}.json`);
+  await mkdir(path.dirname(recordPath), { recursive: true });
+  await writeFile(recordPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: "9".repeat(40), specDigest, findings: [{ fingerprint: "f".repeat(16), rationale: "undecidable row" }] }));
+  try {
+    await withTempDir(async (tempDir) => {
+      const act = finding("medium", "act");
+      const ledgerPath = path.join(tempDir, "ledger.json");
+      const focusPath = path.join(tempDir, "focus.json");
+      await writeFile(focusPath, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] }));
+      const postWithFocus = async (digest) => {
+        await writeFile(ledgerPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: HEAD, verdict: "findings_present", overallVerdict: "findings_present", loggedAt: "2026-09-23T00:00:00.000Z", findings: [act], specAuthority: { specDigest: digest } }));
+        const posted = [];
+        const args = ["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--findings-summary", "s", "--findings-ledger", ledgerPath, "--next-action", "go", "--inline-reason", "r",
+          "--findings-severity-counts", JSON.stringify({ high: 0, medium: 1, low: 0, question: 0, nit: 0 }), "--verdict", "clean", "--operator-focus-file", focusPath];
+        try {
+          await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted) });
+          return { posted };
+        } catch (error) {
+          return { posted, error };
+        }
+      };
+      const refused = await postWithFocus(specDigest);
+      assert.match(refused.error.message, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted\. draft_gate at 9{40}/);
+      assert.match(refused.error.recovery, /^operator: answer the decision/);
+      assert.equal(refused.posted.length, 0);
+      // An answered spec has another digest, so the record is inert.
+      assert.equal((await postWithFocus(`sha256:${"e".repeat(64)}`)).error, undefined);
+    }, { prefix: "dev-loops-act-list-open-decision-" });
+  } finally {
+    await rm(recordPath, { force: true });
+  }
+});
+
 test("3 low findings deferred and 1 nit rejected derive clean (ADR 0188)", async () => {
   await withTempDir(async (tempDir) => {
     const findings = [finding("low", "defer"), finding("low", "defer"), finding("low", "defer"), finding("nit", "reject")];
