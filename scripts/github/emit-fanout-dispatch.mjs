@@ -177,13 +177,14 @@ Output (stdout, JSON):
   (buildGateEmitPlanPath, GATE-EXEC-FANOUT-DISPATCH-EMIT) — body = the emitter's
   own result object — so a consumer reads THAT keyed path and never hand-rolls
   a fixed-path stdout capture that concurrent gates would clobber; the keyed
-  plan is REMOVED once the --jq syntax preflight and the earlier required-flag
-  checks (--repo, --pr, --gate, --head-sha) pass, so a run that fails on an
-  argument check, such as an invalid or empty --jq value, leaves an earlier
-  successful run's plan untouched; every later refusal or
-  error leaves NO plan file on disk even when an earlier successful run at the
-  same key wrote one; a failed persist exits 2 (a persist failure is an IO
-  failure, not a plan-semantics refusal).
+  plan is REMOVED once the earlier required-flag checks (--repo, --pr, --gate,
+  --head-sha), the --tmp-root, --retry-crashed, --retry-pending and
+  --operator-focus-file value checks, and the --jq syntax preflight all pass,
+  so a run that fails one of THOSE checks leaves an earlier successful run's
+  plan untouched; every later refusal or error — including the strict flag
+  parse and an empty --ci-file value — leaves NO plan file on disk even when
+  an earlier successful run at the same key wrote one; a failed persist exits
+  2 (a persist failure is an IO failure, not a plan-semantics refusal).
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Emitted one composed prompt per resolved dispatch unit
@@ -473,11 +474,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     process.stderr.write(`${formatCliError(parseError("--operator-focus-file must not be an empty value; pass a path or omit the flag"))}\n`);
     return 2;
   }
-  // --jq syntax preflight (moved ahead of the keyed-plan removal below): a
-  // run that fails on an argument check has read no context, retired nothing
-  // and written nothing, so an earlier successful run's keyed plan (and its
-  // .prior sidecar) must survive it untouched — the live round needs no
-  // recovery step. An absent --jq (flagValue returns null) reaches
+  // --jq syntax preflight, before the keyed-plan removal below: a run that
+  // fails this check has read no context, retired nothing and written
+  // nothing, so an earlier successful run's keyed plan (and its .prior
+  // sidecar) must survive it untouched — the live round needs no recovery
+  // step. An absent --jq (flagValue returns null) reaches
   // preflightJqFilter as undefined so it is skipped; an empty or flag-like
   // value ("") still fails its syntax check. emitResult's own data-dependent
   // jq errors (e.g. `length` on a scalar) stay at emit time, unchanged.
@@ -495,9 +496,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
 
   // GATE-EXEC-FANOUT-DISPATCH-EMIT: clear the keyed
   // <gate>-<headSha>.emit-plan.json sibling (buildGateEmitPlanPath) once the
-  // --jq syntax preflight and the earlier required-flag checks (--repo, --pr,
-  // --gate, --head-sha) pass — BEFORE the gate-context artifact is
-  // read/parsed — so literally every non-success
+  // earlier required-flag checks (--repo, --pr, --gate, --head-sha), the
+  // --tmp-root, --retry-crashed, --retry-pending and --operator-focus-file
+  // value checks, and the --jq syntax preflight all pass — BEFORE the
+  // gate-context artifact is read/parsed — so literally every non-success
   // exit after this point (missing artifact, malformed/unparseable JSON, no
   // fanout plan, zero units, any per-unit refusal) leaves it ABSENT. Without
   // this, a successful earlier run at the same gate/head key survives a
