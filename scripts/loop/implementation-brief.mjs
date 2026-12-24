@@ -449,7 +449,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   if (records) {
     for (const record of records.values()) {
       if (record.state !== "accepted") continue;
-      if (touchedPaths.some((relPath) => namesTouchedPath(record.text,relPath, resolved.get(relPath) ?? null))) adrNumbers.add(record.id);
+      if (touchedPaths.some((relPath) => namesTouchedPath(record.text, relPath, resolved.get(relPath) ?? null))) adrNumbers.add(record.id);
     }
   } else {
     // No record index resolves no citation at all, so the empty ADR list is

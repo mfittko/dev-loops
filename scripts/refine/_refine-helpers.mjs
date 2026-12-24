@@ -300,7 +300,10 @@ export async function runChecker(argv, { usage, name, load, check, stdout }) {
   return result;
 }
 
-/** JSON or human-readable output of an action CLI; the exit code follows `summary.ok`. */
+/**
+ * JSON or human-readable output of an action CLI. Sets process.exitCode from `summary.ok` (0/1), or the shared
+ * --jq/--silent contract's exit code (0/1/2) when --json + --jq/--silent are in play.
+ */
 export function emit(stdout, options, summary, humanLines) {
   if (options.json) {
     process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
