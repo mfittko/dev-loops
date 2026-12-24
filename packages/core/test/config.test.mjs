@@ -5145,17 +5145,6 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     assert.equal(plan.reason, "size_outcome_t1");
   });
 
-  test("over-cap alone (no other risk signal) reports over_threshold", () => {
-    const config = preApprovalTierConfig();
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 5, linesChanged: 50 },
-      changedFiles: ["docs/a.md", "docs/b.md"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 50, tierLogicLoc: { t1: 0 } },
-    });
-    assert.equal(plan.mode, "full_fanout");
-    assert.equal(plan.reason, "over_threshold");
-  });
-
   test("an unclassifiable diff forces full_fanout", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {

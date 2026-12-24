@@ -4553,7 +4553,7 @@ export async function main(
     }
     // GATE-EXEC-PROPORTIONALITY: with a genuine --base diff to hand, also read
     // this same diff's size-budget outcome so angle resolution below can opt
-    // into the composer's floor-vs-tier precedence (resolveReviewProportionality,
+    // into the composer's floor precedence (resolveReviewProportionality,
     // via resolveGateAnglesDynamic's checkFloors). A fired floor forces
     // full_fanout dispatch but leaves the angle set at the matched tier or
     // dynamic best-effort selection. A --prefix-file/no-base thin briefing has

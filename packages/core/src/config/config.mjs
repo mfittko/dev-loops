@@ -354,7 +354,7 @@ const GateTier = z.strictObject({
 
 const GateDynamicConfig = z.strictObject({
   // Diff-driven dynamic angle PRUNING, ON by default. mandatory:true angles
-  // stay a hard always-run floor. Uncertainty never widens the set.
+  // stay a hard always-run floor. With a diff, uncertainty never widens the set.
   subtractive: z.boolean().default(true).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
   // Additive counterpart to the subtractive path: when true, the
   // context-builder may also ADD catalog angles (from resolveAnglePool) that
@@ -3404,9 +3404,9 @@ export function resolveReviewProportionality(config, gate, {
  * from check-size-budget.mjs), this delegates floor determination to {@link
  * resolveReviewProportionality} — the SAME composer resolve-gate-dispatch.mjs
  * uses — over the SAME diff-derived changed-file/scope facts. A fired floor
- * forces `full_fanout` DISPATCH and refuses an explicit override, but the angle
- * SET is always the tier-or-dynamic best-effort selection below; uncertainty
- * never widens it to the full untriered pool. Omitted (default), this resolves
+ * forces `full_fanout` DISPATCH and refuses an explicit override, but with a
+ * diff the angle SET is always the tier-or-dynamic best-effort selection below;
+ * uncertainty never widens it to the full untriered pool. Omitted (default), this resolves
  * exactly as before — a caller that does not have size-budget evidence to hand
  * is unaffected.
  *
