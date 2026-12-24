@@ -15,7 +15,7 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-pr.mjs --repo <owner/name> --pr <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--milestone <m>] [--base <branch>]
 Edit PR title/body/assignees/milestone/base. Thin wrapper over \`gh pr edit\` — use this
@@ -514,6 +514,8 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (preflightError !== undefined) return preflightError;
   let result;
   try {
     // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.

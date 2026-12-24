@@ -42,7 +42,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
 export { runGitCommand } from "../lib/git-delta.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
@@ -473,6 +473,12 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       })),
       { force: true },
     );
+    // After the removal, so a refused filter leaves no plan at this key.
+    const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+    if (preflightError !== undefined) {
+      process.exitCode = preflightError;
+      return;
+    }
     // Load the gate's CONFIGURED mandatory angles so any repo-configured
     // mandatory angle (even a CATEGORY_ANGLE_MAP-mapped one) is NEVER carried
     // forward — without this the "mandatory always re-runs" promise would only

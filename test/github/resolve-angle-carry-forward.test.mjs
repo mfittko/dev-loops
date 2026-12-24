@@ -1190,6 +1190,24 @@ test("CLI removes a prior successful plan when a later run at the same head fail
   }
 });
 
+test("CLI refuses an unsupported --jq filter with exit 2, removing the stale plan and writing no new one", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    perAngle: [{ angle: "docs", reviewer: "review-c" }],
+    mutate: async (root) => { await writeFile(path.join(root, "docs/guide.md"), "# Guide\n\nmore.\n", "utf8"); },
+  });
+  const planPath = path.join(repoRoot, buildCarryForwardPlanPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha, tmpRoot: "tmp" }));
+  try {
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, "{\"ok\":true}\n", "utf8");
+    const { exitCode, stderr } = await runMainRaw(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha, "--jq", "{ok,carried:[.carried[].angle]}"], { repoRoot });
+    assert.equal(exitCode, 2, stderr);
+    assert.match(stderr, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    await assert.rejects(() => readFile(planPath, "utf8"), "a refused filter must leave no plan");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("CLI removes a prior plan when the config load fails closed", async () => {
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     mandatoryAngles: [],

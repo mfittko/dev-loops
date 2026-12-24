@@ -375,6 +375,13 @@ const MUTATION_WRAPPERS = [
   ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
+  ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
+  ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
+  ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
+  ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
 ];
 
 for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
