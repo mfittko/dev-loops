@@ -83,7 +83,7 @@ if (hasHookCommitQuestion(input)) {
     runGh(["pr", "comment", String(disposition.pr), "--repo", disposition.repo, "--body", buildCopilotDispositionComment(disposition)]);
     tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: posted the operator disposition for review ${disposition.reviewId} on ${disposition.repo}#${disposition.pr} at head ${disposition.headSha}.`);
   } catch (error) {
-    tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: the operator disposition was not posted (${error?.message ?? error}). Ask the operator the question again.`);
+    tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: the post of the operator disposition failed (${error?.message ?? error}). The marker comment may still exist on the PR. Check the PR first. A present marker for this review and head means the disposition is recorded. Otherwise: Ask the operator the question again.`);
   }
 } else if (approval) {
   try {
