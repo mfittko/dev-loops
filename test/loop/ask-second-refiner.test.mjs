@@ -121,6 +121,18 @@ test("SIGTERM on the script returns failed and leaves no model process", async (
   });
 });
 
+test("a throw from the launch function returns internal_error, exits 0 and starts no model process", async () => {
+  await withRepo(async (dir) => {
+    // A missing TMPDIR makes mkdtemp throw; it is set for the child only.
+    const child = spawn(process.execPath, [SCRIPT, "--input-file", "q.md"], { cwd: dir, env: { ...envFor(dir), TMPDIR: path.join(dir, "missing") }, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    assert.equal(await new Promise((resolve) => child.on("close", resolve)), 0);
+    assert.deepEqual(JSON.parse(out), { ok: true, status: "failed", reason: "internal_error", answer: null, elapsedSeconds: null });
+    assert.equal(await starts(dir, "pi"), 0);
+  });
+});
+
 test("a bad input file or argument exits 2 with a recovery and starts no process", async () => {
   await withRepo(async (dir) => {
     await writeFile(path.join(dir, "blank"), " \n\t\n");

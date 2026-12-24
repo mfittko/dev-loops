@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The one sanctioned second-model launch (ADR 4177): one adversarial review of a PR diff by the other
+ * The sanctioned second-model review of a PR diff (ADR 4177): one adversarial review by the other
  * harness's model, with a fixed argv, no tools, inline inputs and a fixed timeout.
  */
 import { spawn } from "node:child_process";

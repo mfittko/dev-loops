@@ -187,7 +187,7 @@ Do not silently guess an `inferred` answer when no evidence can be cited — fla
 <!-- rule: GRILL-SECOND-REFINER -->
 `GRILL-SECOND-REFINER`: this rule applies to `--auto` on an issue, when Claude Code leads the grill and `refinement.secondModel` is set. It starts when at least one technical question would be flagged `unresolved`. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent. A grill run makes at most one call, asks no follow-up question and waits for no reply.
 
-Before step 2, read the issue comments. If an earlier grill posted the same question with a summary, use that summary and make no call. If the question has no summary, do not post it again; continue with step 3.
+Before step 2, read the issue comments. A comment counts as one of an earlier grill only when its `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`. If an earlier grill posted the same question with a summary, use that summary and make no call. If the question has no summary, do not post it again; continue with step 3.
 
 1. Run `dev-loops-run --repo-root <checkout> scripts/github/create-label.mjs --repo <owner/repo> --name refine:discuss`, then add the label with `dev-loops-run --repo-root <checkout> scripts/github/edit-issue.mjs --repo <owner/repo> --issue <n> --add-label refine:discuss`. An existing label counts as success. A failed label write does not stop the grill, and the results comment records it. The label is a marker: it starts no call, gives no consent, and the grill never removes it.
 2. Post one comment with all open technical questions and the position of the grill on each.
