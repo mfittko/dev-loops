@@ -103,6 +103,8 @@ test("copilot review gates keep phase-specific angle ownership in one canonical 
   assert.match(devLoopDraftOwnedAngles, roundAngleSource);
   assert.match(devLoopDraftOwnedAngles, /each gate owns its own angle list/);
   assert.match(devLoopPreApprovalOwnedAngles, roundAngleSource);
+  assert.match(devLoopDraftOwnedAngles, /configured draft gate angle families/);
+  assert.match(devLoopPreApprovalOwnedAngles, /configured pre-approval gate angle families/);
   // Pre-approval angles must NOT appear in draft gate section
   for (const pattern of [/\bDRY\b/, /\bKISS\b/, /\bYAGNI\b/]) {
     assert.doesNotMatch(devLoopDraftOwnedAngles, pattern);
