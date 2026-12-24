@@ -295,6 +295,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
     assert.ok(refused.stdout.includes(`--prev-head ${priorHead} --head-sha`), refused.stdout);
+    assert.match(JSON.parse(refused.stdout).recovery, /resolve-angle-carry-forward\.mjs .*write-gate-context\.mjs .*--carried-angles.*plan\.carried\[\]\.angle.*re-run this fan-out, adding --pending --carry-forward-plan-file '?\/[^ ]*-c{40}\.carry-forward-plan\.json'? when the new plan\.carried is not empty/);
     // A refusal leaves no emit-plan (no reviewer prompt emitted).
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
 
@@ -1707,9 +1708,28 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
     );
     assert.equal(refused.status, 1, refused.stderr);
     assert.match(JSON.parse(refused.stdout).error, /no gate-context artifact/);
+    assert.ok(JSON.parse(refused.stdout).recovery.includes(`write-gate-context.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --head-sha ${HEAD_SHA}`), refused.stdout);
+    assert.match(JSON.parse(refused.stdout).recovery, /repeating --carried-angles when the previous build passed it, then re-run this fan-out with the same flags/);
+    assert.match(JSON.parse(refused.stdout).recovery, /from the current-head worktree with --base/);
 
     // 3. The earlier round's keyed plan is GONE even on the missing-artifact path.
     await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("the missing-artifact recovery drops a --tmp-root outside the working directory", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await withTmpDir(async (outside) => {
+      const refused = runEmitCli(
+        ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", outside],
+        { cwd: tmpDir },
+      );
+      assert.equal(refused.status, 1, refused.stderr);
+      const { recovery } = JSON.parse(refused.stdout);
+      assert.match(recovery, /write-gate-context\.mjs /);
+      assert.ok(!recovery.includes(outside), recovery);
+      assert.match(recovery, /then re-run this fan-out without --tmp-root$/);
+    });
   });
 });
 

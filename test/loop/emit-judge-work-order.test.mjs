@@ -203,7 +203,9 @@ test("J1: the producer derives the work order from the round's sources, pins the
     for (const flag of ["--brief", "--payload", "--summary-file"]) assert.equal(cli([flag, "x"]).status, 2, `${flag} is not an input`);
     assert.equal(JSON.parse(cli(["--tmp-root", "tmp"]).stdout).ok, true, "the checkout's own tmp root is accepted");
     for (const tmpRoot of ["scripts/tmp", path.join(root, "..", "elsewhere")]) {
-      assert.match(JSON.parse(cli(["--tmp-root", tmpRoot]).stdout).error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      const refused = JSON.parse(cli(["--tmp-root", tmpRoot]).stdout);
+      assert.match(refused.error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      assert.match(refused.recovery, /re-run the same emit-judge-work-order\.mjs command without --tmp-root/);
     }
     const ok = JSON.parse(cli([]).stdout);
     assert.equal(ok.ok, true);
@@ -309,7 +311,10 @@ test("J3: the right identity pulls and writes a judge receipt; unknown execution
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).reason, "template_receipt_missing");
     assert.equal(node("scripts/github/pull-work-order.mjs", ["--role", "judge", plan.executionIdentity], root).status, 0);
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).ok, true);
-    assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...plan })).reason, "role_mismatch");
+    const otherRole = await verifyPullReceipt({ receiptTmpRoot, role: "review", ...plan });
+    assert.equal(otherRole.reason, "role_mismatch");
+    assert.match(otherRole.recovery, /rerun this check with the execution identity that the expected role was dispatched with/);
+    assert.doesNotMatch(otherRole.recovery, /pull-work-order/);
     // A malformed payload that still reproduces its digest refuses before adjudication.
     const { requiredReads, ...malformed } = plan.workOrder;
     await writeFile(plan.planPath, JSON.stringify({ ...plan, workOrder: malformed, workOrderDigest: workOrderDigest(malformed) }));

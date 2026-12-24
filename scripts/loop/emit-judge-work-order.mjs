@@ -570,7 +570,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     const canonical = (p) => { try { return realpathSync(p); } catch { return p; } };
     const allowed = resolveLedgerCheckouts(cwd).map((root) => canonical(path.join(root, "tmp")));
     if (!allowed.includes(canonical(tmpRoot))) {
-      return emit({ ok: false, error: `--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull scans only those checkouts, so it cannot find an order elsewhere, and the judge may write verdicts only under <checkout>/tmp/gate-judge, so omit --tmp-root or pass one of these` });
+      return emit({ ok: false, error: `--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull scans only those checkouts, so it cannot find an order elsewhere, and the judge may write verdicts only under <checkout>/tmp/gate-judge, so omit --tmp-root or pass one of these`, recovery: "re-run the same emit-judge-work-order.mjs command without --tmp-root" });
     }
   }
   try {
@@ -594,7 +594,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, ...(err.recovery ? { recovery: err.recovery } : {}) });
+    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, recovery: err.recovery });
   }
 }
 
