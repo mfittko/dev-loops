@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 
 export function renderTemplate(template, variables) {
   if (typeof template !== "string") {
@@ -70,11 +70,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   );
 }
 
-const invokedAsScript = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
-
-if (invokedAsScript) {
+if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

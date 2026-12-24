@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
+import { isDirectCliRun } from "../_core-helpers.mjs";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
@@ -61,7 +61,7 @@ export async function fetchHeadDeclaredKeys({ repo, pr, headSha, exec = defaultE
 
 const USAGE = "Usage: fetch-head-declared-keys.mjs --repo <owner/name> --pr <number> --head-sha <full sha>";
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectCliRun(import.meta.url)) {
   if (process.argv.includes("--help")) {
     console.log(USAGE);
     process.exit(0);
