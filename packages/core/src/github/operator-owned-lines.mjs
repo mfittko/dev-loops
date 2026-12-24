@@ -54,7 +54,7 @@ export const OPERATOR_OWNED_LINES = Object.freeze([
     label: "a Copilot body-disposition `operator` marker",
     matches: hasOperatorDispositionMarker,
     standingAuthorization: true,
-    refusal: refusal("a Copilot body-disposition `operator` marker", "Subagents never post it. The orchestrator posts it only through a comment wrapper with `--standing-authorization` that asserts a recorded standing operator authorization."),
+    refusal: refusal("a Copilot body-disposition `operator` marker", "Subagents never post it. The orchestrator asks the operator the Copilot disposition question, and the ask hook posts it from an exact `Yes`. The orchestrator posts it itself only through a comment wrapper with `--standing-authorization` that asserts a recorded standing operator authorization."),
   }),
 ]);
 
@@ -80,6 +80,8 @@ const WRAP_RES = Object.freeze([
   /approve\s+merge/gi,
   /approve\s+light-track/gi,
   /approve\s+release/gi,
+  // A bare version mention: `approve `x` release v1` asserts once the reader strips the span between.
+  /\brelease\s+v\d(?:[\w.-]*\w)?/gi,
   /adr-tripwire:allow/gi,
   operatorMarkerWrapPattern(),
 ]);

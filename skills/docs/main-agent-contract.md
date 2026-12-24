@@ -72,6 +72,10 @@ When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts/gi
 
 When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator emitter as `emit-coordinator-work-order.mjs --operator-focus-file <path>`. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
 
+Only two things count as an operator decision (<!-- rule-ref: GATE-EXEC-OPERATOR-FOCUS --> `GATE-EXEC-OPERATOR-FOCUS`): a question-tool answer from the operator, or a message the operator wrote in the session. The orchestrator's own call is never labeled as one in a lane brief or a focus file. A decision that changes the remedy of a finding is written to the focus file and traced with `decision record` (`--kind defer` for `defer`; `--kind accept` for `reject:` or a different remedy). If the operator gave that decision in a message, ask one confirming question before recording it. If the harness cannot run the recorder, follow the hand-posted route that its refusal prints. A coordinator, lane or worker returns a needed decision to the orchestrator and creates no focus file.
+
+To decide a Copilot body finding without a fix under Claude Code, ask the `question` of `copilotBodyDispositionRequired` with the options `Yes` (description `Record the operator disposition`) and `No` (description `Do not record`), single select. The ask hook posts the marker (`COPILOT-STATE-BODY-DISPOSITION-RECORD`, ADR 3300).
+
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
 operator only about operator-owned decisions: operator-owned lines, ADR acceptance the contract does not

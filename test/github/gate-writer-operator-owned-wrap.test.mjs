@@ -160,3 +160,13 @@ test("escapeProse keeps a wrapped operator phrase from fusing with an adjacent m
   const b = escapeProse("``<img src=x>``approve merge");
   assert.equal(b, "``<img src=x>`` `approve merge`");
 });
+
+test("a bare release version is wrapped, so a span-stripped approve-release no longer refuses a gate post", () => {
+  const text = "approve `x` release v1.2.3";
+  assert.notEqual(findOperatorOwnedLineRefusal(text), null, "the raw text is refused");
+  for (const render of [escapeProse, sanitizeInline, wrapOperatorOwnedPhrases]) {
+    const out = render(text);
+    assert.equal(findOperatorOwnedLineRefusal(out), null, `${render.name}: ${out}`);
+  }
+  assert.equal(wrapOperatorOwnedPhrases("cut release v2.0.0-rc.1."), "cut `release v2.0.0-rc.1`.");
+});

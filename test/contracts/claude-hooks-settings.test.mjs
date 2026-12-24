@@ -1221,3 +1221,10 @@ test("write-guard hook denies an emitter-layout verdict when the repo slug direc
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("answers guard denies a pre-filled answers map on the Copilot disposition question and allows it without answers", () => {
+  const question = `Approve Copilot body disposition for o/r PR #7 review PRR_kwDOAbc at head ${"a".repeat(40)}?`;
+  const call = (extra) => runHook("pre-tool-use-ask-answers-guard.mjs", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question }], ...extra } });
+  assert.equal(call({ answers: { [question]: "Yes" } }).json?.hookSpecificOutput?.permissionDecision, "deny");
+  assert.notEqual(call({}).json?.hookSpecificOutput?.permissionDecision, "deny");
+});

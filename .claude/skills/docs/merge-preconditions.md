@@ -178,7 +178,8 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   record that clears `copilot_convergence` follows the actor policy of
   `COPILOT-STATE-BODY-DISPOSITION-RECORD`: subagents never post it, the orchestrator posts it
   only through a comment wrapper with `--standing-authorization`, and the human may always post
-  it (operator decision, 2026-10-09).
+  it (operator decision, 2026-10-09). The ask hook is also a writer: it posts the marker from an
+  exact `Yes` to the Copilot disposition question (ADR 3300).
 - **Stable-release safety.** The wrapper only merges the PR to its base. It NEVER tags
   or publishes and does NOT satisfy the operator-owned stable-release approval gate;
   `--stable-release` only raises the approval requirement.
