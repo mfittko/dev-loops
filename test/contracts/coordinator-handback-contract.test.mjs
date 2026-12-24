@@ -203,7 +203,7 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     assert.equal(await handbackCli({ argv: ["--packet", file], stdout: noExecution, stderr: sink() }), 1);
     assert.equal(JSON.parse(noExecution.text).refusal, "execution_required");
     const { recovery } = JSON.parse(noExecution.text);
-    for (const part of [/If no work order pull started this run/, /release your runner claim under RUNNER-HANDOFF-TEARDOWN/, /hand back the packet with this refusal JSON/, /COORDINATOR-ROUND-BOUNDARY-HANDBACK/]) assert.match(recovery, part);
+    for (const part of [/If no work order pull started this run/, /release your runner claim under RUNNER-HANDOFF-TEARDOWN/, /hand back the packet with this refusal JSON/, /COORDINATOR-ROUND-BOUNDARY-HANDBACK/, /--execution <executionIdentity>` again, with that identity/, /do not emit or pull a work order for this run yourself/]) assert.match(recovery, part);
     const noTemplate = sink();
     assert.equal(await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
     assert.deepEqual({ refusal: JSON.parse(noTemplate.text).refusal, recovery: JSON.parse(noTemplate.text).recovery }, { refusal: "template_receipt_missing", recovery: "pull the role template" });
