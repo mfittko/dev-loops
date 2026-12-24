@@ -147,6 +147,7 @@ Output filtering:
 - `scripts/loop/print-gates.mjs`: ` Usage: print-gates.mjs (no flags; prints the configured gates and their angles for the current directory) `
 - `scripts/loop/provision-worktree.mjs`: ` Usage: provision-worktree.mjs --worktree-path <p> --repo-root <p> `
 - `scripts/loop/record-pre-pr-review.mjs` (`loop pre-pr-review`: Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only): ` Usage: record-pre-pr-review.mjs --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> [--rationale-file <file>] [sweep flags] `
+- `scripts/loop/refresh-pr-base.mjs`: ` Usage: refresh-pr-base.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/rendered-artifact-ci-changes.mjs`: ` Usage: rendered-artifact-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/resolve-dev-loop-startup.mjs` (`loop startup`: Resolve dev-loop startup bundle): ` Usage: resolve-dev-loop-startup.mjs --issue <number> | resolve-dev-loop-startup.mjs --pr <number> | resolve-dev-loop-startup.mjs --input <path> | resolve-dev-loop-startup.mjs --plan-file <path> | resolve-dev-loop-startup.mjs --spike <path> `
 - `scripts/loop/resolve-gate-dispatch.mjs`: ` Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>] `
