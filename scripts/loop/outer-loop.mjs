@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
