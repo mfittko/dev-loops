@@ -207,8 +207,10 @@ const SLOT_SCRIPT = fileURLToPath(new URL("./gh-throttle-slot.mjs", import.meta.
 /** Sync slot taker for `execFileSync` call sites: runs the slot child (in the gh call's env and cwd) and blocks until it exits. */
 export function takeGhSlotSync({ execFile = execFileSync, env, cwd } = {}) {
   try {
-    const preload = settings.settingsModule ? ["--import", settings.settingsModule] : [];
-    execFile(process.execPath, [...preload, SLOT_SCRIPT],{ stdio: ["ignore", "ignore", "pipe"], timeout: SYNC_SLOT_TIMEOUT_MS, env, cwd });
+    const { settingsModule } = settings;
+    // Bun does not percent-decode a file URL given to --import, so it gets the path.
+    const preload = settingsModule ? ["--import", process.versions.bun ? fileURLToPath(settingsModule) : settingsModule] : [];
+    execFile(process.execPath, [...preload, SLOT_SCRIPT], { stdio: ["ignore", "ignore", "pipe"], timeout: SYNC_SLOT_TIMEOUT_MS, env, cwd });
   } catch (error) {
     throw unavailable(`sync slot failed: ${String(error.stderr ?? error.message).trim()}`, error);
   }

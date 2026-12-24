@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, test } from "bun:test";
 
 import "../src/config/gh-settings.mjs";
@@ -199,6 +200,19 @@ describe("gh-throttle", () => {
   test("takeGhSlotSync fails closed: a failing slot child becomes GH_THROTTLE_UNAVAILABLE with its stderr", () => {
     const execFile = () => { throw Object.assign(new Error("x"), { stderr: "boom" }); };
     assert.throws(() => takeGhSlotSync({ execFile }), { code: "GH_THROTTLE_UNAVAILABLE", message: /boom/ });
+  });
+
+  test("the slot child preloads a settings module in a folder whose name has a space", async () => {
+    const dir = path.join(root, "with space");
+    await mkdir(dir);
+    const settingsFile = path.join(dir, "settings.mjs");
+    const marker = path.join(root, "preloaded");
+    await writeFile(settingsFile, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`);
+    // A separate throttle instance: registering here leaves the shared settings untouched.
+    const throttle = await import("../src/github/gh-throttle.mjs?settings-with-space");
+    throttle.configureGhThrottle({ settingsModule: pathToFileURL(settingsFile).href });
+    throttle.takeGhSlotSync({ env: { ...process.env, [GH_STUB_ATTESTATION_ENV]: "1" } });
+    assert.ok(existsSync(marker));
   });
 
   test("ghExecFileSync forwards the call env and cwd to the slot child", () => {

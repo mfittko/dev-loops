@@ -35,7 +35,7 @@ const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;
 
 // Each module reference in `source`: static imports, re-exports, dynamic imports and `new URL(x, import.meta.url)`.
-// A dynamic import without a literal target has `target: null`.
+// A dynamic import or `new URL` without a literal target has `target: null`.
 function referencesOf(source) {
   const refs = [];
   const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
@@ -45,8 +45,7 @@ function referencesOf(source) {
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       refs.push({ form: "dynamic", target: literal(node.arguments[0]) });
     } else if (ts.isNewExpression(node) && node.expression.getText() === "URL" && node.arguments?.[1]?.getText() === "import.meta.url") {
-      const target = literal(node.arguments[0]);
-      if (target !== null) refs.push({ form: "url", target });
+      refs.push({ form: "url", target: literal(node.arguments[0]) });
     }
     ts.forEachChild(node, visit);
   };
@@ -62,7 +61,7 @@ const resolveTarget = (importer, target) => {
 
 const outsideTargets = (file, source) => referencesOf(source)
   .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && GH_WIRE_MODULES.includes(resolveTarget(file, target)))))
-  .map(({ target }) => `${path.relative(ROOT, file)} -> ${target ?? "<non-literal dynamic import>"}`);
+  .map(({ form, target }) => `${path.relative(ROOT, file)} -> ${target ?? `<non-literal ${form} target>`}`);
 
 test("the gh transport modules import only each other and Node modules", () => {
   assert.deepEqual(GH_WIRE_MODULES.flatMap((file) => outsideTargets(file, readFileSync(file, "utf8"))), []);
@@ -77,6 +76,7 @@ test("an outside target is reported in each form", () => {
     'const url = new URL("../config/config.mjs", import.meta.url);',
     'import x from "yaml";',
     "const load = (name) => import(name);",
+    "const url = (name) => new URL(name, import.meta.url);",
   ]) assert.equal(outsideTargets(file, source).length, 1, source);
   assert.deepEqual(outsideTargets(file, 'import "node:fs"; import "./repo-slug.mjs"; // import("../x.mjs")'), []);
 });
@@ -116,7 +116,7 @@ test("runChild has exactly one instance", async () => {
     chmodSync(path.join(bin, "gh"), 0o755);
     process.env.PATH = `${bin}${path.delimiter}${savedPath}`;
     const sleeps = [];
-    const env = { ...process.env, DEV_LOOPS_GH_STUB: "1", DEVLOOPS_GH_CALL_LOG: path.join(bin, "calls.jsonl") };
+    const env = { ...process.env, DEV_LOOPS_GH_STUB: "1" };
     assert.deepEqual(await ghJson(["api", "x"], { env, runChild, sleep: async (ms) => sleeps.push(ms) }), { ok: true });
     assert.deepEqual(sleeps, [30_000]);
   } finally {
