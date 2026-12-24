@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { parseIssueNumber, parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { parseIssueNumber, parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
+import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
@@ -80,11 +81,9 @@ export function parseWaitIssueCommentArgs(argv) {
   return options;
 }
 
-async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runChildImpl }) {
-  const result = await runChildImpl("gh", ["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments?per_page=100`], env, undefined, { timeoutMs: 60_000 });
-  if (result.timedOut) throw new Error("gh command failed: timed out after 60000ms");
-  if (result.code !== 0) throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  const newer = parseJsonText(result.stdout).flat()
+async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runChildImpl, remainingMs }) {
+  const pages = await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments?per_page=100`], { env, runChild: runChildImpl, timeoutMs: 60_000, remainingMs });
+  const newer = pages.flat()
     .filter((comment) => comment.id > lastReadId && !ownIds.has(comment.id))
     .sort((a, b) => a.id - b.id);
   return {
@@ -93,20 +92,28 @@ async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runCh
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, env = process.env, runChildImpl = runChild, delayImpl = delay, now = Date.now } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, env = process.env, runChildImpl, delayImpl = delay, now = Date.now } = {}) {
   const options = parseWaitIssueCommentArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const { timeoutMs, remainingMs } = capWait(options.timeoutMs);
-  const deadline = now() + timeoutMs;
+  const { timeoutMs, remainingMs: cappedMs } = capWait(options.timeoutMs);
+  const start = now();
+  const deadline = start + timeoutMs;
+  // A later read ends before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP).
+  const readTimeLeft = () => start + WAIT_CAP_MS + 5_000 - now();
   let read = await readNewComments(options, { env, runChildImpl });
   while (read.comments.length === 0 && now() < deadline) {
     await delayImpl(Math.min(deadline - now(), DEFAULT_POLL_INTERVAL_MS));
-    read = await readNewComments(options, { env, runChildImpl });
+    try {
+      read = await readNewComments(options, { env, runChildImpl, remainingMs: readTimeLeft });
+    } catch (error) {
+      if (error?.code !== "GH_TIMEOUT") throw error;
+    }
   }
   const status = read.comments.length > 0 ? "changed" : "timeout";
+  const remainingMs = cappedMs > 0 ? options.timeoutMs - (now() - start) : 0;
   const pending = status === "timeout" && remainingMs > 0 ? pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv }) : {};
   const result = { ok: true, status, repo: options.repo, issue: options.issue, ...read, ...pending };
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });

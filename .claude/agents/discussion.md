@@ -24,7 +24,7 @@ The wait command reads and waits:
 
 It returns the comments of trusted authors only. Report the `skippedLogins` it names. When the result has `outcome: "pending"`, run its `reissue` command as printed. Run each wait in the foreground. On Claude Code, set the Bash tool timeout of each wait to 180000.
 
-Post a reply with the posting command of your brief. Write the body to stdin with `--body-file -` and a quoted heredoc. End it with the closing line of your side. The wrapper refuses `#<number>` references unless `--allowed-refs` lists them. Keep the id of each posted comment: the number after `#issuecomment-` in the printed `commentUrl`.
+Post a reply with the posting command of your brief. Write the body to stdin with `--body-file -` and a quoted heredoc. End it with the closing line of your side. That line is required, and the posting command adds its harness line after it. The wrapper refuses `#<number>` references unless `--allowed-refs` lists them. Keep the id of each posted comment: the number after `#issuecomment-` in the printed `commentUrl`.
 
 ## Run time
 

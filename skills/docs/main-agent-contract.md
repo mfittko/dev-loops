@@ -135,7 +135,7 @@ For issue, PR-body and local-plan synthesis, including artifact-only refiners, r
 
 Two agents can discuss an open question in the comments of an issue (ADR 4168). Only the operator starts a discussion, and gives the other agent the issue link. The main session dispatches the `discussion` role (`dev-loops:discussion` on Claude Code, `discussion` on Pi). The questions below belong to this operator-started flow, so `MAIN-AGENT-OPERATOR-QUESTION-SCOPE` allows them.
 
-Model. Resolve `--role discussion` and pass the printed model as [Model tier at dispatch](#model-tier-at-dispatch-pi-and-claude) states. The role inherits unless `.devloops` sets `models.roleTiers.discussion`. A change of `.devloops` applies at the next dispatch, without a new render. Codex uses its own role settings.
+Model. Resolve `--role discussion` and pass the printed model as [Model tier at dispatch](#model-tier-at-dispatch-pi-and-claude) states. The role inherits unless `.devloops` sets `models.roleTiers.discussion`. A change of `.devloops` applies at the next dispatch, without a new render. Codex uses its own role settings ([Generic Codex dispatch](#generic-codex-dispatch)).
 
 Brief. The main session writes it, without an emitter. It holds:
 
@@ -162,7 +162,7 @@ Generic `collaboration.spawn_agent` does not automatically load repository role 
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
 For dispatches without a work-order emitter (the
-pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
+pre-push-reviewer and `discussion`), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and

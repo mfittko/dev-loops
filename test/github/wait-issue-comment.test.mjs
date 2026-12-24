@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
+import { writeGhStub } from "../_helpers.mjs";
 import { parseWaitIssueCommentArgs, runCli } from "../../scripts/github/wait-issue-comment.mjs";
 
 const BASE = ["--repo", "o/r", "--issue", "7"];
@@ -65,6 +69,58 @@ test("a budget above 170 seconds returns pending with a reissue that keeps the i
   assert.equal(result.outcome, "pending");
   assert.equal(result.remainingTimeoutSeconds, 1030);
   assert.match(result.reissue, /scripts\/github\/wait-issue-comment\.mjs --repo o\/r --issue 7 --last-read-id 5 --own-ids 6,8 --timeout 1030$/);
+});
+
+test("a last read killed at its bound keeps the previous result and returns pending with the reissue", async () => {
+  let clock = 0;
+  let reads = 0;
+  let out = "";
+  await runCli([...BASE, "--timeout", "1200"], {
+    stdout: { write: (chunk) => { out += chunk; } },
+    now: () => clock,
+    delayImpl: async (ms) => { clock += ms; },
+    runChildImpl: async () => (++reads < 4 ? { code: 0, stderr: "", stdout: "[[]]" } : { code: null, stdout: "", stderr: "", timedOut: true }),
+  });
+  const result = JSON.parse(out);
+  assert.equal(reads, 4);
+  assert.equal(result.status, "timeout");
+  assert.equal(result.outcome, "pending");
+  assert.match(result.reissue, /--timeout 1030$/);
+});
+
+test("the reissue time subtracts the time that the reads took", async () => {
+  let clock = 0;
+  let reads = 0;
+  let out = "";
+  await runCli([...BASE, "--timeout", "1200"], {
+    stdout: { write: (chunk) => { out += chunk; } },
+    now: () => clock,
+    delayImpl: async (ms) => { clock += ms; },
+    runChildImpl: async () => {
+      if (++reads === 4) clock += 10_000;
+      return { code: 0, stderr: "", stdout: "[[]]" };
+    },
+  });
+  assert.match(JSON.parse(out).reissue, /--timeout 1020$/);
+});
+
+test("a later read with no time left starts no gh child", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wait-issue-comment-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(dir, [{ stdout: "[[]]\n" }], { logCalls: true });
+    let clock = 0;
+    let out = "";
+    await runCli([...BASE, "--timeout", "1200"], {
+      env,
+      stdout: { write: (chunk) => { out += chunk; } },
+      now: () => clock,
+      delayImpl: async () => { clock = 176_000; },
+    });
+    assert.equal(JSON.parse(out).outcome, "pending");
+    assert.equal((await readFile(ghLogPath, "utf8")).trim().split("\n").length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a failed GitHub read throws", async () => {
