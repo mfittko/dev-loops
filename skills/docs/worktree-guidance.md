@@ -418,6 +418,49 @@ before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatc
 out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref. `loop validation-record` still refuses at a stale head.
 Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewed PR head against `origin/<PR base>`. A `pre_approval_gate` run refuses with `base_stale_integrate_first`, `base_fetch_failed` or `base_head_unresolved`, writing no artifact. A `draft_gate` run refuses with `base_fetch_failed` or `base_head_unresolved` and records `base_stale_integrate_first` in `baseFreshness` and continues. A `review` run records any non-current status in `baseFreshness` and continues. An unreadable PR base (`base_unresolved`) refuses on every gate.
 
+## Lanes on a base branch other than the default branch
+
+`<M>` is the main checkout and `<W>` the issue worktree. The commands use the base `integration/v2`.
+
+The issue names its base with one body line ``Base branch: `integration/v2` ``. Text after the closing backtick is allowed. The value may also read `origin/<branch>`; startup removes the prefix. `loop startup --issue <n>` then prints `ensure-worktree` with `--base origin/integration/v2`; the line wins over `workflow.baseBranch`. Every line that starts with `Base branch:` counts, except inside a fenced code block. Two such lines, a value without backticks, or a name outside `[A-Za-z0-9._/-]` (or with a leading `-` or `/`, or `..`) stop startup with `base_branch_line_invalid`.
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs loop startup --issue <n>
+dev-loops-run --repo-root <M> cli/index.mjs loop ensure-worktree --repo-root <M> --issue <n> --base origin/integration/v2
+dev-loops-run --repo-root <W> cli/index.mjs loop startup --issue <n> --claim
+dev-loops-run --repo-root <W> cli/index.mjs loop pre-pr-review --scan --base origin/integration/v2 --body-file <body.md> --issue <n>
+dev-loops-run --repo-root <W> cli/index.mjs pr create --repo <owner/name> --base integration/v2 --head issue-<n> --issue <n> --title "<title>" --body-file <body.md>
+dev-loops-run --repo-root <W> cli/index.mjs loop startup --pr <pr> --claim
+```
+
+- The PR body names the issue with one line `Refs #<n> [slice: <id>]` and has no closing keyword. The issue matrix needs a `Slice` column that holds the id, also with one slice, else the checklist step refuses with `SLICE_UNRESOLVED`.
+- The `pre-pr-review` record run (with `--verdict`) takes the same `--base` as the scan.
+- Gates, base refresh and merge use the same commands as for the default branch, because they read the base from the PR. The exception is `scripts/github/resolve-angle-carry-forward.mjs`: it reads `workflow.baseBranch` from the `.devloops` of the PR head, or uses the default branch without that setting. Before the first lane starts, the `.devloops` of the base branch must set `workflow.baseBranch` to that branch (here `integration/v2`).
+- Run the first startup of an issue from the main checkout. A checkout with `workflow.baseBranch` prints that base also for an issue that belongs on the default branch.
+- Restart a lane that has an open PR with `loop startup --pr <pr> --claim`. `loop startup --issue <n>` does not find a `Refs` PR.
+
+After the merge, check that the PR is merged into `integration/v2`. Then close the issue; the next startup or `queue reconcile` moves its card to Done:
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs issue edit --repo <owner/name> --issue <n> --state closed --reason completed
+```
+
+### Synchronization from the default branch
+
+Synchronize when a slice needs a change from `main`, and otherwise once per day in the morning.
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs loop ensure-worktree --repo-root <M> --slug <name> --base origin/integration/v2
+dev-loops-run --repo-root <W> scripts/loop/resolve-pr-conflicts.mjs --base main --json
+dev-loops-run --repo-root <W> cli/index.mjs pr create --repo <owner/name> --base integration/v2 --head <name> --issue <issue> --title "<title>" --body-file <body.md>
+```
+
+- The PR needs an issue whose matrix has a row for its slice id. Use one standing synchronization issue with rows for the slice id `sync`.
+- Run the `pre-pr-review` scan and its record run (with `--verdict`) with the same `--base origin/integration/v2`.
+- An issue-less PR is no alternative: `loop startup --lightweight` refuses a change above the light-mode limits.
+- Merge with `--method merge`. The default squash drops the ancestry, and the next synchronization then repeats the same conflicts.
+- The size budget and the reviewers get the diff `origin/integration/v2...HEAD`. It holds every `main` change since the last synchronization.
+
 ## Fallback when worktrees are unavailable
 
 <!-- rule: WORKTREE-FALLBACK -->
