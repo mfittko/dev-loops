@@ -362,7 +362,8 @@ test("an edited pre_approval_gate log in the main checkout gives exactly one fai
   await withLedgerRepos([undefined], async (repo) => {
     const file = await writeSealedLog(repo, LEDGER_REL, { findings: [REJECTED_ITEM] });
     assert.deepEqual((await probe(repo, CONFIG_NO_FANOUT)).check.failures, []);
-    await editFile(file, '"reject"', '"act"');
+    await writeSealedLog(repo, LEDGER_REL, { findings: [ACT_ITEM] });
+    await editFile(file, '"act"', '"reject"');
     const { enforcement, check } = await probe(repo, CONFIG_NO_FANOUT);
     assert.deepEqual(check.failures, [sealFailure(repo, file)]);
     const skipped = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement, { skipFanoutLedgerCheck: true });
@@ -370,23 +371,27 @@ test("an edited pre_approval_gate log in the main checkout gives exactly one fai
   });
 });
 
-const DRAFT_CONFIG = { gates: { requireFanoutEvidence: true, requireFanoutProvenance: true, draft: { required: true, angles: [{ name: "scope", mandatory: true }] }, preApproval: { required: true } } };
+const DRAFT_CONFIG = { gates: { requireFanoutEvidence: true, requireFanoutProvenance: true, draft: { required: true, angles: [{ name: "scope", mandatory: true }, { name: "docs" }] }, preApproval: { required: true } } };
 
 test("an edited draft_gate log gives one failure and no provenance or coverage failure, from the main or a linked checkout", async () => {
   await withLedgerRepos([undefined, undefined], async (repo, roots) => {
     const provenance = { distinctReviewers: 2, perAngle: [{ angle: "scope", reviewer: "a" }, { angle: "docs", reviewer: "b" }] };
     const file = await writeSealedLog(repo, DRAFT_REL, { findings: [], provenance });
+    await editFile(file, /"perAngle":\[.*\]/, '"perAngle":[]');
+    const assertOnlySealFailure = async () => {
+      for (const cwd of roots) {
+        const enforcement = await buildFanoutEnforcement({
+          repo: "owner/repo", pr: "42", currentHeadSha: HEAD,
+          draftGateMarker: { visible: true, headSha: HEAD, executionMode: "fanout_fanin" }, preApprovalGateMarker: NO_DRAFT_MARKER, config: DRAFT_CONFIG, cwd,
+        });
+        const { failures } = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement);
+        assert.deepEqual(failures, [sealFailure(repo, file, "draft_gate")]);
+      }
+    };
+    await assertOnlySealFailure();
     // A satisfying linked copy must not stop the read before the main copy.
     await writeSealedLog(roots[1], DRAFT_REL, { findings: [], provenance });
-    await editFile(file, /"perAngle":\[.*\]/, '"perAngle":[]');
-    for (const cwd of roots) {
-      const enforcement = await buildFanoutEnforcement({
-        repo: "owner/repo", pr: "42", currentHeadSha: HEAD,
-        draftGateMarker: { visible: true, headSha: HEAD, executionMode: "fanout_fanin" }, preApprovalGateMarker: NO_DRAFT_MARKER, config: DRAFT_CONFIG, cwd,
-      });
-      const { failures } = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement);
-      assert.deepEqual(failures, [sealFailure(repo, file, "draft_gate")]);
-    }
+    await assertOnlySealFailure();
   });
 });
 

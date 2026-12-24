@@ -81,9 +81,12 @@ Optional:
                               executionMode/inlineReason check (including the
                               light-mode inline exception) still applies. Also
                               skips the judge act-list merge checks (open,
-                              unjudged, or unreadable act list). Intended
-                              for server-side/CI callers only; client-side callers
-                              should omit this flag to keep full enforcement.
+                              unjudged, or unreadable act list) and the
+                              edited-log failure (gate_artifact_out_of_band_write:
+                              a seal mismatch of a findings log in the main
+                              checkout). Intended for server-side/CI callers only;
+                              client-side callers should omit this flag to keep
+                              full enforcement.
   --operator-focus-file <path>  Operator focus file of the gate rounds (GATE-EXEC-OPERATOR-FOCUS). The judge
                               act-list check drops each open act item whose fingerprint the file rejects
                               (a "reject:" decision); a "defer" decision or a fixer decline keeps the
