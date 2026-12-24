@@ -36,7 +36,9 @@ before requesting CI/Copilot, and again before merge.
   `Head:` line, a `draft_gate:` line, a `pre_approval_gate:` line (each verdict
   with its recorded head, `earlier head` when it is not current, or `none`; a
   recorded base-merge carry counts as current and prints its origin head without
-  `earlier head`), a
+  `earlier head`; a clean `draft_gate` verdict that names the current head as its
+  fix commit also counts as current and prints the head it was recorded at,
+  without `earlier head`), a
   `Gate boundary:` line and a `Next:` line with the detector's `nextAction`.
   `--json` carries the detector output unchanged in a top-level `gate` key. When
   the detector fails, times out (120 s) or prints no JSON, the text shows one
