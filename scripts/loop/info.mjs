@@ -105,15 +105,36 @@ function runNode(scriptPath, args, cwd) {
   return JSON.parse(stdout);
 }
 
-// The handoff readback must stay read-only: with a run id it would claim or take over the PR runner
-// claim and refresh activeRun.updatedAt, which the lane check reads as activity. Strip the run-id
-// markers and run from the main checkout so no lane run-context file resolves one.
-function runHandoffReadback(args, cwd) {
+// A readback must leave the runner claim alone: with a run id the handoff would claim or take over
+// the claim and refresh activeRun.updatedAt (which the lane check reads as activity), and the gate
+// detector would release it on a terminal next action. Strip the run-id markers and run from the
+// main checkout so no lane run-context file resolves one.
+export function runReadback(scriptPath, args, cwd, exec = execFileSync) {
   const env = { ...process.env };
   for (const marker of ASYNC_CONTEXT_ENV_MARKERS) delete env[marker];
-  const scriptPath = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
-  const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const stdout = exec(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
   return JSON.parse(stdout);
+}
+
+const HANDOFF_SCRIPT = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
+const GATE_SCRIPT = path.join(REPO_ROOT, "scripts/loop/detect-pr-gate-coordination-state.mjs");
+
+function formatGateVerdict({ verdict, headSha, currentHead }) {
+  if (headSha === null) return "none";
+  return `${verdict} at ${currentHead ? "" : "earlier head "}${headSha}`;
+}
+
+function formatGateLines(gate) {
+  if (!gate) return [];
+  // The child's stderr is multi-line; the summary keeps one line.
+  if (gate.error) return [`  Gate: unavailable (${gate.error.trim().replace(/\s*\n\s*/g, " ")})`];
+  return [
+    `  Head: ${gate.currentHeadSha}`,
+    `  draft_gate: ${formatGateVerdict(gate.draftGate)}`,
+    `  pre_approval_gate: ${formatGateVerdict(gate.preApprovalGate)}`,
+    `  Gate boundary: ${gate.gateBoundary}`,
+    `  Next: ${gate.nextAction}`,
+  ];
 }
 
 function formatBranchDisplay(headRefName, baseRefName) {
@@ -254,7 +275,7 @@ function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup =
   return s || m || "unknown";
 }
 
-export function formatPrSummary(prData, handoffResult, branchRules = null) {
+export function formatPrSummary(prData, handoffResult, branchRules = null, gate = null) {
   const lines = [];
   lines.push(`PR #${prData.number}: ${prData.title}`);
   lines.push(`  Branch: ${formatBranchDisplay(prData.headRefName, prData.baseRefName)}`);
@@ -299,9 +320,7 @@ export function formatPrSummary(prData, handoffResult, branchRules = null) {
   if (handoffResult?.action) {
     lines.push(`  Action: ${handoffResult.action}`);
   }
-  if (handoffResult?.nextAction) {
-    lines.push(`  Next: ${handoffResult.nextAction}`);
-  }
+  lines.push(...formatGateLines(gate));
   if (handoffResult?.state) {
     lines.push(`  Loop state: ${handoffResult.state}`);
   }
@@ -362,15 +381,18 @@ export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   return lines.join("\n");
 }
 
-function buildPrInfo(prNumber, repo, cwd) {
-  const prData = ghJson(["pr", "view", String(prNumber), "--repo", repo, "--json", "number,title,body,state,isDraft,headRefName,headRefOid,baseRefName,author,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,url,reviewRequests,reviewDecision"], cwd);
+function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
+  const prData = ghJson(["pr", "view", String(prNumber), "--repo", repo, "--json", "number,title,body,state,isDraft,headRefName,headRefOid,baseRefName,author,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,url,reviewRequests,reviewDecision"], cwd, gh);
+  const read = (scriptPath, args) => {
+    try {
+      return readback(scriptPath, args, cwd);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  };
 
-  let handoffResult = null;
-  try {
-    handoffResult = runHandoffReadback(["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
-  } catch (err) {
-    handoffResult = { error: err instanceof Error ? err.message : String(err) };
-  }
+  const handoffResult = read(HANDOFF_SCRIPT, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
+  const gate = read(GATE_SCRIPT, ["--repo", repo, "--pr", String(prNumber)]);
 
   // ponytail: one page of 100 rules; paginate if a base ever carries more.
   // A closed or merged PR has no mergeability to project.
@@ -380,7 +402,7 @@ function buildPrInfo(prNumber, repo, cwd) {
     try {
       if (prData.baseRefName) {
         const branch = prData.baseRefName.split("/").map(encodeURIComponent).join("/");
-        rules = ghJson(["api", `repos/${repo}/rules/branches/${branch}?per_page=100`], cwd);
+        rules = ghJson(["api", `repos/${repo}/rules/branches/${branch}?per_page=100`], cwd, gh);
       }
     } catch {
       rules = null;
@@ -388,7 +410,7 @@ function buildPrInfo(prNumber, repo, cwd) {
     branchRules = summarizeBranchRules(rules, prData.statusCheckRollup, prData.reviewDecision);
   }
 
-  return { prData, handoffResult, branchRules };
+  return { prData, handoffResult, branchRules, gate };
 }
 
 function detectLinkage(issueNumber, repo, cwd) {
@@ -427,7 +449,7 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
       
       let handoffResult = null;
       try {
-        handoffResult = runHandoffReadback(["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runReadback(HANDOFF_SCRIPT, ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }
@@ -495,7 +517,7 @@ function formatLaneLines(lane) {
   return `\n${lines.join("\n")}`;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, gh = ghSync, readback = runReadback } = {}) {
   const opts = parseCliArgs(argv);
   if (opts.help) { stdout.write(`${USAGE}\n`); return; }
   
@@ -517,12 +539,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
   } else {
     const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
-    const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
+    const { prData, handoffResult, branchRules, gate } = buildPrInfo(opts.pr, repo, cwd, { gh, readback });
 
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, gate, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
-      stdout.write(formatPrSummary(prData, handoffResult, branchRules) + formatLaneLines(lane) + "\n");
+      stdout.write(formatPrSummary(prData, handoffResult, branchRules, gate) + formatLaneLines(lane) + "\n");
     }
   }
 }

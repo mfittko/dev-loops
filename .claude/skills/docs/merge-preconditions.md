@@ -32,6 +32,14 @@ before requesting CI/Copilot, and again before merge.
   `branchRules` object with keys `resolved`, `missingRequiredChecks`,
   `pendingRequiredChecks`, `failedRequiredChecks`, and `operatorApprovals`; it
   is `null` for a PR that is not `OPEN`.
+  `loop info --pr <n>` also runs the gate coordination detector once and prints a
+  `Head:` line, a `draft_gate:` line, a `pre_approval_gate:` line (each verdict
+  with its recorded head, `earlier head` when it is not current, or `none`), a
+  `Gate boundary:` line and a `Next:` line with the detector's `nextAction`.
+  `--json` carries the detector output unchanged in a top-level `gate` key. When
+  the detector fails, times out (120 s) or prints no JSON, the text shows one
+  `Gate: unavailable (<error>)` line and no `Next:` line, `gate` is
+  `{ "error": "..." }`, and the exit code stays 0.
 
 ### Deterministic auto-resolve (additive CHANGELOG and root lockfiles)
 
