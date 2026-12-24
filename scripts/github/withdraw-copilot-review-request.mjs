@@ -65,7 +65,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { isCopilotErrorReview, SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
-import { REVIEW_THREADS_QUERY } from "./capture-review-threads.mjs";
+import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
@@ -235,19 +235,12 @@ async function collectState(args, { env, runChild }) {
     });
 
   // Threads come from GraphQL, not `gh pr view --json`: there is no
-  // `reviewThreads` JSON field, and every other thread-reading script here uses
-  // this query. parseReviewThreads normalizes the connection shape and counts a
-  // missing isResolved as unresolved, so an unfamiliar payload refuses rather
-  // than reading as clean.
-  const { owner, name } = parseRepoSlug(args.repo);
-  const threadsPayload = await ghJson([
-    "api", "graphql",
-    "-f", `query=${REVIEW_THREADS_QUERY}`,
-    "-F", `owner=${owner}`,
-    "-F", `name=${name}`,
-    "-F", `pr=${args.pr}`,
-  ], { env, runChild });
-  const unresolvedThreadCount = parseReviewThreads(threadsPayload).summary.unresolvedThreads;
+  // `reviewThreads` JSON field. The shared reader returns every page.
+  // parseReviewThreads normalizes the connection shape and counts a missing
+  // isResolved as unresolved, so an unfamiliar payload refuses rather than
+  // reading as clean.
+  const threads = await fetchGithubReviewThreadsPayload({ repo: args.repo, pr: args.pr }, { env, runChild });
+  const unresolvedThreadCount = parseReviewThreads(threads).summary.unresolvedThreads;
 
   return {
     copilotRequested,
