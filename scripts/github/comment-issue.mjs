@@ -213,7 +213,7 @@ const GRILL_BOARD_BUDGET_MS = 20000;
 
 // Best-effort board step after a grill results comment: a grill-clean issue of level P0 or P1
 // moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
-// or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
+// or On hold (`queue.statusColumns.on_hold`) stays. Returns the failure text, or null when it succeeded or had nothing to do.
 async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
   // Board config lives at the repo root, whatever subdirectory the command runs from.
   const cwd = resolveRepoRoot(callerCwd);
@@ -260,7 +260,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
     if (board.placement?.ok === false) return board.placement.reason;
     if (board.alreadyPresent && board.status !== nextUp) {
-      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(board.status)) return null;
+      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], columnNames.on_hold ?? "On hold"].includes(board.status)) return null;
       const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status });
       if (moved.skipped) return moved.reason;
       if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
