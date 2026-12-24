@@ -57,6 +57,7 @@ import { viewIssue } from "./view-issue.mjs";
 import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bundle.mjs";
 import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
@@ -771,7 +772,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
   // An angle whose every config entry is `enabled: false` stays undispatched. The match is case-insensitive, like `same`.
   const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
-  // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
+  // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` and `adversarial` are no reviewers.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
   const actAngles = new Set();
@@ -786,7 +787,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const skipped = [];
   for (const m of plan.mustRerun) {
     const raw = typeof m?.angle === "string" ? baseAngleName(m.angle.trim()) : "";
-    if (raw === "" || raw === COPILOT_BODY_ANGLE || known.has(raw.toLowerCase())) continue;
+    if (raw === "" || raw === COPILOT_BODY_ANGLE || (raw === SECOND_MODEL_ANGLE && !configured.some((n) => same(n, raw))) || known.has(raw.toLowerCase())) continue;
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;
