@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { closeGateFindings } from "../../scripts/github/close-gate-findings.mjs";
+import { withPinnedJudgeClusters } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +16,7 @@ import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolv
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
+import { secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
 
 // A judge act list drives the review verdict read from the findings ledger:
 // a non-empty act list keeps the round from clean, whatever the severities.
@@ -63,9 +67,9 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 }
 
 // Answers every gh call the draft_gate ledger path makes and records posted review bodies.
-function makeRunChild(posted, threadNodes = []) {
+function makeRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
   const prJson = JSON.stringify({
-    number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
+    labels, number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
   }) + "\n";
   return async (cmd, args = [], _env, stdin = "") => {
@@ -81,7 +85,7 @@ function makeRunChild(posted, threadNodes = []) {
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: "[]\n", stderr: "" };
-    if (a.includes("pulls/17/files")) return { code: 0, stdout: "[]\n", stderr: "" };
+    if (a.includes("pulls/17/files")) return { code: 0, stdout: `${JSON.stringify(prFiles)}\n`, stderr: "" };
     if (a.includes("--json") && a.includes("headRefOid") && !a.includes("state") && !a.includes("statusCheckRollup")) return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD }) + "\n", stderr: "" };
     if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
     if (a.includes("--json")) return { code: 0, stdout: prJson, stderr: "" };
@@ -89,7 +93,7 @@ function makeRunChild(posted, threadNodes = []) {
   };
 }
 
-async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
+async function post(ledgerPath, verdict, high = 0, reason = "act list test", wrap = (run) => run, labels = undefined) {
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD,
     "--findings-summary", "act list test", "--findings-ledger", ledgerPath,
@@ -100,13 +104,38 @@ async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
   const posted = [];
   try {
     const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), {
-      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted),
+      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: wrap(makeRunChild(posted, [], [], labels)),
     });
     return { result, body: posted.join("\n") };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+test("a posted draft_gate verdict holds the second-model line of the head's stored result", async () => {
+  const resultPath = secondModelResultPath({ tmpRoot: path.join(repoRoot, "tmp"), repo: "owner/repo", pr: 17, headSha: HEAD });
+  await mkdir(path.dirname(resultPath), { recursive: true });
+  await writeFile(resultPath, JSON.stringify({ repo: "owner/repo", pr: 17, headSha: HEAD, status: "completed", reason: null, elapsedSeconds: 4, findings: [] }));
+  try {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeLedger(tempDir, { overallVerdict: "clean", findings: [finding("medium", "reject")] });
+      const derived = await post(ledgerPath, undefined, 0, undefined, undefined, [{ name: "gate:adversarial" }]);
+      assert.equal(derived.error, undefined);
+      assert.match(derived.body, /\*\*Second model:\*\* completed, 0 finding\(s\), 4s/);
+      const unlabeled = await post(ledgerPath, undefined, 0, undefined, undefined, []);
+      assert.equal(unlabeled.error, undefined);
+      assert.match(unlabeled.body, /\*\*Verdict:\*\*/);
+      assert.doesNotMatch(unlabeled.body, /Second model/);
+      const unreadable = await post(ledgerPath, undefined, 0, undefined, (run) => async (cmd, args = [], ...rest) => (
+        args.join(" ").includes("baseRefOid,labels") ? { code: 1, stdout: "", stderr: "boom" } : run(cmd, args, ...rest)
+      ));
+      assert.equal(unreadable.error, undefined);
+      assert.match(unreadable.body, /\*\*Second model:\*\* completed/);
+    }, { prefix: "dev-loops-act-list-second-model-" });
+  } finally {
+    await rm(resultPath, { force: true });
+  }
+});
 
 test("medium and low findings with one judged act derive findings_present and refuse an explicit clean", async () => {
   await withTempDir(async (tempDir) => {
@@ -820,4 +849,37 @@ test("the contradiction refusal counts the guarded act items by distinct fingerp
       },
     );
   }, { prefix: "dev-loops-act-list-recovery-" });
+});
+
+// ADR 4177: no perAngle row exists for `adversarial`, so the fixed-act close could never resolve an inline thread of it.
+test("a second-model act finding at head A opens no inline thread, so head B closes with nothing left open", async () => {
+  await withTempDir(async (tempDir) => {
+    const bytes = JSON.stringify({ findings: [{ reportedSeverity: "high", file: "src/a.mjs", line: 3, summary: "breaks on empty input", trigger: "an empty list" }] });
+    const resultPath = path.join(tempDir, "second-model.json");
+    await writeFile(resultPath, bytes);
+    const order = { secondModelClusterIds: [0], requiredReads: [{ kind: "second-model", path: resultPath, sha256: createHash("sha256").update(bytes).digest("hex") }] };
+    const [pinned] = await withPinnedJudgeClusters([], order);
+    const prFiles = [{ filename: "src/a.mjs", patch: "@@ -1,2 +1,3 @@\n a\n b\n+c" }];
+
+    const postAtA = async (finding) => {
+      const ledgerPath = await writeLedger(tempDir, { overallVerdict: "findings_present", findings: [{ ...finding, judgeDisposition: "act", judgeRationale: "fix it" }] });
+      const posted = [];
+      await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs([
+        "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--findings-summary", "s", "--findings-ledger", ledgerPath,
+        "--next-action", "fix", "--inline-reason", "test", "--findings-severity-counts", JSON.stringify({ high: 1, medium: 0, low: 0, question: 0, nit: 0 }),
+      ]), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted, [], prFiles) });
+      return JSON.parse(posted[0]);
+    };
+    // Control: the same finding with its `line` would open an inline thread.
+    assert.equal((await postAtA({ ...pinned, line: 3 })).comments.length, 1);
+    const review = await postAtA(pinned);
+    assert.equal((review.comments ?? []).length, 0);
+    assert.match(review.body, /src\/a\.mjs:3/);
+
+    const headB = "b".repeat(40);
+    const ledgerPath = path.join(tempDir, "ledger-b.json");
+    await writeFile(ledgerPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: headB, verdict: "clean", loggedAt: "2026-09-24T00:00:00.000Z", findings: [] }));
+    const closed = await closeGateFindings({ ledgerPath }, { env: runIdFreeEnv(), ghCommand: "gh", repoRoot: tempDir, runChild: makeRunChild([]) });
+    assert.equal(closed.unresolvedGateThreadCount, 0);
+  }, { prefix: "dev-loops-act-list-second-model-" });
 });
