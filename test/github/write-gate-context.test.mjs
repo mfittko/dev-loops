@@ -10275,6 +10275,7 @@ test("readsPrBody derives from the angle config and fails closed for an unknown 
     }
     assert.equal(readsPrBody("not-an-angle", config), true, "an unknown angle reads the body");
     assert.equal(readsPrBody("docs", config), false);
+    assert.equal(readsPrBody("holistic", config), false);
     const override = { gates: { draft: { angles: [{ name: "docs", prompt: "Compare the PR body to the docs." }] } } };
     assert.equal(readsPrBody("docs", override), true, "a config override that names the PR body changes the class");
     assert.equal(readsPrBody("docs", { gates: { draft: { angles: [{ name: "docs", prompt: "Docs.", readsPrBody: true }] } } }), true, "the declared attribute");
