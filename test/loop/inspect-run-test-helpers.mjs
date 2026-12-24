@@ -66,7 +66,7 @@ export async function writeGhStub(tempDir, {
       ...entries(4, ["api", "repos/owner/repo/pulls/55/comments?per_page=100"], comments),
       ...entries(4, ["api", "repos/owner/repo/pulls/55/commits?per_page=100"], commits),
       ...threadPages.flat(),
-      // Read only when the latest Copilot review is off the current head.
+      // Read only when the rollup is green and a Copilot review is on another commit.
       ...(checkRuns ? entries(4, ["api", `repos/owner/repo/commits/${prView.headRefOid}/check-runs?per_page=100`], checkRuns) : []),
       ...(statuses ? entries(4, ["api", `repos/owner/repo/commits/${prView.headRefOid}/status?per_page=100`], statuses) : []),
     ],
