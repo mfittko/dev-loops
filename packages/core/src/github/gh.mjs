@@ -43,6 +43,19 @@ export function parseJsonText(text, { label } = {}) {
   }
 }
 
+/**
+ * Flatten a `--paginate --slurp` payload (an array of per-page arrays). Other arrays pass through, non-arrays give [].
+ *
+ * @param {unknown} payload
+ * @returns {any[]}
+ */
+export function flattenPaginatedSlurp(payload) {
+  if (Array.isArray(payload) && payload.every((p) => Array.isArray(p))) {
+    return payload.flat();
+  }
+  return Array.isArray(payload) ? payload : [];
+}
+
 /** The typed error for a second secondary rate limit; `prefix` is the caller's documented message prefix. */
 export function rateLimitedError(prefix, detail, cause) {
   return Object.assign(new Error(`${prefix}: ${String(detail).trim()}`), { code: "RATE_LIMITED", resetAt: null, cause });
