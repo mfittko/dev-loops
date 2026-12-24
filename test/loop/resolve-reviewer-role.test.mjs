@@ -575,7 +575,27 @@ test("Pi role resolver prints the mapped model, null when unmapped, and null wit
   }
 });
 
-const CLAUDE_ROLES = ["developer", "docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
+test("the discussion role inherits by default, also next to a gate angle of the same name, and takes models.roleTiers.discussion", async () => {
+  const base = { version: 1, models: { tiers: { high: { claude: "claude-high", pi: "pi-high" } } } };
+  const angle = { gates: { draft: { angles: [{ name: "discussion", persona: "review", prompt: "Discuss." }] } } };
+  const dir = await makeFixtureRepo();
+  try {
+    for (const harness of ["claude", "pi"]) {
+      for (const [config, expected] of [
+        [base, null],
+        [{ ...base, ...angle }, null],
+        [{ ...base, models: { ...base.models, roleTiers: { discussion: "high" } } }, `${harness}-high`],
+      ]) {
+        await writeFile(path.join(dir, ".devloops"), JSON.stringify(config));
+        const result = runCli(["--role", "discussion", "--harness", harness], { cwd: dir });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(parseJson(result.stdout).model, expected, `${harness} ${JSON.stringify(config)}`);
+      }
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+const CLAUDE_ROLES = ["developer","docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
 const TIERED_DEVLOOPS = "version: 1\nmodels:\n  tiers:\n    low:\n      claude: sonnet\n  roleTiers:\n    dev-loop: low\n    gate-coordinator: low\n";
 function claudeModel(dir, role) {
   const r = runCli(["--role", role, "--harness", "claude"], { cwd: dir });

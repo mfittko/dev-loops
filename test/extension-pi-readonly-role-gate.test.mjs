@@ -230,6 +230,10 @@ test("the Pi pull-line matcher agrees with the Claude gate's parseSanctionedPull
   }
 });
 
+test("the plugin-namespaced discussion role resolves and keeps bash", async () => {
+  assert.deepEqual(await callWith(tag("dev-loops:discussion"), "dev-loops-run scripts/github/wait-issue-comment.mjs --help"), { block: false });
+});
+
 test("the role comes from the tag in prefix or appended form, and the env marker is gone", async () => {
   assert.equal((await callWith(`${tag("judge")}\n\nYou are a judge.`, "cat README.md")).block, true);
   assert.equal((await callWith(`Base prompt.\n\n${tag("judge")}`, "cat README.md")).block, true);

@@ -337,7 +337,7 @@ The inventory counts tracked files at the capture revision. With the capture che
 | --- | --- | ---: |
 | Project context | `:(glob)**/AGENTS.md`, `:(glob)**/CLAUDE.md` | 1 |
 | Copilot project context | `.github/copilot-instructions.md` | 1 |
-| Agent definitions | `agents/*.agent.md` | 9 |
+| Agent definitions | `agents/*.agent.md` | 10 |
 | Role template sources | `agents/templates/*.md` | 7 |
 | Command sources | `commands/*.command.md` | 11 |
 | Skills | `:(glob)skills/*/SKILL.md` | 8 |
