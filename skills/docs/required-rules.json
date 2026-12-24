@@ -289,6 +289,11 @@
       "id": "EPIC-REFINEMENT-SERIAL-PHASE-GATE"
     },
     {
+      "id": "EXTERNAL-REVIEW-JUDGE-BEFORE-FIX",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator runs the judge pass before a --threads-file fixer emission; no script refuses an emission without it (PURPOSE-GUIDANCE-FIRST). The rule body in copilot-pr-followup/SKILL.md owns the steps"
+    },
+    {
       "id": "FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING"
     },
     {
