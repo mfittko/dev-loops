@@ -6,7 +6,7 @@ You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at on
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
 On `review`, step 2c captures the earlier items and step 3 decides the round (ADR 2149). When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), skip step 2c and add no `--known-findings`, because that round takes no known findings. Otherwise add `--known-findings "$F/threads.json"` to the step 3 command, then read `jq -c '.scope | {followUpRound, fullRoundReason}' <path>`. On a `followUpRound` with carried angles, set `CARRIED` from `jq -c '.fanout.preflight.carriedAngles' <path>` and `PLAN="$G/$GATE-$H.carry-forward-plan.json"`, and treat the round as a carry-forward round in steps 7 and 10.
 <!-- /section -->
-Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). Redirecting step stdout with `>` into literal `$W/tmp/` paths is sanctioned; the redirect ban covers tracked files.
+Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER); without `jq`, use your file-read tool. `>` into literal `$W/tmp/` paths is sanctioned.
 
 ## Variables
 
@@ -70,7 +70,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Pass `--ci-file`, the result of step 6.
    `dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"`
 <!-- /section -->
-   Read `jq -c '{count, maxConcurrent}' "$F/emit.json"` and `jq -r '.units[] | .scope, .dispatchPrompt' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
+   Never re-run it to view output, also with `--jq`: that breaks the round. Read `jq -r '.count, .maxConcurrent, (.units[]|.scope,.dispatchPrompt)' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Join each wave before the next.
 9. Dispatch and join one wave.
    Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). Pass a non-null model only, and dispatch only on exit 0 (step 12 too).
