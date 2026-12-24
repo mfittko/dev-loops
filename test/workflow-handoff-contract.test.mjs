@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
+import * as handoffEnvelope from "../packages/core/src/loop/handoff-envelope.mjs";
 
 const templatePath = path.resolve("skills/docs/workflow-handoff-contract.md");
 
@@ -35,16 +36,13 @@ test("workflow-handoff-contract documents three authoritative sources", async ()
   assert.match(content, /Gate state/i);
 });
 
-test("workflow-handoff-contract includes acceptance template table", async () => {
+test("workflow-handoff-contract names the exported acceptance and stop rule tables", async () => {
   const content = await readTemplate();
 
-  // Each strategy+gate combo must be documented
-  assert.match(content, /copilot_pr_followup.*draft/i);
-  assert.match(content, /copilot_pr_followup.*watch/i);
-  assert.match(content, /copilot_pr_followup.*pre-approval/i);
-  assert.match(content, /final_approval/i);
-  assert.match(content, /local_implementation/i);
-  assert.match(content, /issue_intake/i);
+  for (const name of ["ACCEPTANCE_TEMPLATES", "STRATEGY_DEFAULT_STOP_RULES"]) {
+    assert.ok(content.includes(`\`${name}\``), name);
+    assert.ok(handoffEnvelope[name], `${name} must be exported`);
+  }
 });
 
 test("workflow-handoff-contract documents stop rules derivation", async () => {
