@@ -329,6 +329,10 @@ for (const [name, forge] of Object.entries({
 test("counts only the exact HEAD lines when a pushed branch x/HEAD points at a lane commit", () => {
   const repo = makeLaneHook();
   repo.git("push", "-q", "origin", "pr:refs/heads/x/HEAD");
+  // Git lists the exact HEAD lines first, so the answer is reordered to put the branch line ahead of them.
+  const lsRemote = () => `${repo.lane}\trefs/heads/x/HEAD\n${repo.git("ls-remote", "--symref", "origin", "HEAD")}\n`;
+  const check = repo.check;
+  repo.check = () => check({ runGit: runner({ "ls-remote": lsRemote }) });
   assertLaneRefused(repo);
 });
 
@@ -356,15 +360,19 @@ function runner(answers = {}, calls = []) {
   };
 }
 
-for (const [name, answers] of Object.entries({
-  "read": { "ls-remote": () => { throw new Error("no route to origin"); } },
-  "fetched": { fetch: () => { throw new Error("fetch failed"); } },
-  "resolved from exact HEAD lines": { "ls-remote": () => `ref: refs/heads/main\trefs/heads/x/HEAD\n${"0".repeat(40)}\trefs/heads/x/HEAD\n` },
+for (const [name, { answers, reason }] of Object.entries({
+  "read": { answers: () => ({ "ls-remote": () => { throw new Error("no route to origin"); } }), reason: /no route to origin/ },
+  "fetched": { answers: () => ({ fetch: () => { throw new Error("fetch failed"); } }), reason: /fetch failed/ },
+  "resolved from exact HEAD lines": {
+    answers: (lane) => ({ "ls-remote": () => `ref: refs/heads/main\trefs/heads/x/HEAD\n${lane}\trefs/heads/x/HEAD\n` }),
+    reason: /named no default branch/,
+  },
 })) {
   test(`fails closed when the default branch cannot be ${name}`, () => {
     const repo = makeLaneHook();
-    const refusal = repo.check({ runGit: runner(answers) });
+    const refusal = repo.check({ runGit: runner(answers(repo.lane)) });
     assert.match(refusal.reason, /could not be evaluated/);
+    assert.match(refusal.reason, reason);
     assert.equal(refusal.recovery, OPERATOR_PATH_EVALUATION_RECOVERY);
   });
 }
