@@ -762,6 +762,11 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       || provenanceConsistencyError(ledger.provenance))) {
     throw new Error("Supply a settled fan-out review ledger for this repo, PR and head. Rerun the scoped review if the head moved.");
   }
+  // An amended text can differ from the reviewer's, so it is no evidence that an earlier finding did not recur.
+  if (ledger?.amendments !== undefined) {
+    const recovery = `rerun \`gate write-findings-log --repo ${repo} --pr ${pr} --gate review --head-sha ${headSha} --findings-file <the round's fan-in ledger.json>\`, then rerun this command with --ledger and the path that write returns`;
+    throw Object.assign(new Error(`Amended review ledger refused: its finding text was changed with --amend-text. Recovery: ${recovery}.`), { recovery });
+  }
   const target = { repo, pr, headSha };
   const evidence = ledger ? await readVerificationEvidence(target, ledger, repoRoot) : null;
   const assertCurrent = async () => {
@@ -1315,7 +1320,7 @@ async function main() {
     const result = await closeGateFindings(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }
