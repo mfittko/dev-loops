@@ -50,17 +50,18 @@ export async function startListener({ createClient, outbox, write = (text) => pr
   const print = (value) => write(`${JSON.stringify(value)}\n`);
   let lost = false;
   let client;
-  const connect = async (next, name) => {
+  const connect = async (next, name, sessionId) => {
     next.on("error", () => {}); // the "disconnected" event reports a dead connection
-    await next.connect(registration(name));
+    await next.connect(registration(name), sessionId);
   };
+  const alreadyConnected = () => refusal(`a session named ${NAME} is already connected`, `Stop the running listener, or keep using it. To replace it, stop it and run \`${COMMAND}\`.`);
   try {
     // A separate probe lists the sessions first, so the fixed name is registered only when it is free.
     const probe = createClient();
     await connect(probe, `${NAME}-probe`);
     const held = (await probe.listSessions()).some((session) => session.name === NAME);
     await probe.disconnect();
-    if (held) throw refusal(`a session named ${NAME} is already connected`, `Stop the running listener, or keep using it. To replace it, stop it and run \`${COMMAND}\`.`);
+    if (held) throw alreadyConnected();
     client = createClient();
     // Attached before connect: the broker delivers queued messages at registration.
     client.on("message", (from, message) => print({ at: now().toISOString(), from: from.name, fromId: from.id, cwd: from.cwd, id: message.id, expectsReply: message.expectsReply === true, text: message.content.text }));
@@ -68,9 +69,11 @@ export async function startListener({ createClient, outbox, write = (text) => pr
       lost = true;
       print({ ok: false, error: `the intercom connection is lost: ${error.message}`, recovery: `Check the Pi session, then restart the listener with \`${COMMAND}\`; it sends the pending files again.` });
     });
-    await connect(client, NAME);
+    // Fixed session id: the Pi receiver drops a duplicate by (sender session id, message id).
+    await connect(client, NAME, NAME);
   } catch (error) {
     if (error.recovery) throw error;
+    if (error.code === "E_SESSION_HELD") throw alreadyConnected();
     throw refusal(`cannot reach the intercom broker: ${error.message}`, `Start a Pi session with pi-intercom on this host and account, then run \`${COMMAND}\`. Until then use the handover file.`);
   }
 
@@ -84,6 +87,7 @@ export async function startListener({ createClient, outbox, write = (text) => pr
   const sendFile = async (name) => {
     const file = path.join(outbox, name);
     let reason;
+    let unconfirmed = false;
     try {
       const bytes = readFileSync(file);
       const { to, text } = JSON.parse(bytes.toString("utf8")) ?? {};
@@ -91,14 +95,20 @@ export async function startListener({ createClient, outbox, write = (text) => pr
       // The id depends on name and bytes only, so a resend after a crash is a duplicate the receiver drops.
       const messageId = createHash("sha256").update(`${name}\0`).update(bytes).digest("hex");
       const result = await client.send(to, { text: `${SENDER_LINE}\n${text}`, messageId });
-      if (!result.delivered) reason = result.reason ?? "delivery failed";
+      if (!result.delivered) {
+        reason = result.reason ?? "delivery failed";
+        unconfirmed = result.outcomeKnown === false;
+      }
     } catch (error) {
       if (lost || !client.isConnected()) return; // stays pending for the restart
       reason = error.message;
+      unconfirmed = reason === "Send timeout";
     }
     rename(file, `${file}.${reason === undefined ? "sent" : "failed"}`);
     if (reason === undefined) return;
-    print({ file, reason, recovery: "Write the file again with `to` set to a live session id from the session list." });
+    print({ file, reason, recovery: unconfirmed
+      ? "Check GitHub and the Pi session before writing the file again, because the message may still arrive."
+      : "Write the file again with `to` set to a live session id from the session list." });
     await printSessions();
   };
 

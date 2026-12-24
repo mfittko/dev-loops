@@ -21,11 +21,13 @@ function stubBroker({ send = async () => ({ delivered: true }), connect } = {}) 
   const sent = [];
   const clients = [];
   let next = 0;
+  const connects = [];
   const createClient = () => {
     const client = new EventEmitter();
-    client.connect = async (registration) => {
+    client.connect = async (registration, sessionId) => {
+      connects.push({ name: registration.name, sessionId });
       if (connect) await connect(registration);
-      client.sessionId = `s-${++next}`;
+      client.sessionId = sessionId ?? `s-${++next}`;
       sessions.set(client.sessionId, { id: client.sessionId, ...registration });
     };
     client.disconnect = async () => { sessions.delete(client.sessionId); };
@@ -35,7 +37,7 @@ function stubBroker({ send = async () => ({ delivered: true }), connect } = {}) 
     clients.push(client);
     return client;
   };
-  return { createClient, sent, sessions, clients, listener: () => clients.at(-1) };
+  return { createClient, sent, sessions, clients, connects, listener: () => clients.at(-1) };
 }
 
 const capture = () => { const lines = []; return { lines, write: (text) => lines.push(JSON.parse(text)) }; };
@@ -89,11 +91,11 @@ for (const [name, body, reason] of [
   ["no `text`", { to: "pi" }, /needs a non-empty `to` and `text`/u],
   ["null", "null", /needs a non-empty/u],
   ["a failed delivery", { to: "gone", text: "x" }, /Session not found/u],
-  ["a send that throws while connected", { to: "boom", text: "x" }, /Send timeout/u],
+  ["a send that throws while connected", { to: "boom", text: "x" }, /write failed/u],
 ]) {
   test(`${name} renames the file to .failed and prints the file, the reason and the recovery`, async () => {
     const broker = stubBroker({ send: async (to) => {
-      if (to === "boom") throw new Error("Send timeout");
+      if (to === "boom") throw new Error("write failed");
       return { delivered: false, reason: "Session not found" };
     } });
     const { listener, outbox, out } = await start(broker);
@@ -107,6 +109,29 @@ for (const [name, body, reason] of [
   });
 }
 
+for (const [name, send] of [
+  ["an unconfirmed delivery", async () => ({ delivered: false, outcomeKnown: false, reason: "no receipt" })],
+  ["a send timeout while connected", async () => { throw new Error("Send timeout"); }],
+]) {
+  test(`${name} renames the file to .failed with a check-first recovery`, async () => {
+    const { listener, outbox, out } = await start(stubBroker({ send }));
+    put(outbox, "001-a.json", { to: "pi", text: "x" });
+    await listener.drain();
+    assert.deepEqual(readdirSync(outbox), ["001-a.json.failed"]);
+    assert.match(out.lines.find((line) => line.file !== undefined).recovery, /Check GitHub and the Pi session before writing the file again, because the message may still arrive/u);
+  });
+}
+
+test("a fixed session id held by a live process refuses as already connected", async () => {
+  const broker = stubBroker({ connect: async (registration) => {
+    if (registration.name === "claude-code-orchestrator") throw Object.assign(new Error("Intercom session is held by live process 1"), { code: "E_SESSION_HELD" });
+  } });
+  const out = capture();
+  assert.equal(await runListener([], { load: async () => broker.createClient, outbox: temp(), write: out.write }), 1);
+  assert.match(out.lines[0].error, /already connected/u);
+  assert.match(out.lines[0].recovery, /Stop the running listener/u);
+});
+
 test("a restart after a crash before the rename sends the same file again with the same messageId", async () => {
   const broker = stubBroker();
   const first = await start(broker, { rename: () => { throw new Error("crash"); } });
@@ -117,6 +142,10 @@ test("a restart after a crash before the rename sends the same file again with t
   await second.listener.drain();
   assert.equal(broker.sent.length, 2);
   assert.equal(broker.sent[0].messageId, broker.sent[1].messageId);
+  // The Pi receiver drops a duplicate by (sender session id, message id); the probes keep random ids.
+  const ids = (main) => broker.connects.filter((c) => (c.name === "claude-code-orchestrator") === main).map((c) => c.sessionId);
+  assert.deepEqual(ids(true), ["claude-code-orchestrator", "claude-code-orchestrator"]);
+  assert.deepEqual(ids(false), [undefined, undefined]);
 });
 
 test("a rerun over a folder of .sent and .failed files sends nothing", async () => {
