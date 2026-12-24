@@ -30,12 +30,12 @@ test("the rule pins the refusal surfaces and names the decision record and the o
   assert.doesNotMatch(row, /pr waive-/u);
 });
 
-test("the decision record contract lists four trigger classes and drops the contract-doc trigger and the standing-waiver section", () => {
+test("the decision record contract lists five trigger bullets and drops the contract-doc trigger and the standing-waiver section", () => {
   const doc = read("skills/docs/decision-record-contract.md");
-  const [, afterLead] = doc.split("The four trigger classes are:\n");
+  const [, afterLead] = doc.split("The trigger classes are:\n");
   assert.ok(afterLead, "lead-in is missing");
   const bullets = afterLead.split("\n\n")[0].split("\n").filter((l) => l.startsWith("- "));
-  assert.equal(bullets.length, 4);
+  assert.equal(bullets.length, 5);
   assert.doesNotMatch(doc, /Standing waiver for contract-doc triggers/u);
   assert.doesNotMatch(doc, /pr waive-/u);
   assert.match(doc, /`adrTripwireWaiver` key is a hard cut/u);
