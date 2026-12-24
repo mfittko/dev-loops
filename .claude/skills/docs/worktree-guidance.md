@@ -434,6 +434,7 @@ dev-loops-run --repo-root <W> cli/index.mjs loop startup --pr <pr> --claim
 ```
 
 - The PR body names the issue with one line `Refs #<n> [slice: <id>]` and has no closing keyword. The issue matrix needs a `Slice` column that holds the id, also with one slice, else the checklist step refuses with `SLICE_UNRESOLVED`.
+- The `pre-pr-review` record run (with `--verdict`) takes the same `--base` as the scan.
 - Gates, base refresh and merge use the same commands as for the default branch, because they read the base from the PR.
 - Run the first startup of an issue from the main checkout. A checkout with `workflow.baseBranch` prints that base also for an issue that belongs on the default branch.
 - Restart a lane that has an open PR with `loop startup --pr <pr> --claim`. `loop startup --issue <n>` does not find a `Refs` PR.
@@ -455,6 +456,7 @@ dev-loops-run --repo-root <W> cli/index.mjs pr create --repo <owner/name> --base
 ```
 
 - The PR needs an issue whose matrix has a row for its slice id. Use one standing synchronization issue with rows for the slice id `sync`.
+- Run the `pre-pr-review` scan and its record run (with `--verdict`) with the same `--base origin/integration/v2`.
 - An issue-less PR is no alternative: `loop startup --lightweight` refuses a change above the light-mode limits.
 - Merge with `--method merge`. The default squash drops the ancestry, and the next synchronization then repeats the same conflicts.
 - The size budget and the reviewers get the diff `origin/integration/v2...HEAD`. It holds every `main` change since the last synchronization.

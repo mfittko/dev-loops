@@ -10,7 +10,7 @@ ADR 0284 item 3 makes the validation seams check the default branch and the verd
 
 ## Decision
 
-1. `gate resolve-validation --base <branch>` uses `origin/<branch>` for the stale-base check and the changed-path diff. The gate coordinator passes the PR base. Without the flag the step uses `origin/HEAD`.
+1. `gate resolve-validation --base <branch>` uses `origin/<branch>` for the stale-base check and the changed-path diff. The gate coordinator passes the PR base. Outside `draft_gate`, a named base that cannot be checked resolves incomplete with `trusted_base_fetch_failed`. Without the flag the step uses `origin/HEAD`.
 2. An issue body line ``Base branch: `<branch>` `` makes `loop startup` print `--base origin/<branch>` for the worktree. `--input` cannot set the value.
 
 [ADR 0299](./0299-stale-base-round-post-and-coordination-guard.md) and [ADR 0326](./0326-draft-gate-runs-at-a-stale-base.md) stay in force: a `draft_gate` run is not refused at a stale head. The validation config still comes only from the default branch (ADR 0137). `loop validation-record` keeps the check against the default branch.

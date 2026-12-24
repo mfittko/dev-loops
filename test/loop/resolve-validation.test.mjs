@@ -1434,9 +1434,22 @@ test("--base is repeated in the trusted-base recovery command", async () => {
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
-test("--base refuses a missing, repeated or non-plain branch name", () => {
+test("--base that is not on origin is incomplete at pre_approval_gate and unchecked at draft_gate", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    const result = await resolveValidation(preApproval(headSha, ["--base", "no-such-branch"]), { repoRoot });
+    assert.equal(result.status, "incomplete");
+    assert.match(result.reason, /^trusted_base_fetch_failed: .*origin\/no-such-branch \(base_fetch_failed\)/);
+    assert.match(result.recovery, /resolve-validation .*--base no-such-branch/);
+    const draft = parseResolveValidationArgs([...args(headSha, "targeted"), "--suite", "test:scripts", "--base", "no-such-branch"]);
+    assert.equal((await resolveValidation(draft, { repoRoot })).status, "complete");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base refuses a missing, repeated or invalid branch name and accepts any origin branch name", () => {
   const rest = args("a".repeat(40));
-  for (const extra of [["--base"], ["--base="], ["--base", "-x"], ["--base", "/x"], ["--base", "a..b"], ["--base", "a b"], ["--base", "a;id"], ["--base", "a", "--base", "b"]]) {
+  for (const extra of [["--base"], ["--base="], ["--base", "-x"], ["--base", "HEAD"], ["--base", "a..b"], ["--base", "a b"], ["--base", "a~1"], ["--base", "a", "--base", "b"]]) {
     assert.throws(() => parseResolveValidationArgs([...rest, ...extra]), /--base/, extra.join(" "));
   }
+  assert.equal(parseResolveValidationArgs([...rest, "--base", "release+1"]).base, "release+1");
 });

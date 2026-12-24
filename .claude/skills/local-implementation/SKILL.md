@@ -80,10 +80,12 @@ dev-loops-run cli/index.mjs loop pre-flight-gate --expected-branch <working-bran
 Before creating or reusing a worktree for local implementation, use the canonical lifecycle entrypoint (`WORKTREE-CREATE-PROVISION`, see [Worktree usage guidance](../docs/worktree-guidance.md#create-or-reuse--provision-ensure-worktreemjs)):
 
 ```sh
-dev-loops-run cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>
+dev-loops-run cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n> [--base origin/<branch>]
 ```
 
-(source-repo fallback: `dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>`)
+(source-repo fallback: `dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
+
+Pass the `--base` that startup printed, or `origin/<branch>` for the branch of the issue's `Base branch:` line.
 
 This validates worktree isolation (the checkout's `node_modules/@dev-loops/core` resolves to its own `packages/core`; `tmp/worktrees/` is the recommended default, not the enforced condition) and branch identity (current branch matches the working branch). `--check-subagents` is advisory: it reports subagent availability and fails open. If the gate fails, **stop and fix the violation** before proceeding; do not bypass it in normal workflow execution.
 
