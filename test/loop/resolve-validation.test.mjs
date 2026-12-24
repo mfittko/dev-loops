@@ -1375,9 +1375,11 @@ test("--base stays incomplete for a head that lacks commits of that base, also w
   const { repoRoot } = await integrationFixture();
   try {
     execFileSync("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: repoRoot });
-    const result = await resolveValidation(preApproval(headOf(repoRoot), ["--base=integration/v2"]), { repoRoot });
-    assert.equal(result.status, "incomplete");
-    assert.match(result.reason, /^base_stale_integrate_first: head [0-9a-f]{40} does not contain origin\/integration\/v2/);
+    for (const base of ["integration/v2", "origin/integration/v2"]) {
+      const result = await resolveValidation(preApproval(headOf(repoRoot), [`--base=${base}`]), { repoRoot });
+      assert.equal(result.status, "incomplete", base);
+      assert.match(result.reason, /^base_stale_integrate_first: head [0-9a-f]{40} does not contain origin\/integration\/v2/, base);
+    }
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -1468,8 +1470,11 @@ test("a draft_gate run with --base names that base in the stale-head note", asyn
 
 test("--base refuses a missing, repeated or invalid branch name and accepts any origin branch name", () => {
   const rest = args("a".repeat(40));
-  for (const extra of [["--base"], ["--base="], ["--base", "-x"], ["--base", "HEAD"], ["--base", "a..b"], ["--base", "a b"], ["--base", "a~1"], ["--base", "a", "--base", "b"]]) {
+  for (const extra of [["--base"], ["--base="], ["--base", "-x"], ["--base", "HEAD"], ["--base", "a..b"], ["--base", "a b"], ["--base", "a~1"], ["--base", "a", "--base", "b"], ["--base", "origin/HEAD"], ["--base", "origin/"]]) {
     assert.throws(() => parseResolveValidationArgs([...rest, ...extra]), /--base/, extra.join(" "));
+  }
+  for (const base of ["integration/v2", "origin/integration/v2"]) {
+    assert.equal(parseResolveValidationArgs([...rest, "--base", base]).base, "integration/v2", base);
   }
   assert.equal(parseResolveValidationArgs([...rest, "--base", "release+1"]).base, "release+1");
 });

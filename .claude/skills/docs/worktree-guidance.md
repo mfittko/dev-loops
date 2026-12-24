@@ -435,7 +435,7 @@ dev-loops-run --repo-root <W> cli/index.mjs loop startup --pr <pr> --claim
 
 - The PR body names the issue with one line `Refs #<n> [slice: <id>]` and has no closing keyword. The issue matrix needs a `Slice` column that holds the id, also with one slice, else the checklist step refuses with `SLICE_UNRESOLVED`.
 - The `pre-pr-review` record run (with `--verdict`) takes the same `--base` as the scan.
-- Gates, base refresh and merge use the same commands as for the default branch, because they read the base from the PR.
+- Gates, base refresh and merge use the same commands as for the default branch, because they read the base from the PR. The exception is `scripts/github/resolve-angle-carry-forward.mjs`: it reads `workflow.baseBranch` from the `.devloops` of the PR head, or uses the default branch without that setting. Before the first lane starts, the `.devloops` of the base branch must set `workflow.baseBranch` to that branch (here `integration/v2`).
 - Run the first startup of an issue from the main checkout. A checkout with `workflow.baseBranch` prints that base also for an issue that belongs on the default branch.
 - Restart a lane that has an open PR with `loop startup --pr <pr> --claim`. `loop startup --issue <n>` does not find a `Refs` PR.
 

@@ -11,7 +11,7 @@ import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
 import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
-import { isBranchName } from "../lib/anchor-base-ref.mjs";
+import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -62,7 +62,7 @@ export function parseResolveValidationArgs(argv) {
   let base;
   if (baseIndices.length > 0) {
     const inlineBase = args[baseIndices[0]].startsWith("--base=");
-    base = inlineBase ? args[baseIndices[0]].slice("--base=".length) : args[baseIndices[0] + 1];
+    base = normalizeBaseBranch(inlineBase ? args[baseIndices[0]].slice("--base=".length) : args[baseIndices[0] + 1]);
     if (baseIndices.length !== 1 || !isBranchName(base, { allowSlash: true })) throw new Error("--base takes one branch name");
     args.splice(baseIndices[0], inlineBase ? 1 : 2);
   }
