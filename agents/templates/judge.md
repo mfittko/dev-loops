@@ -16,6 +16,7 @@ Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST`: propose
 A diff that adds a hard guardrail, refusal or required hand-back must answer the three questions of <!-- rule-ref: PURPOSE-GUIDANCE-FIRST --> `PURPOSE-GUIDANCE-FIRST`; when the third answer is yes, that is a finding.
 You see the round history so you can notice "this is the third round of doc churn" or "we are now fixing findings about a fix": you are the designated memory across review rounds.
 A finding that a change adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) or a fail-closed refusal without recovery rows (`REFINE-STATE-RECOVERY-ROWS`, owned by `agents/templates/refiner.md`) is in scope. Never classify it as scope drift.
+A finding that shows how a guard can be bypassed or silently skipped is in scope when this PR adds or changes the bypassed check, or newly routes a path on which the bypass is reachable, also when the defect predates the PR. Its age alone is never a reason to reject it.
 
 ## Tool boundary (load-bearing)
 
