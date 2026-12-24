@@ -20,7 +20,10 @@ function mergePagedArray(result, key) {
   return pages.flatMap((p) => p[key]);
 }
 
-/** Every check run and commit status of one head SHA; a list is null when its read failed. */
+/**
+ * Every check run and commit status of one head SHA. A list is null when gh exited non-zero, the JSON is invalid or a
+ * page has no list. A runner rejection (RATE_LIMITED, spawn error) is thrown.
+ */
 export async function readHeadCi({ repo, headSha }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const [checkRunsResult, statusesResult] = await Promise.all([
     runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-runs?per_page=100`], env), // spawn-timeout:allow moved read, stays unbounded as before
