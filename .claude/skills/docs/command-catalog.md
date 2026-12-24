@@ -136,6 +136,7 @@ Output filtering:
 - `scripts/loop/inspect-run-viewer.mjs` (`inspect viewer`: Start inspection viewer): ` Usage: inspect-run-viewer.mjs [--repo <owner/name>] `
 - `scripts/loop/inspect-run.mjs` (`inspect run`: Inspect run state): ` Usage: inspect-run.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/judge-pass.mjs` (`gate judge-pass`: Derive the fixer act list from the judge verdict (fan-in → judge → fixer)): ` Usage: judge-pass.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --findings-file <path> --judge-verdict <path> --judge-plan <path> [--out <act-list-path>] [--ledger-out <path>] [--repo-root <path>] [--tmp-root <path>] [--context-tmp-root <path>] `
+- `scripts/loop/loop-board.mjs` (`loop board`: Print the read-only loop board: live or recent PR units and pending operator actions): ` Usage: loop board [--repo <owner/name>] [--json] `
 - `scripts/loop/match-copilot-threads-to-gate-findings.mjs`: ` Usage: match-copilot-threads-to-gate-findings.mjs --threads <jsonl> --repo <owner/name> [--findings-root <dir>] [--repo-root <dir>] `
 - `scripts/loop/outer-loop.mjs` (`loop outer`: Run outer-loop detection): ` Usage: outer-loop.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/path-exists.mjs` (`loop path-exists`: Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)): ` Usage: path-exists.mjs --path <path> `
@@ -147,6 +148,7 @@ Output filtering:
 - `scripts/loop/print-gates.mjs`: ` Usage: print-gates.mjs (no flags; prints the configured gates and their angles for the current directory) `
 - `scripts/loop/provision-worktree.mjs`: ` Usage: provision-worktree.mjs --worktree-path <p> --repo-root <p> `
 - `scripts/loop/record-pre-pr-review.mjs` (`loop pre-pr-review`: Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only): ` Usage: record-pre-pr-review.mjs --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> [--rationale-file <file>] [sweep flags] `
+- `scripts/loop/refresh-pr-base.mjs`: ` Usage: refresh-pr-base.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/rendered-artifact-ci-changes.mjs`: ` Usage: rendered-artifact-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/resolve-dev-loop-startup.mjs` (`loop startup`: Resolve dev-loop startup bundle): ` Usage: resolve-dev-loop-startup.mjs --issue <number> | resolve-dev-loop-startup.mjs --pr <number> | resolve-dev-loop-startup.mjs --input <path> | resolve-dev-loop-startup.mjs --plan-file <path> | resolve-dev-loop-startup.mjs --spike <path> `
 - `scripts/loop/resolve-gate-dispatch.mjs`: ` Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>] `
