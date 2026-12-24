@@ -193,7 +193,7 @@ Do not silently guess an `inferred` answer when no evidence can be cited — fla
 ### Second refiner (`--auto` on an issue)
 
 <!-- rule: GRILL-SECOND-REFINER -->
-`GRILL-SECOND-REFINER`: this rule applies to `--auto` on an issue, when Claude Code leads the grill and `refinement.secondModel` is set. It starts when at least one technical question would be flagged `unresolved`. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent. A grill run makes at most one call, asks no follow-up question and waits for no reply.
+`GRILL-SECOND-REFINER`: this rule applies to `--auto` on an issue that is not an RFC issue (Step 1), when Claude Code leads the grill and `refinement.secondModel` is set. It starts when at least one technical question would be flagged `unresolved`. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent. A grill run makes at most one call, asks no follow-up question and waits for no reply.
 
 Before step 2, read the issue comments. A comment counts as one of an earlier grill only when its `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`. If an earlier grill posted the same question with a summary, use that summary and make no call. If the question has no summary, do not post it again; continue with step 3.
 
