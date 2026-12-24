@@ -295,6 +295,18 @@ test("checkBaseFreshness judges the head option, not the checkout HEAD, and fail
   }
 });
 
+test("checkBaseFreshness with fetch: false compares the existing origin ref and fetches nothing", async () => {
+  const { root, clone } = await makeStaleBaseFixture({ advance: true });
+  try {
+    const before = runGitFixture(clone, ["rev-parse", "refs/remotes/origin/main"]);
+    assert.equal((await checkBaseFreshness({ base: "main", cwd: clone, fetch: false })).ok, true);
+    assert.equal(runGitFixture(clone, ["rev-parse", "refs/remotes/origin/main"]), before);
+    assert.equal((await checkBaseFreshness({ base: "main", cwd: clone })).error, "base_stale_integrate_first");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("checkBaseFreshness normalizes every origin spelling of the base and rejects non-branch values with a typed error", async () => {
   const { root, clone } = await makeStaleBaseFixture({ advance: false });
   try {

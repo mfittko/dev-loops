@@ -1186,7 +1186,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     ...runtime,
     cwd: runtime.cwd ?? runtime.repoRoot,
     unresolvedGateThreadCount,
-    recordCarry: true,
+    recordCarry: !runtime.readOnly,
   });
   // When draft gate was re-passed on a different head, reset the Copilot round
   // count — only reviews after the boundary that resolveDraftGateRoundResetMs returns count.
@@ -1228,7 +1228,8 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   // still carries the finding.
   let copilotBodyJudgeFile = null;
   let copilotBodyJudgeFileError = null;
-  try {
+  // `runtime.readOnly` leaves the judge file as it is.
+  if (!runtime.readOnly) try {
     const judgeFilePath = copilotBodyJudgePath({
       tmpRoot: resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())),
       repo: options.repo,
@@ -1288,7 +1289,8 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
       && snapshot.copilotReviewPresent) {
     snapshot.agentFixStatus = "applied";
   }
-  const conflictFiles = await fetchLocalConflictFiles(runtime);
+  // A readOnly reader (the loop board) reads many PRs from one checkout, so its unmerged files belong to none of them.
+  const conflictFiles = runtime.readOnly ? [] : await fetchLocalConflictFiles(runtime);
   if (gateEvidence.currentHeadSha !== currentHeadSha) {
     throw new Error(`PR head changed while loading gate coordination facts for ${options.repo}#${options.pr}; refuse to evaluate mixed-head gate state.`);
   }
