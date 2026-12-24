@@ -707,6 +707,11 @@
       "id": "GRILL-COUNT-AC-UNIT-DISPATCH-MODE"
     },
     {
+      "id": "GRILL-SECOND-REFINER",
+      "enforcement": "agent",
+      "enforcementNote": "The grill agent posts the comments, makes the call and checks each claim; no script checks it. The wrapper calls no model without the config key or off a Claude Code lane."
+    },
+    {
       "id": "GRILL-SELF-HOST-PATH",
       "enforcement": "agent",
       "enforcementNote": "The grill agent asks the self-gate question; no script checks the answer."
