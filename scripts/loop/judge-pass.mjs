@@ -107,7 +107,7 @@ Inputs:
                                to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
                                verdict's execution directory id (null outside one); overallVerdictBasis is
                                "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the stdout result
-                               carries overridden ({ index, applied, reason })
+                               carries overridden ({ index, judged, applied, reason })
                                when a judge act or defer cluster was changed by a later step, and questions
                                ([{ fingerprint, summary }] for each question finding the round
                                disposes defer; omitted when none), so the durable disposition ledger
@@ -1076,7 +1076,7 @@ export async function judgePassCli(
   for (const d of judgeVerdict.dispositions) {
     if (d.disposition === "reject") continue;
     const changed = result.enriched.find((f, i) => (Number.isInteger(f.clusterId) ? f.clusterId : i) === d.index && f.judgeDisposition !== d.disposition);
-    if (changed) overridden.push({ index: d.index, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
+    if (changed) overridden.push({ index: d.index, judged: d.disposition, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
   }
 
   const questions = questionsForHandback(result.enriched);
