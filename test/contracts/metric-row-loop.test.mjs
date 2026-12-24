@@ -13,7 +13,7 @@ test("the metric loop rule is registered once as agent-enforced", () => {
 });
 
 test("the developer role template carries the metric loop rule section", () => {
-  assert.match(buildSourceTemplate("developer").text,new RegExp(`^### ${ID}$`, "mu"));
+  assert.match(buildSourceTemplate("developer").text, new RegExp(`^### ${ID}$`, "mu"));
 });
 
 test("the refiner role template gap classes carry the metric row gap", () => {
