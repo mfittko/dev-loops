@@ -361,10 +361,6 @@ test("ensure: reports a conflict when a different branch occupies the path", asy
 });
 
 // ---------------------------------------------------------------------------
-// Branch already exists (worktree removed but ref left behind) → reuse the branch
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Branch provisioning origin: reuse an existing `origin/<branch>` instead of
 // forking a fresh branch off base when no LOCAL branch of that name exists.
 // A worktree created off base with a matching remote branch left behind used
