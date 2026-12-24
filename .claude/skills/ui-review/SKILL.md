@@ -178,7 +178,7 @@ Order, for both profiles: submit the pending UI review with `loop ui-review-subm
 After a submit with `--confirmed-preview`, route the findings to a fixer:
 
 - Inline findings are review threads. The lane re-runs `loop gate-coordination` and follows its `address_review_feedback` thread route, the `--threads-file` bullet of [Copilot PR follow-up, Step 6](../copilot-pr-followup/SKILL.md#step-6-async-watch-behavior), which replies to and resolves each thread after the fix push. On a draft PR, `loop gate-coordination` does not report these threads, so the lane takes the thread route directly.
-- When the diagnose result has non-anchorable findings (`counts.nonAnchorable` above 0), or the `--summary-file` states converge (vision or designer) findings, which have no inline thread, the lane emits one more fixer order with `emit-fixer-work-order.mjs --review-id <reviewNodeId>` after the thread pass, because gate coordination routes no human review body. `reviewNodeId` is in the `preview` and the `submitted` result.
+- When the diagnose result has non-anchorable findings (`counts.nonAnchorable` above 0), or converge returned (vision or designer) findings, which have no inline thread and which the `--summary-file` must state, the lane emits one more fixer order with `emit-fixer-work-order.mjs --review-id <reviewNodeId>` after the thread pass, because gate coordination routes no human review body. `reviewNodeId` is in the `preview` and the `submitted` result.
 
 GitHub calls on the Comment path, for the permissions of an approval step:
 
