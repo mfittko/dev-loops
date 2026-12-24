@@ -355,7 +355,7 @@ const GateTier = z.strictObject({
 
 const GateDynamicConfig = z.strictObject({
   // Diff-driven dynamic angle PRUNING, ON by default. mandatory:true angles
-  // stay a hard always-run floor. Uncertainty never widens the set.
+  // stay a hard always-run floor. With a diff, uncertainty never widens the set.
   subtractive: z.boolean().default(true).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
   // Additive counterpart to the subtractive path: when true, the
   // context-builder may also ADD catalog angles (from resolveAnglePool) that
@@ -3314,93 +3314,36 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
 }
 
 /**
- * Best-effort angle selection for a diff no diff-class tier matched (an
- * unclassifiable file, a dev-loop config-source delta, or no tier configured).
- * Uncertainty selects the mandatory floor plus the lenses the diff still
- * justifies — the always-include lens and any consumer angle whose declared
- * category/kind binding intersects the diff. It is never the whole pool,
- * except for the degenerate gate whose pool holds neither a mandatory nor an
- * always-include angle: an empty best-effort selection falls back to the static
- * pool (fail-closed — more angles, not fewer) rather than returning nothing.
- *
- * `dynamic.subtractive: false` is the documented opt-out ("restore the full
- * static angle pool"); this returns the static pool unchanged, mirroring
- * resolveGateAnglesDynamic's `!gateConfig.dynamicAngles` branch so the composer
- * and the resolver agree for the same diff.
- *
- * This composer has no diff TEXT (only the changed-file list), so it can bind
- * on file kinds but not on hunk-derived change categories. Except for the
- * `gate:full` path, it is therefore a lower bound: the round's authoritative
- * angle set is resolved by resolveGateAnglesDynamic, which can add lenses bound
- * to real change categories. On `gate:full`, the composer deliberately returns
- * the full static pool and is instead a superset of the dynamic resolver.
- */
-function selectFloorPlusJustifiedAngles(config, gate, changedFiles) {
-  const gateConfig = resolveGateConfig(config, gate);
-  // Documented opt-out: `dynamic.subtractive: false` restores the full static
-  // pool. Mirror resolveGateAnglesDynamic's `!gateConfig.dynamicAngles` branch
-  // so the composer and the resolver never disagree under an explicit operator
-  // config (both are callers of the same selection contract).
-  if (!gateConfig.dynamicAngles) return resolveGateAngles(config, gate) ?? [];
-  const { mandatoryAngles } = resolveGateAngleContract(config, gate);
-  const pool = resolveGateAngles(config, gate) ?? [];
-  const candidatePool = pool.filter((a) => !mandatoryAngles.includes(a));
-  const validChangedFiles = (Array.isArray(changedFiles) ? changedFiles : [])
-    .filter((f) => typeof f === "string" && f.trim().length > 0);
-  const rules = resolveClassifyRules(config);
-  const fileKinds = [...new Set(validChangedFiles.map((f) => classifyFile(f, rules)))];
-  const { recommendedAngles } = resolveDynamicAngles({
-    configuredAngles: candidatePool,
-    changeCategories: [],
-    fileKinds,
-    angleDeclarations: gateConfig.angleCategoryBindings,
-  });
-  const selected = [...new Set([...mandatoryAngles, ...recommendedAngles])];
-  return selected.length > 0 ? selected : pool;
-}
-
-/**
  * The gate-coordinator-owned deterministic review-proportionality plan
- * (GATE-EXEC-PROPORTIONALITY, gate-review-sub-loop-contract.md): a single,
- * pure composition of the existing decision functions so "the plan" (angle
- * set + execution mode + grouping) is one testable, persistable object.
- * Delegates entirely to {@link resolveGateDispatchMode} (mode, including the
- * non-overridable size-cap/risk-path/size-outcome/ambiguity floors),
- * {@link resolveGateTier} (angle set AND diff-classification),
- * {@link resolveDynamicAngles} (no-tier best-effort selection), and {@link
- * resolveFanoutGroups} (dispatch-unit grouping). No git I/O, no logic
- * of its own beyond the floor-vs-tier precedence below: this is the ONE place
- * the gate coordinator (emit) and the merge gate (re-verify) compose mode + angles +
- * grouping, so they can never drift onto two different floor implementations.
+ * (GATE-EXEC-PROPORTIONALITY, gate-coordinator-fanout-contract.md): execution
+ * mode, reason and floors. It selects no angles and no grouping; the gate
+ * context holds those. Delegates to {@link resolveGateDispatchMode} (mode,
+ * including the non-overridable size-cap/risk-path/size-outcome/ambiguity
+ * floors) and {@link resolveGateTier} (diff classification only). No git I/O.
  *
- * Floor-vs-tier precedence: every fired floor affects DISPATCH only. A
- * RISK-signal floor — the risk-path denylist (`risk_path_touch`), a non-clean/
- * ambiguous size-budget outcome (`size_outcome_*`,
- * `size_outcome_unavailable`), missing changed-file evidence
- * (`changed_files_unavailable`), or an unclassifiable diff
- * (`resolveGateTier`'s `unclassifiable_file`) — ALWAYS forces `full_fanout`,
- * as does the hard size cap (`over_threshold`). The angle SET remains the
- * matched tier or, when no tier matched, the mandatory floor plus the lenses
- * justified by the changed-file kinds. It never widens to the full untriered
- * pool merely because a floor fired. A `gate:full` label (which self-bypasses
- * tier matching) and disabled light mode continue to govern dispatch mode
+ * Floor precedence: every fired floor affects DISPATCH only. A RISK-signal
+ * floor — the risk-path denylist (`risk_path_touch`), a non-clean/ambiguous
+ * size-budget outcome (`size_outcome_*`, `size_outcome_unavailable`), missing
+ * changed-file evidence (`changed_files_unavailable`), or an unclassifiable
+ * diff (`resolveGateTier`'s `unclassifiable_file`) — ALWAYS forces
+ * `full_fanout`, as does the hard size cap (`over_threshold`). A `gate:full`
+ * label and disabled light mode continue to govern dispatch mode
  * independently; `light_mode_disabled` is not a floor.
  *
  * @param {DevLoopConfig} config
  * @param {"draft"|"preApproval"} gate
  * @param {object} facts
- * @param {{ filesChanged?: number, linesChanged?: number, rawFilesChanged?: number, rawLinesChanged?: number }} [facts.scope]
- *   The light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`, not
- *   this scope. Tier matching reads the unfiltered `raw*` counts when present,
- *   matching resolveGateAnglesDynamic.
+ * @param {{ filesChanged?: number, linesChanged?: number }} [facts.scope]
+ *   Used only to detect an unclassifiable file, which needs finite counts. The
+ *   light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`.
  * @param {string[]} [facts.changedFiles]
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome]
  * @param {boolean} [facts.hasFullLabel]
  * @param {string[]} [facts.inlineFindingSeverities]
- * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only; tier matching still sees every changed `package.json`
+ * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only
  * @param {boolean} [facts.hasLightTrack] a verified light-track grant; see {@link resolveGateDispatchMode}
  * @param {string|null} [facts.lightTrackSource] the grant's target, echoed as `source` on an `operator_light_track` plan
- * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
+ * @returns {{ mode: "inline"|"full_fanout", reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
  */
 export function resolveReviewProportionality(config, gate, {
   scope,
@@ -3415,8 +3358,8 @@ export function resolveReviewProportionality(config, gate, {
   const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests, hasLightTrack, lightTrackSource });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
-    filesChanged: scope?.rawFilesChanged ?? scope?.filesChanged,
-    linesChanged: scope?.rawLinesChanged ?? scope?.linesChanged,
+    filesChanged: scope?.filesChanged,
+    linesChanged: scope?.linesChanged,
     hasFullLabel,
   });
   const floors = Object.freeze({
@@ -3432,27 +3375,13 @@ export function resolveReviewProportionality(config, gate, {
   });
   // sizeCap (over_threshold) is deliberately EXCLUDED from the risk-signal
   // floor set: it predates the risk/ambiguity floors. Every floor affects the
-  // dispatch mode only; angle selection remains tiered or best-effort.
+  // dispatch mode only.
   const dispatchFloorFired = floors.riskPath || floors.sizeOutcome || floors.ambiguity;
   const floored = dispatchFloorFired || floors.unclassifiable;
   const mode = floored ? "full_fanout" : dispatch.mode;
   const reason = floored && !dispatchFloorFired ? "unclassifiable_diff" : dispatch.reason;
-  // The mandatory-angle floor is present either way: a tier match already
-  // unions mandatoryAngles in (resolveGateTier), and the no-tier best-effort
-  // selection does the same union — see AC-4 "mandatory angles combined,
-  // never dropped". A `gate:full` label is the explicit "run everything"
-  // escape hatch (ADR 0048): it keeps forcing the full configured pool, which
-  // is also what resolveGateTier's gate_full_label bypass left in place before
-  // best-effort selection existed.
-  const staticAngles = resolveGateAngles(config, gate);
-  const angles = hasFullLabel
-    ? staticAngles
-    : (tier.angles ?? (staticAngles === null ? null : selectFloorPlusJustifiedAngles(config, gate, changedFiles)));
-  const groups = resolveFanoutGroups(config, gate, angles ?? [], { fullLabel: hasFullLabel });
   return Object.freeze({
     mode,
-    angles,
-    groups,
     reason,
     floors,
     ...(dispatch.source ? { source: dispatch.source } : {}),
@@ -3464,8 +3393,7 @@ export function resolveReviewProportionality(config, gate, {
  *
  * Diff analysis (../analysis/*) filters the configured angle list to angles
  * relevant to the change set. When `dynamic.subtractive: false`, returns the
- * full configured list. Without a diff, ordinary callers keep that static pool
- * while floor-aware callers use mandatory-floor best-effort selection. When
+ * full configured list. Without a diff, it returns that static pool. When
  * `additiveAngles` is on, catalog angles from resolveAnglePool may also be added, with
  * `excludeAngles` a hard ceiling.
  *
@@ -3478,9 +3406,9 @@ export function resolveReviewProportionality(config, gate, {
  * from check-size-budget.mjs), this delegates floor determination to {@link
  * resolveReviewProportionality} — the SAME composer resolve-gate-dispatch.mjs
  * uses — over the SAME diff-derived changed-file/scope facts. A fired floor
- * forces `full_fanout` DISPATCH and refuses an explicit override, but the angle
- * SET is always the tier-or-dynamic best-effort selection below; uncertainty
- * never widens it to the full untriered pool. Omitted (default), this resolves
+ * forces `full_fanout` DISPATCH and refuses an explicit override, but with a
+ * diff the angle SET is always the tier-or-dynamic best-effort selection below;
+ * uncertainty never widens it to the full untriered pool. Omitted (default), this resolves
  * exactly as before — a caller that does not have size-budget evidence to hand
  * is unaffected.
  *
@@ -3627,22 +3555,12 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
 
   if (!gateConfig.dynamicAngles || !diff) {
     // No diff to select on (a thin briefing) or dynamic resolution explicitly
-    // disabled by config. An explicitly disabled resolver keeps its static pool
-    // — that is the config asking for every angle. When dynamic resolution is
-    // enabled, a floor-aware caller that simply has no diff still gets the
-    // composer's mandatory-floor-plus-justified set rather than the whole pool,
-    // so absence of evidence never widens the angle set either.
-    const bestEffortWithoutDiff = Boolean(!diff && plan && gateConfig.dynamicAngles);
-    const recommendedAngles = bestEffortWithoutDiff ? (plan.angles ?? staticAngles) : staticAngles;
-    const recommended = new Set(recommendedAngles);
-    const skippedAngles = staticAngles.filter((a) => !recommended.has(a));
+    // disabled by config: the static pool.
     return applySeamOverride(config, gate, diff, {
-      recommendedAngles,
-      skippedAngles,
-      reasons: Object.fromEntries(
-        skippedAngles.map((a) => [a, "Skipped: no diff is available to select on; the mandatory floor plus justified lenses were selected instead"]),
-      ),
-      dynamicAnglesActive: bestEffortWithoutDiff,
+      recommendedAngles: staticAngles,
+      skippedAngles: [],
+      reasons: {},
+      dynamicAnglesActive: false,
       addedAngles: [],
       addedReasons: {},
     }, seamFirstRound);
@@ -3714,10 +3632,8 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   // Degenerate-pool fail-closed: a gate whose configured pool holds neither a
   // mandatory nor an always-include angle (e.g. `angles: ["kiss"]`) can legally
   // resolve to zero angles for an unclassifiable diff. Never resolve zero
-  // angles — fall back to the static pool (already excludeAngles-filtered),
-  // mirroring selectFloorPlusJustifiedAngles and the composer, so the resolver
-  // and the composer agree for the identical input. The whole pool is selected,
-  // so nothing is skipped here; resolveGateAnglesDynamic still records
+  // angles — fall back to the static pool (already excludeAngles-filtered).
+  // The whole pool is selected, so nothing is skipped here; resolveGateAnglesDynamic still records
   // each config-disabled angle as dropped with reason config_disabled.
   const degenerateFallback = mergedAngles.length === 0;
   const recommendedAngles = degenerateFallback ? [...staticAngles] : mergedAngles;
