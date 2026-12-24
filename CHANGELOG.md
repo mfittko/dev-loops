@@ -138,7 +138,7 @@ All notable changes to this project will be documented in this file.
 - Shared docs must mark Pi-only guidance so it stays out of the Claude mirror. Generated Claude docs are checked for new occurrences of Pi-only terms above the existing baseline (#4160)
 - A submitted older draft no longer marks a newer review round as posted; each open PR runs one full `review` round after the upgrade (#4167)
 - Long earlier-item texts in a review are cut without splitting a character, and carried items are bounded (#4167)
-- A gate round no longer ends clean at a new head while a human spec decision from an earlier head stays open: `write-gate-findings-log.mjs` refuses until the spec changes (#4171)
+- A gate round no longer ends clean at a new head while a human spec decision from an earlier head stays open: `write-gate-findings-log.mjs` refuses a round with no decidable act item until the spec changes (#4171)
 - A fixer in a loop that runs in a second repository can pull its work order and write: its pull lines take the `--repo-root` form (#4182)
 - The pre_approval verdict poster ticks verified checklist rows and enters the round when an operator-deferred or operator-rejected finding is the only thing left open (#4192)
 - The `round_cap_reached` refusal names the body-only rerun at `pre_approval_gate` and names `--converged-json` at `draft_gate` only when that post can run (#4194)
