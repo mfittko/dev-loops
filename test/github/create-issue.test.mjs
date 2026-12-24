@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
+import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
@@ -85,6 +86,9 @@ test("runCli: a failed list call still reports the created issue and skips the c
   assert.equal(out.issueNumber, 42);
   assert.equal(out.duplicateCheck.ok, false);
   assert.match(out.duplicateCheck.reason, /gh issue list failed: rate\s+limited/);
+  const [, command] = out.duplicateCheck.recovery.match(/`dev-loops-run --repo-root \S+ scripts\/github\/list-issues\.mjs ([^`]+)`/);
+  const listOptions = parseListIssuesCliArgs(command.split(" "));
+  assert.deepEqual([listOptions.repo, listOptions.state, listOptions.limit], ["o/n", "open", 500]);
   assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
 });
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { createIssue as coreCreateIssue, listIssues } from "@dev-loops/core/github/issue-ops";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
@@ -38,7 +38,8 @@ Output (stdout, JSON):
   { "ok": true, "issueNumber": 42, "url": "https://github.com/owner/repo/issues/42",
     "duplicateCheck": { "ok": true, "candidates": [{ "number": 7, "title": "..." }] } }
   duplicateCheck lists up to 5 open issues with a similar title (advisory). When the
-  list call fails it is { "ok": false, "reason": "..." } and the exit code stays 0.
+  list call fails it is { "ok": false, "reason": "...", "recovery": "..." } and the exit
+  code stays 0; recovery names the list command for the skipped comparison.
 Error output (stderr, JSON):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
@@ -241,7 +242,8 @@ export async function runCli(
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    duplicateCheck = { ok: false, reason };
+    const recovery = `Run \`dev-loops-run --repo-root ${shellQuote(resolveRepoRoot(cwd))} scripts/github/list-issues.mjs --repo ${shellQuote(options.repo)} --state open --limit 500\` and compare its titles with the new issue's title.`;
+    duplicateCheck = { ok: false, reason, recovery };
     stderr.write(`[create-issue] Duplicate check skipped: ${reason.replace(/\s+/g, " ").trim()}\n`);
   }
 
