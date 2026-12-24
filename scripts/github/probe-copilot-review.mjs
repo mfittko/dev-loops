@@ -2,7 +2,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, parsePositiveInteger, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { isSanctionedCopilotReviewerLogin, isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
@@ -74,25 +75,7 @@ const COPILOT_ACTIVITY_QUERY = [
   "query($owner: String!, $name: String!, $pr: Int!) {",
   "  repository(owner: $owner, name: $name) {",
   "    pullRequest(number: $pr) {",
-  "      reviewThreads(first: 100) {",
-  "        nodes {",
-  "          id",
-  "          isResolved",
-  "          comments(first: 100) {",
-  "            nodes {",
-  "              id",
-  "              body",
-  "              authorAssociation",
-  "              viewerDidAuthor",
-  "              author {",
-  "                login",
-  "                __typename",
-  "              }",
-  "            }",
-  "          }",
-  "        }",
-  "      }",
-  "      reviews(first: 100) {",
+  "      reviews(last: 100) {",
   "        nodes {",
   "          id",
   "          body",
@@ -104,7 +87,7 @@ const COPILOT_ACTIVITY_QUERY = [
   "          }",
   "        }",
   "      }",
-  "      comments(first: 100) {",
+  "      comments(last: 100) {",
   "        nodes {",
   "          id",
   "          body",
@@ -218,7 +201,7 @@ export function parseWatchCliArgs(argv) {
 }
 async function fetchGithubCopilotActivityPayload(
   { repo, pr },
-  { env = process.env, ghCommand = "gh" } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
   const { owner, name } = parseRepoSlug(repo);
   const result = await runChild(
@@ -237,10 +220,7 @@ async function fetchGithubCopilotActivityPayload(
     ],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   return parseJsonText(result.stdout);
 }
 function normalizeAuthorLogin(author) {
@@ -264,8 +244,12 @@ function extractCopilotNodes(payload, connection) {
     }))
     .filter((node) => node.id.length > 0);
 }
-function parseCopilotActivity(payload) {
-  const parsedThreads = parseReviewThreads(payload);
+function parseCopilotActivity(payload, threadNodes) {
+  const pullRequest = payload?.data?.repository?.pullRequest;
+  if (!pullRequest || typeof pullRequest !== "object") {
+    throw new Error("The Copilot activity payload holds no pull request");
+  }
+  const parsedThreads = parseReviewThreads(threadNodes);
   const newComments = (parsedThreads?.comments ?? [])
     .filter((comment) => isSanctionedCopilotReviewerLogin(comment.author?.login) && comment.trusted === true)
     .map((comment) => ({
@@ -296,7 +280,7 @@ export function findFreshCopilotActivity(baseline, current) {
 // spending its remaining budget. Best-effort: any read failure here is
 // swallowed and reported as "a request may still be outstanding" (false),
 // never short-circuiting on an unverifiable read (fail-closed).
-async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand }) {
+async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand, runChild }) {
   try {
     const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
     if (result.code !== 0) {
@@ -305,7 +289,7 @@ async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand }) {
     const payload = parseJsonText(result.stdout);
     const headSha = typeof payload?.headRefOid === "string" ? payload.headRefOid : null;
     const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha });
-    const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, { env, ghCommand });
+    const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, { env, ghCommand, runChild });
     return status === "none";
   } catch {
     return false;
@@ -328,6 +312,7 @@ export async function watchCopilotReview(
   {
     env = process.env,
     ghCommand = "gh",
+    runChild = defaultRunChild,
     delayImpl = delay,
     now = Date.now,
     ensureOwnershipImpl = ensureAsyncRunnerOwnership,
@@ -335,18 +320,17 @@ export async function watchCopilotReview(
   } = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
+  const readActivity = async () => {
+    const target = { repo: options.repo, pr: options.pr };
+    const deps = { env, ghCommand, runChild };
+    const payload = await fetchGithubCopilotActivityPayload(target, deps);
+    return parseCopilotActivity(payload, await fetchGithubReviewThreadsPayload(target, deps));
+  };
   // options.baseline lets a re-issued capped wait keep the first call's baseline, so activity between calls is reported.
-  const baseline = options.baseline ?? parseCopilotActivity(await fetchGithubCopilotActivityPayload(
-    { repo: options.repo, pr: options.pr },
-    { env, ghCommand },
-  ));
+  const baseline = options.baseline ?? await readActivity();
   onBaseline?.(baseline);
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
-  const readActivity = async () => parseCopilotActivity(await fetchGithubCopilotActivityPayload(
-    { repo: options.repo, pr: options.pr },
-    { env, ghCommand },
-  ));
   const changedResult = (activity, attempt) => ({
     ok: true,
     status: "changed",
@@ -367,7 +351,7 @@ export async function watchCopilotReview(
     // so it runs only here.
     if (attempt === 1 && attemptBudget > 1 && await resolveNoReviewCanArrive(
       { repo: options.repo, pr: options.pr },
-      { env, ghCommand },
+      { env, ghCommand, runChild },
     )) {
       const activity = findFreshCopilotActivity(baseline, await readActivity());
       if (activity.newComments.length > 0 || activity.newReviews.length > 0 || activity.newIssueComments.length > 0) {
