@@ -242,14 +242,15 @@ function applyStage(raw, rawStage, strict = false) {
   if (stage === "length") {
     return stream.map((v) => {
       if (Array.isArray(v) || typeof v === "string") return v.length;
-      if (v && typeof v === "object") return Object.keys(v).length;
+      // An own key holding undefined is absent from the printed JSON, so it is not counted or listed.
+      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).length;
       throw new JqFilterError("length: input must be array, string, or object");
     });
   }
   if (stage === "keys") {
     return stream.map((v) => {
       if (Array.isArray(v)) return v.map((_, i) => i);
-      if (v && typeof v === "object") return Object.keys(v).sort();
+      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).sort();
       throw new JqFilterError("keys: input must be array or object");
     });
   }

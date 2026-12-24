@@ -1710,9 +1710,26 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
     assert.match(JSON.parse(refused.stdout).error, /no gate-context artifact/);
     assert.ok(JSON.parse(refused.stdout).recovery.includes(`write-gate-context.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --head-sha ${HEAD_SHA}`), refused.stdout);
     assert.match(JSON.parse(refused.stdout).recovery, /repeating --carried-angles when the previous build passed it, then re-run this fan-out with the same flags/);
+    assert.match(JSON.parse(refused.stdout).recovery, /from the current-head worktree with --base/);
 
     // 3. The earlier round's keyed plan is GONE even on the missing-artifact path.
     await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("the missing-artifact recovery drops a --tmp-root outside the working directory", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await withTmpDir(async (outside) => {
+      const refused = runEmitCli(
+        ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", outside],
+        { cwd: tmpDir },
+      );
+      assert.equal(refused.status, 1, refused.stderr);
+      const { recovery } = JSON.parse(refused.stdout);
+      assert.match(recovery, /write-gate-context\.mjs /);
+      assert.ok(!recovery.includes(outside), recovery);
+      assert.match(recovery, /then re-run this fan-out without --tmp-root$/);
+    });
   });
 });
 

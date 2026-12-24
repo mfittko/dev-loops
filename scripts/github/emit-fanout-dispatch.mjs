@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { readSealed } from "./_gate-artifact-seal.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
+import { isWithinDirectory } from "./verify-fresh-review-context.mjs";
 import { requireAbsolutePlanFilePath, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "./_carried-angles.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName } from "@dev-loops/core/loop/gate-fanin";
@@ -546,8 +547,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return 2;
   };
   const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
-  const rebuildContext = `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRootFlag} with --base <the PR's base branch> and the other flags of this round's context build`;
-  const rebuildAndRerun = `${rebuildContext}, repeating --carried-angles when the previous build passed it, then re-run this fan-out with the same flags`;
+  const rebuildCommand = (flag) => `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flag} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build`;
+  const rebuildContext = rebuildCommand(tmpRootFlag);
+  const repeatCarried = "repeating --carried-angles when the previous build passed it";
+  const rebuildAndRerun = `${rebuildContext}, ${repeatCarried}, then re-run this fan-out with the same flags`;
+  // write-gate-context refuses a --tmp-root outside its worktree, so a missing context there is rebuilt without the flag.
+  const rebuildMissing = tmpRootArg != null && !isWithinDirectory(path.resolve(tmpRootArg), process.cwd())
+    ? `${rebuildCommand("")}, ${repeatCarried}, then re-run this fan-out without --tmp-root`
+    : rebuildAndRerun;
   const carriedAnglesStep = "adding --carried-angles with the plan.carried[].angle names only when the new plan.carried is not empty";
   // The end of a recovery that ran the resolver: without --pending the re-run dispatches the carried angles again.
   const carriedRerun = () => `then re-run this fan-out, adding --pending --carry-forward-plan-file ${shellQuote(path.resolve(buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot })))} when the new plan.carried is not empty`;
@@ -603,7 +610,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     artifact = JSON.parse(await readFile(contextPath, "utf8"));
   } catch (err) {
     if (err?.code === "ENOENT") {
-      return finish({ ok: false, error: `no gate-context artifact at ${JSON.stringify(contextPath)} — run write-gate-context.mjs for this (gate, headSha) first`, recovery: rebuildAndRerun }, false);
+      return finish({ ok: false, error: `no gate-context artifact at ${JSON.stringify(contextPath)} — run write-gate-context.mjs for this (gate, headSha) first`, recovery: rebuildMissing }, false);
     }
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
@@ -644,6 +651,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // silently falling open — the same load-bearing derivation _gate-names.mjs
   // uses for GATE_NAMES.
   let resolutionDeltaPaths = [];
+  let planPrevHead = null;
   let resolutionDeltaMerges = [];
   let resolutionDeltaFullPaths = [];
   if (LIFECYCLE_GATES.includes(gate)) {
@@ -675,7 +683,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         && String(plan.repo ?? "").trim().toLowerCase() === repo.trim().toLowerCase()
         && String(plan.pr ?? "") === String(pr)
         && priorHeads.has(String(plan.prevHead ?? "").trim().toLowerCase());
-      if (planOk && Array.isArray(plan.resolutionDeltaPaths)) resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p) => typeof p === "string" && p.length > 0);
+      if (planOk) planPrevHead = String(plan.prevHead).trim().toLowerCase();
+      if (planOk && Array.isArray(plan.resolutionDeltaPaths))resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
       if (!planOk) {
@@ -783,7 +792,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (LIFECYCLE_GATES.includes(gate) && carried.size > 0) {
     const cutoff = await latestQuarantineMs({ repo, pr, gate, tmpRoot: ledgerTmpRoot });
     if (cutoff !== null && (await stat(contextPath)).mtimeMs <= cutoff) {
-      return finish({ ok: false, error: `GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing — the gate-context artifact at ${JSON.stringify(contextPath)} carries angles but was built at or before the latest quarantine of this PR and gate; re-run resolve-angle-carry-forward.mjs, then rebuild the context without stale carried angles`, recovery: `run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRootFlag} with --prev-head <the prior round head> from the current-head worktree, then ${rebuildContext}, without repeating the stale --carried-angles and ${carriedAnglesStep}, ${carriedRerun()}` }, false);
+      // No surviving prior head (no valid plan) leaves the resolver nothing to compare against.
+      const recovery = planPrevHead
+        ? `run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${planPrevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree, then ${rebuildContext}, without repeating the stale --carried-angles and ${carriedAnglesStep}, ${carriedRerun()}`
+        : `${rebuildContext}, without --carried-angles, then re-run this fan-out without --pending and --carry-forward-plan-file`;
+      return finish({ ok: false, error: `GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing — the gate-context artifact at ${JSON.stringify(contextPath)} carries angles but was built at or before the latest quarantine of this PR and gate; re-run resolve-angle-carry-forward.mjs, then rebuild the context without stale carried angles`, recovery }, false);
     }
   }
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0

@@ -314,7 +314,8 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
   const recovery = `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}`;
   if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery };
   if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch", recovery };
-  if (receipt.role !== role) return { ok: false, reason: "role_mismatch", recovery };
+  // A pull writes the role of the work-order ref, so it clears the mismatch only when that role is the expected one.
+  if (receipt.role !== role) return { ok: false, reason: "role_mismatch", recovery: workOrderRef.split(":")[0] === role ? recovery : `${executionIdentity} is not an execution of the expected role: rerun this check with the execution identity that the expected role was dispatched with` };
   if (receipt.executionIdentity !== executionIdentity) return { ok: false, reason: "execution_mismatch", recovery };
   if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch", recovery };
   if (requireTemplate && typeof receipt.templateDigest !== "string") return { ok: false, reason: "template_not_pinned", recovery: `re-emit the context of ${executionIdentity} with its emitter: it pins no role template` };
