@@ -1004,8 +1004,7 @@ test("runReadback spawns the script from the main checkout without run-id marker
   try {
     initGitFixture(root);
     mkdirSync(path.join(root, "sub"));
-    process.env.PI_SUBAGENT_RUN_ID = "pi-run";
-    process.env.DEVLOOPS_RUN_ID = "claude-run";
+    for (const marker of RUN_ID_MARKERS) process.env[marker] = `${marker}-run`;
     const calls = [];
     const script = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
     const result = runReadback(script, ["--repo", "o/r", "--pr", "7"], path.join(root, "sub"), (...call) => { calls.push(call); return "{\"ok\":true}"; });
