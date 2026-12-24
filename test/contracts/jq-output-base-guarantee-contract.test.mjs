@@ -92,6 +92,10 @@ const EXCLUDED = new Map([
     "Long-running read-only dashboard server; its one startup JSON line is informational for a human opening a browser URL, not a \"read tool output\" result consumed by the loop/skill.",
   ],
   [
+    "loop/pi-intercom-listener.mjs",
+    "Long-running listener; stdout is a stream of JSON lines the orchestrator follows with its monitor tool, so there is no single tool result to filter with --jq.",
+  ],
+  [
     "repo-wiki.mjs",
     "Writes its JSON to a local stamp file (fs write), never to stdout — nothing for a caller to filter with --jq.",
   ],
