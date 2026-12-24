@@ -1147,6 +1147,7 @@ export const DevLoopConfigSchema = z.strictObject({
 export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
   "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+  "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
 ]);
 
 /** The effective label allowlist: the configured `workflow.labelAllowlist`, else the default. */
