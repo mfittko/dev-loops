@@ -207,6 +207,7 @@ const RefinementConfig = z.strictObject({
       seen.add(p.id);
     });
   }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
+  secondModel: z.literal("pi").describe("Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent.").optional(),
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs
@@ -1152,7 +1153,7 @@ export const DevLoopConfigSchema = z.strictObject({
 /** Default `workflow.labelAllowlist` (docs/decisions/3796-label-allowlist.md). */
 export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
-  "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+  "workflow", "v2-input", "deslag:superseded", "deslag:rescope", "refine:discuss",
   "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
 ]);
 
