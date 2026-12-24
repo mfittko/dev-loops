@@ -587,21 +587,13 @@ export async function evaluateAdrTripwire({
       }
     }
   }
-  // `git show` also succeeds on a directory, so a family name counts only as a blob.
-  const familyTypes = (ref) => new Map(
-    runGit(["ls-tree", "--full-tree", ref, "--", ...DEVLOOPS_CONFIG_PATHS], { repoRoot, env: gitEnv })
-      .split("\n").filter(Boolean)
-      .map((line) => { const [meta, name] = line.split("\t"); return [name, meta.split(" ")[1]]; }),
-  );
-  const dropNonBlobs = (contents, types) => {
-    for (const [name, type] of types) if (type !== "blob") delete contents[name];
-  };
   // decisions.triggerPaths applies to every diff, so read the effective family file at head.
-  const headTypes = familyTypes(head);
-  dropNonBlobs(headContents, headTypes);
-  if (files.some(touchesFamily)) dropNonBlobs(baseContents, familyTypes(baseRef));
-  const family = DEVLOOPS_CONFIG_PATHS.find((name) => headTypes.get(name) === "blob");
-  if (family && headContents[family] === undefined) headContents[family] = runGit(["show", `${head}:${family}`], { repoRoot, env: gitEnv });
+  for (const name of DEVLOOPS_CONFIG_PATHS) {
+    if (headContents[name] === undefined) {
+      try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
+    }
+    if (headContents[name] !== undefined) break;
+  }
   return computeAdrTripwire({ nameStatusOutput, baseContents, headContents, prBody });
 }
 

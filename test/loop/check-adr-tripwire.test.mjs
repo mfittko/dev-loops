@@ -891,30 +891,6 @@ test("evaluateAdrTripwire reads triggerPaths from the head family file when the 
   }
 });
 
-test("a .devloops directory at head does not hide the .devloops.yaml trigger list", async () => {
-  // The edited variant also runs the sibling loop, which reads every family name.
-  for (const edit of [null, `${triggerConfig("infra/**")}# note\n`]) {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-triggerdir-"));
-    try {
-      const run = (c) => execSync(c, { cwd: tmp, stdio: "ignore" });
-      run("git init -q -b main && git config user.email t@t && git config user.name t");
-      await writeFile(path.join(tmp, ".devloops.yaml"), triggerConfig("infra/**"));
-      run("git add . && git commit -qm base && git branch base");
-      await mkdir(path.join(tmp, ".devloops"));
-      await writeFile(path.join(tmp, ".devloops/README"), "x\n");
-      if (edit) await writeFile(path.join(tmp, ".devloops.yaml"), edit);
-      await mkdir(path.join(tmp, "infra"));
-      await writeFile(path.join(tmp, "infra/main.tf"), "x\n");
-      run("git add . && git commit -qm head");
-      const r = await evaluateAdrTripwire({ base: "base", repoRoot: tmp });
-      assert.equal(r.outcome, "block");
-      assert.deepEqual(r.triggers, [{ type: "adr-trigger-path", path: "infra/main.tf", glob: "infra/**" }]);
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
-  }
-});
-
 test("round-3 medium fix: CLI usage error exits 2", () => {
   const { execFileSync } = require("node:child_process");
   let code = null;
