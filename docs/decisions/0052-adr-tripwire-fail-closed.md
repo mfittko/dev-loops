@@ -10,6 +10,8 @@ Amended by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver
 
 Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): three more fields join the `devloops-proportionality` field list.
 
+Amended by [4125](./4125-adr-tripwire-consumer-trigger-paths.md): the `adr-trigger-path` and `adr-trigger-paths-removed` types join the trigger set.
+
 Enforces the presence half of [ADR-WORTHY-PERSIST](../../skills/docs/decision-record-contract.md) for a bounded set of mechanically detectable surfaces. The ADR-shape contract (numbering, sections, status, supersede-not-rewrite) and its validator are unchanged.
 
 ## Context
