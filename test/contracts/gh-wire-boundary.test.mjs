@@ -30,6 +30,7 @@ const GH_WIRE_MODULES = [
   "github/gh-throttle-slot.mjs",
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
+  "projects/board-access.mjs",
 ].map((file) => path.join(CORE, "src", file));
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;

@@ -1,63 +1,13 @@
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mjs";
 import { ghGraphql } from "../github/gh.mjs";
-import { paginateNodes, extractStatus } from "./projects-access.mjs";
+import { extractStatus, listItemsByPosition as fetchAllItems, positionMutation } from "./queue-board-access.mjs";
+
+export { fetchAllItems, positionMutation };
 
 // QUEUE-NEXT-UP-PRIORITY-ORDER: a card that enters Next Up lands after the last
 // card of the same or a higher priority level, so arrival order holds inside a priority.
 
 const NO_PRIORITY_RANK = PRIORITY_LEVELS.length;
-
-const GET_PROJECT_ITEMS_BY_CONTENT = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "            ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-const UPDATE_ITEM_POSITION = [
-  "mutation($projectId:ID!, $itemId:ID!, $afterId:ID) {",
-  "  updateProjectV2ItemPosition(input:{projectId:$projectId, itemId:$itemId, afterId:$afterId}) {",
-  "    clientMutationId",
-  "  }",
-  "}",
-].join("\n");
-
-/** Read every board item in position order. */
-export function fetchAllItems(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_ITEMS_BY_CONTENT,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.items,
-    env,
-    runChild,
-    entity: "items",
-  });
-}
-
-/** The position mutation for one item; a null `afterId` moves it to the top. */
-export function positionMutation(projectId, itemId, afterId) {
-  return { query: UPDATE_ITEM_POSITION, variables: afterId ? { projectId, itemId, afterId } : { projectId, itemId } };
-}
 
 /** Rank labels: level P0 is 0 ... P3 is 3, no priority label is 4. The highest level wins. */
 export function priorityRank(labelNames, priorities) {

@@ -1,26 +1,11 @@
-// Canonical, package-owned Projects V2 read mechanics shared by the core
-// list/move/board-sync operations and the root add/ensure/reorder/archive
-// scripts (issue #2038). This module owns ONLY the read mechanics that were
-// byte-for-byte duplicated across those callers:
+// Projects V2 board field and position access: repository check, pagination, project,
+// field and item lookup, item listings and the field and position mutations.
 //
-//   - strict `owner/name` repository validation (INVALID_REPO)
-//   - the identical `projectsV2` discovery query + cursor traversal
-//   - a generic connection cursor traversal (each caller supplies its own
-//     query projection, page size, and traversal boundary)
-//   - the identical single-select `Status` field listing
-//   - `Status` option extraction from an item's field values
-//   - resolveBoardProject, resolveStatusColumn and classifyQueueExitCode
-//
-// It deliberately does NOT own other selection policy, caching, null handling,
-// error presentation, mutation policy, or public result shaping — those stay
-// in each command/domain owner. It composes the already-canonical GitHub
-// transport (`ghGraphql`) and owner resolution (`resolveOwner`). It adds no second transport, client class, query DSL, or
-// pagination framework.
-//
-// It imports neither queue orchestration nor repository-root scripts.
-import "../config/gh-settings.mjs";
+// Project, item, field and value are parameters. It holds no queue policy, settings read,
+// cache, result shaping or runner: each caller passes `runChild` and owns those.
+// It imports only the gh transport; dev-loops callers import queue-board-access.mjs, which
+// loads the throttle settings and binds the field name.
 import { ghGraphql, resolveOwner } from "../github/gh.mjs";
-import { findProject } from "./resolve-project.mjs";
 
 // ── Repository validation ──────────────────────────────────────────────────
 
@@ -149,7 +134,38 @@ export function discoverProjects(login, kind, env, runChild) {
   });
 }
 
-// ── Status field listing ───────────────────────────────────────────────────
+// Find the project in `projects` matching the resolved selector; throws
+// PROJECT_NOT_FOUND (desc: "<id>" / number N / title "T" / URI number N under "<owner>").
+export function findProject(projects, { projectRef, projectTitle }, owner) {
+  let project;
+  if (projectRef) {
+    if (projectRef.kind === "id") {
+      project = projects.find((p) => p.id === projectRef.value);
+    } else if (projectRef.kind === "uri") {
+      project = projects.find((p) => p.number === projectRef.number);
+    } else {
+      project = projects.find((p) => p.number === projectRef.value);
+    }
+  } else {
+    project = projects.find((p) => p.title === projectTitle);
+  }
+  if (!project) {
+    const desc = projectRef
+      ? (projectRef.kind === "id"
+          ? `"${projectRef.value}"`
+          : projectRef.kind === "uri"
+            ? `URI number ${projectRef.number} under "${projectRef.owner}"`
+            : `number ${projectRef.value}`)
+      : `title "${projectTitle}"`;
+    throw Object.assign(
+      new Error(`Project ${desc} not found under owner "${owner}"`),
+      { code: "PROJECT_NOT_FOUND" },
+    );
+  }
+  return project;
+}
+
+// ── Field listing ──────────────────────────────────────────────────────────
 
 const GET_PROJECT_FIELDS = [
   "query($projectId:ID!, $after:String) {",
@@ -201,84 +217,179 @@ export async function resolveBoardProject({ owner, selector, env, runChild }) {
 }
 
 /**
- * Resolve the board's `Status` single-select field and, when `column` is given,
+ * Resolve the single-select field `fieldName` and, when `optionName` is given,
  * the option with that name. Throws FIELD_NOT_FOUND or COLUMN_NOT_FOUND.
- * Returns `{ statusField, option }` (option is null without a column).
+ * Returns `{ field, option }` (option is null without an option name).
  */
-export async function resolveStatusColumn({ project, column = null, env, runChild }) {
+export async function resolveFieldOption({ project, fieldName, optionName = null, env, runChild }) {
   const fieldNodes = await listProjectFields(project.id, env, runChild);
-  const statusField = fieldNodes.find((f) => f.name === "Status" && f.options);
-  if (!statusField) {
+  const field = fieldNodes.find((f) => f.name === fieldName && f.options);
+  if (!field) {
     throw Object.assign(
-      new Error(`Status field not found in project "${project.title}" (number ${project.number})`),
+      new Error(`${fieldName} field not found in project "${project.title}" (number ${project.number})`),
       { code: "FIELD_NOT_FOUND" },
     );
   }
-  if (column === null) return { statusField, option: null };
-  const option = statusField.options.find((o) => o.name === column);
+  if (optionName === null) return { field, option: null };
+  const option = field.options.find((o) => o.name === optionName);
   if (!option) {
-    const available = statusField.options.map((o) => o.name).join(", ");
+    const available = field.options.map((o) => o.name).join(", ");
     throw Object.assign(
-      new Error(`Column "${column}" not found in Status field. Available: ${available}`),
+      new Error(`Column "${optionName}" not found in ${fieldName} field. Available: ${available}`),
       { code: "COLUMN_NOT_FOUND" },
     );
   }
-  return { statusField, option };
+  return { field, option };
 }
 
-/**
- * Exit code for a queue script error: `INVALID_*` exits 1, `*_NOT_FOUND` exits
- * 3, MISSING_REFINEMENT_ARTIFACT and ASSIGNED_TO_OTHER exit 4, anything else
- * exits 2.
- */
-export function classifyQueueExitCode(err) {
-  const code = err?.code ?? "";
-  if (code.startsWith("INVALID_")) return 1;
-  if (code.endsWith("_NOT_FOUND")) return 3;
-  if (code === "MISSING_REFINEMENT_ARTIFACT" || code === "ASSIGNED_TO_OTHER") return 4;
-  return 2;
-}
-
-// ── Status extraction ──────────────────────────────────────────────────────
+// ── Field value extraction ─────────────────────────────────────────────────
 
 /**
- * Read the named Status on a resolved item or scan a board listing's field values.
+ * Read the value of `fieldName` on a resolved item or scan a board listing's field values.
  */
-export function extractStatus(node) {
+export function readFieldValue(node, fieldName) {
   if (node?.fieldValueByName !== undefined) return node.fieldValueByName?.name ?? null;
   const fvs = node?.fieldValues?.nodes ?? [];
   for (const fv of fvs) {
-    if (fv && fv.field && fv.field.name === "Status") return fv.name;
+    if (fv && fv.field && fv.field.name === fieldName) return fv.name;
   }
   return null;
 }
 
+// ── Item listings ──────────────────────────────────────────────────────────
+
+const GET_PROJECT_ITEMS = [
+  "query($projectId:ID!, $after:String) {",
+  "  node(id:$projectId) {",
+  "    ... on ProjectV2 {",
+  "      items(first:100, after:$after) {",
+  "        pageInfo { hasNextPage endCursor }",
+  "        nodes {",
+  "          id",
+  "          fieldValues(first:20) {",
+  "            nodes {",
+  "              ... on ProjectV2ItemFieldSingleSelectValue {",
+  "                field { ... on ProjectV2SingleSelectField { id name } }",
+  "                name",
+  "              }",
+  "            }",
+  "          }",
+  "          content {",
+  "            __typename",
+  "            ... on Issue { number title url id state }",
+  "            ... on PullRequest { number title url id state }",
+  "          }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}"
+].join("\n");
+
+const GET_PROJECT_ITEMS_BY_CONTENT = [
+  "query($projectId:ID!, $after:String) {",
+  "  node(id:$projectId) {",
+  "    ... on ProjectV2 {",
+  "      items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
+  "        pageInfo { hasNextPage endCursor }",
+  "        nodes {",
+  "          id",
+  "          fieldValues(first:20) {",
+  "            nodes {",
+  "              ... on ProjectV2ItemFieldSingleSelectValue {",
+  "                field { ... on ProjectV2SingleSelectField { id name } }",
+  "                name",
+  "              }",
+  "            }",
+  "          }",
+  "          content {",
+  "            ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
+  "            ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
+  "          }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+
+function listItems(query, projectId, env, runChild) {
+  return paginateNodes({
+    query,
+    variables: { projectId },
+    selectConnection: (payload) => payload?.data?.node?.items,
+    env,
+    runChild,
+    entity: "items",
+  });
+}
+
+/** Read every board item with its content title, url and state. */
+export function listItemsWithState(projectId, env, runChild) {
+  return listItems(GET_PROJECT_ITEMS, projectId, env, runChild);
+}
+
+/** Read every board item in position order. */
+export function listItemsByPosition(projectId, env, runChild) {
+  return listItems(GET_PROJECT_ITEMS_BY_CONTENT, projectId, env, runChild);
+}
+
+// ── Mutations ──────────────────────────────────────────────────────────────
+
+const UPDATE_ITEM_FIELD = [
+  "mutation($projectId:ID!, $itemId:ID!, $fieldId:ID!, $optionId:String!) {",
+  "  updateProjectV2ItemFieldValue(input:{projectId:$projectId, itemId:$itemId, fieldId:$fieldId, value:{singleSelectOptionId:$optionId}}) {",
+  "    projectV2Item {",
+  "      id",
+  "    }",
+  "  }",
+  "}"
+].join("\n");
+
+const UPDATE_ITEM_POSITION = [
+  "mutation($projectId:ID!, $itemId:ID!, $afterId:ID) {",
+  "  updateProjectV2ItemPosition(input:{projectId:$projectId, itemId:$itemId, afterId:$afterId}) {",
+  "    clientMutationId",
+  "  }",
+  "}",
+].join("\n");
+
+/** The mutation that sets one single-select field of one item to an option. */
+export function fieldOptionMutation(projectId, itemId, fieldId, optionId) {
+  return { query: UPDATE_ITEM_FIELD, variables: { projectId, itemId, fieldId, optionId } };
+}
+
+/** The position mutation for one item; a null `afterId` moves it to the top. */
+export function positionMutation(projectId, itemId, afterId) {
+  return { query: UPDATE_ITEM_POSITION, variables: afterId ? { projectId, itemId, afterId } : { projectId, itemId } };
+}
+
 // ── Single item resolution ─────────────────────────────────────────────────
 
-// Both single-item lookups need Status even when many other fields are set.
-const ITEM_FIELDS = [
+// Both single-item lookups need the field value even when many other fields are set.
+const itemFields = (fieldName) => [
   "id isArchived project { id }",
-  'fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }',
+  `fieldValueByName(name: ${JSON.stringify(fieldName)}) { ... on ProjectV2ItemFieldSingleSelectValue { name } }`,
   "content {",
   "  ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
   "  ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
   "}",
 ].join("\n");
 
-const GET_ITEMS_BY_CONTENT_NUMBER = [
+const itemsByContentNumberQuery = (fields) => [
   "query($owner:String!, $name:String!, $number:Int!, $after:String) {",
   "  repository(owner:$owner, name:$name) {",
   "    issueOrPullRequest(number:$number) {",
-  `      ... on Issue { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${ITEM_FIELDS} } } }`,
-  `      ... on PullRequest { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${ITEM_FIELDS} } } }`,
+  `      ... on Issue { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`,
+  `      ... on PullRequest { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`,
   "    }",
   "  }",
   "}",
 ].join("\n");
 
-const GET_ITEM_BY_ID = [
+const itemByIdQuery = (fields) => [
   "query($id:ID!) {",
-  `  node(id:$id) { ... on ProjectV2Item { ${ITEM_FIELDS} } }`,
+  `  node(id:$id) { ... on ProjectV2Item { ${fields} } }`,
   "}",
 ].join("\n");
 
@@ -286,12 +397,12 @@ function itemNotFound(message) {
   return Object.assign(new Error(message), { code: "ITEM_NOT_FOUND" });
 }
 
-function checkedItem(node, errors) {
-  const status = node.fieldValueByName;
-  // Only an explicit null in a successful response establishes an empty Status.
-  if (status === null && !errors?.length) return node;
-  if (typeof status?.name === "string" && status.name.trim()) return node;
-  throw Object.assign(new Error(`Status lookup failed for project item ${node.id}`), { code: "GH_API_ERROR" });
+function checkedItem(node, errors, fieldName) {
+  const value = node.fieldValueByName;
+  // Only an explicit null in a successful response establishes an empty field.
+  if (value === null && !errors?.length) return node;
+  if (typeof value?.name === "string" && value.name.trim()) return node;
+  throw Object.assign(new Error(`${fieldName} lookup failed for project item ${node.id}`), { code: "GH_API_ERROR" });
 }
 
 /**
@@ -319,30 +430,32 @@ export function assertOnlyNotFoundErrors(payload) {
  *     `projectId` and that its content is in `repo`.
  *
  * Every miss or mismatch fails closed with code ITEM_NOT_FOUND. Returns a node
- * with a verified Status in fieldValueByName, or throws if it is inconclusive.
+ * with a verified `fieldName` value in fieldValueByName, or throws if it is inconclusive.
  *
  * @param {object} opts
  * @param {string} opts.projectId
  * @param {string} [opts.projectTitle]  shown in ITEM_NOT_FOUND messages when present
  * @param {string} opts.repo  validated `owner/name`
  * @param {{kind:"number"|"id", value:number|string}} opts.itemRef  from parseItemRef
+ * @param {string} opts.fieldName  single-select field to read
  * @param {object} opts.env
  * @param {Function} opts.runChild
  */
-export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, env, runChild }) {
+export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, env, runChild }) {
   const projectLabel = projectTitle ?? projectId;
+  const fields = itemFields(fieldName);
   if (itemRef.kind === "number") {
     const [owner, name] = repo.split("/");
     let after = null;
     while (true) {
       const vars = { owner, name, number: itemRef.value };
       if (after) vars.after = after;
-      const payload = await ghGraphql(GET_ITEMS_BY_CONTENT_NUMBER, vars, env, runChild, { allowErrors: true });
+      const payload = await ghGraphql(itemsByContentNumberQuery(fields), vars, env, runChild, { allowErrors: true });
       const connection = payload?.data?.repository?.issueOrPullRequest?.projectItems;
       const match = (connection?.nodes ?? []).find((n) => n && n.project?.id === projectId && !n.isArchived);
-      // Other boards can be unreadable. A populated Status on this board still
+      // Other boards can be unreadable. A populated value on this board still
       // wins, but a null in a partial response cannot authorize a write.
-      if (match) return checkedItem(match, payload.errors);
+      if (match) return checkedItem(match, payload.errors, fieldName);
       const pageInfo = connection?.pageInfo ?? {};
       if (!pageInfo.hasNextPage) {
         assertOnlyNotFoundErrors(payload);
@@ -358,7 +471,7 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
     }
   }
 
-  const payload = await ghGraphql(GET_ITEM_BY_ID, { id: itemRef.value }, env, runChild, { allowErrors: true });
+  const payload = await ghGraphql(itemByIdQuery(fields), { id: itemRef.value }, env, runChild, { allowErrors: true });
   assertOnlyNotFoundErrors(payload);
   const node = payload?.data?.node;
   if (!node?.id || node.isArchived) {
@@ -373,5 +486,5 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
   if (itemRepo !== repo) {
     throw itemNotFound(`Item "${itemRef.value}" is for repo "${itemRepo ?? "(none)"}", not "${repo}"`);
   }
-  return checkedItem(node, payload.errors);
+  return checkedItem(node, payload.errors, fieldName);
 }
