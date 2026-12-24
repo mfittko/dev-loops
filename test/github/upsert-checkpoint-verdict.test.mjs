@@ -7603,6 +7603,13 @@ async function stageValidationArtifact(repoRoot, { repo = "owner/repo", pr = 17,
     });
   });
 
+  test("assertGateValidationArtifact names the PR base in its rerun command", async () => {
+    await withTempDir(async (tempDir) => {
+      await writeFile(path.join(tempDir, ".devloops"), "version: 1\n", "utf8");
+      await assert.rejects(assertGateValidationArtifact(args(tempDir)), /resolve-validation [^\n]*--head-sha abc1234\d* --base <the PR's base branch>, which writes/);
+    });
+  });
+
   test("assertGateValidationArtifact refuses when the artifact is unreadable", async () => {
     await withTempDir(async (tempDir) => {
       await writeFile(path.join(tempDir, ".devloops"), "version: 1\n", "utf8");

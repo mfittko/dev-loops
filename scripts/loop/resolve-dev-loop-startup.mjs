@@ -14,7 +14,7 @@ import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
+import { isPlainBranchName, requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
@@ -41,6 +41,7 @@ import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, sele
 import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
+import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
@@ -490,6 +491,23 @@ function ghJson(args, cwd, env = process.env) {
 // A typed startup refusal: the message starts with the reason token.
 function startupRefusal(reason, message, detail, recovery) {
   return Object.assign(new Error(`${reason}: ${message}`), { reason, detail, recovery });
+}
+// The branch the issue body names on a `Base branch:` line, or null without one. The value reaches a printed shell command.
+function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
+  const lines = stripFencedCode(body).match(/^Base branch:.*$/gm) ?? [];
+  if (lines.length === 0) return null;
+  const values = lines.map((line) => /^Base branch:[ \t]*`([^`]*)`/.exec(line)?.[1] ?? line);
+  // Callers prepend origin/, so a value that already carries it is reduced first.
+  const branch = values.length === 1 ? normalizeToBareBranch(values[0]) : "";
+  if (isPlainBranchName(branch)) return branch;
+  const recovery = `Leave one \`Base branch:\` line that names a plain branch in backticks, then run \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\` and rerun startup.`;
+  throw startupRefusal("base_branch_line_invalid",
+    `issue #${issue} needs at most one \`Base branch:\` line with a plain branch name ([A-Za-z0-9._/-], no leading - or /, no ..); found ${JSON.stringify(values)}. ${recovery}`,
+    { values }, recovery);
+}
+// dev-loops-run exists only under the Claude plugin; other harnesses use the registered dev-loops bin.
+function cliLauncher(root, env) {
+  return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
 function attachParentIssue(target, repo, repoRoot, env) {
@@ -1027,12 +1045,14 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     }
     let issueReadinessReason;
     let grillState;
+    let issueBody = "";
     // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: the issue is ready exactly when its grill is clean.
     let issueReadiness = "ready";
     // The UX refinement is part of the grill, so it runs on an issue whose grill is not clean and reads no grill state.
     if (!uxRefine) {
       try {
         const facts = parseSpecChangeFacts(ghJson(buildSpecChangeFactsGhArgs({ repo, number: issue }), repoRoot, env));
+        issueBody = facts.body;
         const snapshot = buildGrillFactsSnapshot({
           body: facts.body,
           comments: facts.comments,
@@ -1057,6 +1077,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${error?.message ?? error}`);
       }
     }
+    // Refuses before any claim write.
+    const issueBaseBranch = issueBodyBaseBranch(issueBody, { repo, issue, repoRoot, env });
     // Single-contributor ownership gate: a failed read defaults to an empty
     // assignee list (today's warn+default posture for the READ).
     // Classification here uses `classifyOwnership(assignees, null)` — never
@@ -1098,6 +1120,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       issueReadiness,
       ...(issueReadinessReason ? { issueReadinessReason } : {}),
       ...(grillState ? { grillState } : {}),
+      ...(issueBaseBranch ? { issueBaseBranch } : {}),
       issueAssignmentState,
       loopState,
       warnings: warnings.length > 0 ? warnings : undefined,
@@ -1690,8 +1713,7 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   if (decision.ok) return null;
   // A null mainPath (for example a bare repository) keeps placeholders: resolveWorktreePath throws without a root.
   const root = mainPath ? shellWord(mainPath) : "<main>";
-  // dev-loops-run exists only under the Claude plugin; other harnesses use the registered dev-loops bin.
-  const launcher = resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
+  const launcher = cliLauncher(root, env);
   const ensure = `${launcher} loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
   const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
   return {
@@ -1716,8 +1738,10 @@ export function buildResolveDevLoopStartupResult(input, {
   // hint below as an explicit `--base origin/<baseBranch>` — unset is
   // omitted entirely since ensure-worktree.mjs already auto-detects the same
   // default itself (see resolveBaseBranch).
+  // A `Base branch:` line of the issue wins over the configured value.
   const configuredBase = configuredBaseBranch(config);
-  const worktreeHintBaseFlag = configuredBase ? ` --base origin/${resolveBaseBranch(config, { cwd: effectiveCwd })}` : "";
+  const hintBase = input?.issueBaseBranch ?? (configuredBase ? resolveBaseBranch(config, { cwd: effectiveCwd }) : null);
+  const worktreeHintBaseFlag = hintBase ? ` --base origin/${hintBase}` : "";
   // Normalize a non-object input (e.g. `--input null`, which parses to a legal
   // JSON null) to {} so the destructure below cannot throw before routing can
   // fail closed with a structured reconcile bundle.
@@ -1727,7 +1751,7 @@ export function buildResolveDevLoopStartupResult(input, {
   // `canonicalSpecSource`). Strip them before evaluation and re-attach to the
   // result; `planFileExempt` waives the worktree-isolation guard because a
   // pre-promotion plan has no issue to key a worktree on.
-  const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, grillState = null, ...routingInput } = input;
+  const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, grillState = null, issueBaseBranch: _issueBaseBranch, ...routingInput } = input;
   const withGrillState = (result) => (grillState ? { ...result, grillState } : result);
   input = routingInput;
   // Retrospective checkpoint gate (RETRO-ENFORCEMENT-CONFIG-GATED). The
@@ -1849,7 +1873,7 @@ export function buildResolveDevLoopStartupResult(input, {
  * linked worktree no file can be written, so the claim refuses with the command that creates the
  * lane worktree, instead of leaving later writers on `skipped_no_async_run_id`.
  */
-export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr }) {
+export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, baseBranch }) {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   let runContext;
@@ -1864,7 +1888,7 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
   const [flag, kind, n] = issue !== undefined ? ["--issue", "issue", issue] : ["--pr", "pr", pr];
   const worktree = resolveWorktreePath({ repoRoot, kind, number: n });
   const root = shellWord(repoRoot);
-  const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. Run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
+  const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. Run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
   return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
 }
 /**
@@ -1920,7 +1944,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   }
   return failure;
 }
-function withIssueLaneCommits(result, { issue, cwd, config, env }) {
+function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
   if (resolveRuntimeHarness(env) !== "codex") return result;
   const gitEnv = gitEnvNoDirOverrides(env);
   const timeout = 10_000;
@@ -1937,7 +1961,7 @@ function withIssueLaneCommits(result, { issue, cwd, config, env }) {
     const mainCommon = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { ...gitOpts, cwd: main.path, timeout }).trim();
     if (realpathSync(common) !== realpathSync(mainCommon)) return result;
     const branch = lane.branch.replace(/^refs\/heads\//u, "");
-    const base = resolveBaseBranch(config, { cwd: main.path, env: gitEnv, timeout });
+    const base = baseBranch ?? resolveBaseBranch(config, { cwd: main.path, env: gitEnv, timeout });
     const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${head}`], { ...gitOpts, timeout }).trim();
     if (ahead === "0") return result;
     const nextAction = `Continue at the pre-PR review of head ${head} on ${branch} (PRE-PR-BEFORE-FIRST-PUSH).`;
@@ -2009,6 +2033,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       delete parsed.readyStart;
       delete parsed.issueReadinessReason;
       delete parsed.grillState;
+      delete parsed.issueBaseBranch;
     }
     input = parsed;
   } else if (options.issue !== undefined) {
@@ -2046,12 +2071,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     adapter,
     config: devLoopConfig,
     claim: options.claim,
-  }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr });
+  }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr, baseBranch: input?.issueBaseBranch });
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
   }
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
-    result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });
+    result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv(), baseBranch: input.issueBaseBranch });
   }
   if (result.ok === false) {
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
