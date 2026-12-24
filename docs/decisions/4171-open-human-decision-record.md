@@ -6,6 +6,8 @@ Accepted, 2026-12-20 ([issue 4171](https://github.com/mfittko/dev-loops/issues/4
 
 Cites [ADR 0333](./0333-spec-decision-stop-retires-automatically.md) and [ADR 3531](./3531-spec-decision-stop-rejudges-on-the-same-fan-in.md), whose same-head `rejudge` path stays unchanged, and [ADR 0336](./0336-findings-log-is-the-posted-verdict-marker.md), under which the refused round leaves the head without a verdict.
 
+Amended by [3056](./3056-partial-spec-decision-rounds-keep-moving.md): decision 2 lets a judged round with a decidable open act item write its log, and a partial round writes the record too.
+
 ## Context
 
 A gate round that stops with `spec_cannot_decide` leaves no findings log and no verdict. A new head starts a fresh round. When its reviewers find nothing, the judge is skipped and the round is clean, so the open decision is lost.
