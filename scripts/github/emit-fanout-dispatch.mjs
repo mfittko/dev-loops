@@ -183,8 +183,12 @@ Output (stdout, JSON):
   so a run that fails one of THOSE checks leaves an earlier successful run's
   plan untouched; every later refusal or error — including the strict flag
   parse and an empty --ci-file value — leaves NO plan file on disk even when
-  an earlier successful run at the same key wrote one; a failed persist exits
-  2 (a persist failure is an IO failure, not a plan-semantics refusal).
+  an earlier successful run at the same key wrote one, with two exceptions:
+  a --pending run whose .prior sidecar write fails refuses before the rm, so
+  the keyed plan stays; and a full emission refused by round retirement (a
+  reviewer may still be running, or the round has a posted verdict) writes
+  the removed plan back; a failed persist exits 2 (a persist failure is an
+  IO failure, not a plan-semantics refusal).
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Emitted one composed prompt per resolved dispatch unit
@@ -499,14 +503,16 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // earlier required-flag checks (--repo, --pr, --gate, --head-sha), the
   // --tmp-root, --retry-crashed, --retry-pending and --operator-focus-file
   // value checks, and the --jq syntax preflight all pass — BEFORE the
-  // gate-context artifact is read/parsed — so literally every non-success
-  // exit after this point (missing artifact, malformed/unparseable JSON, no
-  // fanout plan, zero units, any per-unit refusal) leaves it ABSENT. Without
-  // this, a successful earlier run at the same gate/head key survives a
-  // failed re-run, and a later fan-in (which key-checks that file) can accept
-  // the stale plan as this round's — the exact stale-plan hazard the key
-  // guard trusts this path's freshness for. ENOENT on the rm is fine (no
-  // prior plan exists).
+  // gate-context artifact is read/parsed — so every non-success exit after
+  // this point (missing artifact, malformed/unparseable JSON, no fanout
+  // plan, zero units, any per-unit refusal) leaves it ABSENT, except the
+  // round retirement refusal below (line ~1012), which writes the removed
+  // plan back because the live round needs no recovery step. Without this,
+  // a successful earlier run at the same gate/head key survives a failed
+  // re-run, and a later fan-in (which key-checks that file) can accept the
+  // stale plan as this round's — the exact stale-plan hazard the key guard
+  // trusts this path's freshness for. ENOENT on the rm is fine (no prior
+  // plan exists).
   // The success-only WRITE at the end of main is unchanged — this removes,
   // it does not pre-persist anything.
   // A --pending emission replaces the keyed plan with the pending units only. The prior plan is read first so
