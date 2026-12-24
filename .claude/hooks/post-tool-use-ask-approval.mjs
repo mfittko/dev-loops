@@ -8,6 +8,7 @@
  * blocks: always exits 0, and tells the model the outcome through `additionalContext`.
  * A yes to the round-grant question (GATE-EXEC-CAP-BRAKES) writes the same kind of signed record and posts nothing.
  * A yes to the light-track question (GATE-EXEC-PROPORTIONALITY) writes the same kind of signed record for an open target and posts one `approve light-track` audit comment on it.
+ * A yes to the Copilot disposition question (COPILOT-STATE-BODY-DISPOSITION-RECORD, ADR 3300) posts the `operator` marker comment and writes no record.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
@@ -15,7 +16,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { readHookInput } from "./_hook-io.mjs";
 import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
-import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
+import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, extractYesCopilotDisposition, classifyCopilotDispositionOutcome, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -30,6 +31,9 @@ const GRANT_ASK_AGAIN = `Ask the operator \`${GRANT_QUESTION_TEMPLATE}\` with ${
 const lightTrack = extractYesLightTrack(input);
 const lightTrackOutcome = classifyLightTrackOutcome(input);
 const LIGHT_TRACK_ASK_AGAIN = `Ask the operator \`${LIGHT_TRACK_QUESTION_TEMPLATE}\` with ${LIGHT_TRACK_OPTIONS_TEXT}, for an open target.`;
+const disposition = extractYesCopilotDisposition(input);
+const dispositionOutcome = classifyCopilotDispositionOutcome(input);
+const DISPOSITION_ASK_AGAIN = `Ask the operator \`${COPILOT_DISPOSITION_QUESTION_TEMPLATE}\` with ${COPILOT_DISPOSITION_OPTIONS_TEXT}, the facts filled in from \`copilotBodyDispositionRequired.question\`.`;
 // The binary override applies only under the test flag, like the directory override: an agent-set variable cannot swap the poster.
 const ghBinary = () => (process.env.DEVLOOPS_APPROVAL_TEST_MODE === "1" && process.env.DEVLOOPS_GH_COMMAND ? process.env.DEVLOOPS_GH_COMMAND : "gh");
 const runGh = (args) => execFileSync(ghBinary(), args, { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, encoding: "utf8" });
@@ -73,6 +77,14 @@ if (hasHookCommitQuestion(input)) {
     }
     tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded: the ${step} step failed (${error?.message ?? error}).${removal} ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : LIGHT_TRACK_ASK_AGAIN}`);
   }
+} else if (disposition) {
+  // COPILOT-STATE-BODY-DISPOSITION-RECORD: the posted marker is the only record (ADR 3300). No signed record: no reader verifies one.
+  try {
+    runGh(["pr", "comment", String(disposition.pr), "--repo", disposition.repo, "--body", buildCopilotDispositionComment(disposition)]);
+    tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: posted the operator disposition for review ${disposition.reviewId} on ${disposition.repo}#${disposition.pr} at head ${disposition.headSha}.`);
+  } catch (error) {
+    tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: the post of the operator disposition failed (${error?.message ?? error}). The marker comment may still exist on the PR. Check the PR first. A present marker for this review and head means the disposition is recorded. Otherwise: Ask the operator the question again.`);
+  }
 } else if (approval) {
   try {
     // The real process env, so the hook resolves the same directory as the merge verifier (the test override never applies here).
@@ -99,6 +111,14 @@ if (hasHookCommitQuestion(input)) {
     other: `the answer was not exactly "Yes" to a light-track question whose options are exactly Yes and No (single select). ${LIGHT_TRACK_ASK_AGAIN}`,
   };
   tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded: ${reasons[lightTrackOutcome]}.`);
+} else if (dispositionOutcome !== null) {
+  const reasons = {
+    declined: "the operator declined the disposition, so the finding stays blocking. Do not ask again; report the decline and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the disposition question, so asking again cannot help",
+    near_miss: `the question does not equal the disposition template. ${DISPOSITION_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a disposition question whose options are exactly Yes and No (single select). ${DISPOSITION_ASK_AGAIN}`,
+  };
+  tell(`COPILOT-STATE-BODY-DISPOSITION-RECORD: nothing posted: ${reasons[dispositionOutcome]}.`);
 } else {
   const outcome = classifyApprovalOutcome(input);
   if (outcome === "declined") {

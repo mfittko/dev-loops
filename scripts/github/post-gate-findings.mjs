@@ -269,12 +269,18 @@ export function renderEvidenceOnlyLabel({ judgeDisposition, remedyKind }) {
 // value's own literal character can never absorb the escape and turn live
 // again. upsert-checkpoint-verdict.mjs imports this exact function.
 export function sanitizeInline(value) {
-  return wrapOperatorOwnedPhrases(sanitizeCodeSpan(value)
+  return wrapInert(sanitizeCodeSpan(value)
     .replace(/</g, "&lt;")
     // Handle plain `[` (not part of `![`) before the image-form pass below,
     // so an image's `[` is told apart from a plain link's `[`.
     .replace(/(?<!!)\[/g, "&#91;")
     .replace(/!\[/g, "!&#91;"));
+}
+
+// Callers delete or encode every original backtick first, so a backslash run before a backtick here
+// would escape a wrap delimiter and let the next code span render as live HTML.
+function wrapInert(text) {
+  return wrapOperatorOwnedPhrases(text).replace(/\\+(?=`)/g, (run) => "&#92;".repeat(run.length));
 }
 
 // Sanitize reviewer prose for a gate surface. A balanced code span of any
@@ -294,7 +300,7 @@ function neutralizeMarkerDelimiters(text) {
 }
 
 function escapeOutsideCodeSpan(segment) {
-  return wrapOperatorOwnedPhrases(neutralizeMarkerDelimiters(segment)
+  return wrapInert(neutralizeMarkerDelimiters(segment)
     .replace(/`/g, "&#96;")
     .replace(/</g, "&lt;")
     .replace(/(?<!!)\[/g, "&#91;")

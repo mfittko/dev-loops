@@ -16,6 +16,7 @@
  * Two more record kinds live in the same directory: the grant of one past-cap gate round (GATE-EXEC-CAP-BRAKES, `readRoundGrant`)
  * and the operator's light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY, `readLightTrackGrant`).
  * Each reader accepts only a record whose signed question parses as its own template.
+ * A fourth question, the Copilot body disposition (ADR 3300), posts a marker comment and writes no record.
  * Only node: imports and the shell tokenizer, which the hook bundle vendors next to this file.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -184,6 +185,37 @@ export const hasLightTrackQuestion = (payload) => Array.isArray(payload?.tool_in
 const namesLightTrack = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\blight[ -]?track\b/iu.test(text);
 export const classifyLightTrackOutcome = (payload) => classifyKind(payload, parseLightTrackQuestion, namesLightTrack, LIGHT_TRACK_OPTION_DESCRIPTIONS);
 
+/** The Copilot disposition question as the docs and refusals print it, and its fixed options. */
+export const COPILOT_DISPOSITION_QUESTION_TEMPLATE = "Approve Copilot body disposition for <owner/name> PR #<n> review <review-id> at head <40-hex>?";
+export const COPILOT_DISPOSITION_OPTIONS_TEXT = "the options `Yes` (description `Record the operator disposition`) and `No` (description `Do not record`), single select, with no other option field";
+
+/** The one question that decides a Copilot body finding without a fix (COPILOT-STATE-BODY-DISPOSITION-RECORD). `reviewId` is the review's GraphQL node id. */
+export function buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) {
+  return `Approve Copilot body disposition for ${repo} PR #${pr} review ${reviewId} at head ${headSha}?`;
+}
+
+/** Parse the bound facts out of the question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR, a `PRR_` node id and a full lower-case head. */
+export function parseCopilotDispositionQuestion(text) {
+  const m = typeof text === "string" ? /^Approve Copilot body disposition for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) PR #(\d+) review (PRR_[A-Za-z0-9_-]+) at head ([0-9a-f]{40})\?$/u.exec(text) : null;
+  if (!m) return null;
+  const facts = { repo: m[1], pr: Number(m[2]), reviewId: m[3], headSha: m[4] };
+  if (!Number.isSafeInteger(facts.pr) || facts.pr <= 0 || facts.repo.split("/").some((s) => s === "." || s === "..")) return null;
+  // The rebuilt text must equal the input: a leading zero or any other spelling of a number records nothing.
+  return text === buildCopilotDispositionQuestion(facts) ? facts : null;
+}
+
+/** True when the payload carries a Copilot disposition question, whatever the answer. */
+export const hasCopilotDispositionQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseCopilotDispositionQuestion(q?.question) !== null);
+
+// A question that names a Copilot body disposition in any wording; it only triggers feedback, never a post.
+const namesCopilotDisposition = (text) => typeof text === "string" && /\bcopilot\b[\s-]+body[\s-]+disposition\b/iu.test(text);
+export const classifyCopilotDispositionOutcome = (payload) => classifyKind(payload, parseCopilotDispositionQuestion, namesCopilotDisposition, COPILOT_OPTION_DESCRIPTIONS);
+
+/** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */
+export function buildCopilotDispositionComment({ reviewId, headSha }) {
+  return `Operator disposition for Copilot review ${reviewId} at head ${headSha}, answered Yes in the ask dialog.\n<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
+}
+
 // A question that mentions a merge and a PR reference in any wording; it only triggers feedback, never a record.
 const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
 
@@ -213,6 +245,7 @@ export function hasApprovalQuestion(payload) {
 const OPTION_DESCRIPTIONS = { Yes: "Approve this merge", No: "Do not merge" };
 const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" };
 const LIGHT_TRACK_OPTION_DESCRIPTIONS = { Yes: "Approve the light track", No: "Do not approve" };
+const COPILOT_OPTION_DESCRIPTIONS = { Yes: "Record the operator disposition", No: "Do not record" };
 const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
 const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
   const o = q?.options;
@@ -247,6 +280,9 @@ export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuesti
 
 /** The yes answer to one light-track question. `headSha` and `patchId` are null. @returns {{ repo, targetType, pr, headSha, patchId, question, answer }|null} */
 export const extractYesLightTrack = (payload) => extractYes(payload, parseLightTrackQuestion, LIGHT_TRACK_OPTION_DESCRIPTIONS);
+
+/** The yes answer to one Copilot disposition question. @returns {{ repo, pr, reviewId, headSha, question, answer }|null} */
+export const extractYesCopilotDisposition = (payload) => extractYes(payload, parseCopilotDispositionQuestion, COPILOT_OPTION_DESCRIPTIONS);
 
 function canonical(record) {
   const { repo, pr, headSha, patchId, question, answer, time, session } = record;
