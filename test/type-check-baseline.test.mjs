@@ -31,31 +31,33 @@ function countErrors(output) {
   return sorted(counts);
 }
 
-function compareCounts(current, baseline) {
-  const differences = [];
-  // A config error hides the per-file errors, so their lower counts must not be acted on.
-  const configBroken = (current[NO_FILE] ?? 0) > (baseline[NO_FILE] ?? 0);
-  for (const file of configBroken ? [NO_FILE] : Object.keys({ ...baseline, ...current }).sort()) {
+// A syntax error or a located config error makes tsc skip the semantic check, so no TS2xxx line is located.
+const hidesTypeErrors = (output) => /error TS\d+:/u.test(output) && !/^\S.*\(\d+,\d+\): error TS2\d{3}:/mu.test(output);
+
+function compareCounts(current, baseline, hidden = false) {
+  const changed = Object.keys({ ...baseline, ...current }).sort().filter((file) => current[file] !== baseline[file]);
+  if (changed.length === 0) return "";
+  const differences = (hidden ? Object.keys(current).sort() : changed).map((file) => {
     const now = current[file] ?? 0;
     const allowed = baseline[file] ?? 0;
-    if (now === allowed && Object.hasOwn(current, file) === Object.hasOwn(baseline, file)) continue;
-    const recovery = now <= allowed
+    // Hidden errors lower the counts, so a lower count must not be acted on.
+    const recovery = !hidden && now <= allowed
       ? "set the entry to the printed count, and delete the entry at zero"
       : file === NO_FILE
         ? "fix packages/core/tsconfig.json"
         : "fix the JSDoc or the code that the tsc error names";
-    differences.push(`${file}: ${now} errors, ${BASELINE} has ${allowed}: ${recovery}`);
-  }
-  if (differences.length === 0) return "";
+    return `${file}: ${now} errors, ${BASELINE} has ${allowed}: ${recovery}`;
+  });
   return `${differences.join("\n")}\nCurrent counts:\n${JSON.stringify(sorted(current), null, 2)}`;
 }
 
 function failureMessage(output, baseline) {
   const current = countErrors(output);
-  const message = compareCounts(current, baseline);
+  const hidden = hidesTypeErrors(output);
+  const message = compareCounts(current, baseline, hidden);
   if (!message) return "";
-  const risen = countedLines(output).filter(({ file }) => current[file] > (baseline[file] ?? 0));
-  return [message, `Rerun: ${RERUN}`, ...risen.map(({ line }) => line)].join("\n");
+  const shown = countedLines(output).filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0));
+  return [message, `Rerun: ${RERUN}`, ...shown.map(({ line }) => line)].join("\n");
 }
 
 function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
@@ -103,10 +105,33 @@ test("the compare passes on equal counts and names the recovery for each differe
   assert.match(compareCounts({ "b.mjs": 1, "a.mjs": 1 }, {}), /Current counts:\n\{\n {2}"a\.mjs": 1,\n {2}"b\.mjs": 1\n\}$/u);
 });
 
-test("a risen <no file> count reports that difference only", () => {
-  const message = compareCounts({ [NO_FILE]: 1 }, { "a.mjs": 2 });
-  assert.match(message, /^<no file>: 1 errors, .*fix packages\/core\/tsconfig\.json\nCurrent counts:/u);
-  assert.doesNotMatch(message, /a\.mjs|delete the entry/u);
+test("output with hidden type errors gives the fix recovery and never the delete recovery", () => {
+  const steering = "packages/core/src/loop/steering.mjs";
+  const baseline = { [steering]: 2, "packages/core/src/a.mjs": 1 };
+  const forms = [
+    [`${steering}(3,1): error TS1005: ';' expected.`, steering, "fix the JSDoc or the code that the tsc error names"],
+    ["packages/core/tsconfig.json(3,5): error TS5023: Unknown compiler option 'x'.", "packages/core/tsconfig.json", "fix the JSDoc or the code that the tsc error names"],
+    ["error TS5023: Unknown compiler option 'x'.", NO_FILE, "fix packages/core/tsconfig.json"],
+  ];
+  for (const [line, file, recovery] of forms) {
+    const message = failureMessage(`${line}\n`, baseline);
+    assert.ok(message.startsWith(`${file}: 1 errors, `), message);
+    assert.ok(message.split("\n")[0].endsWith(recovery), message);
+    assert.ok(message.endsWith(`\nRerun: ${RERUN}\n${line}`), message);
+    assert.doesNotMatch(message, /delete the entry|a\.mjs/u);
+  }
+});
+
+test("output without hidden type errors keeps one recovery per difference", () => {
+  assert.equal(failureMessage("", {}), "");
+  assert.match(failureMessage("", { "a.mjs": 2 }), /^a\.mjs: 0 errors, .*delete the entry at zero/u);
+  const semantic = "packages/core/src/b.mjs(2,1): error TS2339: Property 'x' does not exist.";
+  const invalid = "packages/core/src/a.mjs(1,1): error TS1127: Invalid character.";
+  for (const output of [semantic, `${invalid}\n${semantic}`]) {
+    const message = failureMessage(output, { "packages/core/src/a.mjs": 2 });
+    assert.match(message, /a\.mjs: \d errors, .*delete the entry at zero/u);
+    assert.match(message, /b\.mjs: 1 errors, .*fix the JSDoc/u);
+  }
 });
 
 test("a failed compare names the rerun command and the error lines of risen files only", () => {
