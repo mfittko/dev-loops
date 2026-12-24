@@ -12,7 +12,7 @@ The hook matched `decision record` anywhere after a launcher word. It denied `de
 
 ## Decision
 
-The hook counts `decision record` only when `decision` is the word directly after a launcher or entrypoint word: `dev-loops`, `dev-loops-run`, or a word that is or ends in `/index.mjs`. A redirection between the two is skipped, because the shell removes it before the CLI reads its arguments. The `record-operator-decision.mjs` path word is judged as before.
+The hook counts `decision record` only when `decision` is the word directly after a launcher or entrypoint word: `dev-loops`, `dev-loops-run`, or a word that is or ends in `/index.mjs`, also with a trailing `/` or `/.`. The hook skips a `--` word (`npm exec dev-loops -- decision record`). It also skips a redirection, set apart or attached to the entrypoint word, because the shell removes it before the CLI reads its arguments. The `record-operator-decision.mjs` path word is judged as before.
 
 Ceiling: the rule judges the two words that directly follow that word, and the path word. `decision record` anywhere else in a segment (a title, a body value, a later argument) is no recorder spelling. A quoted `cli/index.mjs decision record` inside another command's data stays denied.
 
@@ -23,4 +23,4 @@ Ceiling: the rule judges the two words that directly follow that word, and the p
 ## Consequences
 
 - A command that only mentions `decision record` in a title or body passes the hook.
-- A here-document, a here-string or a run-time-built word between the entrypoint word and `decision` is no longer judged. It joins the ceiling of ADR 0344.
+- Some words between the entrypoint word and `decision` are no longer judged: a here-document, a here-string, a run-time-built word, a redirection with a quoted target that holds a space, a process substitution, `{fd}>x`, a `<>` set apart from its target and `>|`. A run-time-built or globbed entrypoint word is not judged either. These join the ceiling of ADR 0344.

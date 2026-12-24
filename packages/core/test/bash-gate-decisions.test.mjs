@@ -856,6 +856,13 @@ test("a redirection beside the literal recorder words keeps the recorder deny", 
     "dev-loops-run cli/index.mjs 2> err.log decision record",
     "dev-loops >out 2>&1 decision record",
     "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+    "node cli/index.mjs/ decision record",
+    "node cli/index.mjs/. decision record",
+    "node cli/index.mjs>out decision record",
+    "node cli/index.mjs<in decision record",
+    "node cli/index.mjs>> out decision record",
+    "dev-loops>out decision record",
+    "npm exec dev-loops -- decision record",
   ]) {
     for (const role of [null, "developer"]) {
       const decision = decideBashGateDeny({ ...BASE, role, command });
@@ -1329,6 +1336,7 @@ test("`decision record` that does not directly follow a launcher or entrypoint w
     `dev-loops issue create --title "decision record"`,
     "node /w/cli/index.mjs pr create --body-file b.md decision record",
     "dev-loops-run scripts/x.mjs --note decision record",
+    `dev-loops-run cli/index.mjs issue create --body "run decision record later"`,
   ]) {
     assert.equal(classifyDecisionRecorderCommand(command), null, command);
     for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, command);
