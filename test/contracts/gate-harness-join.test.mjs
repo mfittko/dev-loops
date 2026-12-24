@@ -67,6 +67,14 @@ test("the gate coordinator names the command on Claude Code and does not require
   }
 });
 
+test("the Pi wave surfaces send a workflow file and name no removed tool", async () => {
+  for (const file of ["skills/dev-loop/SKILL.md", GATE_DOC]) {
+    const text = await readRepo(file);
+    assert.match(text, /subagent_workflow\(\{ file/);
+    assert.doesNotMatch(text, /bg_wait|subagent_supervisor|workflowScriptPath/);
+  }
+});
+
 test("the join surfaces name the command and the notification join", async () => {
   assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code gate coordinator and developer: their completion notification is the join signal and is never dismissed as a repeat/);
   assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code judge on the `--review` route: a foreground `gate wait-for-units --judge-plan <path>`/);

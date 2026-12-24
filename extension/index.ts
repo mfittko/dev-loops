@@ -135,7 +135,7 @@ const resolveSessionRole = (ctx: { getSystemPrompt?: () => string; getSessionId?
   resolvePiRole({ systemPrompt: ctx?.getSystemPrompt?.(), sessionId: ctx?.getSessionId?.() });
 
 function subagentString(value: unknown, direct: boolean): string | undefined {
-  // pi-subagents strips literal "null" from direct tool parameters and options.
+  // pi-subagents 0.90.0 and earlier only: they strip literal "null" from direct tool parameters and options.
   return typeof value === 'string' && (!direct || value !== 'null') ? value : undefined;
 }
 

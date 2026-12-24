@@ -8,7 +8,7 @@ Accepted, 2026-12-24 ([issue 4503](https://github.com/mfittko/dev-loops/issues/4
 
 pi-subagents 0.91.0 removed the tools `subagent_supervisor` and `bg_wait` and split the `subagent` tool into nine tools. `npm:pi-subagents` installs that version, so the dev-loops preflight refused the first coordinator dispatch. A 0.90.0 coordinator answers and waits with the removed tools, and a 0.91.0 coordinator with `subagent_reply` and `subagent_wait`.
 
-The operator decided on 2026-12-24 that dev-loops v1.3.0 ships with pi-subagents 0.90.0 and that v1.4.0 supports 0.91.0 and later only.
+The operator decided on 2026-12-24 that dev-loops v1.3.0 and later support pi-subagents 0.91.0 and later only.
 
 ## Decision
 
@@ -20,4 +20,4 @@ Rejected: support for both versions. It needs a render for each installed versio
 
 ## Consequences
 
-A user of pi-subagents 0.90.0 stays on dev-loops v1.3.0. In a repository without the preflight, pi-subagents itself stops the child with "requested unavailable child tools: subagent_reply". The workflow children that a child session starts, and the children of scheduled runs, are offered to no guard, so their output paths are not checked.
+A user of pi-subagents 0.90.0 stays on an earlier dev-loops release. In a repository without the preflight, pi-subagents itself stops the child with "requested unavailable child tools: subagent_reply". The workflow children that a child session starts, and the children of scheduled runs, are offered to no guard, so their output paths are not checked.
