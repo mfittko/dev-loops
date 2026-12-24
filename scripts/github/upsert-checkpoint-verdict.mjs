@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mjs";
 import { declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
@@ -2635,7 +2635,7 @@ async function readSpecDigestLogs({ repo, pr, findingsLedger }, gate, headSha, r
       try {
         const log = await readGateFindingsLedger(path.join(listing.dir, name));
         const digest = log.specAuthority?.specDigest;
-        if (log.repo === repo && log.pr === pr && log.gate === gate && digest) logs.push({ headSha: log.headSha, digest, at: Date.parse(log.loggedAt) });
+        if (repoSlugEquals(log.repo, repo) && log.pr === pr && log.gate === gate && digest) logs.push({ headSha: log.headSha, digest, at: Date.parse(log.loggedAt) });
       } catch { /* the post never fails on an earlier log */ }
     }
   }
