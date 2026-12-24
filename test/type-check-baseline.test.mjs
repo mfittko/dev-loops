@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -61,10 +61,21 @@ function failureMessage(output, baseline) {
 }
 
 function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
-  const result = spawnSync(process.execPath, [tsc, "-p", "packages/core/tsconfig.json", "--pretty", "false"], {
-    cwd: root, encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024,
-  });
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  // tsc ends with process.exit, which drops unwritten pipe chunks under Bun; writes to a file are synchronous.
+  const dir = mkdtempSync(path.join(tmpdir(), "type-check-"));
+  const log = path.join(dir, "tsc.log");
+  const fd = openSync(log, "w");
+  let result;
+  let output;
+  try {
+    result = spawnSync(process.execPath, [tsc, "-p", "packages/core/tsconfig.json", "--pretty", "false"], {
+      cwd: root, timeout, stdio: ["ignore", fd, fd],
+    });
+    output = readFileSync(log, "utf8");
+  } finally {
+    closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
   if (result.error || result.status === null || (result.status !== 0 && !/error TS\d+:/u.test(output))) {
     const cause = result.error?.message ?? (result.status === null ? `signal ${result.signal}` : `exit ${result.status}`);
     const recovery = result.error?.code === "ETIMEDOUT"
@@ -157,6 +168,18 @@ test("tsc that a signal kills fails and names the signal", () => {
   writeFileSync(tsc, 'console.log("a.mjs(1,1): error TS1: partial"); process.kill(process.pid, "SIGKILL");\n');
   try {
     assert.throws(() => runTsc({ tsc }), /tsc failed \(signal SIGKILL\)/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runTsc reads the last line of an output over 1 MB from a tsc that exits at once", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "type-check-"));
+  const tsc = path.join(dir, "loud.mjs");
+  writeFileSync(tsc, 'process.stdout.write("a.mjs(1,1): error TS1: filler\\n".repeat(40000) + "z.mjs(1,1): error TS1: last\\n"); process.exit(2);\n');
+  try {
+    const output = runTsc({ tsc });
+    assert.ok(output.endsWith("z.mjs(1,1): error TS1: last\n"), `got ${output.length} bytes`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

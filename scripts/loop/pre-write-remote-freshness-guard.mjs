@@ -8,6 +8,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 
 const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref).\n\n${JQ_OUTPUT_USAGE}`;
 const execFileAsync = promisify(execFile);
+const SANDBOX_FETCH_RECOVERY = 'operator: in the Codex config, set sandbox_workspace_write.writable_roots to ["<repo>/.git","<repo>/.git/worktrees/<name>"], then start a new Codex session and rerun this command. The second path is needed once per worktree, and only when the session starts in that worktree.';
 const parseError = buildParseError(USAGE);
 const lines = (s) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
 async function runGit(command, args, env, cwd) {
@@ -53,7 +54,10 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
   } catch (error) {
     // A hex-only value with no such origin branch is an abbreviated SHA, not a stale-base failure.
     if (/^[0-9a-f]+$/iu.test(base) && /couldn't find remote ref/u.test(error?.stderr ?? "")) return notBranch(`${rawBase} is not an origin branch (looks like a SHA)`);
-    return { ok: false, error: "base_fetch_failed", base, message: error?.killed ? `git fetch timed out after ${fetchTimeoutMs}ms` : (error?.stderr?.trim() || error?.message || String(error)) };
+    const message = error?.killed ? `git fetch timed out after ${fetchTimeoutMs}ms` : (error?.stderr?.trim() || error?.message || String(error));
+    // A linked worktree's metadata sits under .git, which the Codex workspace-write sandbox protects.
+    const sandboxed = /\/\.git\/worktrees\/[^/\n]+\/FETCH_HEAD'?: Operation not permitted/u.test(message);
+    return { ok: false, error: "base_fetch_failed", base, message, ...(sandboxed && { recovery: SANDBOX_FETCH_RECOVERY }) };
   }
   // The verdict describes the reviewed head, not the checkout: fail closed when it does not resolve locally.
   let head = "HEAD";

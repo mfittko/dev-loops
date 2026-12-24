@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -18,8 +19,8 @@ import { countCompletedRounds, resolveDraftRoundCap } from "../../scripts/github
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { existsSync } from "node:fs";
-import { fingerprintFinding, isFindingsLogName, readGateFindingsLedger } from "../../scripts/github/_gate-finding-surface.mjs";
-import { toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
+import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
@@ -4650,4 +4651,218 @@ test("3308: the writer refuses a ledger-out stamped by another judge execution a
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+const AMEND_HEAD = "a".repeat(40);
+const amendFinding = (extra) => ({ severity: "medium", angle: "dry", summary: "Backoff takes about 0.8 days", recommendation: "Say about 0.8 days", files: ["src/a.mjs"], line: 4, clusterId: 0, judgeDisposition: "act", judgeDetail: "It waits about 0.8 days.", judgeFix: "Correct about 0.8 days.", failingCase: "about 0.8 days", judgeTitle: "about 0.8 days", judgeReason: "about 0.8 days", ...extra });
+const AMEND_FINDINGS = [amendFinding({ fingerprint: fingerprintFinding(amendFinding()) }), amendFinding({ summary: "Retry text is wrong", files: ["src/b.mjs"] })];
+
+async function withAmendLedger(run, findings = AMEND_FINDINGS) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "amend-text-"));
+  try {
+    const tmpRoot = path.join(dir, "tmp");
+    const target = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, tmpRoot };
+    const ledgerPath = path.resolve(dir, buildLogPath(target));
+    const ledger = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, verdict: "findings_present", loggedAt: "2026-12-24T00:00:00.000Z", roundIdentity: { roundId: "r1", completed: true }, findings: structuredClone(findings) };
+    await mkdir(path.dirname(ledgerPath), { recursive: true });
+    await writeSealed(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
+    const amend = async (input, options = {}) => {
+      const amendPath = path.join(dir, "amend.json");
+      await writeFile(amendPath, typeof input === "string" ? input : JSON.stringify(input), "utf8");
+      return writeGateFindingsLog({ ...target, amendText: amendPath, ...options }, { repoRoot: dir });
+    };
+    const change = (finding, from, to) => ({ amendedBy: "operator x", changes: [{ fingerprint: fingerprintFinding(finding), from, to }] });
+    const read = async () => JSON.parse(await readSealed(ledgerPath, { requireSeal: true }));
+    const snapshot = async () => Promise.all((await readdir(path.dirname(ledgerPath))).sort().map(async (name) => [name, await readFile(path.join(path.dirname(ledgerPath), name), "utf8")]));
+    await run({ dir, tmpRoot, target, ledger, ledgerPath, amend, change, read, snapshot });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("--amend-text changes the finding and its cluster's judge text, and no other field", async () => {
+  await withAmendLedger(async ({ ledger, amend, change, read }) => {
+    const [first, second] = AMEND_FINDINGS;
+    await amend(change(second, "wrong", "$& stale"));
+    assert.equal((await read()).findings[1].summary, "Retry text is $& stale");
+    await amend(change(first, "about 0.8 days", "about 1.5 days"));
+    const after = await read();
+    assert.equal(after.findings[0].summary, "Backoff takes about 1.5 days");
+    assert.equal(after.findings[0].recommendation, "Say about 1.5 days");
+    assert.equal(after.findings[0].fingerprint, fingerprintFinding(after.findings[0]));
+    assert.notEqual(after.findings[0].fingerprint, first.fingerprint);
+    assert.equal(after.findings[0].failingCase, "about 1.5 days");
+    for (const f of after.findings) assert.deepEqual([f.judgeTitle, f.judgeDetail, f.judgeFix, f.judgeReason], ["about 1.5 days", "It waits about 1.5 days.", "Correct about 1.5 days.", "about 1.5 days"]);
+    assert.equal(after.findings[1].recommendation, "Say about 0.8 days", "a cluster member keeps its own text");
+    assert.equal(after.findings[1].failingCase, "about 0.8 days", "a cluster member keeps its own text");
+    const untouched = ({ summary, recommendation, failingCase, judgeTitle, judgeDetail, judgeFix, judgeReason, fingerprint, ...rest }) => rest;
+    assert.deepEqual(after.findings.map(untouched), ledger.findings.map(untouched));
+    assert.deepEqual([after.verdict, after.roundIdentity], [ledger.verdict, ledger.roundIdentity]);
+  });
+});
+
+const bothChange = (from, to) => ({ amendedBy: "operator x", changes: AMEND_FINDINGS.map((f) => ({ fingerprint: fingerprintFinding(f), from, to })) });
+
+test("--amend-text replaces the cluster judge text once when two changes of one cluster extend it", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    const input = bothChange("about 0.8 days", "about 0.8 days (19 hours)");
+    input.changes.push(input.changes[0]);
+    await amend(input);
+    const { findings } = await read();
+    for (const f of findings) {
+      assert.deepEqual([f.judgeDetail, f.judgeFix], ["It waits about 0.8 days (19 hours).", "Correct about 0.8 days (19 hours)."]);
+      assert.equal(f.recommendation, "Say about 0.8 days (19 hours)");
+    }
+    assert.deepEqual([findings[0].summary, findings[0].failingCase], ["Backoff takes about 0.8 days (19 hours)", "about 0.8 days (19 hours)"]);
+  });
+});
+
+test("--amend-text leaves the fixed question defer reason, which the review compares exactly", async () => {
+  const question = amendFinding({ severity: "question", judgeDisposition: "defer", judgeDetail: "Is this in the PR?", judgeReason: QUESTION_DEFER_REASON });
+  await withAmendLedger(async ({ amend, change, read, snapshot }) => {
+    await amend(change(question, "the PR", "the pull request"));
+    const [after] = (await read()).findings;
+    assert.deepEqual([after.judgeDetail, after.judgeReason], ["Is this in the pull request?", QUESTION_DEFER_REASON]);
+    const before = await snapshot();
+    await assert.rejects(amend(change(after, "a question never blocks the PR", "x")), /does not hold the text .*judgeReason cannot be amended/);
+    assert.deepEqual(await snapshot(), before);
+  }, [question]);
+});
+
+test("--amend-text accepts a second change whose text sits only in the already-replaced judge text", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    await amend(bothChange("It waits", "It sleeps"));
+    for (const f of (await read()).findings) assert.equal(f.judgeDetail, "It sleeps about 0.8 days.");
+  });
+});
+
+test("--amend-text of a recommendation keeps the fingerprint", async () => {
+  await withAmendLedger(async ({ amend, change, read }) => {
+    await amend(change(AMEND_FINDINGS[0], "Say ", "State "));
+    const [first] = (await read()).findings;
+    assert.equal(first.fingerprint, AMEND_FINDINGS[0].fingerprint);
+    assert.equal(first.recommendation, "State about 0.8 days");
+  });
+});
+
+test("--amend-text keeps each earlier version sealed, records the change and leaves round and dispositions as they were", async () => {
+  await withAmendLedger(async ({ dir, tmpRoot, ledgerPath, amend, change, read }) => {
+    const roundArgs = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, tmpRoot, repoRoot: dir };
+    const round = await resolveGateRound(roundArgs);
+    const v0 = await readFile(ledgerPath, "utf8");
+    const first = await amend(change(AMEND_FINDINGS[0], "about 0.8 days", "about 1.5 days"));
+    const v1 = await readFile(ledgerPath, "utf8");
+    const second = await amend(change((await read()).findings[0], "about 1.5 days", "about 2 days"));
+    assert.equal(await readSealed(path.resolve(dir, first.originalPath), { requireSeal: true }), v0);
+    assert.equal(await readSealed(path.resolve(dir, second.originalPath), { requireSeal: true }), v1);
+    const { amendments, loggedAt } = await read();
+    assert.deepEqual(amendments.map((a) => [a.amendedBy, a.originalPath, a.changes[0].from, a.changes[0].to]), [
+      ["operator x", first.originalPath, "about 0.8 days", "about 1.5 days"],
+      ["operator x", second.originalPath, "about 1.5 days", "about 2 days"],
+    ]);
+    assert.equal(amendments[1].amendedAt, loggedAt);
+    assert.equal(amendments[0].changes[0].fingerprint, AMEND_FINDINGS[0].fingerprint);
+    assert.equal(await resolveGateRound(roundArgs), round);
+    assert.equal(await findJudgeDispositionForFingerprint({ ...roundArgs, headSha: "b".repeat(40), fp: AMEND_FINDINGS[0].fingerprint, angle: "dry" }), null);
+    assert.deepEqual((await readGateFindingsLedger(ledgerPath)).amendments, amendments);
+  });
+});
+
+test("--amend-text refuses a hand-edited ledger", async () => {
+  await withAmendLedger(async ({ ledgerPath, amend, change }) => {
+    await writeFile(ledgerPath, (await readFile(ledgerPath, "utf8")).replace("0.8", "0.9"), "utf8");
+    await assert.rejects(amend(change(AMEND_FINDINGS[0], "Backoff", "Wait")), { code: "gate_artifact_out_of_band_write" });
+  });
+});
+
+const AMEND_REFUSALS = [
+  { name: "a gate other than review", options: { gate: "draft_gate" }, input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /only a review ledger/, recovery: /--gate review/ },
+  { name: "a missing ledger", remove: "", input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /no sealed live ledger/, recovery: /write the ledger of the round first/ },
+  { name: "a missing seal", remove: ".seal", input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /no sealed live ledger/, recovery: /write the ledger of the round first/ },
+  { name: "an unknown fingerprint", input: () => ({ amendedBy: "x", changes: [{ fingerprint: "0".repeat(16), from: "a", to: "b" }] }), message: /[0-9a-f]{16} src\/a\.mjs Backoff takes.*src\/b\.mjs Retry text/, recovery: /copy the fingerprint from this list/ },
+  { name: "a from text the finding does not hold", input: (c) => c(AMEND_FINDINGS[0], "absent", "b"), message: /does not hold/, recovery: /copy the text from the ledger at .*review-a+\.json/ },
+  { name: "a change that empties a field", input: (c) => c(AMEND_FINDINGS[1], "Retry text is wrong", " "), message: /empty/, recovery: /copy the text from the ledger at/ },
+  { name: "a good change followed by a bad one", input: (c) => ({ amendedBy: "x", changes: [...c(AMEND_FINDINGS[0], "Backoff", "Wait").changes, { fingerprint: "0".repeat(16), from: "a", to: "b" }] }), message: /unknown fingerprint/, recovery: /copy the fingerprint/ },
+];
+for (const { name, options, remove, input, message, recovery } of AMEND_REFUSALS) {
+  test(`--amend-text refuses ${name}, writes nothing and names a recovery`, async () => {
+    await withAmendLedger(async ({ ledgerPath, amend, change, snapshot }) => {
+      if (remove !== undefined) await rm(`${ledgerPath}${remove}`);
+      const before = await snapshot();
+      await assert.rejects(amend(input(change), options), (error) => {
+        assert.match(error.message, message);
+        assert.match(error.recovery, recovery);
+        return true;
+      });
+      assert.deepEqual(await snapshot(), before);
+    });
+  });
+}
+
+test("--amend-text refuses a malformed amendment file", async () => {
+  await withAmendLedger(async ({ amend, snapshot }) => {
+    const before = await snapshot();
+    const good = { fingerprint: "0".repeat(16), from: "a", to: "b" };
+    for (const [input, message] of [
+      ["{", /as JSON/],
+      [{ changes: [good] }, /amendedBy/],
+      [{ amendedBy: " ", changes: [good] }, /amendedBy/],
+      [{ amendedBy: "x", changes: [] }, /changes list/],
+      [{ amendedBy: "x", changes: [{ ...good, fingerprint: "zz" }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, from: "" }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, to: 1 }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, to: good.from }] }, /changes\[0\].*differs from/],
+      [{ amendedBy: "x", changes: [null] }, /changes\[0\]/],
+    ]) {
+      await assert.rejects(amend(input), (error) => message.test(error.message) && typeof error.usage === "string");
+    }
+    assert.deepEqual(await snapshot(), before);
+  });
+});
+
+test("--amend-text accepts only its own flags and --help documents the file format", () => {
+  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", AMEND_HEAD, "--amend-text", "a.json"];
+  assert.equal(parseWriteGateFindingsLogCliArgs([...base, "--tmp-root", "t", "--jq", ".path"]).amendText, "a.json");
+  for (const extra of [["--verdict", "clean"], ["--findings", "[]"], ["--context-tmp-root", "t"], ["--full-label"]]) {
+    assert.throws(() => parseWriteGateFindingsLogCliArgs([...base, ...extra]), new RegExp(`does not accept ${extra[0]}`));
+  }
+  const help = execFileSync("node", [writeGateFindingsLogScript, "--help"], { encoding: "utf8" });
+  assert.match(help, /--amend-text <path>[\s\S]*"amendedBy"[\s\S]*"fingerprint"/);
+  assert.match(help.replace(/\s+/g, " "), /When no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing\./);
+  assert.ok(help.replace(/\s+/g, " ").includes(`The fixed question reason "${QUESTION_DEFER_REASON}" in judgeReason never changes.`));
+});
+
+test("--amend-text rerun after a crash saves the same original under the same name", async () => {
+  await withAmendLedger(async ({ dir, ledgerPath, amend, change }) => {
+    const v0 = await readFile(ledgerPath, "utf8");
+    const suffix = `.original-${createHash("sha256").update(v0).digest("hex").slice(0, 12)}`;
+    await writeSealed(`${ledgerPath}${suffix}`, v0);
+    const result = await amend(change(AMEND_FINDINGS[0], "Backoff", "Wait"));
+    assert.equal(path.resolve(dir, result.originalPath), `${ledgerPath}${suffix}`);
+    assert.equal(await readSealed(`${ledgerPath}${suffix}`, { requireSeal: true }), v0);
+  });
+});
+
+test("a later full write after --amend-text starts from the given findings and keeps the saved original", async () => {
+  await withAmendLedger(async ({ dir, target, amend, change, read }) => {
+    const { originalPath } = await amend(change(AMEND_FINDINGS[0], "Backoff", "Wait"));
+    await writeGateFindingsLog({ ...target, findings: JSON.stringify(AMEND_FINDINGS), verdict: "findings_present", executionMode: "inline_single_agent" }, { repoRoot: dir });
+    const after = await read();
+    assert.equal(after.amendments, undefined);
+    assert.equal(after.findings[0].summary, AMEND_FINDINGS[0].summary);
+    assert.ok(existsSync(path.resolve(dir, originalPath)));
+  });
+});
+
+test("--amend-text refuses with live_ledger_changed when the live ledger changes after it was read", async () => {
+  await withAmendLedger(async ({ ledgerPath, amend, change }) => {
+    // Holding the live file's write lock parks the amendment after its read and its saved original.
+    await mkdir(`${ledgerPath}.lock`);
+    const rejected = assert.rejects(amend(change(AMEND_FINDINGS[0], "Backoff", "Wait")), { code: "live_ledger_changed" });
+    const saved = async () => (await readdir(path.dirname(ledgerPath))).some((name) => /\.original-[0-9a-f]{12}\.seal$/.test(name));
+    while (!(await saved())) await new Promise((resolve) => setTimeout(resolve, 5));
+    await writeFile(ledgerPath, "{}\n", "utf8");
+    await rm(`${ledgerPath}.lock`, { recursive: true });
+    await rejected;
+  });
 });
