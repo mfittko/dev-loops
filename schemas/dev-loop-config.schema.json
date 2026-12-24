@@ -1640,6 +1640,11 @@
             "done": {
               "type": "string",
               "minLength": 1
+            },
+            "on_hold": {
+              "type": "string",
+              "minLength": 1,
+              "description": "On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there."
             }
           },
           "additionalProperties": false,
