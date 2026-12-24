@@ -2053,7 +2053,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(reviewVerdict ? [`**Review verdict:** ${reviewVerdict}`] : []),
     ...(gate === "draft_gate" && normalizeFullHeadSha(closureFromHead ?? "") ? [`closure round: diff from ${normalizeFullHeadSha(closureFromHead)}`] : []),
     ...(staleBaseNote ? [`**Base freshness:** stale; ${staleBaseNote}`] : []),
-    ...(specChange ? [`**Spec change:** the spec differs from the first \`draft_gate\` round at head \`${specChange.baselineHeadSha}\``] : []),
+    ...(specChange ? [renderSpecChangeLine(specChange)] : []),
     ...(Array.isArray(gateBlockers) && gateBlockers.length > 0 ? [`**Gate blockers:** ${formatGateBlockerCounts(gateBlockers)}`] : []),
     ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
@@ -2306,12 +2306,19 @@ async function updateComment({ repo, commentId, body }, { env, ghCommand, runChi
 // Read-back confirmation that the just-created/updated surface is retrievable.
 // A PR review and an issue comment live on different endpoints, so the check
 // follows the surface it wrote.
-async function verifyPostedSurface({ repo, pr, surface, commentId }, { env, ghCommand, runChild = defaultRunChild }) {
-  const route = surface === "review"
+function postedSurfaceRoute({ repo, pr, surface, commentId }) {
+  return surface === "review"
     ? `repos/${repo}/pulls/${pr}/reviews/${commentId}`
     : `repos/${repo}/issues/comments/${commentId}`;
+}
+async function readPostedBody(target, { env, ghCommand, runChild = defaultRunChild }) {
+  const payload = await runGhJson(["api", postedSurfaceRoute(target)], { env, ghCommand, runChild });
+  if (typeof payload?.body !== "string") throw new Error(`Cannot read the posted gate verdict body at ${postedSurfaceRoute(target)}; rerun the post.`);
+  return payload.body;
+}
+async function verifyPostedSurface(target, { env, ghCommand, runChild = defaultRunChild }) {
   try {
-    const payload = await runGhJson(["api", route], { env, ghCommand, runChild });
+    const payload = await runGhJson(["api", postedSurfaceRoute(target)], { env, ghCommand, runChild });
     return payload?.id != null;
   } catch {
     return false;
@@ -2626,6 +2633,20 @@ async function loadMatchingFindingsLedger(options, headSha) {
   }
   return ledger;
 }
+function renderSpecChangeLine({ baselineHeadSha }) {
+  return `**Spec change:** the spec differs from the first \`draft_gate\` round at head \`${baselineHeadSha}\``;
+}
+// The posted body with only its Spec change line added, replaced or removed, so a same-head rerun keeps the posted findings. Returns `body` itself when the line already matches.
+function withSpecChangeLine(body, specChange) {
+  const lines = body.split("\n");
+  let at = lines.findIndex((line) => line.startsWith("**Verdict:**")) + 1;
+  while (/^(\*\*Review verdict:\*\*|closure round:|\*\*Base freshness:\*\*)/.test(lines[at] ?? "")) at += 1;
+  const posted = lines[at]?.startsWith("**Spec change:**") ? lines[at].trimEnd() : undefined;
+  const wanted = specChange ? renderSpecChangeLine(specChange) : undefined;
+  if (posted === wanted) return body;
+  lines.splice(at, posted ? 1 : 0, ...(wanted ? [wanted] : []));
+  return lines.join("\n");
+}
 // The PR's findings logs of one gate that record a spec digest, retained rounds included. A log that cannot be read or fails its seal check is skipped.
 async function readSpecDigestLogs({ repo, pr, findingsLedger }, gate, headSha, repoRoot) {
   const logs = [];
@@ -2648,11 +2669,8 @@ async function resolveSpecChange(options, headSha, roundDigest, repoRoot) {
   const dated = drafts.filter((log) => Number.isFinite(log.at));
   if (dated.length === 0) return {};
   const baseline = dated.reduce((first, log) => (log.at < first.at ? log : first));
-  const ownLogs = options.gate === "draft_gate" ? drafts : await readSpecDigestLogs(options, options.gate, headSha, repoRoot);
   const specChange = roundDigest === baseline.digest ? undefined : { baselineHeadSha: baseline.headSha };
-  // A same-head rerun can add or drop the line, which no parsed field of the existing comment shows, so it must not be a noop.
-  const lineMayDiffer = specChange !== undefined || ownLogs.some((log) => log.headSha === headSha && log.digest !== baseline.digest);
-  return { specChange, lineMayDiffer };
+  return { specChange, comparable: true };
 }
 export const MERGED_THREAD_BODY_MAX = 4000;
 // ADR 0247: once per verdict write, ledger or not. Returns the reads so the ledger path reuses them; a read or post failure only warns.
@@ -4507,7 +4525,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // Unreadable labels keep the line; the post never fails on this read.
     }
   }
-  const { specChange, lineMayDiffer: specLineMayDiffer } = await resolveSpecChange(options, canonicalHeadSha, specAuthorityIdentity?.specDigest ?? preloadedFindingsLedger?.specAuthority?.specDigest, repoRoot);
+  const { specChange, comparable: specComparable } = await resolveSpecChange(options, canonicalHeadSha, specAuthorityIdentity?.specDigest ?? preloadedFindingsLedger?.specAuthority?.specDigest, repoRoot);
   const mechanicalBody = renderGateReviewCommentBody({
     ...options,
     specChange,
@@ -4725,7 +4743,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rather than silently keeping stale evidence.
   const desiredSizeOutcome = options.sizeOutcome ?? null;
   const desiredSizeTouchesT1 = options.sizeOutcome ? (options.sizeTouchesT1 === true) : null;
-  if (
+  let isNoop = Boolean(
     existing
     && existing.contractComplete
     && existing.verdict === options.verdict
@@ -4736,7 +4754,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && (existing.sizeOutcome ?? null) === desiredSizeOutcome
     && (existing.sizeTouchesT1 ?? null) === desiredSizeTouchesT1
     && unpostedFindings === 0
-    && !specLineMayDiffer
     && !evidenceOnlyActNoLedger
     // ponytail: the existing summary carries no body, so the review-verdict /
     // gate-blockers lines cannot be compared. A composed checkpoint always
@@ -4744,8 +4761,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // non-composed `blocked` pre-approval rerun also re-renders to drop stale
     // lines. Carry the body into the summary if these extra updates matter.
     && checkpointComposition === null
-    && !(options.gate === "pre_approval_gate" && options.verdict === "blocked")
-  ) {
+    && !(options.gate === "pre_approval_gate" && options.verdict === "blocked"),
+  );
+  let correctedBody = desiredBody;
+  // The Spec change line is in no parsed field, so only the posted body shows whether it is current.
+  if (isNoop && specComparable) {
+    const posted = await readPostedBody({ repo: options.repo, pr: options.pr, surface: existing.surface, commentId: existing.commentId }, gh);
+    correctedBody = withSpecChangeLine(posted, specChange);
+    isNoop = correctedBody === posted;
+  }
+  if (isNoop) {
     // GATE-EXEC-LIGHT-ESCALATION: a same-head noop rerun must still
     // ensure the gate:full label is on the PR — if the original post succeeded
     // but its label application failed (network/permissions), the noop would
@@ -4773,6 +4798,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
       ...(escalateGateFullLabel ? { gateFullLabelApplied: true } : {}),
       ...(specAuthority ? { specAuthority } : {}),
+      ...(specChange ? { specChange } : {}),
       ...compositionResultFields,
     };
   }
@@ -4784,9 +4810,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // review, which is why resolveFindingSurface body-files everything on this
     // path.
     const updated = existing.surface === "review"
-      ? await updateGateReview({ repo: options.repo, pr: options.pr, reviewId: existing.commentId, body: desiredBody, allowedRefs: options.allowedRefs }, gh)
+      ? await updateGateReview({ repo: options.repo, pr: options.pr, reviewId: existing.commentId, body: correctedBody, allowedRefs: options.allowedRefs }, gh)
         .then((r) => ({ commentId: r.reviewId, commentUrl: r.reviewUrl ?? existing.commentUrl }))
-      : await updateComment({ repo: options.repo, commentId: existing.commentId, body: desiredBody }, gh);
+      : await updateComment({ repo: options.repo, commentId: existing.commentId, body: correctedBody }, gh);
     // Post-update verification: verify the updated surface is retrievable via a
     // direct API fetch by id. A run id is set (production context) — DEVLOOPS_RUN_ID.
     let updateVerificationWarning = null;

@@ -15440,10 +15440,10 @@ const SPEC_A = `sha256:${"1".repeat(64)}`;
 const SPEC_B = `sha256:${"2".repeat(64)}`;
 const SPEC_C = `sha256:${"3".repeat(64)}`;
 
-async function seedSpecLog(root, { head = FIRST_HEAD, round, loggedAt = "2026-06-01T00:00:00Z", digest = SPEC_A, raw, seal } = {}) {
+async function seedSpecLog(root, { head = FIRST_HEAD, round, loggedAt = "2026-06-01T00:00:00Z", digest = SPEC_A, repo = "owner/repo", raw, seal } = {}) {
   const file = path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17", `draft_gate-${head}${round ? `.round-${round}` : ""}.json`);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, raw ?? JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: head, verdict: "clean", findings: [], loggedAt, ...(digest ? { specAuthority: { specDigest: digest } } : {}) }), "utf8");
+  await writeFile(file, raw ?? JSON.stringify({ repo, pr: 17, gate: "draft_gate", headSha: head, verdict: "clean", findings: [], loggedAt, ...(digest ? { specAuthority: { specDigest: digest } } : {}) }), "utf8");
   if (seal) await writeFile(`${file}.seal`, `${seal}\n`, "utf8");
 }
 
@@ -15467,6 +15467,8 @@ async function postSpecVerdict(root, { gate = "draft_gate", digest, extraArgs = 
     { matchByClaims: true, assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"], stdout: '{"baseRefOid":"0000000000000000000000000000000000000000","labels":[]}\n' },
     { matchByClaims: true, assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n' },
     { matchByClaims: true, assertArgs: ["api", "-X", "PATCH", "repos/owner/repo/issues/comments/101"], stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#issuecomment-101"}\n' },
+    // The posted body a same-head rerun compares.
+    ...(issueComments ?? []).filter((c) => c.id === 101).map((c) => ({ matchByClaims: true, assertArgs: ["api", "repos/owner/repo/issues/comments/101"], stdout: JSON.stringify(c) })),
     // The reads of a --findings-ledger round.
     ...[1, 2, 3].flatMap(() => [
       { matchByClaims: true, assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
@@ -15555,25 +15557,82 @@ for (const [name, seed, digest] of [
   });
 }
 
-test("a same-head rerun rewrites the verdict when the Spec change line appears", async () => {
+// A posted same-head verdict that differs from the rerun only in its Spec change line.
+function postedSpecComment(gate, extraLines = []) {
+  const comment = buildGateComment({ gate, headSha: SPEC_HEAD, nextAction: gate === "pre_approval_gate" ? "await final human approval" : "mark ready for review" });
+  const mode = "**Execution mode:** inline_single_agent — single-agent inline review (test)";
+  return { ...comment, body: comment.body.replace("**Verdict:** clean", ["**Verdict:** clean", ...extraLines, mode].join("\n")) };
+}
+const STALE_SPEC_LINE = `**Spec change:** the spec differs from the first \`draft_gate\` round at head \`${FIRST_HEAD}\``;
+
+test("a same-head rerun adds only the Spec change line to the posted verdict", async () => {
   await withTempDir(async (root) => {
     await seedSpecLog(root);
-    const rerun = await postSpecVerdict(root, { digest: SPEC_B, issueComments: [buildGateComment({ headSha: SPEC_HEAD })] });
+    const comment = postedSpecComment("draft_gate");
+    const rerun = await postSpecVerdict(root, { digest: SPEC_B, issueComments: [comment] });
     assert.equal(rerun.json.action, "updated");
-    assert.equal(specLines(rerun.body).length, 1);
+    assert.equal(rerun.body, comment.body.replace("**Verdict:** clean", `**Verdict:** clean\n${STALE_SPEC_LINE}`));
     assert.deepEqual(rerun.json.specChange, { baselineHeadSha: FIRST_HEAD });
   }, { prefix: "dev-loops-upsert-spec-rerun-" });
 });
 
-test("a same-head rerun after a restored spec rewrites the verdict without the Spec change line", async () => {
+for (const gate of ["draft_gate", "pre_approval_gate"]) {
+  test(`a same-head ${gate} rerun after a restored spec removes the posted Spec change line`, async () => {
+    await withTempDir(async (root) => {
+      await seedSpecLog(root);
+      // A pre_approval_gate post derives the size budget, so the posted verdict records it too.
+      const sizeLines = gate === "pre_approval_gate" ? ["**Size-budget outcome:** pass", "**Size-budget T1 slice:** not touched"] : [];
+      const comment = postedSpecComment(gate, [STALE_SPEC_LINE, ...sizeLines]);
+      const others = gate === "pre_approval_gate" ? [buildGateComment({ headSha: SPEC_HEAD, commentId: 100 })] : [];
+      const rerun = await postSpecVerdict(root, { gate, digest: SPEC_A, issueComments: [...others, comment] });
+      assert.equal(rerun.json.action, "updated");
+      assert.equal(rerun.json.specChange, undefined);
+      assert.equal(rerun.body, comment.body.replace(`${STALE_SPEC_LINE}\n`, ""));
+    }, { prefix: "dev-loops-upsert-spec-restore-" });
+  });
+}
+
+test("a --findings-ledger same-head rerun keeps the posted findings and is a noop once the Spec change line matches", async () => {
+  await withTempDir(async (tempDir) => {
+    await seedSpecLog(tempDir);
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [BODY_FILED_FINDING], { specAuthority: { specDigest: SPEC_B } });
+    const verdictOptions = {
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD,
+      verdict: "findings_present", findingsSummary: "1 finding", nextAction: "stay draft and fix",
+      executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)", findingsLedger: ledgerPath,
+    };
+    const posted = renderGateReviewCommentBody({ ...verdictOptions, round: 1, nonLocatableFindings: [BODY_FILED_FINDING] });
+    const run = async (body) => {
+      const review = { id: 708, user: { login: "gate-bot" }, submitted_at: "2026-08-03T10:00:00Z", html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-708", body };
+      const mock = makeGhMock([
+        ...singleSurfaceLeadingEntries({ reviews: [review], files: null }),
+        { matchByClaims: true, assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/708"], stdout: JSON.stringify(review) },
+        { matchByClaims: true, assertArgs: ["api", "repos/owner/repo/pulls/17/reviews/708"], stdout: JSON.stringify(review) },
+      ]);
+      const result = await upsertCheckpointVerdict(verdictOptions, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: mock.runChild, repoRoot: tempDir });
+      return { result, put: mock.calls.find((c) => c.args.includes("PUT")) };
+    };
+
+    const first = await run(posted);
+    assert.equal(first.result.action, "updated");
+    const written = JSON.parse(first.put.stdinText).body;
+    assert.equal(written.replace(`${STALE_SPEC_LINE}\n`, ""), posted);
+    assert.match(written, /dev-loops:finding /);
+    assert.match(written, /inconsistent casing in constants/);
+
+    const second = await run(written);
+    assert.equal(second.result.action, "noop");
+    assert.deepEqual(second.result.specChange, { baselineHeadSha: FIRST_HEAD });
+    assert.equal(second.put, undefined);
+  }, { prefix: "dev-loops-upsert-spec-findings-" });
+});
+
+test("the baseline read matches the repo of an earlier log without case", async () => {
   await withTempDir(async (root) => {
-    await seedSpecLog(root);
-    await seedSpecLog(root, { head: SPEC_HEAD, round: 1, loggedAt: "2026-06-02T00:00:00Z", digest: SPEC_B });
-    const rerun = await postSpecVerdict(root, { digest: SPEC_A, issueComments: [buildGateComment({ headSha: SPEC_HEAD })] });
-    assert.equal(rerun.json.action, "updated");
-    assert.equal(rerun.json.specChange, undefined);
-    assert.equal(specLines(rerun.body).length, 0);
-  }, { prefix: "dev-loops-upsert-spec-restore-" });
+    await seedSpecLog(root, { repo: "Owner/Repo" });
+    const posted = await postSpecVerdict(root, { digest: SPEC_B });
+    assert.deepEqual(posted.json.specChange, { baselineHeadSha: FIRST_HEAD });
+  }, { prefix: "dev-loops-upsert-spec-repo-case-" });
 });
 
 test("the review gate never carries a Spec change line", async () => {
