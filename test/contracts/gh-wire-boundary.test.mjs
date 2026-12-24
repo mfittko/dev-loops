@@ -1,7 +1,6 @@
 // The GitHub transport modules form a closed group: they import only each other and Node modules.
 // A later move adds its module paths to GH_WIRE_MODULES; both checks then cover them.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -19,6 +18,7 @@ import { runChild } from "../../packages/core/src/github/run-child.mjs";
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
 import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
+import { runGitFixture } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE = path.join(ROOT, "packages", "core");
@@ -131,10 +131,8 @@ test("the old import paths return the same functions", () => {
 });
 
 describe("the call log resolves the same main checkout as parseMainWorktreePath", () => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const assertSame = (dir) => {
-    const main = parseMainWorktreePath(git(dir, "worktree", "list"));
+    const main = parseMainWorktreePath(runGitFixture(dir, ["worktree", "list"]));
     assert.ok(main);
     assert.equal(resolveGhCallLogPath(dir, {}), path.join(main, "tmp", "gh-calls.jsonl"));
   };
@@ -145,11 +143,11 @@ describe("the call log resolves the same main checkout as parseMainWorktreePath"
     for (const [key] of saved) delete process.env[key];
     try {
       const main = path.join(root, "main checkout");
-      git(root, "init", "-q", main);
-      git(main, "commit", "-q", "--allow-empty", "-m", "init");
-      git(main, "worktree", "add", "-q", path.join(root, "linked"));
-      git(root, "clone", "-q", "--bare", main, "bare.git");
-      git(path.join(root, "bare.git"), "worktree", "add", "-q", path.join(root, "from-bare"), "-b", "from-bare");
+      runGitFixture(root, ["init", "-q", main]);
+      runGitFixture(main, ["commit", "-q", "--allow-empty", "-m", "init"]);
+      runGitFixture(main, ["worktree", "add", "-q", path.join(root, "linked")]);
+      runGitFixture(root, ["clone", "-q", "--bare", main, "bare.git"]);
+      runGitFixture(path.join(root, "bare.git"), ["worktree", "add", "-q", path.join(root, "from-bare"), "-b", "from-bare"]);
       for (const dir of ["main checkout", "linked", "from-bare"]) assertSame(path.join(root, dir));
     } finally {
       for (const [key, value] of saved) process.env[key] = value;

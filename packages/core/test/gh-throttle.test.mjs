@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, test } from "bun:test";
+
+import { runGitFixture } from "../../../test/_helpers.mjs";
 
 import "../src/config/gh-settings.mjs";
 import { acquireSlot, ghExecFileSync, resetThrottleCache, resolveIntervalMs, resolveMainRoot, takeGhSlot, takeGhSlotSync } from "../src/github/gh-throttle.mjs";
@@ -213,6 +216,18 @@ describe("gh-throttle", () => {
     throttle.configureGhThrottle({ settingsModule: pathToFileURL(settingsFile).href });
     throttle.takeGhSlotSync({ env: { ...process.env, [GH_STUB_ATTESTATION_ENV]: "1" } });
     assert.ok(existsSync(marker));
+  });
+
+  test("under Node, the slot child preloads the settings module and applies the configured interval", async () => {
+    // The CLI runs on Node, which gets the module URL for --import; the Bun test process takes the path form.
+    runGitFixture(root, ["init", "-q"]);
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    const script = path.join(root, "take.mjs");
+    const source = (name) => JSON.stringify(new URL(`../src/${name}`, import.meta.url).href);
+    await writeFile(script, `import ${source("config/gh-settings.mjs")};\nimport { takeGhSlotSync } from ${source("github/gh-throttle.mjs")};\ntakeGhSlotSync();\n`);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== GH_STUB_ATTESTATION_ENV));
+    execFileSync(Bun.which("node"), [script], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
+    assert.equal(existsSync(slotFile()), false);
   });
 
   test("ghExecFileSync forwards the call env and cwd to the slot child", () => {
