@@ -6,6 +6,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   GATE_CONFIG_KEY,
   applyJudgeDispositions,
+  isFixerActItem,
   isOpenActItem,
   assertNoProjectedForbiddenDefer,
   normalizeSeverity,
@@ -20,8 +21,10 @@ import {
 } from "@dev-loops/core/loop/finding-cluster";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import {
+  HUMAN_DECISION_RECOVERY,
   SPEC_AUTHORITY_OUTCOMES,
   buildRevisionIdentity,
+  markPendingHumanDecisions,
   rejectFindingConflicts,
   resolveAffectedCriteria,
   resolveCriterionInvalidation,
@@ -129,7 +132,7 @@ Inputs:
                                closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
                                ledger writer's --tmp-root. A draft_gate or pre_approval_gate
-                               stop for a human spec decision writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
+                               round with a spec_cannot_decide finding writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
                                under this root. Default: the main checkout's tmp/.
   --context-tmp-root <path>    Root of the round's gate-context bundle and keyed emit plan; pass the
                                ledger writer's --context-tmp-root. Default: tmp/.
@@ -152,10 +155,14 @@ Immutable spec-authority enforcement (opt-in; enabled by --spec-file):
   --spec-authority-verdict <p> The judge's whole-spec authority verdict artifact.
                                Required with --spec-file. Validated against the
                                computed specDigest, --head-sha, --content-digest,
-                               and the finding count. A spec_cannot_decide outcome
-                               FAILS CLOSED (exit 1) with humanDecisionRequired so
-                               the loop stops at the human-spec-decision state
-                               instead of feeding the fixer. A finding_conflicts
+                               and the finding count. A spec_cannot_decide finding
+                               stays an open act item marked pendingHumanDecision,
+                               left out of --out and the act counts; the pass exits 0
+                               with specAuthority.humanDecisionRequired true. When
+                               no decidable open act cluster remains, the pass FAILS CLOSED
+                               (exit 1) with humanDecisionRequired and an operator
+                               recovery, and writes no --out or --ledger-out, so the loop
+                               stops at the human-spec-decision state. A finding_conflicts
                                outcome removes that finding from the act list (it
                                cannot authorize a fix) even if its relevance
                                disposition was 'act'.
@@ -484,12 +491,12 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
  * The ONE counting rule shared by runJudgePass and the spec-authority act-list
  * recount, so the two cannot drift.
  * @param {Array<{judgeDisposition?: string}>} enriched
- * @returns {{ act: number, defer: number, reject: number }} act excludes evidence-only remedies
+ * @returns {{ act: number, defer: number, reject: number }} act excludes evidence-only remedies and pending human decisions
  */
 function countByDisposition(enriched) {
   const counts = { act: 0, defer: 0, reject: 0 };
   for (const f of enriched) {
-    if (isOpenActItem(f)) counts.act += 1;
+    if (isFixerActItem(f)) counts.act += 1;
     else if (f.judgeDisposition === "defer") counts.defer += 1;
     else if (f.judgeDisposition === "reject") counts.reject += 1;
   }
@@ -576,8 +583,8 @@ async function readJsonArtifact(artifactPath, label, parseErr) {
  * the complete criterion set.
  *
  * Returns the resolved outcomes so the caller can ENFORCE them on the fixer act
- * list (a finding_conflicts finding is dropped — it cannot authorize a fix) and
- * fail closed on a spec_cannot_decide (human-spec-decision state). When
+ * list (a finding_conflicts finding is dropped — it cannot authorize a fix, and a
+ * spec_cannot_decide finding is held back as a pending human decision). When
  * --prior-approvals is supplied, computes resolveCriterionInvalidation against
  * the prior clean round's approval record so a changed revision stales the
  * right approvals (a new specDigest stales all; a fixer push stales affected
@@ -908,39 +915,15 @@ export async function judgePassCli(
 
   // Only the pinned work order's sliceLinkageIssues arm the coercion; the emitter already read the spec and PR body Non-goals.
   if (rejectClosingRefRemoval(result.enriched, pinned.sliceLinkageIssues) > 0) {
-    result.act = result.enriched.filter(isOpenActItem);
+    result.act = result.enriched.filter(isFixerActItem);
     result.counts = countByDisposition(result.enriched);
   }
 
-  // Immutable spec-authority gate (opt-in via --spec-file). A spec_cannot_decide
-  // outcome fails closed here so the loop stops at the human-spec-decision state
-  // and never writes an act list from an undecidable spec.
+  // Immutable spec-authority gate (opt-in via --spec-file).
   const specAuthority = await enforceSpecAuthority(options, findings, resolvedRoot, pinned.order);
   if (specAuthority && (specAuthority.specDigest !== pinned.specDigest || specAuthority.contentDigest !== pinned.contentDigest)) {
     throw new Error(`--spec-file/--content-digest (${specAuthority.specDigest}, ${specAuthority.contentDigest}) differ from the judge work order's pinned authority (${pinned.specDigest}, ${pinned.contentDigest}); re-emit the judge work order and re-run the judge`);
   }
-  if (specAuthority && specAuthority.humanDecisionRequired) {
-    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun stops again and rewrites it.
-    // The reader skips the review gate, so a review stop writes no record.
-    if (options.gate !== "review") {
-      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
-      await mkdir(path.dirname(recordPath), { recursive: true });
-      const tempPath = `${recordPath}.${process.pid}.tmp`;
-      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
-      await rename(tempPath, recordPath);
-    }
-    return {
-      ok: false,
-      humanDecisionRequired: true,
-      gate: options.gate,
-      repo: options.repo,
-      pr: Number(options.pr),
-      headSha: result.headSha,
-      specAuthority,
-      reason: `SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: the pass is blocked and cannot emit an act list — ${specAuthority.humanDecisionIndices.length} finding(s) need a human spec decision (indexes: ${specAuthority.humanDecisionIndices.join(", ")}); stop at the human-spec-decision state`,
-    };
-  }
-
   // Spec-authority outcomes ENFORCE against the act list, not just record it:
   //  - `finding_conflicts`: the finding conflicts with the spec and is rejected
   //    regardless of its relevance disposition (act OR defer) — it must neither
@@ -958,8 +941,36 @@ export async function judgePassCli(
       }
     }
     for (const { index, ...scope } of specAuthority.remediationScopes) Object.assign(result.enriched[index], scope);
-    result.act = result.enriched.filter(isOpenActItem);
+    markPendingHumanDecisions(result.enriched, specAuthority.humanDecisionIndices);
+    result.act = result.enriched.filter(isFixerActItem);
     result.counts = countByDisposition(result.enriched);
+  }
+
+  if (specAuthority?.humanDecisionRequired) {
+    // Written on the partial path and on the stop: the record keeps every later round at this spec digest non-clean.
+    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun rewrites it.
+    // The reader skips the review gate, so a review round writes no record.
+    if (options.gate !== "review") {
+      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
+      await mkdir(path.dirname(recordPath), { recursive: true });
+      const tempPath = `${recordPath}.${process.pid}.tmp`;
+      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
+      await rename(tempPath, recordPath);
+    }
+    // No decidable open act cluster: nothing can move until the operator answers.
+    if (result.act.length === 0) {
+      return {
+        ok: false,
+        humanDecisionRequired: true,
+        gate: options.gate,
+        repo: options.repo,
+        pr: Number(options.pr),
+        headSha: result.headSha,
+        specAuthority,
+        reason: `SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: the pass is blocked and cannot emit an act list — ${specAuthority.humanDecisionIndices.length} finding(s) need a human spec decision (indexes: ${specAuthority.humanDecisionIndices.join(", ")}); stop at the human-spec-decision state`,
+        recovery: HUMAN_DECISION_RECOVERY,
+      };
+    }
   }
 
   // A "clean" ledger verdict means no finding at a BLOCKING severity remains

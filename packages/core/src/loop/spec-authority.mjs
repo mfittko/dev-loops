@@ -13,7 +13,7 @@
  *     supportive criterion) and selects exactly one.
  *  3. Autonomous vs last-resort escalation: only `spec_cannot_decide` routes to
  *     a human-spec-decision state; a finding/remediation conflict resolves
- *     autonomously.
+ *     autonomously. The loop stops only when no decidable open act cluster remains.
  *  4. Human-only spec change: a material spec change produces a NEW
  *     `specDigest`, staling every prior-derived approval/disposition/gate
  *     result.
@@ -598,7 +598,7 @@ export function validateSpecAuthorityDecision(decision, { specDigest, headSha, c
  * accompanies the relevance verdict): the pinned run identities plus one
  * validated decision per finding. Fail-closed: every finding index must be
  * disposed exactly once, and any `spec_cannot_decide` decision surfaces
- * `humanDecisionRequired` so the caller stops at the human-spec-decision state.
+ * `humanDecisionRequired`; the caller holds those findings as pending a human decision.
  *
  * @param {unknown} verdict — { specDigest, headSha, contentDigest, decisions: [...] }
  * @param {object} context
@@ -709,6 +709,29 @@ export function rejectFindingConflicts(findings, conflictIndices) {
       f.judgeRationale = `spec-authority finding_conflicts: rejected against the spec (was relevance-${f.judgeDisposition}) — ${f.judgeRationale ?? ""}`.trim();
       f.judgeDisposition = "reject";
     }
+  }
+  return findings;
+}
+
+/** The operator recovery of an open human spec decision; the judge-pass stop and the findings-log refusal share it. */
+export const HUMAN_DECISION_RECOVERY = "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round";
+
+/**
+ * Keep every `spec_cannot_decide` finding an open act item, marked as pending a
+ * human spec decision. Mutates in place; the judge pass and the findings-log
+ * writer share it. A pending item is open but never reaches the fixer.
+ *
+ * @param {object[]} findings — judge-enriched findings, indexed as the verdict
+ * @param {Iterable<number>} indices — the `spec_cannot_decide` indexes
+ * @returns {object[]} the same `findings` array
+ */
+export function markPendingHumanDecisions(findings, indices) {
+  const pending = new Set(indices);
+  for (const [i, f] of findings.entries()) {
+    if (!pending.has(i)) continue;
+    f.pendingHumanDecision = true;
+    f.judgeDisposition = "act";
+    f.judgeRationale = `spec-authority spec_cannot_decide: pending human spec decision — ${f.judgeRationale ?? ""}`.trim();
   }
   return findings;
 }

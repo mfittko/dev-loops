@@ -38,7 +38,7 @@ import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
-import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
@@ -1544,7 +1544,9 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const closedFps = new Set([...deferred, ...declined]);
   // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
-  const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
+  // A pending human decision never reaches the fixer, and it keeps an emptied list off the clean post.
+  const notDeferred = (items) => items.filter((f) => isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
+  const allDeferred = allOpen.length > 0 && allOpen.every(isFixerActItem);
   let open = notDeferred(allOpen);
   // Focus decisions cover open acts only. Evidence disagreements still block the fixer.
   const routingBlockers = (round) => pastCapBlockers(log.findings, { round, cap })
@@ -1552,7 +1554,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   // A ready PR can have actionable findings even when no inline thread exists.
   if (gate === "pre_approval_gate") {
-    if (open.length === 0) return allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
+    if (open.length === 0) return allDeferred ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
@@ -1575,7 +1577,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
       if (baseOnly) break;
     }
   }
-  if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
+  if (open.length === 0) return allDeferred && ledgerHead === head ?{ headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the ceiling (cap+2) the earlier routing holds.

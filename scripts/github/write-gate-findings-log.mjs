@@ -12,7 +12,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { resolveFindingsInput } from "./_findings-input.mjs";
-import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
@@ -29,7 +29,7 @@ import { COPILOT_BODY_ANGLE, raiseVerdictForActedCopilotBlock, severityBeforePro
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
-import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
+import { HUMAN_DECISION_RECOVERY, SPEC_AUTHORITY_OUTCOMES, markPendingHumanDecisions, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mjs";
@@ -149,9 +149,11 @@ Optional:
                                   helper. Pure no-op (byte-identical log) when absent.
                                   On draft_gate and pre_approval_gate it also reads the open
                                   human-decision records of the PR (gate-human-decisions/ under
-                                  the ledger root, written by judge-pass at a human spec
-                                  decision stop). A record that pins the same specDigest
-                                  refuses the write (exit 1, no log, recovery "operator: answer
+                                  the ledger root, written by judge-pass when a round holds a
+                                  spec_cannot_decide finding). While a record pins the same
+                                  specDigest, a judged round that holds an open act item
+                                  without pendingHumanDecision is written; any other round is
+                                  refused (exit 1, no log, recovery "operator: answer
                                   the decision in an Acceptance criteria, Definition of done,
                                   Non-goals or scope row of the spec, then rerun the round").
 
@@ -778,7 +780,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
 export { buildLogPath };
 /**
  * ADR 0089: carry the judge pass's spec-authority `finding_conflicts` reject
- * into the durable ledger. The spec-authority verdict is the fixed sibling
+ * and `spec_cannot_decide` pending marker into the durable ledger. The spec-authority verdict is the fixed sibling
  * `spec-authority-verdict.json` of the judge verdict. An absent sibling is a
  * no-op. An unreadable, invalid, or identity-mismatched one fails closed.
  */
@@ -806,16 +808,13 @@ async function applySiblingSpecAuthorityVerdict(findings, judgePath, identity, o
       throw parseError(`spec-authority verdict ${verdictPath} ${key} ${JSON.stringify(validated[key])} does not match --spec-authority ${JSON.stringify(identity[key])} (fail closed)`);
     }
   }
-  if (validated.humanDecisionRequired) {
-    throw parseError(`SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: spec-authority verdict ${verdictPath} needs a human spec decision for finding index(es) ${validated.humanDecisionIndices.join(", ")}; stop at the human-spec-decision state (fail closed, no ledger written)`);
-  }
   const conflicts = validated.decisions
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS)
     .map((d) => d.index);
   for (const d of validated.decisions) {
     if (d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT && (d.remedyKind === "evidence_only" || d.remedyKind === "pr_body")) findings[d.index].remedyKind = d.remedyKind;
   }
-  return rejectFindingConflicts(findings, conflicts);
+  return markPendingHumanDecisions(rejectFindingConflicts(findings, conflicts), validated.humanDecisionIndices);
 }
 /**
  * Read this round's dispatch membership from the keyed, worktree-local
@@ -882,7 +881,7 @@ async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
   }
   if (open.length === 0) return;
   const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); no findings log is written. ${open.join("; ")}`;
-  throw Object.assign(new Error(message), { recovery: "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round" });
+  throw Object.assign(new Error(message), { recovery: HUMAN_DECISION_RECOVERY });
 }
 
 async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {
@@ -1002,7 +1001,6 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
     parseError,
   );
-  if (specAuthorityIdentity !== undefined && options.gate !== "review") await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
   // `priorOptions` and the round-cap state are shared by the judge coercion and the cap-closed record below.
   const priorOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot };
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.
@@ -1169,6 +1167,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     // Read after the ledger-out coercions, as judge-pass does: a Copilot act coerced to reject raises no verdict. The raise reads the INPUT severity: a failOpen act promotes a low to medium after the consolidator weighed it.
     copilotActedSeverities = findings.slice(prefixLength).flatMap((f, i) => (f?.judgeDisposition === "act" ? [severityBeforePromotion(pinnedFindings[prefixLength + i], judgeVerdict, f.severity)] : []));
   }
+  // An open record lets through only a judged round that still holds work for the fixer (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT).
+  if (specAuthorityIdentity !== undefined && options.gate !== "review" && !(options.judgeVerdict && findings.some(isFixerActItem))) await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
   // `resurfaces` stays only when it names a closed prior round's act item in the same file; every other act item is new.
   if (findings.some((f) => f.resurfaces !== undefined)) {
     const priorFiles = new Map((await listPriorActItems(priorOptions, { repoRoot })).map((item) => [item.fingerprint, item.file]));

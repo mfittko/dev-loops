@@ -10313,11 +10313,13 @@ test("pre_approval_gate refusal on a ready PR without clean draft_gate evidence 
   }
 });
 
-test("capRoundActList carries remedyKind (#3309)", () => {
+test("capRoundActList carries remedyKind (#3309) and leaves a pending human decision out, as actFingerprintSet does", () => {
   const A = "a".repeat(40);
   const base = { severity: "medium", angle: "correctness", judgeDisposition: "act", clusterId: 0 };
-  const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }];
+  const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }, { ...base, clusterId: 2, summary: "undecidable", files: ["src/c.mjs"], pendingHumanDecision: true }];
   const list = capRoundActList(findings, A);
+  assert.deepEqual(list.map((e) => e.summary), ["code claim", "body claim"]);
+  assert.equal(actFingerprintSet({ findings, headSha: A }).length, 2);
   assert.equal(list.find((e) => e.summary === "body claim").remedyKind, "pr_body");
 });
 

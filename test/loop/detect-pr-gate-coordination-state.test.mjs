@@ -4786,6 +4786,25 @@ test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+const PENDING = { ...ACT, severity: "high", summary: "undecidable", line: 21, pendingHumanDecision: true };
+
+for (const [label, findings, deferred, expected] of [
+  ["a nit-only decidable list returns null at round 2", [{ ...ACT, severity: "nit" }, PENDING], [], null],
+  ["one medium decidable item counts alone", [ACT, PENDING], [], 1],
+  ["every decidable item operator-deferred returns null, never deferredAll", [ACT, PENDING], [ACT], null],
+]) {
+  test(`3056: resolveDraftOpenActList leaves a pending human decision out: ${label}`, async () => {
+    const fixture = await actListFixture({ "": { findings } });
+    try {
+      const prior = "1".repeat(40);
+      await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: "2026-11-13T00:00:00.000Z", findings: [] }));
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
+      const result = await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set(deferred.map(fingerprintFinding)) });
+      assert.deepEqual(result, expected === null ? null : { headSha: fixture.headSha, openActCount: expected, blockers: [] });
+    } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+  });
+}
+
 // A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
 const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]" } = {}) => ({
   id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,
