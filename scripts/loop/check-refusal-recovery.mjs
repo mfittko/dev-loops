@@ -14,6 +14,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectCliRun } from "../lib/direct-run.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
 const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src"];
@@ -192,7 +193,7 @@ export function checkAgainstBaseline(sites, baseline) {
   return errors;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectCliRun(import.meta.url)) {
   const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --help]";
   const args = process.argv.slice(2);
   if (args.includes("--help")) {

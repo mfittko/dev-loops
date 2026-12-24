@@ -146,6 +146,24 @@ describe("withdraw-copilot-review-request", () => {
       assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
     });
 
+    it("REFUSES for an unresolved thread on the second review-thread page", async () => {
+      const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW });
+      const page = (id, isResolved, pageInfo) => ({
+        code: 0,
+        stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo, nodes: [{ id, isResolved, comments: { nodes: [] } }] } } } } }),
+        stderr: "",
+      });
+      const runChild = async (cmd, argv) => {
+        if (!argv.includes("graphql")) return gh.runChild(cmd, argv);
+        return argv.includes("after=p2")
+          ? page("t2", false, { hasNextPage: false, endCursor: null })
+          : page("t1", true, { hasNextPage: true, endCursor: "p2" });
+      };
+      const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild });
+      assert.equal(result.status, "refused");
+      assert.match(result.reason, /1 unresolved review thread/);
+    });
+
     it("a PENDING Copilot review does not count as a submitted prior review", async () => {
       const gh = ghStub({
         copilotRequested: true,

@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { buildSectionHeadingPattern, extractSection } from "../src/loop/markdown-sections.mjs";
+import { buildSectionHeadingPattern, extractSection, stripFencedCode } from "../src/loop/markdown-sections.mjs";
 
 describe("markdown-sections", () => {
+  test("stripFencedCode keeps a backtick fence open on a mixed-marker line", () => {
+    assert.equal(stripFencedCode("before\n```\n```~~~\nfenced\n```\nafter"), "before\nafter");
+  });
+
   test("extracts an H2 section body up to the next H2", () => {
     const body = "# Title\n\n## Scope\nin scope\n\n## Notes\nlater";
     assert.equal(extractSection(body, "Scope"), "in scope");

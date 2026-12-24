@@ -754,6 +754,24 @@ test("SubagentStop hook blocks a subagent stop with a dirty worktree under tmp/w
   }
 });
 
+test("SubagentStop hook blocks a dirty worktree when the hook starts through a symlink", () => {
+  const dir = makeWorktree("symlink", true);
+  const linkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-stop-link-"));
+  try {
+    const link = path.join(linkRoot, "hooks");
+    fs.symlinkSync(hooksDir, link);
+    const input = { cwd: dir, agent_type: "developer" };
+    const real = runHook("subagent-stop-uncommitted-guard.mjs", input);
+    const linked = runHook(path.relative(hooksDir, path.join(link, "subagent-stop-uncommitted-guard.mjs")), input);
+    assert.equal(real.code, 2);
+    assert.match(real.stderr, /LOCAL-COMMIT-BEFORE-EXIT/);
+    assert.deepEqual(linked, real);
+  } finally {
+    fs.rmSync(linkRoot, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Edited-path source (#3801): the cwd is a main checkout outside tmp/worktrees/; the edits sit in a linked worktree.
 function withEditedWorktree(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-stop-edited-"));
@@ -1220,4 +1238,11 @@ test("write-guard hook denies an emitter-layout verdict when the repo slug direc
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("answers guard denies a pre-filled answers map on the Copilot disposition question and allows it without answers", () => {
+  const question = `Approve Copilot body disposition for o/r PR #7 review PRR_kwDOAbc at head ${"a".repeat(40)}?`;
+  const call = (extra) => runHook("pre-tool-use-ask-answers-guard.mjs", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question }], ...extra } });
+  assert.equal(call({ answers: { [question]: "Yes" } }).json?.hookSpecificOutput?.permissionDecision, "deny");
+  assert.notEqual(call({}).json?.hookSpecificOutput?.permissionDecision, "deny");
 });

@@ -346,20 +346,6 @@ export function planBatchReplyTargets(parsed, author, { includeResolved = false 
     skippedThreadCount,
   };
 }
-function createSuccessPayload({ repo, pr, author, resolve, matchedThreadCount, repliedThreadCount, resolvedThreadCount, skippedThreadCount, results }) {
-  return {
-    ok: true,
-    repo,
-    pr,
-    author,
-    resolve,
-    matchedThreadCount,
-    repliedThreadCount,
-    resolvedThreadCount,
-    skippedThreadCount,
-    results,
-  };
-}
 function buildPartialProgress({ repo, pr, author, resolve, matchedThreadCount, skippedThreadCount, results }) {
   const resolvedThreadCount = results.filter((entry) => entry.resolved).length;
   return {
@@ -448,20 +434,6 @@ export async function runCli(
     { repo: options.repo, pr: options.pr },
     { env, ghCommand },
   );
-  if (matchedTargets.length === 0) {
-    process.exitCode = emitResult(createSuccessPayload({
-      repo: options.repo,
-      pr: options.pr,
-      author: options.author,
-      resolve: options.resolve,
-      matchedThreadCount: 0,
-      repliedThreadCount: 0,
-      resolvedThreadCount: 0,
-      skippedThreadCount,
-      results: [],
-    }), { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return;
-  }
   const results = [];
   const partialBase = {
     repo: options.repo,
@@ -493,7 +465,7 @@ export async function runCli(
         resolved: result.resolved,
       });
     }
-    if (options.resolve) {
+    if (options.resolve && matchedTargets.length > 0) {
       const refreshed = await captureParsedReviewThreads(
         { repo: options.repo, pr: options.pr },
         { env, ghCommand },
@@ -517,19 +489,10 @@ export async function runCli(
     }
     throw attachPartialProgress(error, buildPartialProgress({ ...partialBase, results }));
   }
-  const repliedThreadCount = results.length;
-  const resolvedThreadCount = results.filter((entry) => entry.resolved).length;
-  process.exitCode = emitResult(createSuccessPayload({
-    repo: options.repo,
-    pr: options.pr,
-    author: options.author,
-    resolve: options.resolve,
-    matchedThreadCount: matchedTargets.length,
-    repliedThreadCount,
-    resolvedThreadCount,
-    skippedThreadCount,
-    results,
-  }), { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  process.exitCode = emitResult(
+    { ok: true, ...buildPartialProgress({ ...partialBase, results }) },
+    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
+  );
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReplyResolveThreadsCliArgs(process.argv.slice(2)).help);

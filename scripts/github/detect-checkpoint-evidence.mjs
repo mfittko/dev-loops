@@ -41,7 +41,8 @@ import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-fi
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
-import { resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
@@ -80,9 +81,12 @@ Optional:
                               executionMode/inlineReason check (including the
                               light-mode inline exception) still applies. Also
                               skips the judge act-list merge checks (open,
-                              unjudged, or unreadable act list). Intended
-                              for server-side/CI callers only; client-side callers
-                              should omit this flag to keep full enforcement.
+                              unjudged, or unreadable act list) and the
+                              edited-log failure (gate_artifact_out_of_band_write:
+                              a seal mismatch of a findings log in the main
+                              checkout). Intended for server-side/CI callers only;
+                              client-side callers should omit this flag to keep
+                              full enforcement.
   --operator-focus-file <path>  Operator focus file of the gate rounds (GATE-EXEC-OPERATOR-FOCUS). The judge
                               act-list check drops each open act item whose fingerprint the file rejects
                               (a "reject:" decision); a "defer" decision or a fixer decline keeps the
@@ -559,6 +563,8 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
         );
         continue;
       }
+      // The seal failure below names the cause; provenance and coverage text would point to the wrong one.
+      if (gate.logEdited) continue;
       // Opt-in provenance enforcement (gates.requireFanoutProvenance), layered on
       // top of fan-out evidence. When off (default) requireProvenance is falsy so
       // NO new failure is added — behavior is byte-identical to today. When on, a
@@ -666,6 +672,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       }
     }
   }
+  if (!skipFanoutLedgerCheck) failures.push(...(fanoutEnforcement?.editedLogs ?? []));
   // ADR 0089: the current-head pre_approval_gate ledger's judge act list keeps
   // the round from clean. It runs whether or not requireFanoutEvidence is on,
   // and client-side only: a stateless verifier has no ledger on disk.
@@ -835,9 +842,10 @@ async function readContextUnitBoundInAny(checkouts, contextPath) {
  * first non-null provenance (for a useful diagnostic message) only when NO
  * checkout satisfies, and null only when none is present. Called whenever
  * requireFanoutProvenance is enabled OR the gate's verdict is fanout_fanin —
- * inline verdicts never trigger this read.
+ * inline verdicts never trigger this read. Every copy is read, so a satisfying
+ * earlier copy never skips the seal check of the main checkout's copy.
  */
-async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
+async function readLedgerProvenanceInAny(checkouts, ledgerPath, readLedger, criteria = {}) {
   const {
     requireProvenance = false, mandatoryAngles = [], anglePool = null, rejectForeignAngles = true,
     config = null, gateKey = "draft_gate", hasFullLabel = false, contextUnitBound = DEFAULT_CONTEXT_UNIT,
@@ -858,21 +866,21 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
     return true;
   };
   let firstNonNull = null;
+  let satisfying = null;
   for (const root of checkouts) {
-    const full = path.resolve(root, ledgerPath);
     try {
-      const parsed = JSON.parse(await readFile(full, "utf8"));
+      const parsed = JSON.parse(await readLedger(root, ledgerPath));
       const prov = parsed && typeof parsed === "object" ? parsed.provenance : null;
       if (prov == null) continue; // ledger present but no provenance — keep scanning.
       if (satisfies(prov)) {
-        return prov; // satisfying ledger — prefer it over any earlier failing one.
+        satisfying ??= prov; // satisfying ledger — prefer it over any earlier failing one.
       }
       if (firstNonNull === null) firstNonNull = prov; // remember for diagnostics.
     } catch {
-      // Missing/unreadable/malformed ledger in this checkout — try the next.
+      // Missing/unreadable/malformed/edited ledger in this checkout — try the next.
     }
   }
-  return firstNonNull;
+  return satisfying ?? firstNonNull;
 }
 /**
  * The judge act list of the pre_approval_gate ledger across the enumerated
@@ -884,7 +892,7 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
  * posted pre_approval_gate marker's mode; the ledger's own field defaults to
  * inline when unset, so it never grants the no-judge exemption.
  */
-async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, rejectedActFps = new Set()) {
+async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecutionMode, rejectedActFps = new Set()) {
   let exists = false;
   let unreadable = null;
   let open = null;
@@ -894,11 +902,12 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, reje
     const full = path.resolve(root, ledgerPath);
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(full, "utf8"));
+      parsed = JSON.parse(await readLedger(root, ledgerPath));
     } catch (error) {
       if (error?.code !== "ENOENT") {
         exists = true;
-        unreadable ??= { path: full };
+        // An edited log has its own seal failure.
+        if (error?.code !== OUT_OF_BAND_WRITE) unreadable ??= { path: full };
       }
       continue;
     }
@@ -1165,18 +1174,38 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
+  // The main checkout's log is read through its seal (ADR 0204). A linked-worktree
+  // copy is read plain: the writer and the quarantine refuse that root, so a
+  // refusal there would have no exit.
+  const mainRoot = resolveMainWorktreeRoot(cwd);
+  const edited = new Map(); // log path -> gate
+  const ledgerReader = (gate) => async (root, ledgerPath) => {
+    const full = path.resolve(root, ledgerPath);
+    if (root !== mainRoot) return readFile(full, "utf8");
+    try {
+      return await readSealed(full);
+    } catch (error) {
+      if (error?.code === OUT_OF_BAND_WRITE) edited.set(full, gate);
+      throw error;
+    }
+  };
   // The act list is read independently of requireFanoutEvidence; `actList` is
   // only added when the current-head pre_approval_gate ledger exists.
   const paHead = preApprovalGateMarker?.headSha ?? currentHeadSha;
   // A carried marker (carriedFrom === its origin head) reads the act list at the origin head, so a carry never loosens the ADR 0089 check.
   const actList = preApprovalGateMarker?.visible && (paHead === currentHeadSha || preApprovalGateMarker.carriedFrom === paHead)
-    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode, rejectedActFps)
+    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), ledgerReader("pre_approval_gate"), preApprovalGateMarker.executionMode, rejectedActFps)
     : null;
-  const withActList = (enforcement) => (actList ? { ...enforcement, actList } : enforcement);
+  // Called after every read, so `edited` is complete. The head comes from the log's file name: a carried log sits at an earlier head.
+  const withLedgerFacts = (enforcement) => {
+    const editedLogs = [...edited].map(([file, gate]) =>
+      `${gate}: ${OUT_OF_BAND_WRITE}: ${file} was edited after its writer sealed it. Recovery: run \`dev-loops-run --repo-root ${shellQuote(mainRoot)} scripts/github/quarantine-gate-findings-log.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${path.basename(file, ".json").slice(gate.length + 1)}\`, then rerun the \`gate write-findings-log\` command of that round in the lane worktree (when its files are gone, run the gate round again; for a draft_gate round on a ready PR, run \`pr convert-to-draft\` first), then rerun the merge check`);
+    return { ...enforcement, ...(actList ? { actList } : {}), ...(editedLogs.length > 0 ? { editedLogs } : {}) };
+  };
   if (config == null || !resolveRequireFanoutEvidence(config)) {
     // Disabled/unavailable return keeps its shape (no requireProvenance key):
     // buildPreMergeGateCheck only reads `gates` inside the `required` block.
-    return withActList({ required: false, gates: [] });
+    return withLedgerFacts({ required: false, gates: [] });
   }
   // Provenance enforcement is opt-in and layered ON TOP of fan-out evidence: it
   // only takes effect while evidence enforcement (above) is active.
@@ -1319,7 +1348,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ? await readContextUnitBoundInAny(checkouts, buildGateContextPath({ repo, pr, gate: spec.name, headSha, tmpRoot: "tmp" }))
       : DEFAULT_CONTEXT_UNIT;
     const provenance = readProvenance
-      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, {
+      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), {
         requireProvenance, rejectForeignAngles, ...angleFields, config: angleConfig, gateKey: spec.name, hasFullLabel, contextUnitBound,
       })
       : null;
@@ -1333,6 +1362,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...(lightTrack ? { lightTrack } : {}),
       ledgerPath,
       ledgerExists: await ledgerExistsInAny(checkouts, ledgerPath),
+      ...(edited.has(path.resolve(mainRoot, ledgerPath)) ? { logEdited: true } : {}),
       provenance,
       contextUnitBound,
       // The dispatch units THIS ledger's own angles (fresh and carried) resolve to
@@ -1346,7 +1376,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...angleFields,
     });
   }
-  return withActList({ required: true, requireProvenance, rejectForeignAngles, lightMode, hasFullLabel, gates });
+  return withLedgerFacts({ required: true, requireProvenance, rejectForeignAngles, lightMode, hasFullLabel, gates });
 }
 // Internal gatherer — carries the raw reviews/comments facts (comments carry
 // FULL PR comment bodies) that buildPreMergeGateCheck needs. NOT exported:

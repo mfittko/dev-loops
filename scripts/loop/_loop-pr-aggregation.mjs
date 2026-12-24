@@ -1,6 +1,6 @@
 // Shared loop PR-aggregation helpers used by conductor-monitor.mjs. Spawns
 // `gh`, so this lives at the scripts level rather than in @dev-loops/core.
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseJsonText } from "../_core-helpers.mjs";
 
 export const OPEN_PR_LIST_LIMIT = 1000;
@@ -22,10 +22,7 @@ export async function listOpenPrs({ repo }, { env, ghCommand, runChild = default
     ],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   const payload = parseJsonText(result.stdout);
   if (!Array.isArray(payload)) {
     throw new Error("Invalid gh pr list payload: expected an array");

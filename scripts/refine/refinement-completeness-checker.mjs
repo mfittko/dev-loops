@@ -5,8 +5,7 @@ import {
   DEFAULT_USAGE_SUFFIX,
   extractSection,
   loadTreeFromInput,
-  parseCheckerCliArgs,
-  writeCheckerOutput,
+  runChecker,
   isDirectCliRun,
 } from "./_refine-helpers.mjs";
 
@@ -70,15 +69,7 @@ export function runRefinementCompletenessChecker(tree) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseCheckerCliArgs(argv, USAGE, "refinement-completeness-checker");
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const tree = await loadTreeFromInput(options.input);
-  const result = runRefinementCompletenessChecker(tree);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+  return runChecker(argv, { usage: USAGE, name: "refinement-completeness-checker", load: loadTreeFromInput, check: runRefinementCompletenessChecker, stdout });
 }
 
 if (isDirectCliRun(import.meta.url)) {

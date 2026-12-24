@@ -743,3 +743,11 @@ test("watchCopilotRunUntilComplete returns a first resolved failed result when t
   const result = await watchCopilotRunUntilComplete({ repo: "o/r", runId: 1, timeoutMs: 20_000 }, { env: { DEV_LOOPS_GH_STUB: "1" }, spawn, sleep, now: () => clock });
   assert.equal(result, failed);
 });
+
+test("watchCopilotRunUntilComplete rejects with the spawn error for a command that does not exist", async () => {
+  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mjs");
+  await assert.rejects(
+    () => watchCopilotRunUntilComplete({ repo: "o/r", runId: 1, timeoutMs: 20_000 }, { env: { DEV_LOOPS_GH_STUB: "1" }, ghCommand: "dev-loops-no-such-command" }),
+    { code: "ENOENT" },
+  );
+});
