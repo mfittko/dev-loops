@@ -288,5 +288,30 @@ export function writeCheckerOutput(result, { stdout = process.stdout, stderr = p
   return 0;
 }
 
+/** The shared body of each standalone checker's `runCli`. */
+export async function runChecker(argv, { usage, name, load, check, stdout }) {
+  const options = parseCheckerCliArgs(argv, usage, name);
+  if (options.help) {
+    stdout.write(`${usage}\n`);
+    return { ok: true, help: true };
+  }
+  const result = check(await load(options.input));
+  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
+  return result;
+}
+
+/**
+ * JSON or human-readable output of an action CLI. Sets process.exitCode from `summary.ok` (0/1), or the shared
+ * --jq/--silent contract's exit code (0/1/2) when --json + --jq/--silent are in play.
+ */
+export function emit(stdout, options, summary, humanLines) {
+  if (options.json) {
+    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  } else {
+    stdout.write(`${humanLines.join("\n")}\n`);
+    process.exitCode = summary.ok ? 0 : 1;
+  }
+}
+
 // Re-exported for checker scripts
 export { isDirectCliRun };

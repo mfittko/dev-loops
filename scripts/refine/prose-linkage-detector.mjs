@@ -4,8 +4,7 @@ import {
   DEFAULT_USAGE_SUFFIX,
   FORBIDDEN_PROSE_PATTERNS,
   loadTreeFromInput,
-  parseCheckerCliArgs,
-  writeCheckerOutput,
+  runChecker,
   isDirectCliRun,
 } from "./_refine-helpers.mjs";
 
@@ -126,15 +125,7 @@ export function runProseLinkageDetector(tree) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseCheckerCliArgs(argv, USAGE, "prose-linkage-detector");
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const tree = await loadTreeFromInput(options.input);
-  const result = runProseLinkageDetector(tree);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+  return runChecker(argv, { usage: USAGE, name: "prose-linkage-detector", load: loadTreeFromInput, check: runProseLinkageDetector, stdout });
 }
 
 if (isDirectCliRun(import.meta.url)) {
