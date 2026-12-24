@@ -30,7 +30,7 @@ const baseArgs = (extra = {}) => {
   return Object.entries(flags).flatMap(([k, v]) => (v === null ? [] : [k, v]));
 };
 
-const pending = (over = {}) => ({ id: 99, node_id: "PRR_abc", state: "PENDING",commit_id: HEAD, user: { login: "me" }, body: REVIEW_BODY, html_url: REVIEW_URL, ...over });
+const pending = (over = {}) => ({ id: 99, node_id: "PRR_abc", state: "PENDING", commit_id: HEAD, user: { login: "me" }, body: REVIEW_BODY, html_url: REVIEW_URL, ...over });
 
 /** Strict gh stub: routes by endpoint, records every call and fails on an unexpected one. */
 function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", comments = [[{ id: 1 }, { id: 2 }]], afterComments, postFails = false } = {}) {
