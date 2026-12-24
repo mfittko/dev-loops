@@ -52,6 +52,7 @@ Output filtering:
 - `scripts/github/emit-reviewer-blocked.mjs`: ` Usage: emit-reviewer-blocked.mjs --head-sha <sha> --angles <csv> --model-turns <n> --tool-calls <n> --findings-dir <dir> [--run <id>] [--completed-angles <csv>] [--max-model-turns <n> --max-tool-calls <n>] [--harness <pi|claude|codex>] [--unit-bound <n>] [--help] `
 - `scripts/github/fetch-ci-logs.mjs`: ` Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>] `
 - `scripts/github/fetch-head-declared-keys.mjs`: ` Usage: fetch-head-declared-keys.mjs --repo <owner/name> --pr <number> --head-sha <full sha> `
+- `scripts/github/gh-read.mjs`: ` Usage: gh-read.mjs <op> --repo <owner/name> [op flags] [--limit <n>] [--jq <f> | --silent | --fields <a,b>] `
 - `scripts/github/lint-workflows.mjs`: ` Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root) `
 - `scripts/github/list-issues.mjs`: ` Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>] `
 - `scripts/github/list-review-threads.mjs`: ` Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>] `
