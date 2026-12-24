@@ -175,7 +175,7 @@ export function parseAllowedRefsCsv(value, flag, parseError = null) {
   return ids;
 }
 
-export { runChild } from "../github/run-child.mjs";
+export { assertGhSuccess, runChild } from "../github/run-child.mjs";
 
 /**
  * Resolve a `--body <text>` / `--body-file <path>` pair to the actual body
@@ -216,13 +216,6 @@ export const shellQuote = (value) => {
 export function assertPlausibleRef(ref, label, onError = (message) => new Error(message)) {
   if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
     throw onError(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
-}
-
-/** One assertion for every gh invocation that returns a runChild result. */
-export function assertGhSuccess(result, label = "gh command") {
-  if (result.code !== 0) {
-    throw new Error(`${label} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
 }
 
