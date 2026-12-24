@@ -47,7 +47,9 @@ Amend finding text (--gate review only):
                                  "from": "<literal text>", "to": "<other text>" }] }. Changes the finding text of the live ledger in
                                  place: each literal occurrence of from in summary, recommendation and failingCase of the
                                  findings with that fingerprint, and in judgeTitle, judgeDetail, judgeFix and judgeReason
-                                 of their judge cluster. The fingerprint is the one in the finding markers of the preview.
+                                 of their judge cluster. The fixed question reason
+                                 "${QUESTION_DEFER_REASON}" in judgeReason never changes.
+                                 The fingerprint is the one in the finding markers of the preview.
                                  When no preview exists, a call with an unknown fingerprint lists every finding with its
                                  fingerprint and writes nothing.
                                  The original is kept sealed as <ledger>.original-<12 hex> and the ledger records the change
@@ -997,7 +999,7 @@ async function amendFindingText(options, repoRoot) {
       .filter(([f, key]) => !(key === "judgeReason" && f[key] === QUESTION_DEFER_REASON))
       .filter(([f, key]) => applied.has(appliedKey(f, key)) || (typeof f[key] === "string" && f[key].includes(from)));
     const fromLedger = `copy the text from the ledger at ${logPath}`;
-    if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)}.`, fromLedger);
+    if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)} in a changeable field; the fixed question reason in judgeReason cannot be amended.`, fromLedger);
     for (const [f, key] of targets) {
       if (applied.has(appliedKey(f, key))) continue;
       applied.add(appliedKey(f, key));

@@ -4719,10 +4719,13 @@ test("--amend-text replaces the cluster judge text once when two changes of one 
 
 test("--amend-text leaves the fixed question defer reason, which the review compares exactly", async () => {
   const question = amendFinding({ severity: "question", judgeDisposition: "defer", judgeDetail: "Is this in the PR?", judgeReason: QUESTION_DEFER_REASON });
-  await withAmendLedger(async ({ amend, change, read }) => {
+  await withAmendLedger(async ({ amend, change, read, snapshot }) => {
     await amend(change(question, "the PR", "the pull request"));
     const [after] = (await read()).findings;
     assert.deepEqual([after.judgeDetail, after.judgeReason], ["Is this in the pull request?", QUESTION_DEFER_REASON]);
+    const before = await snapshot();
+    await assert.rejects(amend(change(after, "a question never blocks the PR", "x")), /does not hold the text .*judgeReason cannot be amended/);
+    assert.deepEqual(await snapshot(), before);
   }, [question]);
 });
 
@@ -4826,6 +4829,7 @@ test("--amend-text accepts only its own flags and --help documents the file form
   const help = execFileSync("node", [writeGateFindingsLogScript, "--help"], { encoding: "utf8" });
   assert.match(help, /--amend-text <path>[\s\S]*"amendedBy"[\s\S]*"fingerprint"/);
   assert.match(help.replace(/\s+/g, " "), /When no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing\./);
+  assert.ok(help.replace(/\s+/g, " ").includes(`The fixed question reason "${QUESTION_DEFER_REASON}" in judgeReason never changes.`));
 });
 
 test("--amend-text rerun after a crash saves the same original under the same name", async () => {
