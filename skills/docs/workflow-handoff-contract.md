@@ -150,6 +150,7 @@ A coordinator brief ends at `await_final_human_approval` with the merge-ready ev
 `acceptance.criteria`, `acceptance.evidence`, `acceptance.maxFinalizationTurns`,
 and `control.*` are derived from a static strategy+gate mapping table:
 `ACCEPTANCE_TEMPLATES` in `packages/core/src/loop/handoff-envelope.mjs` is the source.
+The terminal reconciliation tuple uses `RECONCILIATION_ACCEPTANCE_TEMPLATE` in the same file.
 
 Unknown strategy and gate combinations throw an explicit error listing known combos. A resolver result with `routeKind: "needs_reconcile"`, `selectedGate: "fail_closed_reconcile"`, and `selectedStrategy: null` is intentionally accepted as a terminal, actionable envelope; null remains invalid for routed work.
 
