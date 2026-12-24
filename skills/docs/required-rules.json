@@ -809,6 +809,11 @@
       "enforcementNote": "Role dispatch is orchestration behavior, not mechanically checkable."
     },
     {
+      "id": "LOCAL-DEV-METRIC-LOOP",
+      "enforcement": "agent",
+      "enforcementNote": "Agent-run measure-and-fix loop; no script detects metric rows or checks the loop."
+    },
+    {
       "id": "LOCAL-DEV-SELF-CHECK-NO-FANOUT",
       "enforcement": "doc"
     },

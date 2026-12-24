@@ -2148,6 +2148,21 @@
       "additionalProperties": false,
       "description": "Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it)."
     },
+    "decisions": {
+      "type": "object",
+      "properties": {
+        "triggerPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs (* and **), repo-relative with no leading / or ./; use dir/** for a directory. A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Decision-record settings read by the ADR tripwire."
+    },
     "trust": {
       "type": "object",
       "properties": {

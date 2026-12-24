@@ -38,9 +38,10 @@ Closes #N/Fixes #N reference; issue #1863) — no waiver surface for this
 check.
 
 Also enforces the fail-closed ADR tripwire (issue #1867): a PR touching a
-decision-shaped surface (skills/docs/*-contract.md, the shared gate config,
-or a rule-modality reversal) must add/update a docs/decisions/NNNN-*.md
-record or carry \`adr-tripwire:allow <reason>\` in its PR body. The waiver is
+decision-shaped surface (the trigger list is in
+skills/docs/decision-record-contract.md) must add/update a
+docs/decisions/NNNN-*.md record or carry \`adr-tripwire:allow <reason>\` in
+its PR body. The waiver is
 body-derived, so no flag surface exists or is needed.
 
 Also enforces the fail-closed comment-discipline guard
@@ -220,8 +221,8 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     throw new Error(`PR #${options.pr} blocked by size budget: ${sizeBudget.reasons.join("; ")}`);
   }
   // Fail-closed ADR tripwire (issue #1867): a PR touching a decision-shaped
-  // surface (skills/docs/*-contract.md, the shared gate config, or a
-  // rule-modality reversal) must add/update a docs/decisions/NNNN-*.md record
+  // surface (trigger list: skills/docs/decision-record-contract.md) must
+  // add/update a docs/decisions/NNNN-*.md record
   // or carry a valid `adr-tripwire:allow <reason>` waiver in its PR body. The
   // waiver is body-derived, so it is honored identically here and on
   // pre-pr-ready-gate.mjs's raw `gh pr ready` path — no flag surface.
