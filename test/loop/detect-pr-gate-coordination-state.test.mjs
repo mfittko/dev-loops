@@ -4410,9 +4410,14 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       { id: 2, body: body("pre_approval_gate", "await final human approval"), updated_at: "2026-05-29T22:00:00Z" },
     ];
     const prView = { number: 2819, state: "OPEN", isDraft: draft, headRefOid: headB, baseRefName: "main", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", body: draft ? "Closes #527\n" : "", closingIssuesReferences: draft ? [{ number: 527 }] : [], reviews: [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: headB }, submittedAt: "2026-05-29T23:00:00Z" }], statusCheckRollup: [{ __typename: "CheckRun", status: ci === "PENDING" ? "IN_PROGRESS" : "COMPLETED", conclusion: ci === "PENDING" ? null : ci }] };
+    const posts = [];
     const runChild = async (cmd, args) => {
       const joined = args.join(" ");
       if (cmd !== "gh") return { code: 0, stdout: "", stderr: "" };
+      if (args.includes("POST") || args.includes("PATCH")) {
+        posts.push(joined);
+        return { code: 0, stdout: JSON.stringify({ id: 99 }), stderr: "" };
+      }
       if (joined.includes("/timeline")) return { code: 0, stdout: "copilot-pull-request-reviewer[bot]\n", stderr: "" };
       let out = null;
       if (joined.startsWith("pr view") && joined.includes("--json headRefOid")) out = { headRefOid: headB };
@@ -4426,7 +4431,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
     const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };
-    return { headA, headB, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
+    return { headA, headB, posts, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -4441,6 +4446,13 @@ test("coordination on a recorded base-only carry returns no gate-run action", as
   assert.equal(result.currentHeadSha, headB);
   assert.notEqual(headA, headB);
   assert.ok(!GATE_RUN_ACTIONS.includes(result.nextAction), `unexpected gate run: ${result.nextAction}`);
+});
+
+test("a readOnly runtime posts no carried-heads comment on a base-only merge head", async () => {
+  const recording = await runCarryFixture();
+  assert.ok(recording.posts.length > 0 && recording.posts.every((call) => call.includes("carried-heads")), recording.posts.join("\n"));
+  const readOnly = await runCarryFixture({ runtimeExtra: { readOnly: true } });
+  assert.deepEqual(readOnly.posts, []);
 });
 
 test("coordination after a non-base commit re-dispatches a gate run", async () => {
@@ -4535,6 +4547,27 @@ test("the detector writes the body finding to the derived judge file and removes
     assert.equal(cleared.copilotBodyJudgeFinding, null);
     assert.equal(cleared.copilotBodyJudgeFile, null);
     await assert.rejects(readFile(found.copilotBodyJudgeFile, "utf8"), { code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a readOnly runtime neither writes nor removes the derived judge file", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-body-judge-ro-"));
+  try {
+    await writeFile(path.join(root, ".devloops"), await readFile(path.join(capFixtureRepoRoot, ".devloops"), "utf8"), "utf8");
+    const load = (reviewBody, readOnly) => loadPrGateCoordinationContext(
+      { repo: "owner/repo", pr: 266 },
+      buildMockRuntime(writeGhStub(null, pathAGhEntries({ reviewBody, atCap: false })), { repoRoot: root, readOnly }),
+    );
+    const body = "### 🟡 Changes recommended\n\nActionable feedback in the body.";
+    const found = await load(body, true);
+    const file = copilotBodyJudgePath({ tmpRoot: path.join(root, "tmp"), repo: "owner/repo", pr: 266, headSha: found.currentHeadSha });
+    assert.equal(found.copilotBodyJudgeFile, null);
+    await assert.rejects(readFile(file, "utf8"), { code: "ENOENT" });
+    await load(body, false);
+    await load("### 🟢 Approval recommended\n\nFindings: None", true);
+    assert.ok(await readFile(file, "utf8"), "the stale file stays under readOnly");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -4650,7 +4683,7 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
 });
 
 // GATE-EXEC-BASE-REFRESH: a draft PR with no gate evidence sits at run_draft_gate; the injected check decides staleness.
-async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false }) {
+async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "" }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-base-fresh-"));
   try {
     const headSha = "abc1234567";
@@ -4675,7 +4708,8 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
     ]);
     // Issue 3341: pin the Copilot round cap to 0 so the routing here does not depend on the ambient .devloops cap.
     await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness }));
+    if (staleClaim) await claimRunnerOwnership({ repo: "owner/repo", pr: 10, runId: "run-stale", cwd: tempDir, now: "2000-01-01T00:00:00.000Z" });
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime({ ...env, ...writeGitStub(tempDir, { stdout: gitStatus }) }, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -5332,6 +5366,22 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     assert.equal(result.loopDisposition, "action_required");
     const baseline = await runBaseFreshnessFixture({ isDraft: false, withCleanDraftGate: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
     assert.equal(baseline.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  });
+
+  it("a stale runner claim throws, but not under a readOnly runtime", async () => {
+    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, staleClaim: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) };
+    await assert.rejects(runBaseFreshnessFixture(fixture), /is stale/);
+    const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+  });
+
+  it("a local unmerged file marks the PR conflicted, but not under a readOnly runtime", async () => {
+    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, gitStatus: "UU config.test.mjs\0", checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) };
+    const local = await runBaseFreshnessFixture(fixture);
+    assert.equal(local.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS);
+    const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
+    assert.deepEqual(result.conflictFiles, []);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
   });
 
   it("base_current leaves the action unchanged", async () => {
