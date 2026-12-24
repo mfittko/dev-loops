@@ -36,6 +36,14 @@ const flag = null; // boolean op flag
 const optional = (o, ...names) => names.flatMap((n) => (o[n] === undefined ? [] : [`--${n}`, o[n]]));
 const enc = encodeURIComponent;
 
+const dropToken = ({ temp_clone_token, ...rest }) => rest;
+// The nested repository objects of a repo response carry the token too.
+const dropRepoTokens = (data) => {
+  const repo = dropToken(data);
+  for (const key of ["parent", "source", "template_repository"]) if (repo[key]) repo[key] = dropToken(repo[key]);
+  return repo;
+};
+
 // One row per op, the closed allowlist. `path` is a REST GET, `argv` a gh CLI read,
 // `list` marks a paged result, `required` names the mandatory op flags.
 const OPS = Object.freeze({
@@ -57,7 +65,7 @@ const OPS = Object.freeze({
   labels: { list: true, flags: {}, path: (o) => `repos/${o.repo}/labels` },
   release: { flags: { tag: ref }, required: ["tag"], path: (o) => `repos/${o.repo}/releases/tags/${enc(o.tag)}` },
   // A read never prints a credential.
-  repo: { flags: {}, path: (o) => `repos/${o.repo}`, row: ({ temp_clone_token, ...rest }) => rest },
+  repo: { flags: {}, path: (o) => `repos/${o.repo}`, row: dropRepoTokens },
   collaborators: { list: true, flags: { affiliation: oneOf("all", "direct", "outside") },
     path: (o) => `repos/${o.repo}/collaborators${o.affiliation ? `?affiliation=${o.affiliation}` : ""}`,
     row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },

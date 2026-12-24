@@ -119,6 +119,15 @@ test("repo drops temp_clone_token", async () => {
   assert.deepEqual(r.body().result, { full_name: "o/n" });
 });
 
+test("repo drops temp_clone_token from parent, source and template_repository, keeping null and absent", async () => {
+  for (const key of ["parent", "source", "template_repository"]) {
+    const nested = await cli(["repo", ...R], [{ [key]: { full_name: "p/n", temp_clone_token: "secret" } }]);
+    assert.deepEqual(nested.body().result, { [key]: { full_name: "p/n" } });
+    const empty = await cli(["repo", ...R], [{ [key]: null }]);
+    assert.deepEqual(empty.body().result, { [key]: null });
+  }
+});
+
 test("pr-diff returns text, and --name-only returns the path array", async () => {
   const full = await cli(["pr-diff", ...R, "--pr", "7"], ["diff --git a b\n"]);
   assert.deepEqual(full.body().result, { diff: "diff --git a b\n" });
