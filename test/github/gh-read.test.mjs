@@ -128,6 +128,12 @@ test("repo drops temp_clone_token from parent, source and template_repository, k
   }
 });
 
+test("timeline drops temp_clone_token from a nested source.issue.repository", async () => {
+  const row = { source: { issue: { repository: { full_name: "p/n", temp_clone_token: "secret" } } } };
+  const r = await cli(["timeline", ...R, "--issue", "7"], [[row]]);
+  assert.deepEqual(r.body().result, [{ source: { issue: { repository: { full_name: "p/n" } } } }]);
+});
+
 test("pr-diff returns text, and --name-only returns the path array", async () => {
   const full = await cli(["pr-diff", ...R, "--pr", "7"], ["diff --git a b\n"]);
   assert.deepEqual(full.body().result, { diff: "diff --git a b\n" });

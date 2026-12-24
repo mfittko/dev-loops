@@ -36,13 +36,8 @@ const flag = null; // boolean op flag
 const optional = (o, ...names) => names.flatMap((n) => (o[n] === undefined ? [] : [`--${n}`, o[n]]));
 const enc = encodeURIComponent;
 
-const dropToken = ({ temp_clone_token, ...rest }) => rest;
-// The nested repository objects of a repo response carry the token too.
-const dropRepoTokens = (data) => {
-  const repo = dropToken(data);
-  for (const key of ["parent", "source", "template_repository"]) if (repo[key]) repo[key] = dropToken(repo[key]);
-  return repo;
-};
+// A read never prints a credential: repository objects carry this token at any depth.
+const dropTokens = (data) => JSON.parse(JSON.stringify(data, (key, value) => (key === "temp_clone_token" ? undefined : value)));
 
 // One row per op, the closed allowlist. `path` is a REST GET, `argv` a gh CLI read,
 // `list` marks a paged result, `required` names the mandatory op flags.
@@ -64,8 +59,7 @@ const OPS = Object.freeze({
   milestones: { list: true, flags: { state: oneOf("open", "closed", "all") }, path: (o) => `repos/${o.repo}/milestones${o.state ? `?state=${o.state}` : ""}` },
   labels: { list: true, flags: {}, path: (o) => `repos/${o.repo}/labels` },
   release: { flags: { tag: ref }, required: ["tag"], path: (o) => `repos/${o.repo}/releases/tags/${enc(o.tag)}` },
-  // A read never prints a credential.
-  repo: { flags: {}, path: (o) => `repos/${o.repo}`, row: dropRepoTokens },
+  repo: { flags: {}, path: (o) => `repos/${o.repo}` },
   collaborators: { list: true, flags: { affiliation: oneOf("all", "direct", "outside") },
     path: (o) => `repos/${o.repo}/collaborators${o.affiliation ? `?affiliation=${o.affiliation}` : ""}`,
     row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },
@@ -188,7 +182,7 @@ export async function ghRead(options, { env = process.env, ghCommand = "gh", run
   const list = typeof row.list === "function" ? row.list(options) : row.list === true;
   const envelope = (result, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result, truncated });
   const cut = (rows) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
-  const json = (args) => ghJson(args, { env, ghCommand, runChild: run, timeoutMs: TIMEOUT_MS });
+  const json = async (args) => dropTokens(await ghJson(args, { env, ghCommand, runChild: run, timeoutMs: TIMEOUT_MS }));
   const get = (path) => json(["api", "--method", "GET", path]);
 
   if (row.raw) {
@@ -205,7 +199,7 @@ export async function ghRead(options, { env = process.env, ghCommand = "gh", run
   if (!list) {
     try {
       const data = await get(path);
-      return envelope(row.row ? row.row(data) : data);
+      return envelope(data);
     } catch (error) {
       if (row.notFoundIsNull && /HTTP 404/u.test(error.message)) return envelope(null);
       throw error;
