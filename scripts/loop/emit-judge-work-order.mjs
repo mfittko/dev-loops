@@ -28,6 +28,7 @@ import { viewIssue } from "../github/view-issue.mjs";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { latestResultsBody } from "@dev-loops/core/loop/refinement-grill-state";
 import { copilotBodyJudgePath } from "../github/_copilot-body-disposition.mjs";
+import { SECOND_MODEL_ANGLE, SECOND_MODEL_RULE, findSecondModelResult } from "../github/_second-model-review.mjs";
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
@@ -46,10 +47,11 @@ ledger (consolidate-fanin --ledger-out), the structured spec and identity stamp
 prior-round judge verdicts. It writes the immutable work order under
 <tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.
-On a well-formed empty ledger with no pinned Copilot body it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).
+A completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).
+On a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).
 The work order's two verdict outputRefs sit under that directory's <roundId>/ segment.
 --harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.
-Without --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.
+Without --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.
 A pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.
 --tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).
 Dispatch the judge with the compact dispatchPrompt only; each run supersedes the
@@ -254,9 +256,15 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   const operatorFocus = focusFile?.round !== undefined ? { round: focusFile.round } : null;
   const operatorDeferred = [...deferredFingerprints(focusFile)].sort();
   const operatorRejected = [...rejectedFingerprints(focusFile)].sort();
-  // A well-formed empty ledger with no pinned Copilot body has nothing to dispose (GATE-EXEC-JUDGE-PHASE); write no plan, work order or index entry.
+  // ADR 4177: a completed second-model result of this draft_gate head is its own read; its findings follow the Copilot cluster.
+  const secondResult = gate === "draft_gate" ? findSecondModelResult({ repo, pr, headSha }, checkoutRoot) : null;
+  const secondModel = secondResult?.status === "completed" ? await readSource("second-model", secondResult.resultPath) : null;
+  if (secondModel) secondModel.read.angle = SECOND_MODEL_ANGLE;
+  const secondStart = copilotBodyClusterId + (copilotBody ? parseSource(copilotBody).findings.length : 0);
+  const secondModelClusterIds = (secondModel ? parseSource(secondModel).findings : []).map((_finding, i) => secondStart + i);
+  // A well-formed empty ledger with no pinned Copilot body or second-model finding has nothing to dispose (GATE-EXEC-JUDGE-PHASE); write no plan, work order or index entry.
   const ledgerFindings = Array.isArray(findingsRead) ? findingsRead : findingsRead?.findings;
-  if (Array.isArray(ledgerFindings) && ledgerFindings.length === 0 && !copilotBody) {
+  if (Array.isArray(ledgerFindings) && ledgerFindings.length === 0 && !copilotBody && secondModelClusterIds.length === 0) {
     return {
       judgeSkipped: { reason: "no_findings", specDigest },
       scopeDrift: { verdict: "within_scope", derivedFrom: "spec_identity", rationale: "The round has no findings and the spec identity pins the spec digest, so no drift is recorded.", driftedAreas: [] },
@@ -305,6 +313,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     // Act items of the closed prior rounds. A cluster that repeats one sets `resurfaces` to its fingerprint; every other act item is new.
     // A closure round carries its own list in the context (it may come from another --tmp-root); copy it rather than re-reading this checkout's history.
     ...(copilotBody ? { copilotBodyClusterId } : {}),
+    ...(secondModelClusterIds.length > 0 ? { secondModelClusterIds, secondModelRule: SECOND_MODEL_RULE } : {}),
     priorActItems: Array.isArray(context?.scope?.closureRound?.priorActItems)
       ? context.scope.closureRound.priorActItems
       : await listPriorActItems({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) }, { repoRoot: checkoutRoot }),
@@ -325,7 +334,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     },
     contracts,
     citedRules: await citedRulesFor(findingsRead),
-    requiredReads: [findings.read, spec.read, identitySource.read, evidence.read, prBody.read, ...priors.map((prior) => prior.read), ...priorSpecVerdicts.map((prior) => prior.read), ...(copilotBody ? [copilotBody.read] : []), ...(grillResults ? [grillResults.read] : [])],
+    requiredReads: [findings.read, spec.read, identitySource.read, evidence.read, prBody.read, ...priors.map((prior) => prior.read), ...priorSpecVerdicts.map((prior) => prior.read), ...(copilotBody ? [copilotBody.read] : []), ...(secondModel ? [secondModel.read] : []),...(grillResults ? [grillResults.read] : [])],
     // Per-round paths: a superseded round's late verdict never lands where this round's is read.
     outputRefs: [path.join(dir, roundId, "judge-verdict.json"), path.join(dir, roundId, "spec-authority-verdict.json")],
     outputSchemas: {
