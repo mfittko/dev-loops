@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-23 ([issue 4177](https://github.com/mfittko/dev-loops/issues/4177)). Amends [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md).
+Accepted — 2026-12-23 ([issue 4177](https://github.com/mfittko/dev-loops/issues/4177)). Amends [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md) and [ADR 0302](./0302-judge-skip-on-zero-finding-gate-rounds.md).
 
 ## Context
 

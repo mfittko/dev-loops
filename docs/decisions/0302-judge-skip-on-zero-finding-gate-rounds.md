@@ -4,6 +4,8 @@
 
 Accepted
 
+Amended by [ADR 4177](./4177-second-model-review-wrapper.md): a completed second-model result with a finding also prevents the skip.
+
 ## Context
 
 A `draft_gate` or `pre_approval_gate` round with zero consolidated findings still dispatched a judge pass. Per-finding disposition has no input on such a round, and the scope-drift verdict derives from the recorded spec identity. The PR 2923 cycle spent about 5.35M tokens on three empty judge passes. The standalone `review` gate already skips the judge on a zero-findings ledger (`REVIEW-GATE-JUDGE-PHASE`). Coordinators applied a prose-only skip inconsistently.
