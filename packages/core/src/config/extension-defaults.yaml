@@ -219,7 +219,15 @@ gates:
           give a minimal fix. Respect declared non-goals — do not manufacture
           scope. Ask what state from before this change the new code reads, and
           which test covers it; report a read of pre-change state that no test
-          covers as a finding. If the change is coherent and complete against
+          covers as a finding. For each guard that the change adds, changes or
+          newly routes a path through, look for one input that passes it
+          wrongly: a swallowed error, fallback or early exit that skips the
+          check; partial or unnamed evidence; a value that the change under
+          review can set to relax it; a sibling reader or revoke path without
+          it; an input that only the old form refused. Report such a gap also
+          when it predates the change, if the changed or newly routed path can
+          reach it. A gap that the spec or the guard's registered rule names as
+          a limit is no finding. If the change is coherent and complete against
           the spec, return clean.
     # #1442 (ADR 0041 prose half): required fail-closed deslop angle for prose
     # deliverables. Runs the A/B-contrast-removal deslop step (ab-contrast-
@@ -452,7 +460,15 @@ gates:
           give a minimal fix. Respect declared non-goals — do not manufacture
           scope. Ask what state from before this change the new code reads, and
           which test covers it; report a read of pre-change state that no test
-          covers as a finding. If the change is coherent and complete against
+          covers as a finding. For each guard that the change adds, changes or
+          newly routes a path through, look for one input that passes it
+          wrongly: a swallowed error, fallback or early exit that skips the
+          check; partial or unnamed evidence; a value that the change under
+          review can set to relax it; a sibling reader or revoke path without
+          it; an input that only the old form refused. Report such a gap also
+          when it predates the change, if the changed or newly routed path can
+          reach it. A gap that the spec or the guard's registered rule names as
+          a limit is no finding. If the change is coherent and complete against
           the spec, return clean.
       - name: contradiction-lens
         persona: review

@@ -68,6 +68,7 @@ test("a finding_conflicts finding judged act lands in the ledger as reject", asy
     const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
     assert.deepEqual(findings.map((f) => f.judgeDisposition), ["reject", "act"]);
     assert.match(findings[0].judgeRationale, /^spec-authority finding_conflicts: rejected against the spec \(was relevance-act\)/);
+    assert.match(findings[0].judgeReason, /^finding_conflicts /);
     assert.equal(composeReviewVerdict("clean", [findings[0]]), "clean");
   });
 });

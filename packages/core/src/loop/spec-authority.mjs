@@ -709,6 +709,7 @@ export function rejectFindingConflicts(findings, conflictIndices) {
     if (rejected.has(i) && f.judgeDisposition !== "reject") {
       f.judgeRationale = `spec-authority finding_conflicts: rejected against the spec (was relevance-${f.judgeDisposition}) — ${f.judgeRationale ?? ""}`.trim();
       f.judgeDisposition = "reject";
+      f.judgeReason = "finding_conflicts (the finding conflicts with the spec)";
     }
   }
   return findings;

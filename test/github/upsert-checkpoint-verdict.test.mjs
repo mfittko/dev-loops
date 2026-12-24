@@ -14935,6 +14935,27 @@ test("human mode: the rejected group lists every finding with its judge reason i
   }, { prefix: "dev-loops-upsert-bot-rejected-lines-" });
 });
 
+test("review gate: one defect reported by three angles posts one inline comment and the rejected medium copies only in the Rejected group", async () => {
+  const copy = (angle, line, summary, judgeDisposition) => humanAt({ angle, line, summary, judgeDisposition, ...(judgeDisposition === "reject" ? { judgeReason: "same defect as the kept finding" } : {}) });
+  const kept = copy("correctness", 2, "The query builder skips the limit clause.", "act");
+  const copies = [
+    copy("holistic", 3, "Paging returns every row.", "reject"),
+    copy("scope", 4, "No row cap is applied to the result.", "reject"),
+  ];
+  await withTempDir(async (tempDir) => {
+    const { body, comments } = await humanRound(tempDir, [kept, ...copies], { judgeSpecSource: "issue" });
+    assert.equal(comments.length, 1);
+    assert.ok(comments[0].body.includes(kept.summary), comments[0].body);
+    const rejectedGroup = body.slice(body.indexOf("**Rejected (2)**\n"));
+    assert.ok(body.includes("**Rejected (2)**\n"), body);
+    for (const f of copies) {
+      assert.ok(rejectedGroup.includes(f.summary), f.summary);
+      assert.equal(body.split(f.summary).length, 2, f.summary);
+      assert.ok(!humanVisiblePart(body).includes(f.summary) && !comments[0].body.includes(f.summary), f.summary);
+    }
+  }, { prefix: "dev-loops-upsert-same-defect-copies-" });
+});
+
 test("human mode: the judge's wording shows only on the sole inline comment of its cluster", async () => {
   const judged = (extra) => humanAt({ judgeDisposition: "act", judgeDetail: `Better wording for ${extra.summary}`, judgeFix: "Better fix text.", recommendation: "Reviewer fix text.", ...extra });
   await withTempDir(async (tempDir) => {
