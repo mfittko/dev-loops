@@ -777,7 +777,7 @@ const QueueConfig = z.strictObject({
       done: z.string().trim().min(1).optional(),
       on_hold: z.string().trim().min(1).describe("On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there.").optional(),
     })
-    .describe("Logical-column -> board display-name overrides.Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
+    .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
     .optional(),
   stateColumnMap: z
     .record(z.string().trim().min(1), QueueLogicalColumn)

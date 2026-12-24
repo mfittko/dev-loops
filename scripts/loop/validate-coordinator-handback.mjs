@@ -12,7 +12,7 @@ import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
 import "./emit-coordinator-work-order.mjs"; // registers the coordinator role adapter that names the work order's target
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>
 The hand-back is accepted only with both matching receipts of the coordinator work order (ADR 2482, ADR 0274): the context receipt and the role template receipt of --execution, the identity the coordinator pulled. A missing receipt refuses with its name (receipt_missing, template_receipt_missing, template_receipt_mismatch, template_not_pinned) and a recovery that names the pull or the re-emission; a missing --execution refuses as execution_required. A work order that targets a pull request refuses a packet that names another pull request (execution_target_mismatch).
@@ -40,7 +40,12 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
   let failure;
   try {
     const root = resolveRepoRoot(cwd);
-    const { columnNames } = loadStateColumnMap(root);
+    const { columnNames, error } = loadStateColumnMap(root);
+    if (error) {
+      // An unreadable config hides the configured name, so the line names the default.
+      column = "On hold";
+      throw new Error(`config read/parse error: ${error}`);
+    }
     column = columnNames.on_hold;
     if (!column || !loadBoardConfig(root).enabled) return;
     assertGithubWriteStubbedInTestMode(runChild, "handback board move", { env });
@@ -48,9 +53,8 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
     const deadline = Date.now() + budgetMs;
     const run = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
-      // The gh backoff sleep would outlast the deadline, so refuse every retry.
-      const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board deadline of ${budgetMs} ms`));
-      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
+      // remainingMs also bounds the gh throttle slot wait and the backoff sleep.
+      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, remainingMs: () => deadline - Date.now() });
     };
     const move = async () => {
       const { repo } = target;
@@ -94,6 +98,9 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
       stdout.write(`${USAGE}\n`);
       return 0;
     }
+    // A refused output filter exits before any read or board move.
+    const refused = preflightJqFilter(values.jq, { stderr }) ?? preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr });
+    if (refused !== undefined) return refused;
     if (!values.packet) {
       stderr.write(`${USAGE}\n`);
       result = { ok: false, error: "--packet is required" };
@@ -118,7 +125,7 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
   const code = emitResult(result, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   if (accepted) {
     const { packet, target } = accepted;
-    stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${values.packet}\n`);
+    stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${values.packet.replace(/[\r\n]+/gu, " ")}\n`);
     if (PARK_NEXT_ACTIONS.includes(packet.nextAction) || packet.openQuestions?.length > 0) {
       await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
     }

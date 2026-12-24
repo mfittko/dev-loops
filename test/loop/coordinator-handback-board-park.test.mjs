@@ -12,17 +12,19 @@ const BOARD = "version: 1\ntracker:\n  board:\n    number: 7\n";
 const CONFIG = `${BOARD}queue:\n  statusColumns:\n    on_hold: Waiting\n`;
 
 /** Runs the CLI over a temp repo root. `prView` answers `gh pr view`; `override` replaces the whole gh stub. */
-async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [] } = {}) {
+async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [], packetName = "packet.json" } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "handback-park-"));
   try {
     await writeFile(path.join(dir, ".devloops"), config);
-    const file = path.join(dir, "packet.json");
+    const file = path.join(dir, packetName);
     await writeFile(file, JSON.stringify(packet));
     const board = new Map([[target.issue ?? 41, column], [target.pr ?? 7, column]]);
     const calls = [];
     const inner = boardRunChild({ board, repo: "o/n", columns, failOn });
-    const runChild = async (command, args, env) => {
+    const budgets = [];
+    const runChild = async (command, args, env, stdinText, opts) => {
       calls.push(args);
+      budgets.push(opts?.remainingMs?.());
       if (override) return override(args);
       if (args[0] === "pr" && args[1] === "view") return prView;
       return inner(command, args, env);
@@ -31,7 +33,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     const stderr = sink();
     const code = await runCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
     const moves = calls.filter((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))).length;
-    return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, moves, file };
+    return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, budgets, moves, file };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -124,6 +126,36 @@ test("in test mode the board move refuses without an injected gh stub", async ()
   } finally {
     if (saved !== undefined) process.env.DEV_LOOPS_GH_STUB = saved;
   }
+});
+
+for (const argv of [["--jq", "map(.)"], ["--fields", "ok", "--jq", ".ok"]]) {
+  test(`a refused output filter (${argv.join(" ")}) exits 2 and makes no board call`, async () => {
+    const r = await handback({ argv });
+    assert.equal(r.code, 2);
+    assert.equal(r.stdout, "");
+    assert.equal(r.calls.length, 0);
+  });
+}
+
+test("every gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
+  const r = await handback({ budgetMs: 5000 });
+  assert.ok(r.budgets.length > 0);
+  for (const left of r.budgets) assert.ok(left > 0 && left <= 5000, String(left));
+});
+
+for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"]]) {
+  test(`${name} .devloops writes one failure line and makes no board call`, async () => {
+    const r = await handback({ config });
+    assert.equal(r.code, 0);
+    assert.equal(r.calls.length, 0);
+    assert.equal(r.lines.length, 2);
+    assert.match(r.lines[1], /^handback: board move of item 41 to "On hold" failed: config read\/parse error: /);
+  });
+}
+
+test("a packet path with a newline stays on the one accepted line", async () => {
+  const r = await handback({ packetName: "pack\r\net.json" });
+  assert.deepEqual(r.lines, [`handback: accepted nextAction=await_final_human_approval packet=${r.file.replace("\r\n", " ")}`]);
 });
 
 test("the usage text names the board move, both stderr lines and the unchanged exit codes", async () => {

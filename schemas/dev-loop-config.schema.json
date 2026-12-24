@@ -1648,7 +1648,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Logical-column -> board display-name overrides.Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
+          "description": "Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
         },
         "stateColumnMap": {
           "type": "object",
