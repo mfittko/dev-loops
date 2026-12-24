@@ -11,3 +11,11 @@ test("loop-queue-status names the low-water mark 2, the refill target 6 and the 
   assert.match(command, /2 or fewer/);
   assert.match(command, /none when no board is configured/);
 });
+
+test("loop-queue-status prints the next action and last-activity age of each On hold item from loop info", () => {
+  assert.match(command, /For each item in the On hold column \(the `\.devloops` `queue\.statusColumns\.on_hold` value, else `On hold`\), run `node [^`]*loop info --issue/);
+  assert.ok(command.includes("`  Next: <nextAction>. Last activity: <ageMinutes> min ago`"));
+  assert.match(command, /non-null `\.linkedPr`, also run `node [^`]*loop info --pr <\.linkedPr\.number> --json` and use its `\.gate\.nextAction`/);
+  assert.ok(command.includes("Use `.startup.nextAction` only for an issue with no open PR."));
+  assert.ok(command.includes("`<ageMinutes>` is `.lane.ageMinutes`"));
+});
