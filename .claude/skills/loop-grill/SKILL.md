@@ -52,10 +52,11 @@ Before doing anything else:
 - **PR body:** fetch the PR body via `scripts/github/view-pr.mjs`.
 - **Local-planning:** read the plan file from disk.
 
-**RFC issue (tracker-first only).** Read the title and labels with `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json title,labels`. A title that starts with the standalone token `RFC` or any `rfc:*` label marks an RFC issue (`ADR-RFC-LIFECYCLE` in the [Decision record contract](../docs/decision-record-contract.md#rfc-lifecycle)). On an RFC issue, in either mode, this paragraph replaces every body write and `grill-clean` verdict below, including the zero-iteration exit, `GRILL-SUBLOOP-FULL-REWRITE`, the simplicity review and the Step 5 checks on the body:
+**RFC issue (tracker-first only).** Read the title and labels with `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json title,labels`. A title that starts with the standalone token `RFC` (case-insensitive) or any `rfc:*` label marks an RFC issue (`ADR-RFC-LIFECYCLE` in the [Decision record contract](../docs/decision-record-contract.md#rfc-lifecycle)). On an RFC issue, in either mode, this paragraph replaces every body write and `grill-clean` verdict below, including the zero-iteration exit, `GRILL-SUBLOOP-FULL-REWRITE`, the simplicity review and the Step 5 checks on the body:
 
 - The grill writes no body. It runs Steps 2 and 3 and posts its results comment only, in the Step 4 format with its `comments-through` line. The comment has no `simplicity-review:` line.
-- The grill never emits `grill-clean`. The verdict is `N unresolved items` (`0 unresolved items` when none remain).
+- Only an open decision or a rule or ADR citation finding is a gap. A missing implementation-spec section (acceptance criteria, AC / DoD matrix, non-goals, size forecast, `## Simplest design`) is not a gap.
+- The grill never emits `grill-clean`. The verdict is `N unresolved items` (`0 unresolved items` when none remain). `0 unresolved items` is not `grill-clean`: the issue is not promoted to Next Up and not implemented.
 - With `--auto`, the results comment is preparation: the evidence the grill found and an agenda of open decisions. It names the operator decisions the grill hands back.
 - An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path.
 
