@@ -861,6 +861,7 @@ test("a redirection, a -- word or a trailing slash beside the literal recorder w
     "node cli/index.mjs>out decision record",
     "node cli/index.mjs<in decision record",
     "node cli/index.mjs>> out decision record",
+    "node cli/index.mjs&>out decision record",
     "dev-loops>out decision record",
     "npm exec dev-loops -- decision record",
     "node cli/index.mjs > -- decision record",
