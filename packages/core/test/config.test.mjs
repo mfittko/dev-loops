@@ -1026,10 +1026,10 @@ describe("BUILT_IN_DEFAULTS", () => {
     });
   });
 
-  test("workflow.labelAllowlist (#3796): the default holds the 16 labels, a .devloops value replaces it, and assertLabelsAllowed refuses others", async () => {
+  test("workflow.labelAllowlist (#3796): the default holds the 17 labels, a .devloops value replaces it, and assertLabelsAllowed refuses others", async () => {
     assert.deepEqual([...DEFAULT_LABEL_ALLOWLIST], [
       "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
-      "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+      "workflow", "v2-input", "deslag:superseded", "deslag:rescope", "refine:discuss",
       "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
     ]);
     const dir = await mkdtemp(path.join(os.tmpdir(), "label-allowlist-"));
@@ -8420,6 +8420,23 @@ describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
     assert.equal(resolveReviewProportionality(lightConfig(), "draft", facts).floors.riskPath, true);
     assert.equal(resolveReviewProportionality(lightConfig(), "draft", { ...facts, versionOnlyManifests: ["package.json"] }).floors.riskPath, false);
   });
+});
+
+test("refinement.secondModel accepts pi only, and this repository's .devloops sets it", async () => {
+  for (const [value, ok] of [["pi", true], ["claude", false], ["codex", false], ["true", false], ['""', false]]) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "second-model-key-"));
+    try {
+      await writeFile(path.join(dir, ".devloops"), `version: 1\nrefinement:\n  secondModel: ${value}\n`);
+      const { errors } = await loadDevLoopConfig({ repoRoot: dir });
+      assert.equal(errors.length === 0, ok, `${value}: ${JSON.stringify(errors)}`);
+      if (!ok) assert.ok(JSON.stringify(errors).includes("refinement.secondModel"), value);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const repo = await loadDevLoopConfig({ repoRoot: fileURLToPath(new URL("../../..", import.meta.url)) });
+  assert.deepEqual(repo.errors, []);
+  assert.equal(repo.config.refinement.secondModel, "pi");
 });
 
 describe("refinement.personas", () => {
