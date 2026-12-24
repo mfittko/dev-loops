@@ -96,6 +96,11 @@ Optional:
   --spike          This PR is a spike run: relax the required designer/vision
                   recorded-evidence check like the other relaxed-gate
                   carve-outs (#1443).
+  --read-only     Post and edit no PR comment (a base-merge carry that is not
+                  yet recorded reports at its earlier head), write no Copilot
+                  body judge file and no coordination snapshot, read no local
+                  conflict files and skip the stale or exited runner claim
+                  refusal. The terminal runner release is unchanged.
   --operator-focus-file <path>
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
@@ -206,6 +211,7 @@ export function parseDetectPrGateCoordinationCliArgs(argv) {
       pr: { type: "string" },
       lightweight: { type: "boolean" },
       spike: { type: "boolean" },
+      "read-only": { type: "boolean" },
       "expected-issue": { type: "string" },
       "designer-review-evidence": { type: "string" },
       "operator-focus-file": { type: "string" },
@@ -240,6 +246,10 @@ export function parseDetectPrGateCoordinationCliArgs(argv) {
     }
     if (token.name === "spike") {
       options.spike = true;
+      continue;
+    }
+    if (token.name === "read-only") {
+      options.readOnly = true;
       continue;
     }
     if (token.name === "expected-issue") {
@@ -1424,6 +1434,8 @@ const deletionStampPath = (file) => `${file}.deleted`;
 
 /** Persists the loaded context sealed; `nowMs` is the fetch time and must be captured before the load. A write failure never fails the caller. */
 export async function writePrGateCoordinationSnapshot(options, runtime, context, nowMs = Date.now()) {
+  // A read-only context lacks unrecorded carries and local conflict files, so no writer may reuse it.
+  if (runtime.readOnly) return;
   try {
     const file = coordinationSnapshotPath(options, runtime);
     if (!file) return;
@@ -1750,7 +1762,8 @@ export function buildGateCoordinationEvaluatorInput({
   };
 }
 
-export async function detectPrGateCoordinationState(options, runtime = {}) {
+export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
+  const runtime = options.readOnly ? { ...baseRuntime, readOnly: true } : baseRuntime;
   const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
   // The config loads first: a config load error refuses before any gh read.
   const config = (await loadDevLoopConfigStrict({ repoRoot })).config ?? {};

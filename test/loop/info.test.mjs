@@ -989,7 +989,7 @@ test("info.mjs --pr takes gate and Next from the detector stdout and keeps hando
     return scriptPath.endsWith("copilot-pr-handoff.mjs") ? handoff : gateFixture();
   };
   const json = JSON.parse(await runPrCli(["--json"], readback));
-  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mjs"), [["detect-pr-gate-coordination-state.mjs", ["--repo", "o/r", "--pr", "2586"]]]);
+  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mjs"), [["detect-pr-gate-coordination-state.mjs", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
   assert.deepEqual(json.gate, gateFixture());
   assert.equal(json.handoff.nextAction, handoff.nextAction);
   const text = await runPrCli([], readback);

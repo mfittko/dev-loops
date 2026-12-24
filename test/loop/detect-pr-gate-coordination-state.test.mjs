@@ -4387,7 +4387,7 @@ for (const [name, handoffHead] of [["an abbreviated", "abc9988"], ["an upper-cas
 // ---------------------------------------------------------------------------
 // #2752 / GATE-EXEC-BASE-MERGE-VERDICT-CARRY: coordination-level behaviour on a git fixture.
 // ---------------------------------------------------------------------------
-async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = false, runtimeExtra = {} } = {}) {
+async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = false, runtimeExtra = {}, cliFlags = [] } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coord-carry-"));
   try {
     const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
@@ -4431,7 +4431,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
     const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };
-    return { headA, headB, posts, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
+    return { headA, headB, posts, result: await detectPrGateCoordinationState(parseDetectPrGateCoordinationCliArgs(["--repo", "owner/repo", "--pr", "2819", ...cliFlags]), runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -4453,6 +4453,26 @@ test("a readOnly runtime posts no carried-heads comment on a base-only merge hea
   assert.ok(recording.posts.length > 0 && recording.posts.every((call) => call.includes("carried-heads")), recording.posts.join("\n"));
   const readOnly = await runCarryFixture({ runtimeExtra: { readOnly: true } });
   assert.deepEqual(readOnly.posts, []);
+});
+
+test("--read-only posts and patches no comment and reports an unrecorded carry at its earlier head", async () => {
+  const { headA, posts, result } = await runCarryFixture({ cliFlags: ["--read-only"] });
+  assert.deepEqual(posts, []);
+  assert.equal(result.preApprovalGate.headSha, headA, JSON.stringify(result.preApprovalGate));
+  assert.equal(result.preApprovalGate.currentHead, false);
+});
+
+test("--read-only writes no coordination snapshot for a writer to reuse", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coord-readonly-"));
+  try {
+    const snapshot = path.join(root, "gate-coordination", "owner-repo", "pr-2819", "context-snapshot.json");
+    await runCarryFixture({ runtimeExtra: { coordinationSnapshotRoot: root }, cliFlags: ["--read-only"] });
+    await assert.rejects(access(snapshot));
+    await runCarryFixture({ runtimeExtra: { coordinationSnapshotRoot: root } });
+    await access(snapshot);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("coordination after a non-base commit re-dispatches a gate run", async () => {

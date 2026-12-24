@@ -39,7 +39,9 @@ before requesting CI/Copilot, and again before merge.
   `--json` carries the detector output unchanged in a top-level `gate` key. When
   the detector fails, times out (120 s) or prints no JSON, the text shows one
   `Gate: unavailable (<error>)` line and no `Next:` line, `gate` is
-  `{ "error": "..." }`, and the exit code stays 0.
+  `{ "error": "..." }`, and the exit code stays 0. The gate read is read-only
+  (the detector runs with `--read-only`): it posts and edits no PR comment, so a
+  base-merge carry that is not yet recorded prints as an earlier head.
 
 ### Deterministic auto-resolve (additive CHANGELOG and root lockfiles)
 

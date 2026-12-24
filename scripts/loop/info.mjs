@@ -392,7 +392,7 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
   };
 
   const handoffResult = read(HANDOFF_SCRIPT, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
-  const gate = read(GATE_SCRIPT, ["--repo", repo, "--pr", String(prNumber)]);
+  const gate = read(GATE_SCRIPT, ["--repo", repo, "--pr", String(prNumber), "--read-only"]);
 
   // ponytail: one page of 100 rules; paginate if a base ever carries more.
   // A closed or merged PR has no mergeability to project.
