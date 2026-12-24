@@ -45,7 +45,8 @@ gates:
           the contract: report behavior that no row asks for and no row needs,
           also when the PR description lists it. Tests, docs and support code
           that a row needs are not added scope. With no linked issue, the scope
-          section of the PR description is the contract.
+          section of the PR description is the contract. A linked issue with no
+          acceptance criteria counts as no linked issue.
       - name: coverage
         developer-checklist:
           - "C1: For every new if, throw, catch, early return or refusal in your diff, add one test that reaches it."
