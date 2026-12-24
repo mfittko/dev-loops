@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { extractSection, isDirectCliRun } from "./_refine-helpers.mjs";
+import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mjs";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
@@ -16,7 +16,7 @@ import {
   buildGraduatedPlanBody,
   SPIKE_EXIT_DISPOSITION,
 } from "@dev-loops/core/loop/spike-exit-contract";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
   exit-spike.mjs --spike-file <path> --disposition <discard|graduate> [--plan-file <path>] [--json]
@@ -109,17 +109,6 @@ export function parseExitSpikeCliArgs(argv) {
     throw parseError("exit-spike --disposition graduate requires --plan-file <path>");
   }
   return options;
-}
-
-// Sets process.exitCode from `summary.ok` (0/1), or the shared --jq/--silent
-// contract's exit code (0/1/2) when --json + --jq/--silent are in play.
-function emit(stdout, options, summary, humanLines) {
-  if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  } else {
-    stdout.write(`${humanLines.join("\n")}\n`);
-    process.exitCode = summary.ok ? 0 : 1;
-  }
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {

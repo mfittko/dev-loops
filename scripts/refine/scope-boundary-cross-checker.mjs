@@ -5,8 +5,7 @@ import {
   extractSection,
   loadTreeFromInput,
   normalizeScopeToken,
-  parseCheckerCliArgs,
-  writeCheckerOutput,
+  runChecker,
   isDirectCliRun,
 } from "./_refine-helpers.mjs";
 
@@ -150,15 +149,7 @@ export function runScopeBoundaryCrossChecker(tree) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseCheckerCliArgs(argv, USAGE, "scope-boundary-cross-checker");
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const tree = await loadTreeFromInput(options.input);
-  const result = runScopeBoundaryCrossChecker(tree);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+  return runChecker(argv, { usage: USAGE, name: "scope-boundary-cross-checker", load: loadTreeFromInput, check: runScopeBoundaryCrossChecker, stdout });
 }
 
 if (isDirectCliRun(import.meta.url)) {

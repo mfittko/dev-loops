@@ -11,9 +11,28 @@ import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-dete
 import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
 import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mjs";
 import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mjs";
+import { runCli as completenessCli } from "../../scripts/refine/refinement-completeness-checker.mjs";
+import { runCli as scopeBoundaryCli } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
+import { runCli as treeIntegrityCli } from "../../scripts/refine/tree-integrity-validator.mjs";
+import { runCli as proseLinkageCli } from "../../scripts/refine/prose-linkage-detector.mjs";
+import { runCli as planFileCli } from "../../scripts/refine/validate-plan-file.mjs";
+import { runCli as spikeFileCli } from "../../scripts/refine/validate-spike-file.mjs";
 
 const verifyScriptPath = path.resolve("scripts/refine/verify.mjs");
 const cliPath = path.resolve("cli/index.mjs");
+
+for (const [name, checkerCli] of [
+  ["refinement-completeness-checker", completenessCli],
+  ["scope-boundary-cross-checker", scopeBoundaryCli],
+  ["tree-integrity-validator", treeIntegrityCli],
+  ["prose-linkage-detector", proseLinkageCli],
+  ["validate-plan-file", planFileCli],
+  ["validate-spike-file", spikeFileCli],
+]) {
+  test(`${name} runCli without --input names the checker`, async () => {
+    await assert.rejects(checkerCli([]), (error) => error.message.includes(`${name} requires --input <path>`));
+  });
+}
 
 const runVerify = (args = [], options = {}) => runNode(verifyScriptPath, args, options);
 const runCli = (args = [], options = {}) => runNode(cliPath, args, options);
