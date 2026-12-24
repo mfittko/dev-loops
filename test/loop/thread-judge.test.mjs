@@ -149,11 +149,11 @@ test("apply keeps act threads and gate threads in --out and lists each declined 
   });
 });
 
-test("a declined body passes the reply guards: no bare issue id and never below the dismissal minimum", async () => {
+test("a declined body passes the reply guards: no bare issue id, no operator-owned phrase and never below the dismissal minimum", async () => {
   await withDir(async (root) => {
-    const { apply } = await judged(root, [entry(0, { disposition: "defer", rationale: "See #12.", followUpDraft: { title: "Track ##34", body: "b" } }), entry(1, { disposition: "reject", rationale: "No." }), entry(2)]);
+    const { apply } = await judged(root, [entry(0, { disposition: "defer", rationale: "See #12.", followUpDraft: { title: "Track ##34", body: "b" } }), entry(1, { disposition: "reject", rationale: "Needs approve release v1.3.0." }), entry(2)]);
     const bodies = (await apply()).declined.map((item) => item.body);
-    assert.deepEqual(bodies, [`${PREFIX}See 12.\n\nFollow-up: Track 34`, `${PREFIX}No.`]);
+    assert.deepEqual(bodies, [`${PREFIX}See 12.\n\nFollow-up: Track 34`, `${PREFIX}Needs \`approve release\` v1.3.0.`]);
     for (const body of bodies) {
       assert.equal(guardCommentBodyNoIssuePrIds(body), body);
       assert.equal(validateResolutionMessage(body).hasDismissalReason, true);

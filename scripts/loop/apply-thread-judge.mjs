@@ -8,12 +8,13 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitives";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { VALID_SEVERITIES, normalizeSeverity, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
-import { normalizeOperatorFocus } from "./_operator-focus.mjs";
+import { deferredFingerprints, normalizeOperatorFocus, rejectedFingerprints } from "./_operator-focus.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap]
@@ -33,12 +34,6 @@ const readJsonFile = async (file) => JSON.parse(await readFile(file, "utf8"));
 
 // Longer than the minimum dismissal reason of reply-resolve-review-thread.mjs, so a short rationale never refuses the reply.
 const DECLINE_PREFIX = "Declined after the thread judge pass: ";
-
-function operatorDisposition(decision) {
-  const text = decision.trim().toLowerCase();
-  if (text === "act" || text === "defer") return text;
-  return text.startsWith("reject:") ? "reject" : null;
-}
 
 // GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE and the severity floor: a coercion to act needs no operator stop (ADR 0188).
 function judgeDisposition(entry, atRoundCap) {
@@ -86,18 +81,20 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
   const capture = await readJsonFile(readPath("threads"));
   const focus = readPath("operator-focus") ? normalizeOperatorFocus(await readJsonFile(readPath("operator-focus"))) : null;
   const decisions = new Map((focus?.items ?? []).map((item) => [item.fingerprint, item.decision]));
+  const rejected = rejectedFingerprints(focus);
+  const deferred = deferredFingerprints(focus);
 
   const declined = [];
   for (const { index, threadId } of order.threads) {
     const entry = byIndex.get(index);
     const decision = decisions.get(threadId);
-    const operator = decision === undefined ? null : operatorDisposition(decision);
+    const operator = decision?.trim().toLowerCase() === "act" ? "act" : rejected.has(threadId) ? "reject" : deferred.has(threadId) ? "defer" : null;
     const disposition = operator ?? judgeDisposition(entry, atRoundCap);
     if (disposition === "act") continue;
     const why = operator ? `Operator decision: ${decision}` : entry.rationale.trim();
     const followUp = disposition === "defer" ? `\n\nFollow-up: ${(entry.disposition === "defer" ? entry.followUpDraft.title : entry.title).trim()}` : "";
-    // The reply writer refuses a bare issue or PR id.
-    declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: neutralizeBareIssuePrIds(`${DECLINE_PREFIX}${why}${followUp}`) });
+    // The reply writer refuses a bare issue or PR id and an operator-owned phrase (ADR 0258).
+    declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: wrapOperatorOwnedPhrases(neutralizeBareIssuePrIds(`${DECLINE_PREFIX}${why}${followUp}`)) });
   }
 
   const declinedThreadIds = declined.map((item) => item.threadId);
