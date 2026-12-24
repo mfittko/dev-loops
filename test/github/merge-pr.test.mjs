@@ -762,16 +762,22 @@ test("merge-pr refuses copilot_gate_disabled when its patterns match but the det
   await expectCopilotRefusal("detector and merged patterns disagree", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"], detectorInternalOnly: false });
 });
 
-test("a no-current-head-review refusal names --lightweight only when the composed cap is lower and the flag is absent", async () => {
+const reasonOf = (threw) => threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence").reason;
+
+test("a no-current-head-review refusal names --lightweight only for a light-dispatched PR, a lower composed cap and an absent flag", async () => {
   const LIGHTWEIGHT_REMEDY = "--lightweight";
-  const reasonOf = (threw) => threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence").reason;
   const stale = { reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
-  const named = await expectCopilotRefusal("composed cap lower, flag absent", { maxCopilotRounds: 3, ...stale });
+  const named = await expectCopilotRefusal("light entry, composed cap lower, flag absent", { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, ...stale });
   assert.ok(reasonOf(named).includes(LIGHTWEIGHT_REMEDY));
   assert.ok(named.message.includes(LIGHTWEIGHT_REMEDY));
-  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3 }, { lightweight: true });
+  const fullEntry = evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false });
+  const notLight = await expectCopilotRefusal("full_fanout entry, flag absent", { maxCopilotRounds: 3, evidence: fullEntry, ...stale });
+  assert.ok(!reasonOf(notLight).includes(LIGHTWEIGHT_REMEDY));
+  const noEntry = await expectCopilotRefusal("no entry, flag absent", { maxCopilotRounds: 3, ...stale });
+  assert.ok(!reasonOf(noEntry).includes(LIGHTWEIGHT_REMEDY));
+  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE }, { lightweight: true });
   assert.ok(!reasonOf(flagPassed).includes(LIGHTWEIGHT_REMEDY));
-  const equalCap = await expectCopilotRefusal("composed cap equals full cap", { maxCopilotRounds: 1 });
+  const equalCap = await expectCopilotRefusal("composed cap equals full cap", { maxCopilotRounds: 1, evidence: LIGHT_EVIDENCE });
   assert.ok(!reasonOf(equalCap).includes(LIGHTWEIGHT_REMEDY));
 });
 
@@ -782,20 +788,44 @@ test("parse: --lightweight is a boolean flag that honors =false", () => {
   assert.equal(parseMergePrCliArgs([...argv, "--lightweight=false"]).lightweight, false);
 });
 
+// Gate evidence whose pre_approval_gate entry re-derived light dispatch from the merge-base diff.
+const evidenceWithPreApproval = (entry) => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], preApprovalGateEntry: entry });
+const LIGHT_EVIDENCE = evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true });
+
 test("--lightweight composes the round cap: a composed cap of 0 disables the Copilot gate", async () => {
-  const overrides = { maxCopilotRounds: 3, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "copilot_gate_disabled");
   await expectCopilotRefusal("full-PR cap is not composed", overrides);
 });
 
-test("--lightweight composes the round cap: the composed cap drives the round-cap fallback", async () => {
-  const overrides = { maxCopilotRounds: 3, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
+test("--lightweight composes the round cap: an inline_single_agent entry under threshold merges under the lightweight cap", async () => {
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "round_cap_clean_fallback");
   await expectCopilotRefusal("full-PR cap not reached", overrides);
+});
+
+test("--lightweight is ignored unless the pre_approval_gate entry shows light dispatch without an operator light track: full cap, no fallback, no at-cap carry", async () => {
+  // One 🟡 round on an earlier head with its thread closed: under the lightweight cap (1) it would carry or fall back; under the full cap (3) it refuses.
+  const yellow = withNodeId(copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z"), "PRR_y");
+  for (const [label, evidence, ignoredNote] of [
+    ["full_fanout entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false }), 'has executionMode "fanout_fanin" and scopeUnderThreshold false'],
+    ["inline entry over threshold", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: false }), 'has executionMode "inline_single_agent" and scopeUnderThreshold false'],
+    ["operator light-track entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true, lightTrack: { granted: true, source: "issue #1" } }), "carries a granted operator light track"],
+    ["missing entry", evidenceWithPreApproval(null), "is missing or unreadable"],
+    ["no entry field", { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] }, "is missing or unreadable"],
+    ["unreadable entry", evidenceWithPreApproval("not an entry"), "is missing or unreadable"],
+  ]) {
+    const threw = await expectCopilotRefusal(label, { maxCopilotRounds: 3, evidence, reviews: [yellow] }, { lightweight: true });
+    assert.equal(threw.mergePrFailure.copilotConvergenceState, "no_current_head_review", label);
+    assert.equal(threw.mergePrFailure.copilotCarriedConvergence ?? null, null, label);
+    // The refusal names why the flag was ignored and never repeats the --lightweight remedy.
+    assert.ok(reasonOf(threw).includes(`--lightweight was ignored and the full round cap applies: the pre_approval_gate entry ${ignoredNote}`), `${label}: ${reasonOf(threw)}`);
+    assert.ok(!reasonOf(threw).includes("re-run merge-pr with --lightweight"), label);
+  }
 });
 
 const MID_HEAD = "1".repeat(40);

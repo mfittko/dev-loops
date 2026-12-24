@@ -68,7 +68,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/run-second-model-review.mjs", "standalone — second-model review wrapper (ADR 4177); the wiring slice adds its caller to the gate-coordinator role template"],
   ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
-  ["scripts/efficiency/audit.mjs", "standalone — offline per-role/per-PR token and denial audit over Claude Code subagent transcripts (issue #3100), operator/agent-invoked; a CLI subcommand is a non-goal"],
+  ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],

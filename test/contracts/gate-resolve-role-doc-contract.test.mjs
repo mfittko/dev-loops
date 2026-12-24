@@ -6,11 +6,13 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
 import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { run } from "../../scripts/loop/print-gates.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
@@ -77,6 +79,31 @@ test("no reviewer surface instructs an inline resolveReviewerRole(config, ...) c
       INLINE_CALL_RE,
       `${rel} must not instruct an inline resolveReviewerRole(config, ...) call (OPS-NO-INLINE-INTERPRETER)`,
     );
+  }
+});
+
+test("no reviewer surface instructs an inline resolveGateAngles(config, ...) call", () => {
+  for (const rel of [
+    "agents/templates/review.md",
+    "skills/copilot-pr-followup/SKILL.md",
+    "skills/docs/gate-review-comment-contract.md",
+    "skills/dev-loop/templates/review.md",
+  ]) {
+    assert.doesNotMatch(read(rel), /resolveGateAngles\(\s*config\b/, `${rel} must not instruct an inline resolveGateAngles(config, ...) call (OPS-NO-INLINE-INTERPRETER)`);
+  }
+});
+
+test("`dev-loops gates` lists a repository-added pre-approval angle", async () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "print-gates-"));
+  try {
+    fs.writeFileSync(path.join(fixture, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: repo-added-angle\n        prompt: Check the fixture.\n");
+    let output = "";
+    await run({ repoRoot: fixture, stdout: { write: (chunk) => { output += chunk; } } });
+    const block = output.slice(output.indexOf("pre-approval gate:\n"));
+    const angles = [...block.matchAll(/^ {2}(\S+)/gm)].map((match) => match[1]);
+    assert.ok(angles.includes("repo-added-angle"), `repo-added-angle is missing from: ${angles.join(", ")}`);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
 
