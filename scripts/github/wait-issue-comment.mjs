@@ -109,7 +109,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     try {
       read = await readNewComments(options, { env, runChildImpl, remainingMs: readTimeLeft });
     } catch (error) {
-      if (error?.code !== "GH_TIMEOUT") throw error;
+      // With the budget used up no reissue reads again, so "timeout" would be unchecked.
+      if (error?.code !== "GH_TIMEOUT" || now() - start >= options.timeoutMs) throw error;
     }
   }
   const status = read.comments.length > 0 ? "changed" : "timeout";

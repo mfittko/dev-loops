@@ -137,6 +137,26 @@ test("a GitHub read killed at its bound reports the timeout", async () => {
   );
 });
 
+/** Three reads with a 90 s budget; `failed` replaces the read number `at`. */
+async function failLaterRead(at, failed) {
+  let clock = 0;
+  let reads = 0;
+  await runCli([...BASE, "--timeout", "90"], {
+    stdout: { write: () => {} },
+    now: () => clock,
+    delayImpl: async (ms) => { clock += ms; },
+    runChildImpl: async () => (++reads === at ? failed : { code: 0, stderr: "", stdout: "[[]]" }),
+  });
+}
+
+test("a killed final read with no reissue throws", async () => {
+  await assert.rejects(failLaterRead(3, { code: null, stdout: "", stderr: "", timedOut: true }), /gh command failed: timed out after/);
+});
+
+test("a later read that fails with another error throws", async () => {
+  await assert.rejects(failLaterRead(2, { code: 1, stdout: "", stderr: "HTTP 401" }), /gh command failed: HTTP 401/);
+});
+
 test("refuses malformed arguments", () => {
   for (const argv of [
     ["--issue", "7", "--timeout", "0"],
