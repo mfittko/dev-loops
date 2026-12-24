@@ -15,7 +15,7 @@ const waveRule = () => block("GATE-EXEC-WAVE-JOIN");
 
 test("the join rule is defined once and keeps the Pi blocking join", async () => {
   assert.equal((await readRepo(GATE_DOC)).split("rule: GATE-EXEC-HARNESS-JOIN").length - 1, 1);
-  assert.match(await rule(), /Pi: .*`async: false`.*`runs\.all`.*`subagent_wait\(\{ all: true \}\)`.*repeats.*still runs/);
+  assert.match(await rule(), /Pi: .*`async: false`.*`runs\.all`.*`subagent_wait\(\{ all: true, stopOnAttention: false \}\)`.*repeats.*still runs/);
 });
 
 test("the parent-edge rule joins the --review judge with a foreground wait and holds no in-round wave step", async () => {
