@@ -132,7 +132,10 @@ test("runCli: a rejected --slug refuses with the recovery and creates no worktre
   const repo = makeRepo();
   try {
     for (const slug of ["../x", "a/b", ".x", ""]) {
-      await assert.rejects(runCli(["--repo-root", repo.root, "--slug", slug]), /slug/);
+      await assert.rejects(
+        runCli(["--repo-root", repo.root, "--slug", slug]),
+        (err) => /invalid slug/.test(err.message) && /matches/.test(err.recovery),
+      );
     }
     assert.equal(existsSync(path.join(repo.root, "tmp")), false);
     assert.equal(repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads").trim(), "main");

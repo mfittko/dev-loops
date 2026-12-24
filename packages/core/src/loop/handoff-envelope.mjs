@@ -591,7 +591,7 @@ export function resolveWorktreePath({ repoRoot, kind, number, slug } = {}) {
     }
     return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, slug);
   }
-  const k =typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  const k = typeof kind === "string" ? kind.trim().toLowerCase() : "";
   if (k !== DEV_LOOP_TARGET_KIND.ISSUE && k !== DEV_LOOP_TARGET_KIND.PR) {
     throw new Error(`resolveWorktreePath: kind must be "issue" or "pr", got "${kind}"`);
   }
