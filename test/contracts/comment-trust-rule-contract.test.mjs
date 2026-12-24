@@ -106,7 +106,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // The reads in github/pr-reads are raw. These two checks keep a gate script from using them without the filter.
 const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface"]
   .map((name) => `scripts/github/${name}.mjs`);
-const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY"];
+const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
 function rawReadViolations(file, source) {
@@ -149,6 +149,7 @@ test("source text that breaks a raw-read rule is reported", () => {
     'import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs"; fetchGithubReviewThreadsPayload({});',
     'import { LIST_REVIEW_THREADS_QUERY as q } from "../github/list-review-threads.mjs"; import { parseReviewThreads } from "x";',
     'export { REVIEW_THREADS_QUERY } from "../github/capture-review-threads.mjs";',
+    'import { readReviewThreads } from "../github/x.mjs"; readReviewThreads({});',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });

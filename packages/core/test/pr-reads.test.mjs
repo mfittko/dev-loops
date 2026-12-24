@@ -34,7 +34,8 @@ test("a null node list gives an empty listing and an error in the capture", asyn
 });
 
 test("without gh the capture reads all pages through the fallback and the listing fails", async () => {
-  const runChild = async () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };
+  let calls = 0;
+  const runChild = async () => { calls += 1; throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };
   const pages = [payload([{ id: "T1" }], { hasNextPage: true, endCursor: "c1" }), payload([{ id: "T2" }])];
   const variables = [];
   const realFetch = globalThis.fetch;
@@ -46,6 +47,7 @@ test("without gh the capture reads all pages through the fallback and the listin
     const nodes = await fetchGithubReviewThreadsPayload(TARGET, { env: { GH_TOKEN: "t" }, runChild });
     assert.deepEqual(nodes.map((n) => n.id), ["T1", "T2"]);
     assert.deepEqual(variables.map((v) => v.after), [null, "c1"]);
+    assert.equal(calls, 1);
   } finally {
     globalThis.fetch = realFetch;
   }
