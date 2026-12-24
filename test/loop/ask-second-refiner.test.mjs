@@ -17,6 +17,7 @@ async function stubCli(dir, name, { version = "1.0.4", out = "the answer\n", exi
   const file = path.join(dir, "bin", name);
   await writeFile(path.join(dir, "bin", `${name}.out`), out);
   await writeFile(file, `#!/bin/sh
+echo start >> '${dir}/bin/${name}.starts'
 if [ "$1" = "--version" ]; then echo ${version}; exit 0; fi
 printf '%s\\n' "$@" > '${dir}/bin/${name}.argv'
 pwd > '${dir}/bin/${name}.cwd'
@@ -43,7 +44,10 @@ const withRepo = (fn) => withTempDir(async (raw) => {
 
 const envFor = (dir, lane = "claude") => ({ PATH: `${dir}/bin:/usr/bin:/bin`, HOME: dir, ...(lane === "claude" ? { CLAUDECODE: "1" } : lane === "codex" ? { CODEX_THREAD_ID: "t" } : {}) });
 const read = (dir, file) => readFile(path.join(dir, "bin", file), "utf8");
-const calls = (dir, name) => read(dir, `${name}.calls`).then((text) => text.trim().split("\n").length, () => 0);
+const count = (dir, file) => read(dir, file).then((text) => text.trim().split("\n").length, () => 0);
+const calls = (dir, name) => count(dir, `${name}.calls`);
+// Every process start, the version probe included.
+const starts = (dir, name) => count(dir, `${name}.starts`);
 
 async function run(dir, { lane = "claude", argv = ["--input-file", "q.md"] } = {}) {
   const out = [];
@@ -67,7 +71,8 @@ test("a Claude Code lane makes one tool-less pi call in an empty directory with 
     assert.notEqual(cwd, dir);
     assert.equal(existsSync(cwd), false);
     assert.equal(await calls(dir, "pi"), 1);
-    assert.equal(await calls(dir, "claude"), 0);
+    assert.equal(await starts(dir, "pi"), 2); // version probe and call
+    assert.equal(await starts(dir, "claude"), 0);
   });
 });
 
@@ -78,7 +83,7 @@ test("without the key, on a Pi lane and on a Codex lane, nothing is started", as
       const { code, result } = await run(dir, { lane });
       assert.deepEqual([code, result.status, result.reason], [0, "skipped", reason], lane);
     }
-    assert.equal(await calls(dir, "pi") + await calls(dir, "claude"), 0);
+    assert.equal(await starts(dir, "pi") + await starts(dir, "claude"), 0);
   });
 });
 
@@ -95,6 +100,7 @@ test("skips, failures, a missing model, a config load error and blank output eac
       await writeFile(path.join(dir, ".devloops"), devloops);
       const { code, result } = await run(dir);
       assert.deepEqual([code, result.status, result.reason, result.answer], [0, status, reason, null], name);
+      if (reason === "config_load_failed" || reason === "model_missing") assert.equal(await starts(dir, "pi"), 0, name);
     });
   }
 });
@@ -131,6 +137,6 @@ test("a bad input file or argument exits 2 with a recovery and starts no process
       assert.match(refusal.error, error);
       assert.match(refusal.recovery, recovery);
     }
-    assert.equal(await calls(dir, "pi"), 0);
+    assert.equal(await starts(dir, "pi"), 0);
   });
 });

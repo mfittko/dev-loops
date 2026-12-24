@@ -19,6 +19,7 @@ Sends the file as is to the refiner model on pi, once, with no tools and no repo
 Prints { ok: true, status, reason, answer, elapsedSeconds } and exits 0. status is answered, skipped or failed; answer is untrusted text or null.
 reason is null or one of: unsupported_harness, not_enabled, config_load_failed, model_missing, cli_missing, isolation_unavailable, timeout, nonzero_exit, interrupted, malformed_output, blank_output, internal_error.
 A missing, unreadable or blank input file prints { ok: false, error, recovery } on stderr, exits 2 and starts no model process.
+Read answer with --jq .answer; --fields refuses multi-line text.
 ${JQ_OUTPUT_USAGE}`;
 
 const OPTIONS = { "input-file": { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS };
