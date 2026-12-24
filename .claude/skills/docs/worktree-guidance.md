@@ -14,8 +14,11 @@ post-merge cleanup (`cleanup-worktree.mjs`).
 `WORKTREE-CANONICAL-PATH`: Loop-owned worktrees MUST live at the namespaced path
 `tmp/worktrees/dev-loops/<kind>-<number>` — e.g. `tmp/worktrees/dev-loops/issue-909`,
 `tmp/worktrees/dev-loops/pr-908` — with **no branch suffix**, so the path is
-recomputable from the issue/PR number alone. `resolveWorktreePath({ repoRoot, kind,
-number })` in `packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
+recomputable from the issue/PR number alone. Work with no issue or PR uses
+`tmp/worktrees/dev-loops/<slug>`, where the slug matches
+`^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
+number })` or `resolveWorktreePath({ repoRoot, slug })` in
+`packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff
@@ -53,9 +56,11 @@ different branch at the path is reported as a conflict, never clobbered), then
 provisions it (below) in the same step:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) \
+node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
   [--branch <name>] [--base <ref, default the repo's auto-detected default branch>]
 ```
+
+Use `--slug <name>` for work with no issue or PR. The default branch is `<name>`.
 
 With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
 uses it as the branch. A lookup failure (including an origin that names no GitHub
