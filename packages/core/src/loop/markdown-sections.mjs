@@ -48,7 +48,8 @@ export function extractSection(body, headingText) {
  *
  * CommonMark: an N-marker fence (``` or ~~~) closes only on a line of >= N
  * markers of the SAME char with no info string. This is the single source of
- * truth for every fence reader, so the anti-spoof layers cannot drift.
+ * truth for the fence readers in this module and in
+ * issue-refinement-artifact.mjs, so their anti-spoof layers cannot drift.
  */
 export function stepFence(fence, line) {
   const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
