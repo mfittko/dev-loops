@@ -52,6 +52,7 @@ Output filtering:
 - `scripts/github/emit-reviewer-blocked.mjs`: ` Usage: emit-reviewer-blocked.mjs --head-sha <sha> --angles <csv> --model-turns <n> --tool-calls <n> --findings-dir <dir> [--run <id>] [--completed-angles <csv>] [--max-model-turns <n> --max-tool-calls <n>] [--harness <pi|claude|codex>] [--unit-bound <n>] [--help] `
 - `scripts/github/fetch-ci-logs.mjs`: ` Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>] `
 - `scripts/github/fetch-head-declared-keys.mjs`: ` Usage: fetch-head-declared-keys.mjs --repo <owner/name> --pr <number> --head-sha <full sha> `
+- `scripts/github/gh-read.mjs`: ` Usage: gh-read.mjs <op> --repo <owner/name> [op flags] [--limit <n>] [--jq <f> | --silent | --fields <a,b>] `
 - `scripts/github/lint-workflows.mjs`: ` Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root) `
 - `scripts/github/list-issues.mjs`: ` Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>] `
 - `scripts/github/list-review-threads.mjs`: ` Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>] `
@@ -161,6 +162,7 @@ Output filtering:
 - `scripts/loop/run-post-merge-actions.mjs`: ` Usage: run-post-merge-actions.mjs --repo-root <p> [--pr <n>] `
 - `scripts/loop/run-queue.mjs` (`queue run`: Run queue driver): ` Usage: queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>] `
 - `scripts/loop/run-refinement-audit.mjs`: ` Usage: run-refinement-audit.mjs --paths <comma-separated paths> [--root <path>] [--max-lines <n>] [--duplicate-window-lines <n>] [--branch-threshold <n>] [--thin-wrapper-max-lines <n>] [--output <path>] | run-refinement-audit.mjs --paths-file <file> [--root <path>] [--max-lines <n>] [--duplicate-window-lines <n>] [--branch-threshold <n>] [--thin-wrapper-max-lines <n>] [--output <path>] `
+- `scripts/loop/run-second-model-review.mjs`: ` Usage: run-second-model-review.mjs --repo <owner/name> --pr <n> --head-sha <sha> --diff-file <path> --spec-file <path> [--operator-focus-file <path>] `
 - `scripts/loop/run-watch-cycle.mjs` (`loop watch-cycle`: Run Copilot wait cycle): ` Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/spec-context.mjs`: ` Usage: spec-context.mjs --repo <owner/name> (--issue <number> | --pr <number> | --body-file <path>) --content-file <path> [--head-sha <sha>] [--spec-out <path>] [--identity-out <path>] | spec-context.mjs changed-paths --base <ref> --head <ref> [--repo-root <path>] `
 - `scripts/loop/spec-lint.mjs` (`loop spec-lint`: Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions): ` Usage: loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>] `
