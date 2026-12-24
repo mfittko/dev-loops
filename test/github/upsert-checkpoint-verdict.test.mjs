@@ -15576,6 +15576,17 @@ test("a same-head rerun adds only the Spec change line to the posted verdict", a
   }, { prefix: "dev-loops-upsert-spec-rerun-" });
 });
 
+test("a same-head rerun finds the posted Spec change line below the closure round and Base freshness lines", async () => {
+  await withTempDir(async (root) => {
+    await seedSpecLog(root);
+    const comment = postedSpecComment("draft_gate", [`closure round: diff from ${FIRST_HEAD}`, "**Base freshness:** stale; base moved", STALE_SPEC_LINE]);
+    const rerun = await postSpecVerdict(root, { digest: SPEC_B, issueComments: [comment] });
+    assert.equal(rerun.json.action, "noop");
+    assert.deepEqual(rerun.json.specChange, { baselineHeadSha: FIRST_HEAD });
+    assert.equal(rerun.body, null);
+  }, { prefix: "dev-loops-upsert-spec-skip-" });
+});
+
 for (const gate of ["draft_gate", "pre_approval_gate"]) {
   test(`a same-head ${gate} rerun after a restored spec removes the posted Spec change line`, async () => {
     await withTempDir(async (root) => {
