@@ -337,7 +337,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 
 <!-- pi-only -->
 > **Absolute read-only boundary (Pi).** The main agent must never mutate files tracked by the repository.
-> All tracked-file mutations flow through the `dev-loop` async subagent.
+> All tracked-file mutations flow through the `dev-loop` async subagent. The one exception is the developer refresh order of `MAIN-AGENT-BASE-REFRESH-WORKER`.
 
 ## Contract
 
@@ -345,7 +345,7 @@ The main agent is **read-only** for every file tracked by the repository. Every
 write, edit, delete, commit, branch, push, and PR lifecycle operation must flow
 through the `dev-loop` async subagent. The exceptions are the orchestrator-owned
 operations in [Sanctioned tooling](#sanctioned-tooling): merge, board status
-transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers.
+transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers. The one other exception is the developer refresh order of `MAIN-AGENT-BASE-REFRESH-WORKER`: its worker makes and pushes the merge commit through `scripts/loop/refresh-pr-base.mjs`, and the main agent itself runs no `git merge`, `git commit` or `git push` on a lane branch.
 
 This contract is a hard rule, not a default or guideline. The main agent must
 never rationalize a direct mutation — not because the work is small, not
