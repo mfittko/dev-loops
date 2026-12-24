@@ -876,6 +876,19 @@ async function writeCurrentLog(tmpRoot, head, findings = []) {
   await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
 }
 
+test("issue 3056: a threads emission pins a copy without the thread of a pending finding", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const held = { severity: "medium", angle: "correctness", summary: "undecidable row", pendingHumanDecision: true, judgeDisposition: "act" };
+    await writeCurrentLog(path.join(root, "tmp"), head, [held]);
+    const marker = `<!-- dev-loops:finding ${fingerprintFinding(held)} severity=medium angle=correctness round=1 -->`;
+    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [...THREADS.threads, { ...THREADS.threads[0], threadId: "T2", bodies: [marker] }] }));
+    const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
+    const read = unit.workOrder.requiredReads.find((r) => r.kind === "threads");
+    assert.equal(path.basename(read.path), "threads-decidable.json");
+    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).threads.map((t) => t.threadId), ["T1"]);
+  });
+});
+
 test("issue 3056: the judge-pass --out list of a partial spec-decision round emits a fixer order without the escalated cluster", async () => {
   await withFixture(async ({ head, files, emit }) => {
     await withTempDir(async (dir) => {
@@ -3107,7 +3120,7 @@ test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }, { fingerprint: rejectedFp, decision: "Fix it in this PR" }] }));
     const unit = await fx.emit({ ...over, operatorFocusFile: focusFile });
     assert.equal(unit.workOrder.source, "act-list");
-    // The real pinExtendedActList reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
+    // The real pinSourceCopy reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
     const read = unit.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.equal(path.basename(read.path), "act-list-focus.json");
     const pinned = await readFile(read.path);

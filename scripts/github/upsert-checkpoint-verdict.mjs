@@ -38,7 +38,7 @@ import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
-import { VALID_DISPOSITIONS } from "./write-gate-findings-log.mjs";
+import { VALID_DISPOSITIONS, refuseOpenHumanDecision } from "./write-gate-findings-log.mjs";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import {
   assertHumanReviewVocabulary,
@@ -693,7 +693,10 @@ Optional:
                                             refused with every other source.
   --spec-authority <path>                   The spec-context.mjs --identity-out file:
                                             JSON { specDigest, headSha, contentDigest,
-                                            checkedCriteria } (ADR 0061). The judge's
+                                            checkedCriteria } (ADR 0061). A clean
+                                            draft_gate or pre_approval_gate post is
+                                            refused while a human-decision record pins
+                                            the round's specDigest. The judge's
                                             spec-authority-verdict.json is NOT accepted.
                                             When supplied, stamps the RETURNED result
                                             (the durable verdict record this call reports;
@@ -3990,6 +3993,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   if (convergedInput && (convergedMarker === null || options.verdict !== "clean")) {
     throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated body-only act list (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
+  }
+  // SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a later round may not raise the escalated finding again, so the record, not the ledger, keeps the post from clean.
+  const roundSpecDigest = preloadedFindingsLedger?.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest;
+  if (options.verdict === "clean" && options.gate !== "review" && roundSpecDigest) {
+    // The record sits under the main checkout's tmp/ or beside an explicit ledger root.
+    for (const tmpRoot of new Set([undefined, ledgerTmpRoot(options.findingsLedger)])) {
+      await refuseOpenHumanDecision({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot }, repoRoot, roundSpecDigest, "no clean verdict is posted");
+    }
   }
   await refuseStaleBase();
   // A fully judged round takes its verdict from the judge's act list alone, so the severity floor never overrides it. A partly judged ledger keeps the floor.

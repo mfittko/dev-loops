@@ -869,7 +869,7 @@ function dispatchUnitsFromFanout(fanout, config) {
 }
 
 // SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a record that pins the round's spec digest is an open human decision, whatever its gate or head. Another digest means the spec changed, so the record is inert. Unreadable records are skipped.
-async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
+export async function refuseOpenHumanDecision(options, repoRoot, specDigest, outcome = "no findings log is written") {
   const dir = path.dirname(path.resolve(repoRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })));
   const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json")).sort();
   const open = [];
@@ -880,7 +880,7 @@ async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
     } catch { /* unreadable record: skipped */ }
   }
   if (open.length === 0) return;
-  const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); no findings log is written. ${open.join("; ")}`;
+  const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); ${outcome}. ${open.join("; ")}`;
   throw Object.assign(new Error(message), { recovery: HUMAN_DECISION_RECOVERY });
 }
 

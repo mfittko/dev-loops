@@ -240,12 +240,12 @@ async function writeReviewedRead(root, body, { tmpRoot = "tmp", retained = body 
   return async () => { await rm(ctx, { force: true }); await rm(file, { force: true }); };
 }
 
-async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, retained, contextTmpRoot, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness }) {
+async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, retained, contextTmpRoot, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness, extraArgs = [] }) {
   const ledgerPath = ledgerTmpRoot ? path.join(ledgerTmpRoot, "gate-findings", "owner-repo", "pr-17", "ledger.json") : undefined;
   const cleanup = await writeReviewedRead(capOnRoot, reviewedBody, { tmpRoot: contextTmpRoot, retained });
   let out;
   await withPriorRounds(priorRounds, async () => {
-    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, extraArgs: contextTmpRoot ? ["--context-tmp-root", contextTmpRoot] : [], runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
+    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, extraArgs: [...extraArgs, ...(contextTmpRoot ? ["--context-tmp-root", contextTmpRoot] : [])], runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
   }, ledgerTmpRoot);
   await cleanup();
   return out;
@@ -265,6 +265,24 @@ test("body-only: a checkbox tick alone refuses body_unchanged and makes no PUT",
     assert.notEqual(TICKED_BODY, DEFAULT_TEST_PR_BODY);
     await assertRefused(tempDir, "body_unchanged", { runChildOptions: { liveBody: TICKED_BODY } });
   }, { prefix: "dev-loops-converged-tick-" });
+});
+
+test("3056: body-only: an open human-decision record refuses the converged post and makes no PUT", async () => {
+  const specDigest = `sha256:${"d".repeat(64)}`;
+  const recordPath = path.join(capOnRoot, "tmp", "gate-human-decisions", "owner-repo", "pr-17", `draft_gate-${A}.json`);
+  await mkdir(path.dirname(recordPath), { recursive: true });
+  await writeFile(recordPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, specDigest, findings: [{ fingerprint: "f".repeat(16), rationale: "undecidable row" }] }));
+  try {
+    await withTempDir(async (tempDir) => {
+      const identity = path.join(tempDir, "spec-identity.json");
+      await writeFile(identity, JSON.stringify({ specDigest, headSha: A, contentDigest: `sha256:${"c".repeat(64)}`, checkedCriteria: ["ac:1"] }));
+      const { error, puts } = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], extraArgs: ["--spec-authority", identity], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(error, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted/);
+      assert.equal(puts.length, 0);
+    }, { prefix: "dev-loops-converged-open-decision-" });
+  } finally {
+    await rm(recordPath, { force: true });
+  }
 });
 
 test("body-only: a tick plus a real PR-body edit posts the converged record", async () => {

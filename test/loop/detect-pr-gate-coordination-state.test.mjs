@@ -4805,6 +4805,28 @@ for (const [label, findings, deferred, expected] of [
   });
 }
 
+test("3056: a body-only list beside a pending human decision routes to the operator, never to the converged post", async () => {
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING] } });
+  try {
+    const list = await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha }, { repoRoot: fixture.tempDir, cap: 0 });
+    assert.equal(list.bodyOnly, undefined);
+    assert.deepEqual(list.blockers.map((b) => b.reason), ["pending_human_decision"]);
+    const result = await fixture.detect();
+    assert.equal(result.nextAction, "report_blocked");
+    assert.equal(result.blockedOn, "operator_decision");
+    assert.equal(result.agentRemedy, undefined);
+    assert.ok(result.reason.includes("operator: answer the decision"));
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: a pre_approval_gate list with a declined decidable item and a pending item returns null, never deferredAll", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT, PENDING] } }, { ledgerGate: "pre_approval_gate" });
+  try {
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), null);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 // A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
 const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]" } = {}) => ({
   id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,

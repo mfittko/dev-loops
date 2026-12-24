@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "../../scripts/loop/_fixer-admission.mjs";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
 import { OperatorFocusRefusal } from "../../scripts/loop/_operator-focus.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
@@ -167,7 +169,8 @@ const itemsIo = (over = {}) => {
     ledgerFileExists: (file) => { calls.push(["exists", file]); return files.has(file); },
     carryOriginHead: async () => { calls.push(["carry"]); return over.origin ?? null; },
     readFindingsLedger: async (file, errorFactory) => { calls.push(["read", file]); if (over.ledgerError) throw errorFactory(over.ledgerError); return { findings: over.findings ?? [] }; },
-    pinExtendedActList: async ({ source, parsed }) => { calls.push(["pinExtended", parsed.map((p) => p.fingerprint)]); return { ...source, parsed, read: { path: "act-list-focus.json" } }; },
+    readRoundLogs: async () => over.roundLogs ?? [],
+    pinSourceCopy: async (name, { source, parsed }) => { calls.push(["pinExtended", Array.isArray(parsed) ? parsed.map((p) => p.fingerprint) : parsed.threads.map((t) => t.threadId)]); return { ...source, parsed, read: { path: name } }; },
     ...over.io,
   };
 };
@@ -394,4 +397,31 @@ test("a zero-thread capture needs an operator focus round; with one it is admitt
   assert.match(blankRound.message, /needs an --operator-focus-file with a round/);
   const out = await admitFixerItems(threadItems({ source: { parsed: empty }, operatorFocusRaw: { round: "tighten the cap-round summary wording" } }), itemsIo());
   assert.equal(out.operatorFocus.round, "tighten the cap-round summary wording");
+});
+
+const HELD = ledgerFinding({ summary: "undecidable", pendingHumanDecision: true });
+const gateThread = (threadId, finding) => ({ threadId, bodies: [buildFindingMarker({ fp: finding.fingerprint, severity: "high", angle: "correctness", round: 1 })] });
+
+test("3056: a threads source never carries the thread of a pending human decision", async () => {
+  const parsed = { ...THREADS, threads: [gateThread("T1", ACT), gateThread("T2", HELD)] };
+  const out = await admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs: [{ findings: [HELD] }] }));
+  assert.equal(out.source.read.path, "threads-decidable.json");
+  assert.deepEqual(out.source.parsed.threads.map((t) => t.threadId), ["T1"]);
+  // A newer round log without the marker releases the thread.
+  const released = await admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs: [{ findings: [HELD] }, { findings: [{ ...HELD, pendingHumanDecision: undefined }] }] }));
+  assert.equal(released.source.parsed, parsed);
+});
+
+test("3056: a capture of pending threads only refuses with the human-decision recovery", async () => {
+  const parsed = { ...THREADS, threads: [gateThread("T2", HELD)] };
+  const error = await catches(admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs: [{ findings: [HELD] }] })));
+  assert.equal(error.refusal, "human_decision_pending");
+  assert.equal(error.recovery, HUMAN_DECISION_RECOVERY);
+});
+
+test("3056: an operator focus item never adds a pending finding to the act list", async () => {
+  const focus = { items: [{ fingerprint: HELD.fingerprint, decision: "fix it" }] };
+  const error = await catches(admitFixerItems(items({ operatorFocusRaw: focus }), itemsIo({ files: new Set([ledgerAt(HEAD)]), findings: [HELD] })));
+  assert.equal(error.refusal, "human_decision_pending");
+  assert.equal(error.recovery, HUMAN_DECISION_RECOVERY);
 });

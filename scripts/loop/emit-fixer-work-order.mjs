@@ -24,7 +24,7 @@ import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, rea
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
-import { GATE_NAMES } from "../github/_gate-names.mjs";
+import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mjs";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
 import { closureFromHeadOf, countCapRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
@@ -247,7 +247,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)}` : "run the verifier steps of that order"} instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
-  if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
+  if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind !== "ci-failure" ? `; pass the plan's pinned ${sourceKind} copy ${pinned[0].path} as --${sourceKind}-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
   const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], config });
@@ -448,10 +448,12 @@ async function emitPlan({
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
     missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
-    // The extended list is its own pinned copy: the required read names it.
-    pinExtendedActList: async ({ source: current, parsed }) => {
+    // Every lifecycle round log of the PR, oldest first per gate; a pending thread stays open across heads and gates.
+    readRoundLogs: async () => (await Promise.all(LIFECYCLE_GATES.map((g) => readClosedPriorRoundLogs({ repo, pr, gate: g, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true })))).flat(),
+    // An extended or filtered source is its own pinned copy: the required read names it.
+    pinSourceCopy: async (name, { source: current, parsed }) => {
       const bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
-      const copyPath = path.join(dir, executionIdentity, "act-list-focus.json");
+      const copyPath = path.join(dir, executionIdentity, name);
       await capture.write(copyPath, bytes);
       return { read: { ...current.read, path: copyPath, sha256: sha256(bytes), bytes: bytes.length }, parsed };
     },
