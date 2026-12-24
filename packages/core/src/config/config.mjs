@@ -1077,7 +1077,7 @@ export const TrustConfig = z.strictObject({
 
 /** `decisions`: consumer settings for the ADR tripwire (ADR 4125). */
 const DecisionsConfig = z.strictObject({
-  triggerPaths: z.array(z.string().trim().min(1)).describe("Globs (* and **). A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
+  triggerPaths: z.array(z.string().trim().min(1)).describe("Globs (* and **), repo-relative with no leading / or ./; use dir/** for a directory. A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
 });
 
 /** Internal path whitelist for internal-only PR detection — flat array of regex strings */

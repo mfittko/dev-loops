@@ -34,7 +34,7 @@
  *     `decisions.triggerPaths` glob of the effective head `.devloops` family
  *     file (ADR 4125).
  *  6. adr-trigger-paths-removed: a changed `.devloops` family drops a glob that
- *     the base list holds.
+ *     the merge-base list holds.
  *
  * A leftover `adr-tripwire:allow standing-authorization ...` line never
  * waives: it is an invalid marker, like a bare one.
@@ -301,7 +301,7 @@ function gateDecisions(raw) {
   return { ...config, gates };
 }
 
-// First existing family file, the one the config loader reads.
+// The first existing family file.
 const effectiveFamilyName = (contents) => DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
 
 // Anything but a list of non-empty strings reads as []; the config schema refuses it at the gates.
@@ -407,7 +407,7 @@ export function computeAdrTripwire({
     }
   }
 
-  // Matching the head list alone is sound: a list that passes the removal check holds every base glob.
+  // Matching the head list alone is sound: a list that passes the removal check holds every merge-base glob.
   const headGlobs = triggerGlobs(headContents);
   for (const file of files) {
     for (const glob of headGlobs) {
@@ -544,6 +544,8 @@ function runGit(args, { repoRoot, env }) {
  * present locally. Reads `git show` content for every changed skills/docs
  * markdown file (rule-modality reversals) and a changed config source
  * (proportionality field changes, GATE-EXEC-PROPORTIONALITY) at both refs.
+ * Always reads the effective `.devloops` family file at head, for
+ * `decisions.triggerPaths`.
  */
 export async function evaluateAdrTripwire({
   base,
@@ -585,13 +587,21 @@ export async function evaluateAdrTripwire({
       }
     }
   }
+  // `git show` also succeeds on a directory, so a family name counts only as a blob.
+  const familyTypes = (ref) => new Map(
+    runGit(["ls-tree", "--full-tree", ref, "--", ...DEVLOOPS_CONFIG_PATHS], { repoRoot, env: gitEnv })
+      .split("\n").filter(Boolean)
+      .map((line) => { const [meta, name] = line.split("\t"); return [name, meta.split(" ")[1]]; }),
+  );
+  const dropNonBlobs = (contents, types) => {
+    for (const [name, type] of types) if (type !== "blob") delete contents[name];
+  };
   // decisions.triggerPaths applies to every diff, so read the effective family file at head.
-  for (const name of DEVLOOPS_CONFIG_PATHS) {
-    if (headContents[name] === undefined) {
-      try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { continue; }
-    }
-    break;
-  }
+  const headTypes = familyTypes(head);
+  dropNonBlobs(headContents, headTypes);
+  if (files.some(touchesFamily)) dropNonBlobs(baseContents, familyTypes(baseRef));
+  const family = DEVLOOPS_CONFIG_PATHS.find((name) => headTypes.get(name) === "blob");
+  if (family && headContents[family] === undefined) headContents[family] = runGit(["show", `${head}:${family}`], { repoRoot, env: gitEnv });
   return computeAdrTripwire({ nameStatusOutput, baseContents, headContents, prBody });
 }
 
