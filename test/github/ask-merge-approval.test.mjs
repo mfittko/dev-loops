@@ -1539,5 +1539,5 @@ test("a failed disposition post names the recovery: ask the question again", () 
   const f = fixture();
   const r = runHook(POST_HOOK, dispositionPayload(), { ...f.env, DEVLOOPS_GH_COMMAND: "/usr/bin/false" });
   assert.equal(r.status, 0);
-  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /not posted.*Ask the operator the question again/s);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /may still exist on the PR.*Ask the operator the question again/s);
 });
