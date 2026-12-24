@@ -101,7 +101,8 @@ Inputs:
                                pr_scope --spec-file is accepted (lifecycle gates refuse it).
   --out <path>                 Write the fixer's ACT list (enriched findings with
                                judgeDisposition === "act", never an evidence-only
-                               remedy; counts.act and actCount exclude those too) to this path as JSON.
+                               remedy or a finding marked pendingHumanDecision;
+                               counts.act and actCount exclude those too) to this path as JSON.
   --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift, judgeExecution }
                                to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
                                verdict's execution directory id (null outside one); overallVerdictBasis is

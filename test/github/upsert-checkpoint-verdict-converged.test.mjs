@@ -283,7 +283,18 @@ test("3056: body-only: an open human-decision record refuses the converged post 
       const unpinned = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
       assert.match(unpinned.error, /no clean verdict is posted/);
       assert.match(unpinned.recovery, new RegExp(`dev-loops gate upsert-verdict --repo owner/repo --pr 17 --gate draft_gate --head-sha ${A} --verdict clean --spec-authority <`));
+      assert.match(unpinned.recovery, /--converged-json <path>/);
+      assert.match(unpinned.recovery, /--operator-focus-file <path>/);
       assert.equal(unpinned.puts.length, 0);
+      // A record only under the explicit ledger root also blocks.
+      await rm(recordPath);
+      const ledgerRoot = path.join(tempDir, "main", "tmp");
+      const rootedPath = path.join(ledgerRoot, "gate-human-decisions", "owner-repo", "pr-17", `draft_gate-${A}.json`);
+      await mkdir(path.dirname(rootedPath), { recursive: true });
+      await writeFile(rootedPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, specDigest, findings: [{ fingerprint: "f".repeat(16), rationale: "undecidable row" }] }));
+      const rooted = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], ledgerTmpRoot: ledgerRoot, extraArgs: ["--spec-authority", identity], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(rooted.error, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted/);
+      assert.equal(rooted.puts.length, 0);
     }, { prefix: "dev-loops-converged-open-decision-" });
   } finally {
     await rm(recordPath, { force: true });

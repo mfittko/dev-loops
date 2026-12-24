@@ -1540,9 +1540,10 @@ export function declineClosedActFps(context, logs, items) {
  * Draft rules (ADR 0288):
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
+ * An all-PR-body list beside a pending human decision is not `bodyOnly`: its `blockers` are `pending_human_decision`, and it is null past the ceiling or once the spec digest changed.
  * A head with no live ledger that is a base-only merge of the reviewed head carries that list as `carriedToHead` at every round up to the ceiling (ADR 0294, ADR 0332 decision 4).
  * Past the cap round, with `operatorCleared`, a head that follows the reviewed head by merges only (a conflicted merge included, `isBaseMergeRound`) carries the decided list the same way, as `{ carriedToHead, operatorCleared: true }`.
- * `blockers` are the GATE-EXEC-SOFT-CAP blockers: those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer.
+ * `blockers` are the GATE-EXEC-SOFT-CAP blockers (those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer), or the `pending_human_decision` blockers above.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
 export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {

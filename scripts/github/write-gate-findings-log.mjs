@@ -887,7 +887,7 @@ export async function refuseOpenHumanDecision(options, repoRoot, specDigest, out
   // The caller may have no --spec-authority flag of its own (reconcile-draft-gate.mjs), so name the full poster command.
   const target = `--repo ${options.repo} --pr ${options.pr}`;
   const recovery = specDigest === undefined
-    ? `run \`dev-loops gate upsert-verdict ${target} --gate ${options.gate} --head-sha ${options.headSha} --verdict clean --spec-authority <the spec-context.mjs --identity-out file of the current spec>\` with this round's --findings-ledger <path>, or for an inline verdict with --findings-summary <text> --next-action <text> --inline-reason <text> --findings-severity-counts <json>${options.gate === "draft_gate" ? `; on a ready PR, first run \`dev-loops pr convert-to-draft ${target}\`` : ""}`
+    ? `run \`dev-loops gate upsert-verdict ${target} --gate ${options.gate} --head-sha ${options.headSha} --verdict clean --spec-authority <the spec-context.mjs --identity-out file of the current spec>\` with this round's --findings-ledger <path>, or for an inline verdict with --findings-summary <text> --next-action <text> --inline-reason <text> --findings-severity-counts <json>${options.gate === "draft_gate" ? `; on a ready PR, first run \`dev-loops pr convert-to-draft ${target}\`` : ""}. Keep the --converged-json <path> and --operator-focus-file <path> flags of the refused post`
     : HUMAN_DECISION_RECOVERY;
   throw Object.assign(new Error(message), { recovery });
 }

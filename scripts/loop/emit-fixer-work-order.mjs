@@ -73,6 +73,7 @@ dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the co
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
 A zero-thread --threads-file emission requires an --operator-focus-file with a round.
+A thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.
 An item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an
 --act-list-file source (bound by fingerprint); a --threads-file source takes only a round. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.
 It accepts no other brief, payload or summary input.
