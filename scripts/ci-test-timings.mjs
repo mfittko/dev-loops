@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import "@dev-loops/core/config/gh-settings";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir, release } from "node:os";

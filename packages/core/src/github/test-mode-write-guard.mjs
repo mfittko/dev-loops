@@ -30,7 +30,7 @@
  * call, with an actionable error naming both seams.
  */
 
-import { runChild as liveRunChild } from "../cli/primitives.mjs";
+import { runChild as liveRunChild } from "./run-child.mjs";
 
 /**
  * Env var a process-boundary gh stub sets to attest that `gh` itself is a stub

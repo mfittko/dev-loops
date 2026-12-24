@@ -29,12 +29,19 @@
  * each caller and update its pinned test messages accordingly.
  */
 
-import { runChild as defaultRunChild } from "../cli/primitives.mjs";
-import { parseJsonText } from "./review-threads.mjs";
+import { runChild as defaultRunChild } from "./run-child.mjs";
 
 export const SECONDARY_RATE_LIMIT_BACKOFF_MS = 30_000;
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function parseJsonText(text, { label } = {}) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(label ? `Invalid JSON from ${label}` : "Invalid JSON input");
+  }
+}
 
 /** The typed error for a second secondary rate limit; `prefix` is the caller's documented message prefix. */
 export function rateLimitedError(prefix, detail, cause) {

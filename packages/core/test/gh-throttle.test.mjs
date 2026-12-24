@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "bun:test";
 
+import "../src/config/gh-settings.mjs";
 import { acquireSlot, ghExecFileSync, resetThrottleCache, resolveIntervalMs, resolveMainRoot, takeGhSlot, takeGhSlotSync } from "../src/github/gh-throttle.mjs";
 import { GH_STUB_ATTESTATION_ENV } from "../src/github/test-mode-write-guard.mjs";
 
@@ -265,9 +266,9 @@ describe("gh-throttle", () => {
   test("a config load failure warns exactly once per process", async () => {
     const warnings = [];
     const warn = (message) => warnings.push(message);
-    const loadConfig = async () => { throw new Error("boom"); };
-    assert.equal(await resolveIntervalMs(root, { warn, loadConfig }), 500);
-    await resolveIntervalMs(root, { warn, loadConfig });
+    const loadIntervalMs = async () => { throw new Error("boom"); };
+    assert.equal(await resolveIntervalMs(root, { warn, loadIntervalMs }), 500);
+    await resolveIntervalMs(root, { warn, loadIntervalMs });
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /config load failed/);
   });
