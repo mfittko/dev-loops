@@ -161,6 +161,15 @@ test("a declined body passes the reply guards: no bare issue id, no operator-own
   });
 });
 
+test("a declined body escapes images and comment openers from the judge text", async () => {
+  await withDir(async (root) => {
+    const { apply } = await judged(root, [entry(0, { disposition: "defer", rationale: "Quoted ![x](https://host/p.png)", followUpDraft: { title: "Track <!-- hidden", body: "b" } }), entry(1), entry(2)]);
+    const [{ body }] = (await apply()).declined;
+    assert.equal(body, `${PREFIX}Quoted !&#91;x](https://host/p.png)\n\nFollow-up: Track &lt;!-- hidden`);
+    assert.equal(guardCommentBodyNoIssuePrIds(body), body);
+  });
+});
+
 test("apply never declines a high thread on the judge alone", async () => {
   await withDir(async (root) => {
     const { apply, out } = await judged(root, [entry(0, { disposition: "reject", severity: "high" }), entry(1, { disposition: "defer", severity: "high" }), entry(2)]);

@@ -8,9 +8,9 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitives";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { VALID_SEVERITIES, normalizeSeverity, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { escapeProse } from "../github/post-gate-findings.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
@@ -91,10 +91,11 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
     const operator = decision?.trim().toLowerCase() === "act" ? "act" : rejected.has(threadId) ? "reject" : deferred.has(threadId) ? "defer" : null;
     const disposition = operator ?? judgeDisposition(entry, atRoundCap);
     if (disposition === "act") continue;
-    const why = operator ? `Operator decision: ${decision}` : entry.rationale.trim();
-    const followUp = disposition === "defer" ? `\n\nFollow-up: ${(entry.disposition === "defer" ? entry.followUpDraft.title : entry.title).trim()}` : "";
-    // The reply writer refuses a bare issue or PR id and an operator-owned phrase (ADR 0258).
-    declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: wrapOperatorOwnedPhrases(neutralizeBareIssuePrIds(`${DECLINE_PREFIX}${why}${followUp}`)) });
+    // The judge writes this text after reading external threads; the reply writer also refuses a bare issue or PR id and an operator-owned phrase (ADR 0258).
+    const prose = (text) => escapeProse(neutralizeBareIssuePrIds(text));
+    const why = prose(operator ? `Operator decision: ${decision}` : entry.rationale);
+    const followUp = disposition === "defer" ? `\n\nFollow-up: ${prose(entry.disposition === "defer" ? entry.followUpDraft.title : entry.title)}` : "";
+    declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: `${DECLINE_PREFIX}${why}${followUp}` });
   }
 
   const declinedThreadIds = declined.map((item) => item.threadId);
