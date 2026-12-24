@@ -2150,53 +2150,45 @@ test("a pre-valid --jq filter does not affect a successful run", async () => {
   });
 });
 
-test("an invalid --jq filter exits 2 and leaves the keyed plan ABSENT after a prior successful run", async () => {
-  await withTmpDir(async (tmpDir) => {
-    // 1. A successful run persists the keyed plan (seeds the stale plan).
-    await seedBundle(tmpDir);
-    const okRun = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
-      { cwd: tmpDir },
-    );
-    assert.equal(okRun.status, 0, okRun.stderr);
-    const tmpRoot = path.join(tmpDir, "tmp");
-    const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
-    assert.equal(JSON.parse(await readFile(planPath, "utf8")).ok, true);
+// AC2: the --jq syntax preflight now runs BEFORE the keyed-plan removal, so a
+// re-run that fails only on its --jq argument has read no context, retired
+// nothing and written nothing — the live round's keyed plan and its .prior
+// sidecar survive byte-identical and no retirement directory is created, with
+// and without --pending. The caller needs no recovery step.
+for (const [label, jqValue] of [["an invalid --jq filter", "[unclosed"], ["an empty --jq value", ""]]) {
+  test(`${label} exits 2 and leaves the keyed plan and its .prior sidecar byte-identical and retires nothing, with and without --pending`, async () => {
+    await withTmpDir(async (tmpDir) => {
+      // 1. A successful run persists the keyed plan and its .prior sidecar (seeds the live round).
+      await seedBundle(tmpDir);
+      const okRun = runEmitCli(
+        ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
+        { cwd: tmpDir },
+      );
+      assert.equal(okRun.status, 0, okRun.stderr);
+      const tmpRoot = path.join(tmpDir, "tmp");
+      const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
+      const planBefore = await readFile(planPath, "utf8");
+      const priorBefore = await readFile(`${planPath}.prior`, "utf8");
+      const retiredRoot = path.join(tmpRoot, "retired-gate-rounds", HEAD_SHA);
 
-    // 2. Re-run at the SAME key with a syntactically INVALID --jq filter —
-    //    the preflight exits 2 after the start-of-flow plan removal.
-    const refused = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", "[unclosed"],
-      { cwd: tmpDir },
-    );
-    assert.equal(refused.status, 2, refused.stderr);
-    assert.match(JSON.parse(refused.stderr).error, /--jq/);
+      for (const extra of [[], ["--pending"]]) {
+        // 2. Re-run at the SAME key with the failing --jq value — the preflight
+        //    exits 2 BEFORE the keyed-plan removal, so the live round is untouched.
+        const refused = runEmitCli(
+          ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", jqValue, ...extra],
+          { cwd: tmpDir },
+        );
+        assert.equal(refused.status, 2, refused.stderr);
+        assert.match(JSON.parse(refused.stderr).error, /--jq/);
 
-    // 3. The keyed plan is ABSENT — no plan from a failed emitter invocation.
-    await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
+        // 3. The keyed plan and its .prior sidecar are byte-identical, and no round was retired.
+        assert.equal(await readFile(planPath, "utf8"), planBefore, "the keyed plan is unchanged by the failed re-run");
+        assert.equal(await readFile(`${planPath}.prior`, "utf8"), priorBefore, "the .prior sidecar is unchanged by the failed re-run");
+        assert.equal(existsSync(retiredRoot), false, "the failed re-run retires nothing");
+      }
+    });
   });
-});
-
-test("an empty --jq value removes a prior same-key emit plan before refusing", async () => {
-  await withTmpDir(async (tmpDir) => {
-    await seedBundle(tmpDir);
-    const okRun = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
-      { cwd: tmpDir },
-    );
-    assert.equal(okRun.status, 0, okRun.stderr);
-    const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") });
-    assert.equal(JSON.parse(await readFile(planPath, "utf8")).ok, true);
-
-    const refused = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", ""],
-      { cwd: tmpDir },
-    );
-    assert.equal(refused.status, 2, refused.stderr);
-    assert.match(JSON.parse(refused.stderr).error, /--jq/);
-    await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
-  });
-});
+}
 
 // Data-invalid --jq regression (Copilot review round 5,
 // emit-fanout-dispatch.mjs final-emission path): a filter that is
