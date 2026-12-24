@@ -91,7 +91,7 @@ export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }) {
   return path.join(tmpRoot, "gate-findings", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
 }
 
-// Open human-decision record of one stopped gate round: judge-pass writes it, write-gate-findings-log reads the PR directory.
+// Open human-decision record of one gate round: judge-pass writes it on the partial and the stop path; write-gate-findings-log and upsert-checkpoint-verdict read the PR directory.
 export function buildHumanDecisionPath({ repo, pr, gate, headSha, tmpRoot }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-human-decisions", suffix: ".json" });
 }

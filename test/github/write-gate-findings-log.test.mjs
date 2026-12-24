@@ -4601,6 +4601,7 @@ test("--help names the open human-decision refusal and its recovery (issue 4171)
   const result = await runNodeHelper(writeGateFindingsLogScript, ["--help"]);
   assert.equal(result.code, 0);
   assert.match(result.stdout, /open\s+human-decision records/);
+  assert.match(result.stdout, /a judged round that holds an open act item\s+without pendingHumanDecision is written/);
   assert.match(result.stdout, /operator: answer\s+the decision in an Acceptance criteria, Definition of done,\s+Non-goals or scope row of the spec, then rerun the round/);
 });
 
