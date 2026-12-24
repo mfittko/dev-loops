@@ -66,6 +66,16 @@ The judge-pass bridge (`judge-pass.mjs`, engaged by `--spec-file`) ENFORCES the 
 
 Only explicit human approval recorded on the canonical tracker artifact may authorize a material spec change or reinterpretation. The approved change produces a NEW `specDigest`; every approval, disposition, fixer authorization, carry-forward decision, and gate result derived from the prior `specDigest` becomes stale and must be re-established against the new revision. `resolveCriterionInvalidation` stales the full prior-approved set when the digest changes.
 
+<!-- rule: SPEC-AUTHORITY-SPEC-CHANGE-RECORD -->
+`SPEC-AUTHORITY-SPEC-CHANGE-RECORD`: after the first `draft_gate` round, an agent MUST NOT change an acceptance criterion, its completion evidence or a Non-goal in the spec of record unless an operator decision covers the change. The spec of record is the linked issue body, or the PR body when the PR body is the spec.
+
+- The orchestrator asks the operator before the edit. The operator's answer to a `spec_cannot_decide` stop is such a decision.
+- The orchestrator records the answer with `decision record --kind accept` on the issue, or on the PR when the PR body is the spec. The comment body quotes each changed row before and after. On Pi and Codex the operator posts the comment by hand, which is the existing fallback of the recorder.
+- Three edits need no decision: a format change that keeps every text, a change of numbers only in completion evidence, and a restore of the baseline text.
+- `upsert-checkpoint-verdict.mjs` reports a changed digest. It compares the digest of each `draft_gate` and `pre_approval_gate` round with the baseline, which is the earliest `draft_gate` findings log of the PR that records a digest. On a difference the verdict body holds one `**Spec change:**` line and the result holds `specChange.baselineHeadSha`. The line changes no verdict, blocker or next action. It stays after an approved change, and the decision comment explains it.
+- When a verdict post returns `specChange`, the coordinator compares the current text with the baseline text. It reads the `.spec.json` files of the two rounds (`tmp/gate-context/<repo slug>/pr-<n>/<gate>-<head>.spec.json` in the lane worktree), or the GitHub edit history of the body when a file is missing or both rounds have the same gate and head. Every changed row needs a covering decision comment, and the coordinator names the links of those comments in the hand-back evidence. When no decision comment covers a changed row, and the row is neither an exempt edit nor the operator's answer to a `spec_cannot_decide` stop, the coordinator adds one `openQuestions` entry with the scope `scope_departure` that names the uncovered rows. The lane continues.
+- The orchestrator gets the answer before it merges the PR. On a yes it records the decision. On a no it restores the baseline text with `edit-issue.mjs` or `edit-pr.mjs`, and the next gate round runs against the restored spec.
+
 ## Criterion-scoped invalidation (fixer push)
 
 A fixer push records the new `headSha`/`contentDigest` and which previously reviewed criteria its change affects. `resolveCriterionInvalidation` (same `specDigest`):

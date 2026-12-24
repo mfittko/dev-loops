@@ -1766,7 +1766,7 @@ export function crossCheckRoundFromReviewBodies(bodies, gate) {
 // reject-close judge-disposition lookup (findJudgeDispositionForFingerprint,
 // below) — both need the same repo/pr/gate local findings-log directory and
 // filename set, and must never resolve a different one for the same inputs.
-async function listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }) {
+export async function listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }) {
   const samplePath = buildLogPath({ repo, pr, gate, headSha, tmpRoot });
   const dir = path.resolve(repoRoot, path.dirname(samplePath));
   let entries;

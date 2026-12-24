@@ -49,6 +49,7 @@ import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-g
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { applyJudgeDispositions } from "@dev-loops/core/loop/gate-fanin";
+import { rejectFindingConflicts } from "@dev-loops/core/loop/spec-authority";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -350,6 +351,7 @@ test("a finding line and an inline comment header for each tool-written judge re
   const closing = { severity: "medium", angle: "docs", summary: "wording", judgeDisposition: "act", judgeFix: "Replace `Closes #10` with `Refs #10`." };
   rejectClosingRefRemoval([closing], [10]);
   const cases = {
+    finding_conflicts: rejectFindingConflicts([judged("medium", {})], [0])[0],
     closing_ref_kept: closing,
     operator_reject: judged("medium", { operatorRejected: ["fp-old"] }),
     operator_defer: judged("medium", { operatorDeferred: ["fp-old"] }),
