@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AUDIT_TABLE_HEADER, checkAgainstBaseline, missingCounts, scanRefusals, spliceAudit } from "../../scripts/loop/check-refusal-recovery.mjs";
+import { checkAgainstBaseline, missingCounts, scanRefusals } from "../../scripts/loop/check-refusal-recovery.mjs";
 
 test("flags a refusal without recovery and passes one with it", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-refusal-"));
@@ -79,13 +79,6 @@ test("recovery in value position is not a recovery key", () => {
   assert.deepEqual(scanSource("f({ ok: false, reason: c ? recovery : y });\n"), [false]);
 });
 
-test("spliceAudit replaces the table and refuses a missing header", () => {
-  const table = `${AUDIT_TABLE_HEADER}\n|---|---|\n| \`a.mjs:1\` | MISSING |`;
-  const doc = `intro\n\n${AUDIT_TABLE_HEADER}\n|---|---|\n| old | row |\n`;
-  assert.equal(spliceAudit(doc, table), `intro\n\n${table}\n`);
-  assert.equal(spliceAudit("intro\n| Other header |\n", table), null);
-});
-
 test("the scan visits files in sorted name order", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-refusal-"));
   mkdirSync(join(dir, "lib"));
@@ -116,7 +109,7 @@ test("the CLI prints usage on --help and refuses unknown arguments before any wr
   const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage:/);
-  for (const bad of ["--audits", "--write", "-h2", "audit"]) {
+  for (const bad of ["--audits", "--write", "--write-audit", "-h2", "audit"]) {
     const r = spawnSync(process.execPath, [script, bad], { encoding: "utf8" });
     assert.equal(r.status, 1, bad);
   }
