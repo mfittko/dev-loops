@@ -60,7 +60,8 @@ test("runCli: the tokenizer ignores a conventional prefix, short words, numbers 
 });
 
 test("runCli: a title with an empty token set yields no candidates", async () => {
-  const { out, stderr } = await runDuplicateCheck("fix: the bot 1234", listOf([3, "fix: the bot 1234"]));
+  const title = "chore(hooks/gate)!: the bot 1234";
+  const { out, stderr } = await runDuplicateCheck(title, listOf([3, title]));
   assert.deepEqual(out.duplicateCheck, { ok: true, candidates: [] });
   assert.doesNotMatch(stderr, /duplicate/);
 });
@@ -85,6 +86,18 @@ test("runCli: a failed list call still reports the created issue and skips the c
   assert.equal(out.duplicateCheck.ok, false);
   assert.match(out.duplicateCheck.reason, /gh issue list failed: rate\s+limited/);
   assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
+});
+
+test("runCli: only the list call runs under a deadline of at most 15 s", async () => {
+  const { run } = stubGh();
+  const budgets = [];
+  const spy = (command, args, env, stdinText, options) => {
+    budgets.push(options?.remainingMs?.());
+    return run(command, args, env);
+  };
+  await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run: spy, stdout: captureStream(), stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
+  assert.equal(budgets[0], undefined);
+  assert.ok(budgets[1] > 0 && budgets[1] <= 15_000);
 });
 
 test("runCli: --help documents duplicateCheck", async () => {
@@ -310,13 +323,14 @@ test("runCli: --jq extracts issueNumber; --silent maps to exit code", async () =
 });
 
 test("runCli: fails closed (exit 1) with {ok:false,error} JSON on gh failure", async () => {
-  const { run } = stubGh({ code: 1, stderr: "forbidden" });
+  const { run, calls } = stubGh({ code: 1, stderr: "forbidden" });
   const stderr = captureStream();
   const code = await runCli(
     ["--repo", "o/n", "--title", "T", "--body", "b"],
     { run, stdout: captureStream(), stderr, detectOriginSlug: () => null },
   );
   assert.equal(code, 1);
+  assert.equal(calls.length, 1);
   const parsed = JSON.parse(stderr.get().trim());
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /gh issue create failed: forbidden/);

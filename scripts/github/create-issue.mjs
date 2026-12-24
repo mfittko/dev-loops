@@ -229,7 +229,10 @@ export async function runCli(
   // Advisory and fail-open: the issue already exists, so nothing here may fail the run.
   let duplicateCheck;
   try {
-    const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, ghCommand, run });
+    // Bounded so a hanging list call cannot delay the result of an issue that already exists.
+    const deadline = Date.now() + 15_000;
+    const boundedRun = (c, a, e) => run(c, a, e, undefined, { remainingMs: () => deadline - Date.now() });
+    const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, ghCommand, run: boundedRun });
     const others = issues.filter((issue) => issue.number !== issueNumber);
     duplicateCheck = { ok: true, candidates: duplicateCandidates(options.title, others) };
     if (duplicateCheck.candidates.length > 0) {
@@ -262,7 +265,7 @@ export async function runCli(
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);
   }
-  return emitResult({ ...result, duplicateCheck, board },{ jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return emitResult({ ...result, duplicateCheck, board }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {
