@@ -52,6 +52,14 @@ Before doing anything else:
 - **PR body:** fetch the PR body via `scripts/github/view-pr.mjs`.
 - **Local-planning:** read the plan file from disk.
 
+**RFC issue (tracker-first only).** Read the title and labels with `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json title,labels`. A title that starts with the standalone token `RFC` (case-insensitive) or any `rfc:*` label marks an RFC issue (`ADR-RFC-LIFECYCLE` in the [Decision record contract](../docs/decision-record-contract.md#rfc-lifecycle)). On an RFC issue, in either mode, this paragraph replaces every body write and `grill-clean` verdict below, including the zero-iteration exit, `GRILL-SUBLOOP-FULL-REWRITE`, the simplicity review and the Step 5 checks on the body:
+
+- The grill writes no body. It runs Steps 2 and 3 and posts its results comment only, in the Step 4 format with its `comments-through` line. The comment has no `simplicity-review:` line.
+- Only an open decision or a rule or ADR citation finding is a gap. A missing implementation-spec section (acceptance criteria, AC / DoD matrix, non-goals, size forecast, `## Simplest design`) is not a gap.
+- The grill never emits `grill-clean`. The verdict is `N unresolved items` (`0 unresolved items` when none remain). `0 unresolved items` is not `grill-clean`: the issue is not promoted to Next Up and not implemented.
+- With `--auto`, the results comment is preparation: the evidence the grill found and an agenda of open decisions. It names the operator decisions the grill hands back.
+- An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path, with the link form of the [RFC lifecycle](../docs/decision-record-contract.md#rfc-lifecycle).
+
 "Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mjs`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
 
 The zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance (ADR 0084, amends ADR 0029; ADR 0154 amends ADR 0084: a `🔬 Grill / refinement results` comment already posted on the target), on an issue also a `## Simplest design` section outside code fences and a balanced `simplicity-review:` line in the latest results comment (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) AND no `size_forecast_*` spec-lint finding and no undisposed `adr_required_read` finding (item 3 below, `GRILL-SPEC-LINT`). Decide this deterministically — never by agent judgment of the fetched comments:
@@ -180,6 +188,8 @@ Record the evidence source for every answer. Flag a question as **`unresolved`**
 Do not silently guess an `inferred` answer when no evidence can be cited — flag it `unresolved` instead.
 
 ## Step 4 — Write back (synthesize sections; raw Q&A to tmp only)
+
+On an RFC issue, write no body: post the results comment only, as the RFC paragraph of Step 1 states.
 
 Synthesize the answers into the body as the authoritative **`## AC / DoD matrix`** (a criterion and evidence table mapping each acceptance-criterion outcome to its required completion evidence, plus a `Slice` column on a multi-slice issue that holds the slice id of each row, with an empty cell for a whole-issue row) plus a `## Non-goals` section (#1951, "matrix on the issue, checklist on the PR"). The matrix is the authoritative issue artifact; do NOT synthesize duplicate interactive `## Acceptance criteria` / `## Definition of done` checklists on the issue merely to satisfy detection — those list-form checkboxes belong on the PR body (derived via `derivePrChecklistsFromIssueMatrix`), never inside table cells. A Definition of done row names the observable behavior, and names a test file or layout only when the layout is itself the deliverable. Each matrix row MUST map a concrete criterion to concrete completion evidence; a tautological/identifier-only row (`AC1 → D1`) is invalid and `detectIssueRefinementArtifact` rejects it as `malformed_ac_dod_matrix`. Per canonical heading, use **replace-section** semantics:
 
