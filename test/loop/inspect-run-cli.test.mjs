@@ -110,6 +110,8 @@ test("inspect-run CLI: live PR counts a pending round when the current head diff
       timeline: [{ event: "review_requested", created_at: "2026-05-20T08:55:00Z", requested_reviewer: { login: "copilot-pull-request-reviewer[bot]" } }],
       comments: [],
       commits: [{ sha: "newsha", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } }],
+      checkRuns: { check_runs: [] },
+      statuses: { statuses: [] },
     });
 
     const result = await runNode([

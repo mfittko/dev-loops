@@ -42,6 +42,8 @@ export async function writeGhStub(tempDir, {
     { sha: "abc123", commit: { committer: { date: "2026-05-20T10:30:00Z" } }, author: { login: "author-user" } },
   ],
   threads = [{ nodes: [], pageInfo: { hasNextPage: false, endCursor: null } }],
+  checkRuns,
+  statuses,
 } = {}) {
   const entries = (count, assertArgs, payload) =>
     Array.from({ length: count }, () => ({ assertArgs, stdout: JSON.stringify(payload) + "\n" }));
@@ -64,6 +66,9 @@ export async function writeGhStub(tempDir, {
       ...entries(4, ["api", "repos/owner/repo/pulls/55/comments?per_page=100"], comments),
       ...entries(4, ["api", "repos/owner/repo/pulls/55/commits?per_page=100"], commits),
       ...threadPages.flat(),
+      // Read only when the latest Copilot review is off the current head.
+      ...(checkRuns ? entries(4, ["api", `repos/owner/repo/commits/${prView.headRefOid}/check-runs?per_page=100`], checkRuns) : []),
+      ...(statuses ? entries(4, ["api", `repos/owner/repo/commits/${prView.headRefOid}/status?per_page=100`], statuses) : []),
     ],
     { matchMode: "claims" },
   );
