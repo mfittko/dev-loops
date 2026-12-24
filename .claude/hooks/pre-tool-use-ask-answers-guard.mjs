@@ -9,13 +9,13 @@
  */
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
-import { hasApprovalQuestion, hasGrantQuestion, hasLightTrackQuestion } from "./_ask-merge-approval.mjs";
+import { hasApprovalQuestion, hasCopilotDispositionQuestion, hasGrantQuestion, hasLightTrackQuestion } from "./_ask-merge-approval.mjs";
 import { hasHookCommitQuestion } from "./_ask-hook-commit.mjs";
 
 try {
   const input = readHookInput();
   const answers = input?.tool_input?.answers;
-  if (answers && typeof answers === "object" && Object.keys(answers).length > 0 && (hasApprovalQuestion(input) || hasGrantQuestion(input) || hasLightTrackQuestion(input) || hasHookCommitQuestion(input))) {
+  if (answers && typeof answers === "object" && Object.keys(answers).length > 0 && (hasApprovalQuestion(input) || hasGrantQuestion(input) || hasLightTrackQuestion(input) || hasCopilotDispositionQuestion(input) || hasHookCommitQuestion(input))) {
     emitDeny(withHookMarker("MERGE-ASK-APPROVAL", "MERGE-ASK-APPROVAL: the approval question must be answered in the dialog. This call carries a pre-filled `answers` entry, which no agent may supply. Ask the approval question again without `answers`."));
   }
 } catch (error) {
