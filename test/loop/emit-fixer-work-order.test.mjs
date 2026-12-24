@@ -23,6 +23,8 @@ import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
+import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
@@ -873,6 +875,44 @@ async function writeCurrentLog(tmpRoot, head, findings = []) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
 }
+
+test("issue 3056: a threads emission pins a copy without the thread of a pending finding", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const held = { severity: "medium", angle: "correctness", summary: "undecidable row", pendingHumanDecision: true, judgeDisposition: "act" };
+    await writeCurrentLog(path.join(root, "tmp"), head, [held]);
+    const marker = `<!-- dev-loops:finding ${fingerprintFinding(held)} severity=medium angle=correctness round=1 -->`;
+    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [...THREADS.threads, { ...THREADS.threads[0], threadId: "T2", bodies: [marker] }] }));
+    const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
+    const read = unit.workOrder.requiredReads.find((r) => r.kind === "threads");
+    assert.equal(path.basename(read.path), "threads-decidable.json");
+    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).threads.map((t) => t.threadId), ["T1"]);
+  });
+});
+
+test("issue 3056: the judge-pass --out list of a partial spec-decision round emits a fixer order without the escalated cluster", async () => {
+  await withFixture(async ({ head, files, emit }) => {
+    await withTempDir(async (dir) => {
+      const spec = { acceptanceCriteria: ["Fix the finding"], definitionOfDone: ["Verdicts are valid"], nonGoals: ["No new schema"] };
+      const specDigest = computeSpecDigest(spec);
+      const contentDigest = computeContentDigest("reviewed-impl");
+      const pinned = { specDigest, headSha: head, contentDigest, checkedCriteria: specCriterionIds(spec), rationale: "why" };
+      const summaries = ["null deref", "undecidable row", "missing guard"];
+      const write = (name, value) => writeFile(path.join(dir, name), JSON.stringify(value));
+      await write("ledger.json", { overallVerdict: "findings_present", findings: summaries.map((summary, i) => ({ severity: "medium", angle: "correctness", summary, files: [`src/${i}.mjs`] })) });
+      await write("judge-verdict.json", { headSha: head, scopeDrift: { verdict: "within_scope", rationale: "ok", driftedAreas: [] }, dispositions: summaries.map((_, index) => ({ index, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in scope" })) });
+      await write("spec.json", spec);
+      await write("spec-authority.json", { specDigest, headSha: head, contentDigest, decisions: summaries.map((_, index) => ({ ...pinned, index, ...(index === 1 ? { outcome: "spec_cannot_decide" } : { outcome: "valid_compliant", authorizedRemediation: "x", defectClass: "c", siteQuery: "q" }) })) });
+      const passed = await deliveredJudgePassCli({ repo: REPO, pr: String(PR), gate: "draft_gate", headSha: head, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest, specAuthorityVerdict: "./spec-authority.json", tmpRoot: "./ledger-root", out: files.actList }, { repoRoot: dir });
+      assert.equal(passed.ok, true);
+      const unit = await emit();
+      assert.equal(unit.workOrder.source, "act-list");
+      const order = await readFile(unit.planPath, "utf8") + await readFile(unit.promptPath, "utf8") + await readFile(unit.workOrder.requiredReads[0].path, "utf8");
+      assert.match(order, /null deref/);
+      assert.match(order, /missing guard/);
+      assert.doesNotMatch(order, /undecidable row/);
+    }, { prefix: "dev-loops-fixer-judge-" });
+  });
+});
 
 // Issue 3437 (PR 3433 shape): the emitter and gate-coordination read one cap resolver, so they agree on whether a head is in the cap round.
 test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitter skips the missing-ledger refusal for the unposted round; 4 closed rounds are the cap round", async () => {
@@ -3091,7 +3131,7 @@ test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }, { fingerprint: rejectedFp, decision: "Fix it in this PR" }] }));
     const unit = await fx.emit({ ...over, operatorFocusFile: focusFile });
     assert.equal(unit.workOrder.source, "act-list");
-    // The real pinExtendedActList reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
+    // The real pinSourceCopy reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
     const read = unit.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.equal(path.basename(read.path), "act-list-focus.json");
     const pinned = await readFile(read.path);

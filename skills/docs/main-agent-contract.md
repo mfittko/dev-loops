@@ -153,6 +153,7 @@ Grill after the discussion. The main session does this step after the agent retu
 - If a point is open, ask the operator about that point first. Start no grill.
 - If everything is settled, ask one question: accept the result and grill the issue? A yes covers the update of the issue body with the result (`scripts/github/edit-issue.mjs`) and the run of `loop-grill --auto`. Without a yes, change nothing.
 - If the operator asked for "discuss and grill" at the start and no point is open, ask nothing and do both.
+- On an RFC issue, any body update in this step follows `ADR-RFC-LIFECYCLE` ([RFC lifecycle](decision-record-contract.md#rfc-lifecycle)).
 
 A discussion starts no implementation, moves no board item, files no issue and replaces no review gate.
 

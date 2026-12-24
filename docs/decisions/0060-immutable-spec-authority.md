@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-06 ([PR 2007](https://github.com/mfittko/dev-loops/pull/2007))
 
+Amended by [3056](./3056-partial-spec-decision-rounds-keep-moving.md): decision 3 stops the loop only when no decidable open act cluster remains.
+
 ## Context
 
 The review/judge/fixer pipeline did not treat the canonical tracker's Acceptance Criteria, Definition of Done, and Non-goals as immutable authority across review, remediation, and re-entry.
