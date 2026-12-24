@@ -420,6 +420,8 @@ finding has no angle), run the sanctioned exit:
 node scripts/github/quarantine-gate-findings-log.mjs --repo <owner/name> --pr <N> --gate <gate> --prev-head <full-sha>
 ```
 
+When the merge check refuses a log with `gate_artifact_out_of_band_write`, run the command from the main checkout, so that the fan-in ledger of the lane worktree stays, and then write the log again.
+
 The command re-runs the resolver's integrity check on that log. A seal mismatch (typed reason `gate_artifact_out_of_band_write`, ADR 0204) counts as an integrity failure. On a failure it moves the log, its keyed
 fan-in ledger and their `<artifact>.seal` sidecars into `tmp/quarantined-gate-findings/<slug>/pr-<N>/<gate>-<head>-<timestamp>/` with
 `quarantine.json` recording the reason and the exact integrity failure, and never deletes evidence. `quarantine.json` is written before any move
