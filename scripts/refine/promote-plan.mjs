@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { validatePlanFile } from "./validate-plan-file.mjs";
-import { extractSection, isDirectCliRun } from "./_refine-helpers.mjs";
+import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mjs";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
@@ -19,7 +19,7 @@ import {
   writeLinkedPrNumber,
   PLAN_FILE_PROMOTE_ACTION,
 } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const CREATE_PR_PATH = fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url));
 
@@ -137,17 +137,6 @@ function defaultBranchName(planPath) {
 function parsePrNumberFromGhOutput(text) {
   const match = /\/pull\/(\d+)\b/u.exec(String(text ?? ""));
   return match ? Number.parseInt(match[1], 10) : null;
-}
-
-// Sets process.exitCode from `summary.ok` (0/1), or the shared --jq/--silent
-// contract's exit code (0/1/2) when --json + --jq/--silent are in play.
-function emit(stdout, options, summary, humanLines) {
-  if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  } else {
-    stdout.write(`${humanLines.join("\n")}\n`);
-    process.exitCode = summary.ok ? 0 : 1;
-  }
 }
 
 export async function runCli(argv = process.argv.slice(2), {

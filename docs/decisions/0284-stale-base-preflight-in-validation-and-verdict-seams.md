@@ -6,6 +6,8 @@ Accepted — 2026-11-16 ([PR 3230](https://github.com/mfittko/dev-loops/pull/323
 
 Extends [ADR 0096](0096-integrate-base-before-every-gate-round.md). Amends the `GATE-EXEC-BASE-REFRESH` paragraph in the [gate review sub-loop contract](../../skills/docs/gate-review-sub-loop-contract.md). Slice 2b of [issue 2885](https://github.com/mfittko/dev-loops/issues/2885).
 
+Amended by [4466](./4466-validation-checks-the-named-pr-base.md): the validation step checks the PR base when the caller names it.
+
 ## Context
 
 ADR 0096 requires the loop to integrate the base branch before every gate round. Nothing enforced that rule at the seams that produce the evidence. A head behind its base could still record a validation result and post a clean verdict. The result then described a tree that no longer matched the merge target.

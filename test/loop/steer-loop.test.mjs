@@ -384,12 +384,7 @@ test("runSubmit operator mode returns an applied-now acknowledgement envelope fr
         }) + "\n",
       },
       // Reviewer auto-detect resolves reviewer scope from PR requested
-      // reviewers, then re-reads requested_reviewers inside
-      // fetchReviewRequested: two identical calls, not one.
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
+      // reviewers, and fetchReviewRequested reuses that payload: one call.
       {
         assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -725,12 +720,7 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
         }) + "\n",
       },
       // Reviewer auto-detect resolves reviewer scope from PR requested
-      // reviewers, then re-reads requested_reviewers inside
-      // fetchReviewRequested: two identical calls, not one.
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
+      // reviewers, and fetchReviewRequested reuses that payload: one call.
       {
         assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',

@@ -10,7 +10,8 @@ import {
   resolveCopilotReviewPresence,
   summarizeCopilotReviews,
 } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { ghJson } from "@dev-loops/core/github/gh";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { resolveDraftGateAdjustedRoundCount } from "./_gate-finding-surface.mjs";
@@ -198,13 +199,7 @@ export function parseRequestCliArgs(argv) {
   }
   return options;
 }
-function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${text.trim() || "<empty>"}`);
-  }
+function parseReviewsPayload(payload, { draftGateResetAtMs = null } = {}) {
   const headSha = typeof payload?.headRefOid === "string" && payload.headRefOid.trim().length > 0
     ? payload.headRefOid.trim()
     : null;
@@ -218,8 +213,8 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
     headSha,
     copilotReviewIds: reviewSummary.copilotReviewIds,
     copilotReviewPresent: reviewSummary.copilotReviewPresent,
-    hasCopilotPendingReviewOnCurrentHead: reviewSummary.hasPendingReviewOnCurrentHead,
-    hasCopilotSubmittedReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
+    hasPendingReviewOnCurrentHead: reviewSummary.hasPendingReviewOnCurrentHead,
+    hasSubmittedReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
     latestSubmittedReviewOnCurrentHeadAt: reviewSummary.latestSubmittedReviewOnCurrentHeadAt ?? null,
     completedCopilotReviewRounds: reviewSummary.completedCopilotReviewRounds,
     hasBodyFindingOnCurrentHead: reviewSummary.hasBodyFindingOnCurrentHead,
@@ -227,16 +222,10 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
   };
 }
 async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
+  return parseReviewsPayload(await ghJson(
     ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  return parseReviewsPayload(result.stdout);
+    { env, ghCommand, runChild },
+  ));
 }
 
 // Re-derives the completed round count with the draft-gate round reset applied
@@ -357,18 +346,7 @@ export async function isCopilotReviewObservableViaGraphql(
 async function fetchCopilotReviewState(options, runtime) {
   const requested = await fetchCopilotRequested(options, runtime);
   const reviews = await fetchCopilotReviewIds(options, runtime);
-  return {
-    requested,
-    prData: reviews.prData,
-    copilotReviewIds: reviews.copilotReviewIds,
-    copilotReviewPresent: reviews.copilotReviewPresent,
-    hasPendingReviewOnCurrentHead: reviews.hasCopilotPendingReviewOnCurrentHead,
-    hasSubmittedReviewOnCurrentHead: reviews.hasCopilotSubmittedReviewOnCurrentHead,
-    latestSubmittedReviewOnCurrentHeadAt: reviews.latestSubmittedReviewOnCurrentHeadAt ?? null,
-    completedCopilotReviewRounds: reviews.completedCopilotReviewRounds,
-    hasBodyFindingOnCurrentHead: reviews.hasBodyFindingOnCurrentHead ?? false,
-    reviewSummary: reviews.reviewSummary ?? null,
-  };
+  return { requested, ...reviews };
 }
 // The body-feedback snapshot fields, through the resolver both detectors use,
 // so a trusted copilot-body-disposition record settles the same head here as
@@ -457,20 +435,17 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
 }
 async function detectRoundCapAutoRerequestEligibility(options, runtime, priorReviewState = {}, refinementConfig = {}) {
   if ((priorReviewState.prData ?? null) === null) {
-    return { eligible: false, interpretation: null };
+    return false;
   }
   try {
     const interpretation = await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig);
-    return {
-      eligible: interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true,
-      interpretation,
-    };
+    return interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
       const detail = error instanceof Error ? error.message : String(error);
       process.stderr.write(`[request-copilot-review] round-cap auto-rerequest detection unavailable: ${detail}\n`);
     }
-    return { eligible: false, interpretation: null };
+    return false;
   }
 }
 function classifyRequestFailure(detail) {
@@ -501,10 +476,7 @@ async function withdrawCopilotReviewRequest({ repo, pr }, { env = process.env, g
     ],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
 }
 async function requestCopilotReview({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
@@ -543,7 +515,7 @@ async function requestCopilotReview({ repo, pr }, { env = process.env, ghCommand
           detail,
         };
       }
-      if (existing.hasCopilotPendingReviewOnCurrentHead || existing.hasCopilotSubmittedReviewOnCurrentHead) {
+      if (existing.hasPendingReviewOnCurrentHead || existing.hasSubmittedReviewOnCurrentHead) {
         return {
           ok: true,
           status: "already-requested",
@@ -577,10 +549,7 @@ export async function checkForCopilotComments({ repo, pr }, { env = process.env,
     ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   const lines = result.stdout.trim().split("\n").filter(Boolean);
   let comments;
   try {
@@ -709,9 +678,8 @@ async function performRequest(
     status: SUPPRESSED_POST_CONVERGENCE_STATUS,
     detail: `The latest Copilot review converged on an earlier head (${convergence.reason}); no fresh Copilot round is opened. Proceed to the gate: pre_approval_gate reviews the current head.`,
   });
-  let refinementConfig = { maxCopilotRounds: 5 };
+  let refinementConfig = resolveRefinement(config);
   let maxRounds = 5; // Built-in default; overridden by config when it carries a valid cap
-  refinementConfig = resolveRefinement(config);
   // Light-dispatched PRs enforce the COMPOSED cap —
   // min(lightMode.maxCopilotRounds ?? 1, refinement.maxCopilotRounds) — so
   // this enforcement backstop cannot permit rounds beyond the lightweight cap.
@@ -775,7 +743,7 @@ async function performRequest(
         before,
         refinementConfig,
       );
-      if (!roundCapAutoRerequest.eligible) {
+      if (!roundCapAutoRerequest) {
         return ({
           ok: true,
           status: ROUND_CAP_REACHED_STATUS,
@@ -925,9 +893,6 @@ async function performRequest(
   // threw (a real error, not a benign "not yet observable" gap) so the
   // existing error-propagation branch below stays untouched.
   if (!reviewNowObservablyInProgress && !lastReadError) {
-    const currentHeadSha = typeof before.prData?.headRefOid === "string" && before.prData.headRefOid.trim().length > 0
-      ? before.prData.headRefOid.trim()
-      : null;
     reviewNowObservablyInProgress = await isCopilotReviewObservableViaGraphql(
       { repo: options.repo, pr: options.pr, headSha: currentHeadSha },
       runtime,
@@ -940,7 +905,6 @@ async function performRequest(
       lastReadError = null;
     } catch (error) {
       lastReadError = error;
-      continue;
     }
   }
   if (!reviewNowObservablyInProgress) {
