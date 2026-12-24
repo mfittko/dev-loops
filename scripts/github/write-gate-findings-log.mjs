@@ -876,12 +876,14 @@ export async function refuseOpenHumanDecision(options, repoRoot, specDigest, out
   for (const name of names) {
     try {
       const record = JSON.parse(await readFile(path.join(dir, name), "utf8"));
-      if (record.specDigest === specDigest) open.push(...record.findings.map((f) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
+      // A caller with no known digest cannot prove a record inert, so every record stays open.
+      if (specDigest === undefined || record.specDigest === specDigest) open.push(...record.findings.map((f) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
     } catch { /* unreadable record: skipped */ }
   }
   if (open.length === 0) return;
   const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); ${outcome}. ${open.join("; ")}`;
-  throw Object.assign(new Error(message), { recovery: HUMAN_DECISION_RECOVERY });
+  const recovery = specDigest === undefined ? "rerun this post with --spec-authority <the spec-context.mjs --identity-out file of the current spec>" : HUMAN_DECISION_RECOVERY;
+  throw Object.assign(new Error(message), { recovery });
 }
 
 async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {

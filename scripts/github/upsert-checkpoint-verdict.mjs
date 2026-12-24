@@ -3996,7 +3996,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   // SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a later round may not raise the escalated finding again, so the record, not the ledger, keeps the post from clean.
   const roundSpecDigest = preloadedFindingsLedger?.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest;
-  if (options.verdict === "clean" && options.gate !== "review" && roundSpecDigest) {
+  if (options.verdict === "clean" && options.gate !== "review") {
     // The record sits under the main checkout's tmp/ or beside an explicit ledger root.
     for (const tmpRoot of new Set([undefined, ledgerTmpRoot(options.findingsLedger)])) {
       await refuseOpenHumanDecision({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot }, repoRoot, roundSpecDigest, "no clean verdict is posted");

@@ -16,8 +16,8 @@ One `spec_cannot_decide` cluster stopped the whole judged round. `judge-pass.mjs
 2. The pass stops at the human-spec-decision state (exit 1, `humanDecisionRequired: true`) only when no decidable open act cluster remains. Otherwise it exits 0 and the act list holds the decidable clusters.
 3. `judge-pass.mjs` writes the human-decision record on both paths.
 4. While a record pins the round's `specDigest`, `write-gate-findings-log.mjs` writes the log only for a judged round that holds an open act item without `pendingHumanDecision`. Every other `draft_gate` or `pre_approval_gate` write that carries `--spec-authority` refuses.
-5. While a record pins the round's `specDigest`, `upsert-checkpoint-verdict.mjs` refuses a clean `draft_gate` or `pre_approval_gate` post, the body-only converged post included.
-6. A pending item also stays out of the other fixer routes. A draft list whose decidable items are all PR-body items routes to the operator, a `--threads-file` source drops the pending finding's thread, and an operator focus item that names a pending finding refuses.
+5. While a record pins the round's `specDigest`, `upsert-checkpoint-verdict.mjs` refuses a clean `draft_gate` or `pre_approval_gate` post, the body-only converged post included. A clean post with no known `specDigest` refuses while the PR has any record.
+6. A pending item also stays out of the other fixer routes. A draft list whose decidable items are all PR-body items routes to the operator, a `--threads-file` source drops the pending finding's thread, and an operator focus item that names a pending finding refuses. These routes hold only while the spec is unchanged: a newer round log at another `specDigest` releases the fixer sources, and a spec source that no longer yields the round's `specDigest` releases the draft operator route.
 
 ## Consequences
 

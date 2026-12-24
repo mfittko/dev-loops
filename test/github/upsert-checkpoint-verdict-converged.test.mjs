@@ -121,7 +121,7 @@ async function post(tempDir, { findings, converged, extraArgs = [], runChildOpti
     });
     return { result, body: puts.join("\n") };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error), puts };
+    return { error: error instanceof Error ? error.message : String(error), recovery: error?.recovery, puts };
   }
 }
 
@@ -279,6 +279,11 @@ test("3056: body-only: an open human-decision record refuses the converged post 
       const { error, puts } = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], extraArgs: ["--spec-authority", identity], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
       assert.match(error, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted/);
       assert.equal(puts.length, 0);
+      // No known spec digest: the record cannot be proven inert.
+      const unpinned = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(unpinned.error, /no clean verdict is posted/);
+      assert.match(unpinned.recovery, /--spec-authority/);
+      assert.equal(unpinned.puts.length, 0);
     }, { prefix: "dev-loops-converged-open-decision-" });
   } finally {
     await rm(recordPath, { force: true });

@@ -412,6 +412,25 @@ test("3056: a threads source never carries the thread of a pending human decisio
   assert.equal(released.source.parsed, parsed);
 });
 
+const roundLog = (loggedAt, digest, findings) => ({ loggedAt, specAuthority: { specDigest: `sha256:${digest.repeat(64)}` }, findings });
+
+test("3056: a newer round log at another spec digest releases a pending thread it does not name", async () => {
+  const parsed = { ...THREADS, threads: [gateThread("T2", HELD)] };
+  const out = await admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs: [roundLog("2026-11-01", "1", [HELD]), roundLog("2026-11-02", "2", [])] }));
+  assert.equal(out.source.parsed, parsed);
+  const focus = { items: [{ fingerprint: HELD.fingerprint, decision: "fix it" }] };
+  const bound = await admitFixerItems(items({ operatorFocusRaw: focus }), itemsIo({ files: new Set([ledgerAt(HEAD)]), findings: [HELD], roundLogs: [roundLog("2026-11-01", "1", [HELD]), roundLog("2026-11-02", "2", [])] }));
+  assert.equal(bound.source.read.path, "act-list-focus.json");
+});
+
+test("3056: the newest round log by time decides across gates, and a log without findings is skipped", async () => {
+  const parsed = { ...THREADS, threads: [gateThread("T2", HELD)] };
+  // Listed per gate, so the older log comes last.
+  const roundLogs = [roundLog("2026-11-02", "1", [HELD]), roundLog("2026-11-01", "1", [{ ...HELD, pendingHumanDecision: undefined }]), { loggedAt: "2026-11-03" }];
+  const error = await catches(admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs })));
+  assert.equal(error.refusal, "human_decision_pending");
+});
+
 test("3056: a capture of pending threads only refuses with the human-decision recovery", async () => {
   const parsed = { ...THREADS, threads: [gateThread("T2", HELD)] };
   const error = await catches(admitFixerItems(threadItems({ source: { parsed } }), itemsIo({ roundLogs: [{ findings: [HELD] }] })));
@@ -421,7 +440,7 @@ test("3056: a capture of pending threads only refuses with the human-decision re
 
 test("3056: an operator focus item never adds a pending finding to the act list", async () => {
   const focus = { items: [{ fingerprint: HELD.fingerprint, decision: "fix it" }] };
-  const error = await catches(admitFixerItems(items({ operatorFocusRaw: focus }), itemsIo({ files: new Set([ledgerAt(HEAD)]), findings: [HELD] })));
+  const error = await catches(admitFixerItems(items({ operatorFocusRaw: focus }), itemsIo({ files: new Set([ledgerAt(HEAD)]), findings: [HELD], roundLogs: [{ findings: [HELD] }] })));
   assert.equal(error.refusal, "human_decision_pending");
   assert.equal(error.recovery, HUMAN_DECISION_RECOVERY);
 });

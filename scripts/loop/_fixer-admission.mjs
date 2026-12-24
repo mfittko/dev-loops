@@ -58,6 +58,22 @@ export async function admitFixerSources({ ciFile, ciActFile, actListFile, gate, 
 }
 
 /**
+ * Fingerprints pending a human spec decision. The newest round log that names a fingerprint decides, across gates.
+ * A mark stays open only while its log read the newest specDigest any log holds: another digest means the operator changed the spec.
+ */
+async function openPendingFingerprints(io) {
+  const at = (log) => String(log.loggedAt ?? "");
+  const logs = [...await io.readRoundLogs()].sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
+  const current = logs.map((log) => log.specAuthority?.specDigest).filter(Boolean).at(-1);
+  const pending = new Set();
+  for (const log of logs) {
+    const stale = log.specAuthority?.specDigest !== undefined && log.specAuthority.specDigest !== current;
+    for (const f of Array.isArray(log.findings) ? log.findings : []) pending[f.pendingHumanDecision && !stale ? "add" : "delete"](fingerprintFinding(f));
+  }
+  return pending;
+}
+
+/**
  * The act items admitted to the fixer: the carried act list's round binding (stale_act_list), the fingerprint check, the binding of operator focus items,
  * and the empty-list, body-only, operator-focus-source, threads-shape and zero-thread refusals.
  * Readers: `ledgerPath(head)`, `ledgerFileExists(file)`, `carryOriginHead()`, `readFindingsLedger(file, errorFactory)` (the ledger's { findings }), `readRoundLogs()`
@@ -96,7 +112,8 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
       if (io.ledgerFileExists(ledgerFile)) roundLedger = (await io.readFindingsLedger(ledgerFile, (m) => new Refusal(`GATE-EXEC-OPERATOR-FOCUS: round ledger ${ledgerFile} is unreadable or malformed: ${m}`, "operator_focus_ledger_unreadable", ledgerRecovery))).findings;
     }
     const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
-    const held = extra.find((f) => f.pendingHumanDecision);
+    const open = extra.some((f) => f.pendingHumanDecision) ? await openPendingFingerprints(io) : null;
+    const held = extra.find((f) => f.pendingHumanDecision && open.has(f.fingerprint));
     if (held) throw new Refusal(`SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: operator focus item ${held.fingerprint} names a finding that is pending a human spec decision; it never reaches the fixer`, "human_decision_pending", HUMAN_DECISION_RECOVERY);
     if (extra.length > 0) source = await io.pinSourceCopy("act-list-focus.json", { source, parsed: [...source.parsed, ...extra] });
   }
@@ -115,9 +132,8 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
       && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")))) {
       throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
     }
-    // The gate thread of a pending human decision stays open but is no fixer work; the newest round log that names a fingerprint decides.
-    const pending = new Set();
-    for (const log of await io.readRoundLogs()) for (const f of log.findings) pending[f.pendingHumanDecision ? "add" : "delete"](fingerprintFinding(f));
+    // The gate thread of a pending human decision stays open but is no fixer work.
+    const pending = await openPendingFingerprints(io);
     const threads = parsed.threads.filter((thread) => {
       const fps = new Set([parseFindingMarker(thread.bodies[0])?.fp]);
       collectFingerprints(thread.bodies[0], fps);

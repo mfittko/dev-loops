@@ -4744,8 +4744,8 @@ async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft
   const headSha = "abc1234567".repeat(4);
   const findingsDir = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
   await mkdir(findingsDir, { recursive: true });
-  for (const [suffix, { findings, verdict = "findings_present", loggedAt = "2026-11-16T00:00:00.000Z" }] of Object.entries(ledgers)) {
-    await writeSealed(path.join(findingsDir, `${ledgerGate}-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: ledgerGate, headSha, verdict, loggedAt, findings }));
+  for (const [suffix, { findings, verdict = "findings_present", loggedAt = "2026-11-16T00:00:00.000Z", specAuthority }] of Object.entries(ledgers)) {
+    await writeSealed(path.join(findingsDir, `${ledgerGate}-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: ledgerGate, headSha, verdict, loggedAt, findings, specAuthority }));
   }
   const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction });
   const detect = async (extra = {}, envExtra = {}, runtimeEnv = null) => {
@@ -4816,6 +4816,18 @@ test("3056: a body-only list beside a pending human decision routes to the opera
     assert.equal(result.blockedOn, "operator_decision");
     assert.equal(result.agentRemedy, undefined);
     assert.ok(result.reason.includes("operator: answer the decision"));
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: an answered spec at the same head releases the operator route to a new draft_gate round", async () => {
+  const specDigest = `sha256:${"d".repeat(64)}`;
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING], specAuthority: { specDigest } } });
+  try {
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
+    const open = await resolveDraftOpenActList({ ...context, currentSpecDigests: [specDigest] }, { repoRoot: fixture.tempDir, cap: 0 });
+    assert.deepEqual(open.blockers.map((b) => b.reason), ["pending_human_decision"]);
+    const result = await fixture.detect();
+    assert.equal(result.nextAction, "run_draft_gate");
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 

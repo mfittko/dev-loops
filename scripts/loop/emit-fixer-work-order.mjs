@@ -448,7 +448,7 @@ async function emitPlan({
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
     missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
-    // Every lifecycle round log of the PR, oldest first per gate; a pending thread stays open across heads and gates.
+    // Every lifecycle round log of the PR; a pending thread stays open across heads and gates.
     readRoundLogs: async () => (await Promise.all(LIFECYCLE_GATES.map((g) => readClosedPriorRoundLogs({ repo, pr, gate: g, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true })))).flat(),
     // An extended or filtered source is its own pinned copy: the required read names it.
     pinSourceCopy: async (name, { source: current, parsed }) => {

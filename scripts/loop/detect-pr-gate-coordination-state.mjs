@@ -40,7 +40,7 @@ import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, lat
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
-import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
+import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
@@ -476,6 +476,20 @@ export function resolveLinkedIssuesFromPr(prData) {
   const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
+}
+
+// The digests the spec source can have now: the single linked issue body and the PR description. Empty when a source was not read, so a pending human decision stays open.
+function currentSpecDigests(prData, issueBodies) {
+  const linked = resolveLinkedIssuesFromPr(prData);
+  if (linked.length > 1 || linked.some((n) => !issueBodies.has(n))) return [];
+  return [...linked.map((n) => [issueBodies.get(n)]), [prData?.body, { prDescription: true }]].flatMap(([body, options]) => {
+    try {
+      const digest = specDigestFromBody(body ?? "", options);
+      return digest ? [digest] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
@@ -1409,6 +1423,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     disposition,
     copilotBodyConvergence,
     refinementArtifact,
+    currentSpecDigests: currentSpecDigests(prData, issueBodies),
     refinementConfig: interpreterRefinementConfig,
     postConvergenceReviewSuppressed,
     carriedConvergence,
@@ -1585,7 +1600,10 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
   // The poster refuses the converged post while a human decision is pending, so that list is the operator's and never `bodyOnly`.
   const pending = listOpenActItems(log.findings).filter((f) => f.pendingHumanDecision);
-  if (open.every(isDeltaBodyItem) && pending.length > 0) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: pending.map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` })) } : null;
+  // Another spec digest means the operator answered: the record is inert, so the route yields to the next gate round.
+  const pinned = log.specAuthority?.specDigest;
+  const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
+  if (open.every(isDeltaBodyItem) && pending.length > 0) return !pastCeiling && !answered ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: pending.map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` })) } : null;
   if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   const pastCap = cap > 0 && round > cap;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).
