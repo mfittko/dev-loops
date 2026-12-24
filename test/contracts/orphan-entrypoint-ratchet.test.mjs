@@ -79,6 +79,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/pi-intercom-listener.mjs", "standalone — the orchestrator runs it as a harness background command (MAIN-AGENT-PI-LANE-HANDOFF)"],
   ["scripts/loop/conductor-monitor.mjs", "standalone — agent/operator conductor monitor tool (documented in scripts/README)"],
   ["scripts/loop/detect-refinement-grill-state.mjs", "standalone — refinement-grill state detector, agent-invoked"],
+  ["scripts/loop/apply-thread-judge.mjs", "standalone — applies the thread-mode judge verdict, coordinator-run per EXTERNAL-REVIEW-JUDGE-BEFORE-FIX in skills/copilot-pr-followup/SKILL.md"],
   ["scripts/loop/match-copilot-threads-to-gate-findings.mjs", "standalone — Copilot-thread vs gate-finding matcher (issue #3396), agent/operator-invoked report tool"],
   ["scripts/loop/resolve-verdict-ledger-source.mjs", "standalone — verdict/ledger tooling source resolver (issue #1661), skill-agent-invoked to prefer worktree-source when installed CLI stale"],
   ["scripts/loop/run-refinement-audit.mjs", "standalone — refinement audit step (documented in scripts/README), agent-invoked"],
