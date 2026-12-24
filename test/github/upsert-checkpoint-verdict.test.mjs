@@ -15455,6 +15455,15 @@ test("--gate review preview of a create returns previewComments equal to the com
   }, { prefix: "dev-loops-upsert-preview-comments-" });
 });
 
+test("--gate review preview refuses an inline comment that carries a raw issue id, with zero writes", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [{ ...LOCATABLE_FINDING, summary: "SQL injection as in #123" }], { overallVerdict: "findings_present", loggedAt: ROUND_LOGGED_AT });
+    const mock = makeGhMock(reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }] }));
+    await assert.rejects(upsertCheckpointVerdict({ ...pendingRoundArgs(ledgerPath), submit: "comment", interactiveConfirm: true }, reviewRuntime(mock.runChild, tempDir)), /inline finding comment.*#123/);
+    assert.equal(writeCalls(mock.calls).length, 0);
+  }, { prefix: "dev-loops-upsert-preview-id-" });
+});
+
 for (const submit of ["pending", "comment", "discard"]) {
   test(`--gate review --submit ${submit} preview over an own same-head draft ${submit === "discard" ? "reads no draft comments" : "returns every draft comment"} and writes nothing`, async () => {
     await withTempDir(async (tempDir) => {

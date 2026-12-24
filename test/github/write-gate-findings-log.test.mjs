@@ -4699,6 +4699,25 @@ test("--amend-text changes the finding and its cluster's judge text, and no othe
   });
 });
 
+const bothChange = (from, to) => ({ amendedBy: "operator x", changes: AMEND_FINDINGS.map((f) => ({ fingerprint: fingerprintFinding(f), from, to })) });
+
+test("--amend-text replaces the cluster judge text once when two changes of one cluster extend it", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    await amend(bothChange("about 0.8 days", "about 0.8 days (19 hours)"));
+    for (const f of (await read()).findings) {
+      assert.deepEqual([f.judgeDetail, f.judgeFix], ["It waits about 0.8 days (19 hours).", "Correct about 0.8 days (19 hours)."]);
+      assert.equal(f.recommendation, "Say about 0.8 days (19 hours)");
+    }
+  });
+});
+
+test("--amend-text accepts a second change whose text sits only in the already-replaced judge text", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    await amend(bothChange("It waits", "It sleeps"));
+    for (const f of (await read()).findings) assert.equal(f.judgeDetail, "It sleeps about 0.8 days.");
+  });
+});
+
 test("--amend-text of a recommendation keeps the fingerprint", async () => {
   await withAmendLedger(async ({ amend, change, read }) => {
     await amend(change(AMEND_FINDINGS[0], "Say ", "State "));
@@ -4774,6 +4793,7 @@ test("--amend-text refuses a malformed amendment file", async () => {
       [{ amendedBy: "x", changes: [{ ...good, fingerprint: "zz" }] }, /changes\[0\]/],
       [{ amendedBy: "x", changes: [{ ...good, from: "" }] }, /changes\[0\]/],
       [{ amendedBy: "x", changes: [{ ...good, to: 1 }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, to: good.from }] }, /changes\[0\].*differs from/],
       [{ amendedBy: "x", changes: [null] }, /changes\[0\]/],
     ]) {
       await assert.rejects(amend(input), (error) => message.test(error.message) && typeof error.usage === "string");

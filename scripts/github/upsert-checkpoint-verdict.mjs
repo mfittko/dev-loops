@@ -4542,6 +4542,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     side: "RIGHT",
     body: renderInline(finding),
   }));
+  // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the preview and the ticks.
+  for (const { body } of reviewComments) {
+    guardCommentBodyNoIssuePrIds(body, { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
+  }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
   if (needsPreview) {
     const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
@@ -4568,10 +4572,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       + `this round adds ${findingSurface.locatable.length} inline finding(s), and GitHub has no endpoint to add inline `
       + `comments to a submitted review. Re-run with --new-round to post a fresh review round that carries the new inline comment(s).`,
     );
-  }
-  // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the ticks.
-  for (const finding of inlineFindings) {
-    guardCommentBodyNoIssuePrIds(renderInline(finding), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.

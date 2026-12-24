@@ -44,7 +44,7 @@ Each log records roundCause: first, developer_findings (the prior round had act 
 Amend finding text (--gate review only):
   write-gate-findings-log.mjs --gate review --repo <owner/name> --pr <number> --head-sha <sha> --amend-text <path> [--tmp-root <path>]
   --amend-text <path>            JSON { "amendedBy": "operator <login>", "changes": [{ "fingerprint": "<16 hex>",
-                                 "from": "<literal text>", "to": "<text>" }] }. Changes the finding text of the live ledger in
+                                 "from": "<literal text>", "to": "<other text>" }] }. Changes the finding text of the live ledger in
                                  place: each literal occurrence of from in summary, recommendation and failingCase of the
                                  findings with that fingerprint, and in judgeTitle, judgeDetail, judgeFix and judgeReason
                                  of their judge cluster. The fingerprint is the one in the finding markers of the preview.
@@ -950,8 +950,8 @@ async function readAmendment(amendPath) {
   if (!filled(input?.amendedBy)) throw parseError("--amend-text requires a non-empty amendedBy string");
   if (!Array.isArray(input.changes) || input.changes.length === 0) throw parseError("--amend-text requires a non-empty changes list");
   input.changes.forEach((change, i) => {
-    if (!/^[0-9a-f]{16}$/.test(change?.fingerprint) || typeof change.from !== "string" || change.from.length === 0 || typeof change.to !== "string") {
-      throw parseError(`--amend-text changes[${i}] must be { fingerprint: 16 hex chars, from: non-empty string, to: string }`);
+    if (!/^[0-9a-f]{16}$/.test(change?.fingerprint) || typeof change.from !== "string" || change.from.length === 0 || typeof change.to !== "string" || change.to === change.from) {
+      throw parseError(`--amend-text changes[${i}] must be { fingerprint: 16 hex chars, from: non-empty string, to: string that differs from from }`);
     }
   });
   return input;
@@ -977,7 +977,10 @@ async function amendFindingText(options, repoRoot) {
   }
   const ledger = JSON.parse(liveText);
   const fingerprints = ledger.findings.map((f) => fingerprintFinding(f));
+  // Judge-text replacements already made: a second change of the same cluster finds the field done, not missing.
+  const applied = new Set();
   for (const { fingerprint, from, to } of changes) {
+    const appliedKey = (f, key) => JSON.stringify([ledger.findings.indexOf(f), key, from, to]);
     const members = ledger.findings.filter((_, i) => fingerprints[i] === fingerprint);
     if (members.length === 0) {
       const listed = ledger.findings.map((f, i) => `${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
@@ -987,10 +990,12 @@ async function amendFindingText(options, repoRoot) {
     const targets = [
       ...members.flatMap((f) => AMENDABLE_FINDING_FIELDS.map((key) => [f, key])),
       ...ledger.findings.filter((f) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f) => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
-    ].filter(([f, key]) => typeof f[key] === "string" && f[key].includes(from));
+    ].filter(([f, key]) => applied.has(appliedKey(f, key)) || (typeof f[key] === "string" && f[key].includes(from)));
     const fromLedger = `copy the text from the ledger at ${logPath}`;
     if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)}.`, fromLedger);
     for (const [f, key] of targets) {
+      if (applied.has(appliedKey(f, key))) continue;
+      if (AMENDABLE_CLUSTER_FIELDS.includes(key)) applied.add(appliedKey(f, key));
       // A function replacement keeps `$` sequences in `to` literal.
       f[key] = f[key].replaceAll(from, () => to).trim();
       if (f[key].length === 0) throw refuse(`the change leaves ${key} of finding ${fingerprint} empty.`, fromLedger);

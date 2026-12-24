@@ -197,7 +197,7 @@ Every command of this route runs with the round's checkout as the launcher root 
        swap `comment` for `approve` when the operator picks approve).
        When the hand-back states "The pending draft carries the opener.", the main session names `commentUrl` in the submit question as the draft that will be posted. Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted. After an edit of the opener file, `previewBody` is the text that will be posted.
        The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
-       Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
+       Show `previewBody` and `previewComments` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
        `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
@@ -216,8 +216,8 @@ Every command of this route runs with the round's checkout as the launcher root 
      - **Other text:** when the operator wants a fact or a word of a finding changed, amend the ledger. Never edit the ledger or the draft by hand. Run
        `write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate review --head-sha <sha> --amend-text <path>` with the file
        `{ "amendedBy": "operator <login>", "changes": [{ "fingerprint": "<16 hex>", "from": "<text>", "to": "<text>" }] }`;
-       the finding markers of the preview's `previewComments` hold the fingerprint. After an amendment, always rerun `--submit pending` before the submit.
-       Build that call from `submitCommand`: use `--submit pending` and drop `--human-opener-file <openerPath>` and `--interactive-confirm`.
+       the finding markers of the preview's `previewComments` hold the fingerprint (a finding without an inline comment has its marker in `previewBody`). After an amendment, always rerun `--submit pending` before the submit.
+       Build that call from `submitCommand`: use `--submit pending` and drop `--human-opener-file <openerPath>`, `--require-pending` (it refuses after a discard) and `--interactive-confirm`.
        Then run it again with `--human-opener-file <openerPath>` when the draft had an opener. Then preview again.
        Never amend after the submit, because the next review round then does not find this round.
        An amendment corrects a fact or a word. It does not change what the finding claims; a finding that is wrong as a whole stays the operator's choice in the submit question.
@@ -236,7 +236,7 @@ Every command of this route runs with the round's checkout as the launcher root 
      `--interactive-confirm` records the human's choice in this prompt;
      approve/request-changes/discard fail closed without it and refuse headless
      execution, including `--auto` with the token. With the token and no `--confirmed-preview`, every submit mode only previews (`--submit discard` with no own pending draft returns `noop` and writes nothing):
-     show `previewBody` (for discard, the draft that would be deleted) in the question, then re-run the same mode with `--confirmed-preview <previewSha256>` after the operator confirms. Submit leaves one review,
+     show `previewBody` and `previewComments` (for discard, only `previewBody`, the draft that would be deleted) in the question, then re-run the same mode with `--confirmed-preview <previewSha256>` after the operator confirms. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
    - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
      On a post result that carries `submitCommand` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
