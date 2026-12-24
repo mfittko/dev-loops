@@ -6,6 +6,7 @@ import {
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
 } from "@dev-loops/core/loop/copilot-ci-status";
+import { readHeadCi } from "@dev-loops/core/github/ci-reads";
 
 // Failing commit-status contexts (state "failure"/"error"), e.g. CircleCI which
 // reports through the status API rather than as check-runs.
@@ -20,15 +21,6 @@ function extractFailedStatusContexts(statuses) {
       name: typeof s?.context === "string" && s.context.length > 0 ? s.context : "unknown",
       conclusion: typeof s?.state === "string" ? s.state.toLowerCase() : "",
     }));
-}
-
-// `gh api --paginate --slurp` prints an array of page payloads; a single
-// payload object is also accepted. Returns the merged `key` array, or null
-// when any page lacks it.
-function mergePagedArray(payload, key) {
-  const pages = Array.isArray(payload) ? payload : [payload];
-  if (pages.length === 0 || !pages.every((p) => Array.isArray(p?.[key]))) return null;
-  return pages.flatMap((p) => p[key]);
 }
 
 function invalidCheckRuns() {
@@ -61,23 +53,14 @@ function actionsRunId(detailsUrl) {
   return match ? { runId: Number(match[1]) } : {};
 }
 
-// Parse one `commits/{sha}/check-runs` payload into raw signals.
+// Turn one head's check runs (null: failed read) into raw signals.
 // A cancelled run with a same-name non-cancelled run is dropped before every
 // signal is computed; `rawCount` stays the unfiltered length.
 // Loop-derived (gate-evidence) entries are partitioned out so the caller's
 // wait never blocks on the loop's own derived signal; PR-visible filtering,
 // full-set, and hidden ("excluded") signals are computed so each caller can
-// retain its own projection. Non-zero exit, unparseable JSON, or a missing
-// `check_runs` array all read as `ok: false` (never fabricated empty).
-function parseHeadCheckRuns(result, prVisibleCheckNames) {
-  if (result.code !== 0) return invalidCheckRuns();
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    return invalidCheckRuns();
-  }
-  const checkRuns = mergePagedArray(payload, "check_runs");
+// retain its own projection. A failed read is `ok: false` (never fabricated empty).
+function parseHeadCheckRuns(checkRuns, prVisibleCheckNames) {
   if (!checkRuns) return invalidCheckRuns();
 
   // A cancelled run with a same-name run that is not cancelled (a duplicate
@@ -125,17 +108,9 @@ function parseHeadCheckRuns(result, prVisibleCheckNames) {
   };
 }
 
-// Parse one `commits/{sha}/status` payload into raw, lossless signals. The same
+// Turn one head's commit statuses (null: failed read) into raw, lossless signals. The same
 // gate-evidence loop-derived exclusion is mirrored for the commit-status API.
-function parseHeadCommitStatuses(result) {
-  if (result.code !== 0) return invalidStatuses();
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    return invalidStatuses();
-  }
-  const allStatuses = mergePagedArray(payload, "statuses");
+function parseHeadCommitStatuses(allStatuses) {
   if (!allStatuses) return invalidStatuses();
 
   const { matched: loopDerivedStatuses, rest: nonLoopDerivedStatuses } =
@@ -180,12 +155,9 @@ export async function observeHeadCiSignals(
   { repo, headSha, prVisibleCheckNames },
   { env, ghCommand, runChild = defaultRunChild },
 ) {
-  const [checkRunsResult, statusesResult] = await Promise.all([
-    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-runs?per_page=100`], env),
-    runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/status?per_page=100`], env),
-  ]);
+  const { checkRuns, statuses } = await readHeadCi({ repo, headSha }, { env, ghCommand, runChild });
   return {
-    checkRuns: parseHeadCheckRuns(checkRunsResult, prVisibleCheckNames),
-    statuses: parseHeadCommitStatuses(statusesResult),
+    checkRuns: parseHeadCheckRuns(checkRuns, prVisibleCheckNames),
+    statuses: parseHeadCommitStatuses(statuses),
   };
 }

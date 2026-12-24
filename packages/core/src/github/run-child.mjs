@@ -2,6 +2,13 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { recordGhCall } from "./gh-call-log.mjs";
 
+/** One assertion for every gh invocation that returns a runChild result. */
+export function assertGhSuccess(result, label = "gh command") {
+  if (result.code !== 0) {
+    throw new Error(`${label} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+  }
+}
+
 // The one child runner. The retry and the test-mode write guard recognize it by identity, so it must have exactly one instance.
 // `stdinText` is optional and additive: omit it and stdin stays closed exactly
 // as before. Supply it (a `gh api ... --input -` payload) and it is piped in,
