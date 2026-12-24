@@ -364,7 +364,9 @@ test("operator focus items need an act-list or threads source", async () => {
 test("a fingerprint item on a threads source refuses, a round alone or an empty items array does not", async () => {
   const error = await catches(admitFixerItems(threadItems({ operatorFocusRaw: focusOf([ACT.fingerprint, "x"]) }), itemsIo()));
   assert.ok(error instanceof OperatorFocusRefusal);
-  assert.equal(error.message, "GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round");
+  assert.equal(error.message, "GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round and items that name its thread ids");
+  const dropped = await admitFixerItems(threadItems({ operatorFocusRaw: focusOf(["T1", "reject: no"]) }), itemsIo());
+  assert.equal(dropped.operatorFocus, null);
   const round = await admitFixerItems(threadItems({ operatorFocusRaw: { round: "check the null guard" } }), itemsIo());
   assert.equal(round.operatorFocus.round, "check the null guard");
   const emptyItems = await admitFixerItems(threadItems({ operatorFocusRaw: { round: "x", items: [] } }), itemsIo());

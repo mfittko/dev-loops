@@ -57,6 +57,13 @@ export async function admitFixerSources({ ciFile, ciActFile, actListFile, gate, 
   return { guardFile, guardParsed, actSeverities, lowNitOnly, ciActRead, ciActParsed };
 }
 
+/** True for a github-sourced `capture-review-threads --unresolved --bodies` capture of `repo`#`pr`. */
+export function isThreadsCapture(parsed, repo, pr) {
+  const src = parsed?.source;
+  return Boolean(parsed?.ok === true && src?.type === "github" && src.repo === repo && Number(src.pr) === Number(pr) && Array.isArray(parsed.threads)
+    && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")));
+}
+
 /**
  * Fingerprints pending a human spec decision. The newest round log that names a fingerprint decides, across gates.
  * A mark stays open only while its log read the newest specDigest any log holds: another digest means the operator changed the spec.
@@ -124,12 +131,11 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
     throw new WorkOrderRefusal("delta_body_only_act_set", `delta_body_only_act_set: every act item is a PR-body item (remedyKind pr_body; items: ${refs}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
   }
   if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
-  if (operatorFocusRaw?.items?.length > 0 && threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round");
+  let boundFocus = operatorFocusRaw;
   // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
   if (threadsFile) {
-    const { parsed } = source, src = parsed?.source;
-    if (!(parsed?.ok === true && src?.type === "github" && src.repo === repo && Number(src.pr) === Number(pr) && Array.isArray(parsed.threads)
-      && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")))) {
+    const { parsed } = source;
+    if (!isThreadsCapture(parsed, repo, pr)) {
       throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
     }
     // The gate thread of a pending human decision stays open but is no fixer work.
@@ -143,8 +149,16 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
       if (threads.length === 0 && !operatorFocusRaw?.round) throw new Refusal(`SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: every unresolved thread of ${threadsFile} is pending a human spec decision; nothing was written`, "human_decision_pending", HUMAN_DECISION_RECOVERY);
       source = await io.pinSourceCopy("threads-decidable.json", { source, parsed: { ...parsed, threads } });
     }
+    // An item keyed by a thread id is an operator thread disposition that apply-thread-judge.mjs already applied, so the fixer drops it.
+    if (operatorFocusRaw?.items) {
+      const threadIds = new Set([...parsed.threads.map((thread) => thread.threadId), ...(Array.isArray(parsed.declinedThreadIds) ? parsed.declinedThreadIds : [])]);
+      const { items, ...rest } = operatorFocusRaw;
+      const other = items.filter((item) => !threadIds.has(item.fingerprint));
+      if (other.length > 0) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round and items that name its thread ids");
+      boundFocus = Object.keys(rest).length > 0 ? rest : null;
+    }
   }
-  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined);
+  const operatorFocus = bindOperatorFocusItems(boundFocus, actListFile ? source.parsed : undefined);
   // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
   if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
   return { source, operatorFocus };

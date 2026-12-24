@@ -2292,6 +2292,15 @@ test("operator focus: an item binds by fingerprint on an act list; a threads sou
     // Rejected form: a bound item on a threads source.
     await writeFile(focusFile, JSON.stringify({ round: "x", items: [{ fingerprint: ACT_REF, decision: "defer" }] }));
     await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /bind by fingerprint on an --act-list-file source/);
+    // A thread-id item is the judge pass's operator disposition: dropped, never pinned. declinedThreadIds counts too.
+    await writeFile(files.threads, JSON.stringify({ ...JSON.parse(await readFile(files.threads, "utf8")), declinedThreadIds: ["T_declined"] }));
+    const [first] = JSON.parse(await readFile(files.threads, "utf8")).threads;
+    const threadItems = [{ fingerprint: first.threadId, decision: "act" }, { fingerprint: "T_declined", decision: "reject: no" }];
+    await writeFile(focusFile, JSON.stringify({ items: threadItems }));
+    const dropped = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
+    assert.ok(!("operatorFocus" in dropped.workOrder));
+    await writeFile(focusFile, JSON.stringify({ items: [...threadItems, { fingerprint: "T_unknown", decision: "defer" }] }));
+    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /bind by fingerprint on an --act-list-file source/);
     await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", decision: "x" }] }));
     await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /unknown field\(s\) threadId/);
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, replyDisposition: "deferred", replyNote: "x" }] }));
