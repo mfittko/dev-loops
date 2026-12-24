@@ -222,7 +222,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
  * @param {string[][]} [input.baseUnits] — the base units over the set the writer will see (the head-resolved and always-re-run angles plus the prior angles that carry; the writer's `resolveFanoutGroups` derivation, see {@link planOverWriterUnits}); a carried angle whose unit has a re-run member re-runs with reason `base_unit_rerun`
  * @returns {{ prevHead: string, carried: Array<{angle: string, carriedFromHead: string, reviewer?: string, dispatchId?: string, model?: string, reason: string}>, mustRerun: Array<{angle: string, reason: string}> }}
  */
-export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [] }) {
+export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [], configuredPool = [] }) {
   if (!log || typeof log !== "object") {
     throw new Error("prior gate findings-log not found or unreadable — cannot carry forward (fail-closed)");
   }
@@ -230,11 +230,13 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // eligibility refusal below, so no fallback plan is written for a typo.
   const perAngleRows = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle.map((a) => a?.angle) : [];
   const rowBases = new Set(perAngleRows.filter((a) => typeof a === "string").map((a) => baseAngleName(a).toLowerCase()));
-  // Only a real orphan (no perAngle row by base name, not the copilot-body skip) is a known rerun angle.
+  // Only a real orphan (no perAngle row by base name, not a synthetic skip) is a known rerun angle.
   // A finding whose angle has no perAngle row cannot be proved clean, so that angle re-runs (never carried).
+  // A configured angle with the second-model name is a real reviewer angle.
+  const secondModelConfigured = configuredPool.some((name) => String(name).toLowerCase() === SECOND_MODEL_ANGLE);
   const orphanAngles = new Set((Array.isArray(log.findings) ? log.findings : [])
     .map((f) => (typeof f?.angle === "string" ? f.angle.trim() : ""))
-    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE && a !== SECOND_MODEL_ANGLE));
+    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE && (a !== SECOND_MODEL_ANGLE || secondModelConfigured)));
   const knownAngles = [...perAngleRows, ...orphanAngles];
   const unknownRerun = rerunAngles.filter((a) => !knownAngles.includes(a));
   if (unknownRerun.length > 0) {
@@ -594,7 +596,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool).filter(inGatePool), fixedAngles, deriveUnits,
       buildPlan: (baseUnits) => buildCarryForwardPlan({
         log, changedFiles: partial ? baseMerge.rerunPaths : changedFiles, incrementalFiles, alwaysRerun,
-        deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles, baseUnits, freshAngles: resolvedAngles,
+        deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles, baseUnits, freshAngles: resolvedAngles, configuredPool: pool,
       }),
     });
     const rawPlan = { ...poolPlan, carried: poolPlan.carried.filter((c) => inGatePool(c.angle)), mustRerun: poolPlan.mustRerun.filter((m) => inGatePool(m.angle)) };

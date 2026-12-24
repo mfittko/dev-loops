@@ -32,3 +32,4 @@ Known limits:
 - A run that did not complete re-reads the stored result before it writes. A concurrent run that completes between that read and the rename loses its result.
 - A global Pi `SYSTEM.md` still loads into the `pi` reviewer.
 - When the wrapper cannot read the PR, it writes no result, so the verdict has no second-model line.
+- A completed result stays in the judge input of its commit after the label is removed. The verdict line follows the live label.

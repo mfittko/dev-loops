@@ -87,7 +87,7 @@ import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
+import { SECOND_MODEL_LABEL, findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
@@ -4443,6 +4443,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     )
     : null;
   const humanMode = isReviewGate && reviewSubmitMode === "pending" && !ownSubmitted && await readHumanAuthor();
+  // ADR 4177: only a head with a second-model result carries the line. The stored result outlives a label removal, so the live label decides.
+  let secondModel = options.gate === "draft_gate" ? findSecondModelResult({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, repoRoot) : null;
+  if (secondModel) {
+    try {
+      const prFacts = await readPrViewOnce({ repo: options.repo, pr: options.pr, fields: "baseRefOid,labels" }, prViewMemo, () => runGhJson(
+        ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "baseRefOid,labels"],
+        { env, ghCommand, runChild },
+      ));
+      if (Array.isArray(prFacts?.labels) && !prFacts.labels.some((label) => (label?.name ?? label) === SECOND_MODEL_LABEL)) secondModel = null;
+    } catch {
+      // Unreadable labels keep the line; the post never fails on this read.
+    }
+  }
   const mechanicalBody = renderGateReviewCommentBody({
     ...options,
     headSha: canonicalHeadSha,
@@ -4450,8 +4463,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
     foldRejected: Boolean(humanMode),
-    // ADR 4177: only a head with a second-model result (a labeled PR) carries the line.
-    secondModelLine: options.gate === "draft_gate" ? renderSecondModelLine(findSecondModelResult({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, repoRoot)) : null,
+    secondModelLine: renderSecondModelLine(secondModel),
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     ledgerLoggedAt: roundLedger?.loggedAt,

@@ -67,9 +67,9 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 }
 
 // Answers every gh call the draft_gate ledger path makes and records posted review bodies.
-function makeRunChild(posted, threadNodes = [], prFiles = []) {
+function makeRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
   const prJson = JSON.stringify({
-    number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
+    labels, number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
   }) + "\n";
   return async (cmd, args = [], _env, stdin = "") => {
@@ -93,7 +93,7 @@ function makeRunChild(posted, threadNodes = [], prFiles = []) {
   };
 }
 
-async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
+async function post(ledgerPath, verdict, high = 0, reason = "act list test", wrap = (run) => run, labels = undefined) {
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD,
     "--findings-summary", "act list test", "--findings-ledger", ledgerPath,
@@ -104,7 +104,7 @@ async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
   const posted = [];
   try {
     const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), {
-      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted),
+      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: wrap(makeRunChild(posted, [], [], labels)),
     });
     return { result, body: posted.join("\n") };
   } catch (error) {
@@ -119,9 +119,18 @@ test("a posted draft_gate verdict holds the second-model line of the head's stor
   try {
     await withTempDir(async (tempDir) => {
       const ledgerPath = await writeLedger(tempDir, { overallVerdict: "clean", findings: [finding("medium", "reject")] });
-      const derived = await post(ledgerPath);
+      const derived = await post(ledgerPath, undefined, 0, undefined, undefined, [{ name: "gate:adversarial" }]);
       assert.equal(derived.error, undefined);
       assert.match(derived.body, /\*\*Second model:\*\* completed, 0 finding\(s\), 4s/);
+      const unlabeled = await post(ledgerPath, undefined, 0, undefined, undefined, []);
+      assert.equal(unlabeled.error, undefined);
+      assert.match(unlabeled.body, /\*\*Verdict:\*\*/);
+      assert.doesNotMatch(unlabeled.body, /Second model/);
+      const unreadable = await post(ledgerPath, undefined, 0, undefined, (run) => async (cmd, args = [], ...rest) => (
+        args.join(" ").includes("baseRefOid,labels") ? { code: 1, stdout: "", stderr: "boom" } : run(cmd, args, ...rest)
+      ));
+      assert.equal(unreadable.error, undefined);
+      assert.match(unreadable.body, /\*\*Second model:\*\* completed/);
     }, { prefix: "dev-loops-act-list-second-model-" });
   } finally {
     await rm(resultPath, { force: true });

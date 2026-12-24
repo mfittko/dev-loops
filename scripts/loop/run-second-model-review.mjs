@@ -117,10 +117,13 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
   const answer = (status, reason, extra = {}) => ({ ok: true, status, reason, findings: 0, elapsedSeconds: null, resultPath: null, ...extra });
   let live;
   try {
-    const boundedRun = (command, args, childEnv) => runChild(command, args, childEnv, undefined, { timeoutMs: prReadTimeoutMs });
+    // One deadline for the whole read, retry included; a signal leaves no time for a further attempt.
+    const deadline = Date.now() + prReadTimeoutMs;
+    const remainingMs = () => (signal.aborted ? 0 : Math.max(0, deadline - Date.now()));
+    const boundedRun = (command, args, childEnv) => runChild(command, args, childEnv, undefined, { timeoutMs: prReadTimeoutMs, remainingMs });
     ({ pr: live } = await readPr({ repo, pr, fields: "body,labels" }, { env, run: boundedRun }));
   } catch {
-    return answer("failed", "pr_unreadable");
+    return answer("failed", signal.aborted ? "interrupted" : "pr_unreadable");
   }
   if (!live.labels?.some((label) => (label?.name ?? label) === SECOND_MODEL_LABEL)) return answer("skipped", "label_absent");
 

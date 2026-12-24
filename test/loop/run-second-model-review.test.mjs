@@ -119,6 +119,36 @@ test("a stalled PR read ends as pr_unreadable at its time limit", async () => {
   });
 });
 
+const stubGh = async (dir, script) => {
+  await mkdir(path.join(dir, "bin"), { recursive: true });
+  await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho sent >> '${dir}/bin/gh.calls'\n${script}\n`);
+  await chmod(path.join(dir, "bin", "gh"), 0o755);
+};
+const rateLimited = "echo 'You have exceeded a secondary rate limit' >&2; exit 1";
+const readWith = (dir, opts) => runSecondModelReview(input(), { cwd: dir, env: { ...envFor(dir, "claude"), DEV_LOOPS_GH_STUB: "1" }, ...opts });
+
+test("a rate-limited PR read gets no retry past its time limit", async () => {
+  await withRepo(async (dir) => {
+    await stubGh(dir, rateLimited);
+    const result = await readWith(dir, { prReadTimeoutMs: 2000 });
+    assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+    assert.equal(await calls(dir, "gh"), 1);
+  });
+});
+
+test("a signal during the PR read ends as interrupted and starts no second attempt", async () => {
+  await withRepo(async (dir) => {
+    await stubGh(dir, `sleep 1; ${rateLimited}`);
+    const controller = new AbortController();
+    const running = readWith(dir, { signal: controller.signal });
+    for (let i = 0; i < 500 && !(await calls(dir, "gh")); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    controller.abort();
+    const result = await running;
+    assert.deepEqual([result.status, result.reason], ["failed", "interrupted"]);
+    assert.equal(await calls(dir, "gh"), 1);
+  });
+});
+
 test("a run that fails after another run completed keeps the completed result", async () => {
   await withRepo(async (dir) => {
     const file = resultFileIn(dir, HEAD);
@@ -373,11 +403,19 @@ test("the draft_gate verdict holds one second-model line per status and none wit
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test("a timeout or an interrupt also kills the CLI's own child processes", async () => {
-  for (const [reason, opts] of [["timeout", () => ({ timeoutMs: 1000 })], ["interrupted", () => { const c = new AbortController(); setTimeout(() => c.abort(), 1000); return { signal: c.signal }; }]]) {
+  for (const reason of ["timeout", "interrupted"]) {
     await withRepo(async (dir) => {
       await stubCli(dir, "pi", { grandchild: true });
-      assert.equal((await run(dir, "claude", {}, opts())).reason, reason);
-      const pid = Number(await readFile(path.join(dir, "bin", "pi.grandchild"), "utf8"));
+      const grandchild = () => readFile(path.join(dir, "bin", "pi.grandchild"), "utf8").then(Number, () => 0);
+      const controller = new AbortController();
+      const running = run(dir, "claude", {}, reason === "timeout" ? { timeoutMs: 3000 } : { signal: controller.signal });
+      if (reason === "interrupted") {
+        for (let i = 0; i < 500 && !(await grandchild()); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+        controller.abort();
+      }
+      assert.equal((await running).reason, reason);
+      const pid = await grandchild();
+      assert.ok(pid > 0, reason);
       // The killed process stays visible until init reaps it.
       for (let i = 0; i < 100 && alive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
       assert.equal(alive(pid), false, reason);
@@ -475,6 +513,9 @@ test("the synthetic adversarial angle is never a carried or must-rerun reviewer 
   await withRepo(async (dir) => {
     const log = { verdict: "findings_present", headSha: HEAD, executionMode: "fanout_fanin", findings: [{ angle: "adversarial", severity: "medium" }], provenance: { perAngle: [{ angle: "correctness", reviewer: "r" }] } };
     assert.throws(() => buildCarryForwardPlan({ log, changedFiles: [], rerunAngles: ["adversarial"] }), (error) => error.code === "unknown_rerun_angle");
+    const reruns = (configuredPool) => buildCarryForwardPlan({ log, changedFiles: ["docs/guide.md"], configuredPool }).mustRerun.map((m) => m.angle);
+    assert.ok(!reruns(["correctness"]).includes("adversarial"));
+    assert.ok(reruns(["correctness", "Adversarial"]).includes("adversarial"));
     const key = { repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD };
     const plan = path.join(dir, buildCarryForwardPlanPath(key));
     await mkdir(path.dirname(plan), { recursive: true });
