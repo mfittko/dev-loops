@@ -114,10 +114,12 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   deferred finding only when the finding is a blocker (`MAIN-AGENT-FILING-BLOCKER-ONLY` in the
   [main-agent contract](main-agent-contract.md)).
 - `reject` — out-of-scope against a named non-goal or scope boundary, or below the defer
-  bar; this PR is not the place, and a follow-up is not warranted.
+  bar; this PR is not the place, and a follow-up is not warranted. A same-defect copy of a
+  kept finding is also a valid `reject`; the rule is in the
+  [judge role template](../../agents/templates/judge.md).
 - `rationale` MUST name the criterion, non-goal, scope boundary, or defer-bar test the
   disposition turns on (a below-the-bar reject names the bar it failed, never a fabricated
-  non-goal).
+  non-goal). The `rationale` of a rejected same-defect copy may name the kept finding instead.
 - `scopeDrift.verdict` is the PR-as-a-whole scope-drift verdict, distinct from the
   per-finding dispositions.
 

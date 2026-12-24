@@ -1492,10 +1492,18 @@ test("judgePassCli drops a finding_conflicts finding from the act list even if r
       { index: 1, outcome: "valid_compliant", specDigest, headSha: HEAD, contentDigest, checkedCriteria: criterionIds, rationale: "valid and compliant", authorizedRemediation: "fix it", defectClass: "c", siteQuery: "q" },
     ] }),
   );
-  const payload = await judgePassCli(...specAuthorityArgs(tmpDir, contentDigest));
+  const [args, deps] = specAuthorityArgs(tmpDir, contentDigest);
+  const payload = await judgePassCli({ ...args, ledgerOut: "./enriched.json" }, deps);
   assert.equal(payload.ok, true);
   assert.equal(payload.actCount, 1, "the finding_conflicts finding is removed; only the valid_compliant one acts");
-  assert.deepEqual(payload.overridden, [{ index: 0, applied: "reject", reason: null }]);
+  const [override] = payload.overridden;
+  assert.equal(payload.overridden.length, 1);
+  assert.deepEqual([override.index, override.judged, override.applied], [0, "act", "reject"]);
+  assert.match(override.reason, /^finding_conflicts /);
+  const [conflicted] = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings;
+  assert.equal(conflicted.judgeReason, override.reason);
+  assert.notEqual(conflicted.judgeReason, "r");
+  assert.match(conflicted.judgeRationale, /relevance act$/);
   assert.equal(payload.act[0].summary, "legit defect");
   assert.deepEqual(payload.specAuthority.findingConflictIndices, [0]);
 });
@@ -2429,6 +2437,7 @@ test("judgePassCli names a draft round 2 low defer that floors to reject as over
   assert.equal(payload.actCount, 0);
   assert.equal(payload.overridden.length, 1);
   assert.equal(payload.overridden[0].index, 0);
+  assert.equal(payload.overridden[0].judged, "defer");
   assert.equal(payload.overridden[0].applied, "reject");
   assert.match(payload.overridden[0].reason, /^low_floor /);
 });
