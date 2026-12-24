@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
+import { parseRefinePlanFileCliArgs } from "../../scripts/refine/refine-plan-file.mjs";
 
 const cliPath = path.resolve("scripts/refine/refine-plan-file.mjs");
 
@@ -78,7 +79,7 @@ describe("refine-plan-file CLI", () => {
     }
   });
 
-  test("idempotent: a second run reproduces the same file with no duplicate sections", async () => {
+  test("a second run on a refined plan fails closed and leaves the file unchanged", async () => {
     const { tempDir, planPath, payloadPath, ghStub } = await setup();
     try {
       const first = await runNode(cliPath, ["--plan-file", planPath, "--payload", payloadPath, "--json"], {
@@ -193,6 +194,7 @@ describe("refine-plan-file CLI", () => {
   });
 
   test("rejects missing --plan-file / --payload", async () => {
+    assert.throws(() => parseRefinePlanFileCliArgs(["--payload", "p.json"]), /requires --plan-file/u);
     const result = await runNode(cliPath, ["--plan-file", "x.md"], {});
     assert.equal(result.code, 1);
     assert.match(result.stderr, /requires --payload/u);

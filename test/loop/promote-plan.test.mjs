@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "bun:test";
@@ -61,7 +62,6 @@ const PR_CREATE_ENTRY = {
 
 async function gitInit(repoDir, env) {
   const sh = async (args) => {
-    const { spawnSync } = await import("node:child_process");
     const r = spawnSync("git", args, { cwd: repoDir, env, encoding: "utf8" });
     assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
   };
@@ -82,7 +82,6 @@ async function setup(plan = READY_PLAN, ghEntries = [PR_CREATE_ENTRY], { withRem
   const repoDir = path.join(tempDir, "repo");
   const stubDir = path.join(tempDir, "stub");
   await writeFile(path.join(tempDir, ".keep"), "", "utf8");
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(repoDir, { recursive: true });
   await mkdir(stubDir, { recursive: true });
   const ghStub = await writeGhStub(stubDir, ghEntries, { logCalls: true });
@@ -91,8 +90,7 @@ async function setup(plan = READY_PLAN, ghEntries = [PR_CREATE_ENTRY], { withRem
     // A real bare remote so the promote path's `git push -u origin <branch>`
     // (the pre-PR push) succeeds against an actual ref store.
     const remoteDir = path.join(tempDir, "remote.git");
-    const { spawnSync } = await import("node:child_process");
-    const init = spawnSync("git", ["init", "-q", "--bare", remoteDir], { env: ghStub.env, encoding: "utf8" });
+    const init =spawnSync("git", ["init", "-q", "--bare", remoteDir], { env: ghStub.env, encoding: "utf8" });
     assert.equal(init.status, 0, init.stderr);
     const add = spawnSync("git", ["remote", "add", "origin", remoteDir], { cwd: repoDir, env: ghStub.env, encoding: "utf8" });
     assert.equal(add.status, 0, add.stderr);
@@ -142,9 +140,14 @@ describe("promote-plan CLI", () => {
       assert.match(body, /Tests pass; CHANGELOG updated\./u);
       assert.doesNotMatch(body, /Closes #\d+/u);
       assert.doesNotMatch(body, /Fixes #\d+/u);
+      // The optional Size estimate section is omitted when the plan has none.
+      assert.doesNotMatch(body, /## Size estimate/u);
+      // No --base and no .devloops: resolveBaseBranch auto-detects the repo's default branch.
+      const baseIdx = call.indexOf("--base");
+      assert.notEqual(baseIdx, -1, `expected --base in gh call: ${call.join(" ")}`);
+      assert.equal(call[baseIdx + 1], "main");
 
       // The plan doc was committed (the spec-of-record), with a head branch.
-      const { spawnSync } = await import("node:child_process");
       const log = spawnSync("git", ["log", "--oneline"], { cwd: repoDir, encoding: "utf8" }).stdout;
       assert.match(log, /promote docs\/phases\/phase-x\.md/u);
       assert.match(log, /link docs\/phases\/phase-x\.md to PR #321/u);
@@ -183,29 +186,10 @@ describe("promote-plan CLI", () => {
     }
   });
 
-  test("a plan without a Size estimate section still promotes (optional; omitted from the PR body)", async () => {
-    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN);
-    try {
-      const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
-        cwd: repoDir,
-        env: ghStub.env,
-      });
-      assert.equal(result.code, 0, result.stderr);
-      const ghLog = (await readFile(ghStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      const call = JSON.parse(ghLog[0]);
-      const bodyIdx = call.indexOf("--body");
-      const body = call[bodyIdx + 1];
-      assert.doesNotMatch(body, /## Size estimate/u);
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-
   test("partial-state re-run: plan already committed at HEAD with no PR recovers (no git_commit_failed)", async () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup();
     try {
       const branch = "promote-plan/phase-x";
-      const { spawnSync } = await import("node:child_process");
       const sh = (args) => {
         const r = spawnSync("git", args, { cwd: repoDir, env: ghStub.env, encoding: "utf8" });
         assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
@@ -292,7 +276,6 @@ describe("promote-plan CLI", () => {
       assert.match(parsed.recovery, /Re-run promote-plan to recover/u);
       assert.match(parsed.recovery, /idempotent/u);
 
-      const { spawnSync } = await import("node:child_process");
       // The branch WAS pushed before the PR-create failure.
       const remoteRefs = spawnSync("git", ["ls-remote", "--heads", "origin"], { cwd: repoDir, env: ghStub.env, encoding: "utf8" }).stdout;
       assert.match(remoteRefs, /refs\/heads\/promote-plan\/phase-x$/mu);
@@ -302,7 +285,6 @@ describe("promote-plan CLI", () => {
 
       // Re-run with a gh stub that now succeeds on `pr create`, against the same
       // repo (partial state on disk). It must recover to ok and open one PR.
-      const { mkdir } = await import("node:fs/promises");
       const stub2Dir = path.join(tempDir, "stub2");
       await mkdir(stub2Dir, { recursive: true });
       const recoverStub = await writeGhStub(stub2Dir, [PR_CREATE_ENTRY], { logCalls: true });
@@ -380,7 +362,6 @@ describe("promote-plan CLI", () => {
       // Install a commit-msg hook that rejects only the link commit (its message
       // carries "to PR #"), so the PR opens and the first commit lands but the
       // link write-back commit fails — exactly the partial-state hazard.
-      const { mkdir, chmod } = await import("node:fs/promises");
       const hookDir = path.join(repoDir, ".git", "hooks");
       await mkdir(hookDir, { recursive: true });
       const hookPath = path.join(hookDir, "commit-msg");
@@ -413,7 +394,6 @@ describe("promote-plan CLI", () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup();
     try {
       // A pre-push hook that rejects only the push of the link commit (its subject carries "to PR #").
-      const { mkdir, chmod } = await import("node:fs/promises");
       const hookDir = path.join(repoDir, ".git", "hooks");
       await mkdir(hookDir, { recursive: true });
       const hookPath = path.join(hookDir, "pre-push");
@@ -501,26 +481,6 @@ describe("promote-plan CLI", () => {
   });
 
   // ── --base resolution (#1368) ─────────────────────────────────────────────
-
-  test("no --base and no .devloops: resolves via resolveBaseBranch to the repo's auto-detected default branch (unset-no-regression)", async () => {
-    const { tempDir, repoDir, planPath, ghStub } = await setup();
-    try {
-      // gitInit() creates the repo on "main" — auto-detect must land on "main",
-      // the same value the prior hardcoded default always used.
-      const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
-        cwd: repoDir,
-        env: ghStub.env,
-      });
-      assert.equal(result.code, 0, result.stderr);
-      const ghLog = (await readFile(ghStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      const call = JSON.parse(ghLog[0]);
-      const baseIdx = call.indexOf("--base");
-      assert.notEqual(baseIdx, -1, `expected --base in gh call: ${call.join(" ")}`);
-      assert.equal(call[baseIdx + 1], "main");
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
 
   test("configured workflow.baseBranch (.devloops) flows through to the create-pr --base when --base is omitted", async () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup();
