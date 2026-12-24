@@ -17,9 +17,10 @@ function isProtected(file) {
 
 // An inherited GIT_DIR or GIT_WORK_TREE would point the reads at another repository.
 // A local replace ref or graft would change the subject or the ancestry that the check reads.
+// GIT_ADVICE keeps the graft-file hint out of refusal reasons; a credential prompt would wait out the timeout.
 const defaultRunGit = (args, { repoRoot }) => execFileSync("git", args, {
   cwd: repoRoot,
-  env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: os.devNull },
+  env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: os.devNull, GIT_ADVICE: "0", GIT_TERMINAL_PROMPT: "0" },
   encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
 });
 

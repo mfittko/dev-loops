@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { HOOK_COMMIT_SUBJECT } from "@dev-loops/core/github/ask-hook-commit";
-import { OPERATOR_PATH_BASE_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY,OPERATOR_PATH_RECOVERY, resolveOperatorPathRefusal } from "../../scripts/github/_operator-path-commits.mjs";
+import { OPERATOR_PATH_BASE_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY, OPERATOR_PATH_RECOVERY, resolveOperatorPathRefusal } from "../../scripts/github/_operator-path-commits.mjs";
 
 const HOOK = ".claude/hooks/a.mjs";
 const WRAPPER = "scripts/github/merge-pr.mjs";
@@ -342,7 +342,8 @@ test("fetches the current default-branch commit that the clone does not have", (
   mergeMain(repo);
   const other = tempDir();
   gitIn(other)("clone", "-q", repo.origin, ".");
-  writeFileSync(path.join(other, "src/x.mjs"), "newer\n");
+  // A newer hook commit on the tip: only the merged commit, never the tip, matches the head.
+  writeFileSync(path.join(other, HOOK), "newer\n");
   gitIn(other)("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-a", "-m", "fix(x): newer");
   gitIn(other)("push", "-q", "origin", "main");
   const newer = gitIn(other)("rev-parse", "HEAD");
@@ -350,6 +351,15 @@ test("fetches the current default-branch commit that the clone does not have", (
   const refs = repo.git("for-each-ref");
   assert.equal(repo.check(), null);
   assert.equal(repo.git("for-each-ref"), refs);
+});
+
+test("an evaluation refusal of the default runner carries no git advice", () => {
+  const repo = makeRepo();
+  repo.git("checkout", "-q", "--orphan", "orphan");
+  repo.commit("chore: orphan");
+  const refusal = repo.check();
+  assert.match(refusal.reason, /could not be evaluated/);
+  assert.doesNotMatch(refusal.reason, /hint:/);
 });
 
 // Runs real git, except for the subcommands in `answers`.
