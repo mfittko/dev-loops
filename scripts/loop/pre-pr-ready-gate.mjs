@@ -31,8 +31,8 @@ escalate outcome proceeds) AND — for a tracker-backed PR
 PR-description contract (Acceptance criteria + Definition of done checklists,
 an explicit Non-goals section, and a Closes #N/Fixes #N reference; issue
 #1863). This is the guard the raw \`gh pr ready\` hook path runs. Also enforces the fail-closed ADR tripwire (issue
-#1867): a PR touching a decision-shaped surface (skills/docs/*-contract.md,
-the shared gate config, or a rule-modality reversal) must add/update a
+#1867): a PR touching a decision-shaped surface (the trigger list is in
+skills/docs/decision-record-contract.md) must add/update a
 docs/decisions/NNNN-*.md record or carry \`adr-tripwire:allow <reason>\` in its
 PR body. The ADR waiver is body-derived and honored identically on this raw
 path. Also enforces the fail-closed

@@ -46,7 +46,7 @@ Optional:
   --out <p>             Also write the result JSON to <p> (no shell redirect).
   -h, --help            Show this help.
 Output (stdout, JSON):
-  { ok, action: "preview"|"submitted", pr, reviewId, reviewUrl, previewBody?, previewSha256?, verified? }
+  { ok, action: "preview"|"submitted", pr, reviewId, reviewNodeId, reviewUrl, previewBody?, previewSha256?, verified? }
 Refusal (stderr, JSON, exit 1):
   { ok: false, error, recovery, reason, observed? }, reason is one of not_pending, head_mismatch, review_head_mismatch, author_mismatch, body_refused, preview_mismatch, verification_failed, comments_unreadable.
 
@@ -207,7 +207,7 @@ export async function runCli(
   const body = composeBody(summary, typeof review.body === "string" ? review.body : "");
   guard(body, `The summary is clean, so the refused line comes from the original report body of review ${options.reviewId}. Open ${reviewUrl} and discard the stale pending review, then ${restage}.`);
   const previewSha256 = previewHash({ reviewId: options.reviewId, head: options.head, body });
-  const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewUrl };
+  const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewNodeId: review.node_id, reviewUrl };
 
   let result;
   if (options.confirmedPreview === undefined) {
