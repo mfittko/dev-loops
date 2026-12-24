@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 
 import { parseCliTokens } from "../cli/primitives.mjs";
 import { isTrustedGraphqlComment, UNTRUSTED_COMMENT_REMEDY } from "./comment-trust.mjs";
+import { parseJsonText } from "./gh.mjs";
+
+export { parseJsonText };
 
 function normalizeId(value, fallback) {
   if (typeof value === "string" && value.trim().length > 0) {
@@ -356,14 +359,6 @@ export async function readInput({ inputPath, stdin = process.stdin } = {}) {
   }
 
   return input;
-}
-
-export function parseJsonText(text, { label } = {}) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(label ? `Invalid JSON from ${label}` : "Invalid JSON input");
-  }
 }
 
 // Renders the one shared { ok: false, error, hint?, recovery? } envelope every

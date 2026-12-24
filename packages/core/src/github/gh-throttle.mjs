@@ -55,13 +55,22 @@ export function resolveMainRoot({ execFile = execFileSync, cwd } = {}) {
   }
 }
 
-/** The configured interval, read once per process; a config load failure uses the schema default. */
-export async function resolveIntervalMs(root, { warn = (message) => process.stderr.write(message), loadConfig } = {}) {
+let settings = {};
+
+/**
+ * Register the application's settings. `loadIntervalMs(root)` returns the configured interval.
+ * `settingsModule` is the URL of a module that makes this same call; the sync slot child preloads it.
+ */
+export function configureGhThrottle({ loadIntervalMs, settingsModule }) {
+  settings = { loadIntervalMs, settingsModule };
+}
+
+/** The configured interval, read once per process; no registered loader or a load failure uses the default. */
+export async function resolveIntervalMs(root, { warn = (message) => process.stderr.write(message), loadIntervalMs = settings.loadIntervalMs } = {}) {
   if (cachedIntervalMs !== undefined) return cachedIntervalMs;
   let value = DEFAULT_GH_MIN_INTERVAL_MS;
   try {
-    const load = loadConfig ?? (await import("../config/config.mjs")).loadDevLoopConfig;
-    const configured = (await load({ repoRoot: root })).config?.queue?.ghMinIntervalMs;
+    const configured = await loadIntervalMs?.(root);
     if (Number.isInteger(configured) && configured >= 0) value = configured;
   } catch (error) {
     // explicit fallback: the schema default, one warning per process (the result is cached)
@@ -198,7 +207,10 @@ const SLOT_SCRIPT = fileURLToPath(new URL("./gh-throttle-slot.mjs", import.meta.
 /** Sync slot taker for `execFileSync` call sites: runs the slot child (in the gh call's env and cwd) and blocks until it exits. */
 export function takeGhSlotSync({ execFile = execFileSync, env, cwd } = {}) {
   try {
-    execFile(process.execPath, [SLOT_SCRIPT], { stdio: ["ignore", "ignore", "pipe"], timeout: SYNC_SLOT_TIMEOUT_MS, env, cwd });
+    const { settingsModule } = settings;
+    // Bun does not percent-decode a file URL given to --import, so it gets the path.
+    const preload = settingsModule ? ["--import", process.versions.bun ? fileURLToPath(settingsModule) : settingsModule] : [];
+    execFile(process.execPath, [...preload, SLOT_SCRIPT], { stdio: ["ignore", "ignore", "pipe"], timeout: SYNC_SLOT_TIMEOUT_MS, env, cwd });
   } catch (error) {
     throw unavailable(`sync slot failed: ${String(error.stderr ?? error.message).trim()}`, error);
   }

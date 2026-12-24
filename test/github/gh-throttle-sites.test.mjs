@@ -92,4 +92,16 @@ describe("direct gh call sites take a throttle slot", () => {
       process.env.NODE_ENV = saved;
     }
   });
+
+  test("the configured interval 0 applies on the async path", async () => {
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    await runChild("gh", ["api", "x"], process.env);
+    assert.ok(!existsSync(slotFile()));
+  });
+
+  test("the configured interval 0 applies on the sync path, in the slot child", async () => {
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    ghExecFileSync("gh", ["api", "x"], { encoding: "utf8" });
+    assert.ok(!existsSync(slotFile()));
+  });
 });

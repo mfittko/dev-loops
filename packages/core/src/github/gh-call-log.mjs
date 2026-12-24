@@ -8,7 +8,6 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { parseMainWorktreePath } from "../loop/worktree-guard.mjs";
 import { withSecondaryLimitBackoff } from "./gh.mjs";
 import { ghExecFileSync, takeGhSlot } from "./gh-throttle.mjs";
 
@@ -19,6 +18,16 @@ const RATE_LIMIT_PATTERN = /rate limit|was submitted too quickly/i;
 const GRAPHQL_GROUPS = new Set(["pr", "issue", "project", "repo", "release"]);
 
 const mainCheckoutByCwd = new Map();
+
+// The first `git worktree list` path that has a commit hash (a bare repository line has none). Same rule as parseMainWorktreePath.
+function mainWorktreePath(listing) {
+  for (const line of listing.split("\n")) {
+    const trimmed = line.trim();
+    const shaAt = trimmed.search(/\s[0-9a-f]{7,64}\b/iu);
+    if (shaAt !== -1) return trimmed.slice(0, shaAt).trim();
+  }
+  return null;
+}
 
 /**
  * Log path: absolute env override (trimmed; blank or relative is ignored),
@@ -31,7 +40,7 @@ export function resolveGhCallLogPath(cwd = process.cwd(), env = process.env) {
   if (mainCheckout === undefined) {
     try {
       const listing = execFileSync("git", ["worktree", "list"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
-      mainCheckout = parseMainWorktreePath(listing) ?? null;
+      mainCheckout = mainWorktreePath(listing);
     } catch { mainCheckout = null; /* not a git checkout */ }
     mainCheckoutByCwd.set(cwd, mainCheckout);
   }

@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, test } from "bun:test";
 
+import { runGitFixture } from "../../../test/_helpers.mjs";
+
+import "../src/config/gh-settings.mjs";
 import { acquireSlot, ghExecFileSync, resetThrottleCache, resolveIntervalMs, resolveMainRoot, takeGhSlot, takeGhSlotSync } from "../src/github/gh-throttle.mjs";
 import { GH_STUB_ATTESTATION_ENV } from "../src/github/test-mode-write-guard.mjs";
 
@@ -200,6 +205,31 @@ describe("gh-throttle", () => {
     assert.throws(() => takeGhSlotSync({ execFile }), { code: "GH_THROTTLE_UNAVAILABLE", message: /boom/ });
   });
 
+  test("the slot child preloads a settings module in a folder whose name has a space", async () => {
+    const dir = path.join(root, "with space");
+    await mkdir(dir);
+    const settingsFile = path.join(dir, "settings.mjs");
+    const marker = path.join(root, "preloaded");
+    await writeFile(settingsFile, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`);
+    // A separate throttle instance: registering here leaves the shared settings untouched.
+    const throttle = await import("../src/github/gh-throttle.mjs?settings-with-space");
+    throttle.configureGhThrottle({ settingsModule: pathToFileURL(settingsFile).href });
+    throttle.takeGhSlotSync({ env: { ...process.env, [GH_STUB_ATTESTATION_ENV]: "1" } });
+    assert.ok(existsSync(marker));
+  });
+
+  test("under Node, the slot child preloads the settings module and applies the configured interval", async () => {
+    // The CLI runs on Node, which gets the module URL for --import; the Bun test process takes the path form.
+    runGitFixture(root, ["init", "-q"]);
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    const script = path.join(root, "take.mjs");
+    const source = (name) => JSON.stringify(new URL(`../src/${name}`, import.meta.url).href);
+    await writeFile(script, `import ${source("config/gh-settings.mjs")};\nimport { takeGhSlotSync } from ${source("github/gh-throttle.mjs")};\ntakeGhSlotSync();\n`);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== GH_STUB_ATTESTATION_ENV));
+    execFileSync(Bun.which("node"), [script], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
+    assert.equal(existsSync(slotFile()), false);
+  });
+
   test("ghExecFileSync forwards the call env and cwd to the slot child", () => {
     let seen;
     const takeSlotSync = (opts) => { seen = opts; };
@@ -265,9 +295,9 @@ describe("gh-throttle", () => {
   test("a config load failure warns exactly once per process", async () => {
     const warnings = [];
     const warn = (message) => warnings.push(message);
-    const loadConfig = async () => { throw new Error("boom"); };
-    assert.equal(await resolveIntervalMs(root, { warn, loadConfig }), 500);
-    await resolveIntervalMs(root, { warn, loadConfig });
+    const loadIntervalMs = async () => { throw new Error("boom"); };
+    assert.equal(await resolveIntervalMs(root, { warn, loadIntervalMs }), 500);
+    await resolveIntervalMs(root, { warn, loadIntervalMs });
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /config load failed/);
   });

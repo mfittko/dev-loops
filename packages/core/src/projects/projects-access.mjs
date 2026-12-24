@@ -18,6 +18,7 @@
 // pagination framework.
 //
 // It imports neither queue orchestration nor repository-root scripts.
+import "../config/gh-settings.mjs";
 import { ghGraphql, resolveOwner } from "../github/gh.mjs";
 import { findProject } from "./resolve-project.mjs";
 
