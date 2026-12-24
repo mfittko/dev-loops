@@ -143,9 +143,8 @@ gitignored, worktree-local `tmp/gate-context` bundle it writes is present for th
   the resolved set omits is recorded as `dropped` with reason `config_disabled`.
   - `dynamic.subtractive` defaults ON: retain relevant angles and record each
     dropped angle's rationale. Enabled `mandatory: true` entries always survive.
-    When explicitly off, use the static pool unchanged. Without a diff, an
-    ordinary caller also keeps the static pool; a floor-aware caller uses the
-    mandatory floor plus justified lenses.
+    When explicitly off, use the static pool unchanged. Without a diff, also
+    use the static pool.
   - `gate:full` forces the full untriered set but retains grouped dispatch.
     To restore the full static per-angle fan-out, disable subtractive selection AND
     set `gates.fanout.mode: per-angle`; `gate:full` alone never selects per-angle dispatch.

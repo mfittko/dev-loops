@@ -26,7 +26,7 @@ async function makeRepo() {
   return dir;
 }
 
-test("detectScope reports the base..head diff scope for the head", async () => {
+test("detectScope reports the base...head diff scope for the head", async () => {
   const dir = await makeRepo();
   try {
     await writeFile(path.join(dir, "a.txt"), "one\n", "utf8");
