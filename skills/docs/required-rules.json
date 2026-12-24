@@ -21,6 +21,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "ADR-RFC-LIFECYCLE",
+      "enforcement": "doc"
+    },
+    {
       "id": "ADR-RFC-TERMINAL",
       "enforcement": "doc"
     },

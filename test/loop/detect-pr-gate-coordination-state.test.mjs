@@ -36,6 +36,7 @@ import { forecastWlocs } from "../../scripts/loop/spec-lint.mjs";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
@@ -4608,13 +4609,15 @@ async function seedCapFixedRepo(repoRoot, { headSha }) {
 }
 
 // threads: -1 seeds one gate thread whose login lookup fails, so the gate thread count is unreadable (-1).
+const FIXTURE_PR_BODY = "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n";
+
 async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, files, threads = 0, resolvedThreads = [], threadFp, threadExtraFp, reviews = [], linkedIssueBody, failedLaterIssue = false }) {
   const threadNodes = Array.from({ length: Math.abs(threads) }, (_, i) => ({ id: `PRRT_${i}`, isResolved: false, isOutdated: false, path: "src/scope.mjs", line: 4, comments: { nodes: [{ id: `PRRC_${i}`, databaseId: 9000 + i, body: `${buildFindingMarker({ fp: threadFp ?? String(i).repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?${threadExtraFp ? `\n${buildFindingMarker({ fp: threadExtraFp, severity: "question", angle: "scope", round: 1 })}` : ""}`, author: { login: "dev-loops-gate[bot]", __typename: "Bot" } }] } }));
   return writeGhStub(tempDir, [
     {
       stdout: JSON.stringify({
         number: 10, state: "OPEN", isDraft, headRefOid: headSha, baseRefName: "main", mergeStateStatus: "CLEAN", ...(files ? { files: files.map((p) => ({ path: p })) } : {}),
-        body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
+        body: FIXTURE_PR_BODY,
         closingIssuesReferences: linkedIssueBody === undefined ? [] : [{ number: 900 }, ...(failedLaterIssue ? [{ number: 901 }] : [])], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
       }) + "\n",
     },
@@ -4744,8 +4747,8 @@ async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft
   const headSha = "abc1234567".repeat(4);
   const findingsDir = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
   await mkdir(findingsDir, { recursive: true });
-  for (const [suffix, { findings, verdict = "findings_present", loggedAt = "2026-11-16T00:00:00.000Z" }] of Object.entries(ledgers)) {
-    await writeSealed(path.join(findingsDir, `${ledgerGate}-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: ledgerGate, headSha, verdict, loggedAt, findings }));
+  for (const [suffix, { findings, verdict = "findings_present", loggedAt = "2026-11-16T00:00:00.000Z", specAuthority }] of Object.entries(ledgers)) {
+    await writeSealed(path.join(findingsDir, `${ledgerGate}-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: ledgerGate, headSha, verdict, loggedAt, findings, specAuthority }));
   }
   const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction });
   const detect = async (extra = {}, envExtra = {}, runtimeEnv = null) => {
@@ -4753,9 +4756,10 @@ async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft
     if (runtimeEnv) runtime.env = { ...runtime.env, ...runtimeEnv };
     return detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, ...extra }, runtime);
   };
-  return { tempDir, headSha, findingsDir, detect };
+  const load = async (envExtra = {}) => loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, buildMockRuntime(await capFixedDetectorEnv(tempDir, { isDraft: true, headSha, draftGateBody: body, ...envExtra }), { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE }));
+  return { tempDir, headSha, findingsDir, detect, load };
 }
-const ACT = { severity: "medium", summary: "fix x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
+const ACT ={ severity: "medium", summary: "fix x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
 const BODY_ACT = { severity: "medium", summary: "PR body lacks non-goals", judgeDisposition: "act", remedyKind: "pr_body" };
 
 for (const gate of ["draft_gate", "pre_approval_gate"]) {
@@ -4783,6 +4787,81 @@ test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all
     const [a, b] = [ACT, second].map(fingerprintFinding);
     assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set([a]) }), { headSha: fixture.headSha, openActCount: 1, blockers: [] });
     assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set([a, b]) }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, operatorClosed: true, blockers: [] });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+const PENDING = { ...ACT, severity: "high", summary: "undecidable", line: 21, pendingHumanDecision: true };
+
+for (const [label, findings, deferred, expected] of [
+  ["a nit-only decidable list returns null at round 2", [{ ...ACT, severity: "nit" }, PENDING], [], null],
+  ["one medium decidable item counts alone", [ACT, PENDING], [], 1],
+  ["every decidable item operator-deferred returns null, never deferredAll", [ACT, PENDING], [ACT], null],
+]) {
+  test(`3056: resolveDraftOpenActList leaves a pending human decision out: ${label}`, async () => {
+    const fixture = await actListFixture({ "": { findings } });
+    try {
+      const prior = "1".repeat(40);
+      await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: "2026-11-13T00:00:00.000Z", findings: [] }));
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
+      const result = await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set(deferred.map(fingerprintFinding)) });
+      assert.deepEqual(result, expected === null ? null : { headSha: fixture.headSha, openActCount: expected, blockers: [] });
+    } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+  });
+}
+
+test("3056: a body-only list beside a pending human decision routes to the operator, never to the converged post", async () => {
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING] } });
+  try {
+    const list = await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha }, { repoRoot: fixture.tempDir, cap: 0 });
+    assert.equal(list.bodyOnly, undefined);
+    assert.deepEqual(list.blockers.map((b) => b.reason), ["pending_human_decision"]);
+    const result = await fixture.detect();
+    assert.equal(result.nextAction, "report_blocked");
+    assert.equal(result.blockedOn, "operator_decision");
+    assert.equal(result.agentRemedy, undefined);
+    assert.ok(result.reason.includes("operator: answer the decision"));
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: an answered spec at the same head releases the operator route to a new draft_gate round", async () => {
+  const specDigest = `sha256:${"d".repeat(64)}`;
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING], specAuthority: { specDigest } } });
+  try {
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
+    const open = await resolveDraftOpenActList({ ...context, currentSpecDigests: [specDigest] }, { repoRoot: fixture.tempDir, cap: 0 });
+    assert.deepEqual(open.blockers.map((b) => b.reason), ["pending_human_decision"]);
+    const result = await fixture.detect();
+    assert.equal(result.nextAction, "run_draft_gate");
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: a failed linked-issue read keeps the pending human decision on the operator route", async () => {
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING], specAuthority: { specDigest: `sha256:${"d".repeat(64)}` } } });
+  try {
+    const result = await fixture.detect({}, { linkedIssueBody: null });
+    assert.equal(result.nextAction, "report_blocked");
+    assert.equal(result.blockedOn, "operator_decision");
+    // The growth brake words the final reason on an unread issue, so the route itself is asserted on the loaded context.
+    const list = await resolveDraftOpenActList(await fixture.load({ linkedIssueBody: null }), { repoRoot: fixture.tempDir, cap: 0 });
+    assert.deepEqual(list?.blockers.map((b) => b.reason), ["pending_human_decision"]);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: an edited linked issue releases the operator route while the PR description keeps the old copy", async () => {
+  const specDigest = specDigestFromBody(FIXTURE_PR_BODY, { prDescription: true });
+  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING], specAuthority: { specDigest } } });
+  try {
+    const editedIssue = "## Acceptance criteria\n\n- [ ] y\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| y holds | tests pass |\n\n## Non-goals\n\n- y\n";
+    const result = await fixture.detect({}, { linkedIssueBody: editedIssue });
+    assert.equal(result.nextAction, "run_draft_gate", result.reason);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3056: a pre_approval_gate list with a declined decidable item and a pending item returns null, never deferredAll", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT, PENDING] } }, { ledgerGate: "pre_approval_gate" });
+  try {
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), null);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
