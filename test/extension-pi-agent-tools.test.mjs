@@ -529,7 +529,7 @@ test("only dev-loop and gate-coordinator render the supervisor reply and wait to
   const targetRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pi-agent-supervisor-"));
   await syncPackagedAgents({ sourceRoot, targetRoot });
   const files = (await readdir(targetRoot)).filter((f) => f.endsWith(".agent.md"));
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 10);
   // Only a role whose source lists the `subagent` token gets `subagent_supervisor` and `bg_wait`.
   const leaf = ["read", "grep", "find", "ls", "bash", "edit", "write"];
   const expected = {
@@ -542,6 +542,7 @@ test("only dev-loop and gate-coordinator render the supervisor reply and wait to
     "quality.agent.md": leaf,
     "refiner.agent.md": leaf,
     "review.agent.md": leaf,
+    "discussion.agent.md": ["read", "grep", "find", "ls", "bash"],
   };
   assert.deepEqual([...files].sort(), Object.keys(expected).sort());
   for (const file of files) {

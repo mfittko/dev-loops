@@ -16,7 +16,7 @@ dev-loops is a workflow toolchain that drives GitHub issues to reviewed, tested 
 
 Type: `C4Context`
 
-The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub reads and writes go through the `gh` CLI that core wraps (`ghJson` in `gh.mjs`). The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 9 files in `agents/` (`ls agents`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/core/src/github/gh.mjs`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
+The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub reads and writes go through the `gh` CLI that core wraps (`ghJson` in `gh.mjs`). The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/core/src/github/gh.mjs`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
 
 ```mermaid
 C4Context
@@ -28,7 +28,7 @@ C4Context
     System(cx, "Codex", "Detected by CODEX_THREAD_ID")
   }
   System_Boundary(dl, "dev-loops") {
-    System(agents, "Agent roles", "9 roles: dev-loop, developer, fixer, judge, review, gate-coordinator, refiner, docs, quality")
+    System(agents, "Agent roles", "10 roles: dev-loop, developer, fixer, judge, review, gate-coordinator, refiner, docs, quality, discussion")
     System(tool, "CLI and scripts", "cli/index.mjs, scripts/")
     System(core, "@dev-loops/core", "Pure decisions and adapters")
   }
