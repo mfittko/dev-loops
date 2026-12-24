@@ -66,7 +66,7 @@ describe("efficiency audit selection (AC2)", () => {
 
     const out = run(["--root", root, "--from", FROM, "--to", TO]);
     assert.equal(out.status, 0);
-    assert.deepEqual(out.json.roles, [{ role: "subagent", agents: 2, tokens: 2, toolCalls: 0, denials: 0 }]);
+    assert.deepEqual(out.json.roles, [{ role: "subagent", agents: 2, tokens: 2, toolCalls: 0, denials: 0, cost: null }]);
   });
 
   it("does not follow a symlinked subagents directory and skips a subagents file", () => {
@@ -97,7 +97,39 @@ describe("efficiency audit roles (AC3)", () => {
     writeAgent(root, "b", { meta: { agentType: "review" }, records: [assistant(INSIDE, "m2", { input: 100, toolUses: [bash("ls")] })] });
 
     const out = run(["--root", root, "--from", FROM, "--to", TO]);
-    assert.deepEqual(out.json.roles, [{ role: "review", agents: 2, tokens: 115, toolCalls: 3, denials: 1 }]);
+    assert.deepEqual(out.json.roles, [{ role: "review", agents: 2, tokens: 115, toolCalls: 3, denials: 1, cost: null }]);
+  });
+});
+
+describe("efficiency audit Pi layout", () => {
+  it("takes the role from the file name, the PR from the run's own bash toolCall and sums the reported cost", () => {
+    const root = tempRoot();
+    const dir = path.join(root, "subagent-artifacts");
+    fs.mkdirSync(dir);
+    const turn = (command, total) => ({
+      version: 1,
+      recordType: "message",
+      timestamp: INSIDE,
+      role: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: command, name: "bash", arguments: { command } }],
+        usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 0, totalTokens: 115, cost: { total } },
+      },
+    });
+    const writeRun = (name, records) => fs.writeFileSync(path.join(dir, name), records.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    const prompt = { timestamp: INSIDE, role: "user", message: { role: "user", content: [{ type: "text", text: "use --pr 1" }] } };
+    writeRun("11111111-aaaa_dev-loop_transcript.jsonl", [prompt, turn("loop gate --pr 42", 0.25), turn("loop gate --pr 43", 0.5)]);
+    writeRun("22222222-bbbb_scout_0_transcript.jsonl", [prompt, turn("ls", 0.125)]);
+    writeRun("11111111-aaaa_dev-loop_output.md", [turn("loop gate --pr 9", 1)]);
+
+    const out = run(["--root", root, "--from", FROM, "--to", TO]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(roleRow(out, "dev-loop"), { role: "dev-loop", agents: 1, tokens: 230, toolCalls: 2, denials: 0, cost: 0.75 });
+    assert.deepEqual(roleRow(out, "scout"), { role: "scout", agents: 1, tokens: 115, toolCalls: 1, denials: 0, cost: 0.125 });
+    assert.deepEqual(prRow(out, "42"), { pr: "42", agents: 1, tokens: 230, toolCalls: 2, denials: 0, cost: 0.75 });
+    assert.equal(prRow(out, "unattributed").tokens, 115);
+    assert.equal(out.json.prs.length, 2);
   });
 });
 
