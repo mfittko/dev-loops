@@ -132,7 +132,7 @@ Output for normal verification or --check (stdout, JSON):
     "actions": [{ threadId | reviewId, ok, step? , error? }] }
   A review-body run reports reviewId entries; its action step is marker_comment_posted.
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint"?: "..." }
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

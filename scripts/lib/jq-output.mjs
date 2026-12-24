@@ -487,7 +487,8 @@ function renderFieldsTsv(result, fieldsSpec) {
   for (const name of names) {
     const has =
       typeof result === "object" && result !== null && Object.prototype.hasOwnProperty.call(result, name);
-    if (!has) {
+    // An own key holding undefined (an absent optional such as `recovery`) is no field either.
+    if (!has || result[name] === undefined) {
       throw new JqFilterError(`unknown field: ${name}`);
     }
     const value = result[name];

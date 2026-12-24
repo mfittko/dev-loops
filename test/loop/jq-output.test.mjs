@@ -290,6 +290,14 @@ test("emitResult: --fields fails closed on an unknown field (exit 2 + stderr env
   assert.match(parsed.error, /unknown field: nope/);
 });
 
+test("emitResult: --fields treats an own property holding undefined as an unknown field", () => {
+  const out = sink();
+  const err = sink();
+  assert.equal(emitResult({ ok: false, error: "e", recovery: undefined }, { fields: "error,recovery", stdout: out, stderr: err }), 2);
+  assert.equal(out.get(), "");
+  assert.match(JSON.parse(err.get().trim()).error, /unknown field: recovery/);
+});
+
 test("emitResult: --fields fails closed on a non-scalar (object/array) field (exit 2)", () => {
   for (const field of ["snapshot", "items"]) {
     const out = sink();

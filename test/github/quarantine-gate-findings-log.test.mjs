@@ -301,6 +301,7 @@ test("emit refuses an already-materialized carry-filtered context built before t
     const emitted = spawnSync("node", [emitCli, "--repo", REPO, "--pr", String(PR), "--gate", GATE, "--head-sha", HEAD, "--pending"], { encoding: "utf8", cwd: dir });
     assert.equal(emitted.status, 1);
     assert.match(emitted.stdout, /GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing/);
+    assert.match(JSON.parse(emitted.stdout).recovery, /adding --pending --carry-forward-plan-file '?\/[^ ]*\.carry-forward-plan\.json'? when the new plan\.carried is not empty/);
   });
 });
 
