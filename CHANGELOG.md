@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.3.0-pre.4
+
+### Added
+
+- A gate verdict shows a `Spec change:` line when the spec differs from the first draft gate round, and the post result holds `specChange` (#2715)
+- `dev-loops loop ui-review-submit` results carry `reviewNodeId`, the review node id that a fixer order takes (#3352)
+- The judge now checks human, Copilot and bot review threads against the spec before the fixer sees them; declined threads get one reply and are resolved (#3717)
+- RFC issues move through four `rfc:*` label states, added to the default label allowlist; loop-grill comments on an RFC issue and leaves its body unchanged (#3915)
+- The developer lane repeats measure and fix on a numeric acceptance row until it holds or a loop stop hands back, and the grill flags such a row without a measurement command (#3932)
+- `decisions.triggerPaths` in `.devloops`: a PR that changes a matching path needs a decision record or an `adr-tripwire:allow` line (#4125)
+- With `refinement.secondModel: pi`, an `--auto` grill on Claude Code asks a second refiner once about open technical questions (#4450)
+- The default label allowlist holds `refine:discuss`, the marker for an issue that needed a second refiner (#4450)
+
+### Changed
+
+- The `holistic` angle and the judge now cover a reachable guard bypass that predates the PR, not only one the PR introduces (#2178)
+- `resolve-gate-dispatch.mjs` no longer prints `angles` or `groups`; read `resolvedAngles` and `fanout.groups` of the gate context (#2377)
+- `resolve-gate-dispatch.mjs` and `detect-change-scope.mjs` drop `rawFilesChanged` and `rawLinesChanged` (#2377)
+- With `--base` and `--head`, gate dispatch measures `base...head`, so a moved base no longer changes the mode (#2377)
+- The dev-loop now routes the body of a human PR review to the fixer and hands back the reviewer login for a re-request (#2548)
+- A gate round keeps fixing its decidable findings while a human spec decision is open, and stops only when no decidable finding remains (#3056)
+- When several angles report one defect in a gate round, the judge acts on one copy and rejects the others; `judge-pass` output names the judge's original disposition for each override (#3159)
+- Gate, fixer and work-order refusals return a `recovery` field with the next command or operator action (#3424)
+- `check-refusal-recovery.mjs` drops `--write-audit` and the refusal audit doc; the baseline is the backlog (#3424)
+- `--fields` refuses a key without a value as an unknown field, and `--jq` `keys`, `length` and `.[]` leave such a key out (#3424)
+
+### Fixed
+
+- A draft PR whose head trips the ADR tripwire now stops before the next `draft_gate` round instead of after it (#2671)
+- Two speed tests no longer fail the npm publish on a busy runner: one limits CPU time per input, the other no longer checks elapsed time (#4452)
+
 ## 1.3.0-pre.3
 
 ### Added
