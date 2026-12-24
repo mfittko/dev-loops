@@ -134,7 +134,7 @@ test("Pi-runtime-only prose is stripped from generated assets but retained in so
   assert.ok(source.includes("maxSubagentDepth"), "source dev-loop.agent.md must retain the Pi-complete frontmatter");
   // The Pi-only prose lives in the keyed harness:pi sections of the coordinator template (ADR 2482), which no mirror carries.
   const template = fs.readFileSync(path.join(repoRoot, "agents/templates/coordinator.md"), "utf8");
-  for (const term of ["contact_supervisor", "subagent_supervisor", "<!-- section: harness:pi -->"]) {
+  for (const term of ["contact_supervisor", "subagent_reply","<!-- section: harness:pi -->"]) {
     assert.ok(template.includes(term), `the coordinator template must retain Pi-complete prose: ${term}`);
     assert.equal(generated.includes(term), false, `generated dev-loop.md must not contain Pi-runtime prose: ${term}`);
   }

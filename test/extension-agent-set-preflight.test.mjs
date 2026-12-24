@@ -28,6 +28,10 @@ function dl(dir) {
 }
 
 const offeredTools = ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent"].map((name) => ({ name }));
+const builtinTools = offeredTools.slice(0, -1);
+// The nine subagent tools of pi-subagents 0.91.0.
+const subagentTools = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume",
+  "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"].map((name) => ({ name }));
 
 async function launch(cwd, input = { agent: "quality" }, toolName = "subagent", tools = offeredTools, {
   getAvailable = () => [], getAll = () => [], model, startChild = () => {},
@@ -130,8 +134,8 @@ for (const {
   { name: "home-relative agent directory is expanded in the refusal at configured ceiling 2", dir: "~/agent", config: '{"maxSubagentDepth":2}', blockedAt: 2 },
   { name: "child process leaves inherited ceiling to Pi", child: "1" },
   { name: "other agents are not blocked", input: { agent: "quality" } },
-  { name: "management action is not a launch", input: { action: "get", agent: "dev-loop" } },
-  { name: "trimmed direct launch with unset action", input: { action: "null", agent: " dev-loop " }, blockedAt: 2, fallback: true },
+  { name: "direct resume is not a launch", toolName: "subagent_resume", input: { id: "run-1", message: "Continue" } },
+  { name: "trimmed direct launch", input: { agent: " dev-loop " }, blockedAt: 2, fallback: true },
   { ...workflowLaunch, name: "fresh workflow launch is blocked at ceiling 2", blockedAt: 2, fallback: true },
   { ...workflowLaunch, name: "fresh workflow launch proceeds at ceiling 3", envDepth: "3" },
   { ...workflowLaunch, name: "workflow resume is not a fresh launch", input: { ...workflowLaunch.input, resume: "run-1" } },
@@ -155,7 +159,8 @@ for (const {
       const sourcePath = registration === "different-package"
         ? installSubagentLoader(agentDir, { packageName: "other" })
         : registration === "relative" ? path.relative(process.cwd(), entry) : entry;
-      const tools = registration === "missing" ? [] : [{ name: "subagent", sourceInfo: { path: sourcePath } }];
+      const tools = registration === "missing" ? []
+        : subagentTools.map((tool) => (tool.name === "subagent" ? { ...tool, sourceInfo: { path: sourcePath } } : tool));
       if (config !== undefined) writeAt(configPath, config);
       const env = {
         HOME: root,
@@ -234,7 +239,63 @@ for (const { name, toolName, nativeChild } of [
       assert.ok(result.reason.includes(file));
       assert.match(result.reason, /unknown_a, unknown_b/);
       assert.match(result.reason, /Install or enable/);
+      assert.doesNotMatch(result.reason, /npm:pi-subagents/);
       assert.equal(starts, 0);
+    }));
+}
+
+async function withDepthThree(fn) {
+  const env = { PI_SUBAGENT_MAX_DEPTH: "3", [NATIVE_PI_CHILD_MARKER]: undefined };
+  const previous = Object.keys(env).map((key) => [key, process.env[key]]);
+  const apply = (entries) => {
+    for (const [key, value] of entries) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  try {
+    apply(Object.entries(env));
+    return await fn();
+  } finally {
+    apply(previous);
+  }
+}
+
+test("the rendered dev-loop agent launches with the tools of pi-subagents 0.91.0", () =>
+  withProject((root) => withDepthThree(async () => {
+    dl(root);
+    renderProjectAgents(root);
+    assert.deepEqual(await launch(root, { agent: "dev-loop" }, "subagent", [...builtinTools, ...subagentTools]), { block: false });
+  })));
+
+for (const toolName of ["subagent", "subagent_launch"]) {
+  test(`${toolName}: a dev-loop launch with the tools of pi-subagents 0.90.0 is refused and names the upgrade`, () =>
+    withProject((root) => withDepthThree(async () => {
+      dl(root);
+      renderProjectAgents(root);
+      const olderTools = [...builtinTools, ...["subagent", "subagent_supervisor", "bg_wait"].map((name) => ({ name }))];
+      const input = toolName === "subagent" ? { agent: "dev-loop" } : { ...workflowLaunch.input, cwd: root };
+      let starts = 0;
+      const result = await launch(root, input, toolName, olderTools, { startChild: () => { starts++; } });
+      assert.equal(result.block, true);
+      assert.match(result.reason, /^unsupported_child_tools:.*subagent_reply/);
+      assert.match(result.reason, /pi-subagents 0\.91\.0 or later.*pi install npm:pi-subagents@0\.91\.0.*restart Pi/);
+      assert.equal(starts, 0);
+    })));
+}
+
+for (const [toolName, input] of [
+  ["subagent_resume", { id: "run-1", message: "Continue" }],
+  ["subagent_workflow", { file: "wave.js" }],
+]) {
+  test(`${toolName} is refused when the rendered set holds raw tool names`, () =>
+    withProject(async (root) => {
+      dl(root);
+      writeAt(path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md"), RAW);
+      const result = await launch(root, input, toolName);
+      assert.equal(result.block, true);
+      assert.match(result.reason, /^agent_set_not_rendered:.*search, execute/);
+      assert.match(result.reason, /provision-worktree\.mjs/);
     }));
 }
 
@@ -247,7 +308,7 @@ const malformedPin = String.raw`model: "local/team\q"`;
 
 for (const {
   name, pin, pinLine = pin === undefined ? undefined : `model: ${JSON.stringify(pin)}`, override, toolName,
-  refused, malformed, action, resume, reads = 1, catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
+  refused, malformed, resume, reads = 1, catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
 } of [
   { name: "unknown rendered pin", pin: "test/missing", refused: "test/missing" },
   { name: "backslash in a rendered pin matches the literal catalogue ID", pin: "local/team\\model", catalogue: escapedCatalogue },
@@ -268,7 +329,6 @@ for (const {
   { name: "null override uses an available rendered pin", override: "null", pin: "test/available" },
   { name: "null override reports the missing rendered pin", override: "null", pin: "test/missing", refused: "test/missing" },
   { name: "null override without a pin inherits", override: "null", reads: 0 },
-  { name: "management action skips the model check", pin: "test/missing", action: "get", reads: 0 },
   { name: "top-level workflow resume skips the model check", pin: "test/missing", toolName: "subagent_launch", resume: "run-1", reads: 0 },
   { name: "exact qualified id wins over date variants", override: "test/family-4-5", catalogue: aliasCatalogue },
   { name: "exact bare id wins over date variants", override: "family-4-5", catalogue: aliasCatalogue },
@@ -301,7 +361,7 @@ for (const {
       let catalogueReads = 0;
       const input = toolName === "subagent_launch"
         ? { ...workflowLaunch.input, agent: "quality", cwd: launchCwd, model: override, resume }
-        : { agent: "quality", model: override, action, task: "Check the change" };
+        : { agent: "quality", model: override, task: "Check the change" };
       const result = await launch(root, input, toolName, offeredTools, {
         getAvailable: () => { catalogueReads++; return catalogue; },
         getAll: () => all,

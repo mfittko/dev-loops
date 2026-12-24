@@ -53,7 +53,7 @@ function decideApprovalDirDeny(toolName: string | undefined, input: { command?: 
   // A relative path reaches the directory without naming it when the session runs inside it.
   if (command !== undefined && isApprovalPath(cwd ?? process.cwd(), env)) id = 'MERGE-ASK-APPROVAL';
   // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
-  const subagent = toolName === 'subagent' || toolName === 'subagent_launch';
+  const subagent = toolName === 'subagent' || !!toolName?.startsWith('subagent_');
   const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
     : subagent ? stringsUnder(input, ['output', 'sessionDir']) : [];
   if (subagent && paths.some((raw) => commandNamesApprovalDir(raw, env))) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
@@ -191,16 +191,16 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', async (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown; path?: unknown } };
-    const direct = toolName === 'subagent';
+    const direct = toolName === 'subagent' || toolName === 'subagent_resume' || toolName === 'subagent_workflow';
     if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
       type Sub = {
-        agent?: unknown; model?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; agentScope?: unknown;
+        agent?: unknown; model?: unknown; resume?: unknown; cwd?: unknown; agentScope?: unknown;
         options?: { cwd?: unknown; agentScope?: unknown; machine?: unknown };
       };
       const sub = (input ?? {}) as Sub;
       const agent = subagentString(sub.agent, direct)?.trim();
-      // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
-      const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
+      // Workflow children mark resumes with a run ID; a direct resume or workflow call names no agent.
+      const fresh = direct || sub.resume === undefined;
       if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && agent === 'dev-loop') {
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
@@ -208,7 +208,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
       if (direct || (fresh && agent)) {
         const launchCwd = subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct);
         // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
-        const placed = direct && fresh && subagentString(sub.options?.machine, direct) !== undefined;
+        const placed = direct && subagentString(sub.options?.machine, direct) !== undefined;
         const discoveryCwd = !placed && launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd;
         const agentScope = subagentString(sub.options?.agentScope, direct) ?? subagentString(sub.agentScope, direct);
         // Preserve the rendered-set check even when a direct call excludes project agents.
@@ -221,7 +221,9 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
             const missing = tools.filter((name) => !offered.has(name));
             if (missing.length) {
               return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
-                + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.';
+                + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.'
+                // Only pi-subagents 0.91.0 and later has `subagent_reply`.
+                + (missing.includes('subagent_reply') ? ' dev-loops needs pi-subagents 0.91.0 or later: run `pi install npm:pi-subagents@0.91.0` and restart Pi.' : '');
             }
             let model = subagentString(sub.model, direct)?.trim();
             if (!model) {
