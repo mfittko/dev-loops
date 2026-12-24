@@ -1278,6 +1278,15 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
   const clusterIds = new Set(enriched.map((_f, i) => clusterOf(i)));
   // Unstamped (legacy) ledgers cluster later (judge-pass and the ledger writer), so the coercion reads the same clusters up front.
   const projectedClusters = stamped ? [] : clusterFindings(enriched, { headSha: validated.headSha }).clusters;
+  // ADR 4177: a second-model finding's `reportedSeverity` is advisory; the judge sets its final severity before any severity rule reads it.
+  for (const d of validated.dispositions) {
+    for (const [i, target] of enriched.entries()) {
+      if (clusterOf(i) !== d.index || target.reportedSeverity === undefined) continue;
+      const severity = normalizeSeverity(d.severity);
+      if (!VALID_SEVERITIES.has(severity)) throw new Error(`judge disposition for cluster ${d.index} needs a severity (${SEVERITY_ORDER.join(", ")}): a second-model finding's reportedSeverity is advisory (ADR 4177) — fail closed`);
+      target.severity = severity;
+    }
+  }
   const originalSeverities = enriched.map((f) => normalizeSeverity(f.severity));
   for (const d of validated.dispositions) {
     if (!clusterIds.has(d.index)) {
