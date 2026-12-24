@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-24 ([issue 3300](https://github.com/mfittko/dev-loops/issues/3300), slice `recorder`).
 
-Amends [ADR 0344](./0344-recorder-hook-judges-literal-spellings.md): the words `decision record` must directly follow a launcher or entrypoint word.
+Amends [ADR 0344](./0344-recorder-hook-judges-literal-spellings.md): the words `decision record` must directly follow a launcher or entrypoint word, and the hook again denies a recorder spelling with an attached redirection (`decision record>x`, `record-operator-decision.mjs>x`).
 
 ## Context
 
