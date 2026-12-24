@@ -8,6 +8,8 @@ Amends [ADR 0295](./0295-operator-decision-recorder.md) (as amended by [ADR 4190
 
 Amends [ADR 0315](./0315-ask-dialog-merge-approval-record.md): the ask hook handles a fourth question kind, which posts a comment and writes no record.
 
+Amends [ADR 0258](./0258-operator-owned-line-registry.md) (decision 5): the gate surface writers also wrap a bare `release v<digit>` run (item 6).
+
 ## Context
 
 A `high` Copilot body finding that the operator decides without a fix needed a hand-posted `operator` marker. That was the last manual operator step. The other steps the recorder plan covered are closed: the merge approval question (ADR 0315) posts `approve merge`, and ADR 3782 made a decision record the agent recovery for the ADR tripwire. Lanes also wrote the operator focus file with no operator decision behind it, and the orchestrator labeled its own call as an operator decision.
@@ -19,7 +21,7 @@ A `high` Copilot body finding that the operator decides without a fix needed a h
 3. The PreToolUse answers guard denies a pre-filled `answers` map next to the question.
 4. `resolveCopilotBodyDisposition` is unchanged. `copilotBodyDispositionRequired` gains `question` beside `markerLine`; it is null when `reviewId` is null.
 5. An operator decision is the operator's answer to the question tool or the operator's own message in the session. The orchestrator never presents its own call as one. A remedy-changing decision goes into the focus file and is recorded through `decision record`. A lane, coordinator or worker hands a needed decision back. This rule is guidance only (`PURPOSE-GUIDANCE-FIRST`).
-6. `wrapOperatorOwnedPhrases` also wraps a bare `release v<digit>` run, so reviewer text such as `` approve `x` release v1.2.3 `` no longer stalls a gate post.
+6. `wrapOperatorOwnedPhrases` also wraps a bare `release v<digit>` run, so reviewer text such as `` approve `x` release v1.2.3 `` no longer stalls a gate post. Two limits are accepted. The wrap also applies to suggested code in `scripts/github/_gate-finding-surface.mjs`: a suggestion that contains `release v<digit>` loses its suggestion block, and fenced code shows backticks. `release 1.2.3` without `v` is not wrapped, although the reader accepts `approve release 1.2.3`.
 
 The dropped recorder kinds `approve-merge`, `adr-allow` and `copilot-disposition` get the unknown-kind refusal. The recorder slice of issue 3300 delivers that change.
 

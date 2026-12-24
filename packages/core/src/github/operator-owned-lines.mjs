@@ -74,7 +74,8 @@ export function findOperatorOwnedLineRefusal(body, { standingAuthorization = fal
 // bare operator-owned phrase in a code span instead of refusing the round. The
 // readers strip code spans, so a wrapped phrase asserts nothing, and a wrapped
 // line-start phrase no longer opens its line. The guard stays strict and every
-// non-gate writer keeps refusing. One pattern per registry entry; the marker
+// non-gate writer keeps refusing. Each registry entry has a pattern, and
+// approve-release has a second one for a bare `release v<digit>` run. The marker
 // pattern also accepts the entity-encoded delimiters the renderers emit.
 const WRAP_RES = Object.freeze([
   /approve\s+merge/gi,
