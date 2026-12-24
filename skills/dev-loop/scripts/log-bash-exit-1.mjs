@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 
 export {
   DEFAULT_OUTPUT_LIMIT,
@@ -13,11 +13,7 @@ export {
 
 import { runCli } from "@dev-loops/core/bash-exit-one";
 
-const invokedAsScript = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
-
-if (invokedAsScript) {
+if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

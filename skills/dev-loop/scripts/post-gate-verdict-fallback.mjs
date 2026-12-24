@@ -24,9 +24,9 @@
 
 import { readFile } from "node:fs/promises";
 import { execFileSync, spawn as defaultSpawn } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const GATE_NAMES = new Set(["draft_gate", "pre_approval_gate"]);
 const VERDICTS = new Set(["clean", "findings_present", "blocked"]);
@@ -637,9 +637,11 @@ export async function runCli(
   return 0;
 }
 
-const invokedAsScript = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
+// Inline copy of `isDirectCliRun`: this script runs where @dev-loops/core is not installed.
+const invokedAsScript = (() => {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+})();
 
 if (invokedAsScript) {
   runCli().catch((error) => {
