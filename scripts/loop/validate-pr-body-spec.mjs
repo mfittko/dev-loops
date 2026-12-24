@@ -11,9 +11,9 @@
  * logic — no parallel validator). Fails closed (non-zero + per-section reason)
  * when any invariant is missing.
  */
-import { readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { loadInputPayload } from "./detect-issue-refinement-artifact.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { validatePrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -102,11 +102,7 @@ export function parseValidatePrBodySpecCliArgs(argv) {
       continue;
     }
     if (token.name === "pr") {
-      const value = requireTokenValue(token, parseError);
-      if (!/^\d+$/.test(value) || Number(value) === 0) {
-        throw parseError("--pr must be a positive integer");
-      }
-      options.pr = Number(value);
+      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
     if (token.name === "input") {
@@ -114,11 +110,7 @@ export function parseValidatePrBodySpecCliArgs(argv) {
       continue;
     }
     if (token.name === "expected-issue") {
-      const value = requireTokenValue(token, parseError);
-      if (!/^\d+$/.test(value) || Number(value) === 0) {
-        throw parseError("--expected-issue must be a positive integer");
-      }
-      options.expectedIssue = Number(value);
+      options.expectedIssue = parsePositiveInteger(requireTokenValue(token, parseError), "--expected-issue", parseError);
       continue;
     }
     if (token.name === "no-issue") {
@@ -127,9 +119,6 @@ export function parseValidatePrBodySpecCliArgs(argv) {
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.help) {
-    return options;
   }
   if (options.noIssue && Number.isInteger(options.expectedIssue)) {
     throw parseError("--no-issue is mutually exclusive with --expected-issue; provide exactly one issue-linkage mode");
@@ -163,15 +152,6 @@ async function fetchPrBody({ repo, pr }, { env = process.env, ghCommand = "gh" }
     throw new Error("Invalid gh pr view payload: missing body");
   }
   return typeof payload.body === "string" ? payload.body : "";
-}
-
-async function loadInputPayload(inputPath) {
-  const text = await readFile(inputPath, "utf8");
-  const payload = parseJsonText(text, { label: `input file ${inputPath}` });
-  if (!payload || typeof payload !== "object") {
-    throw new Error(`Input file ${inputPath} must be a JSON object`);
-  }
-  return payload;
 }
 
 export async function validatePrBodySpecFromOptions(options, { env = process.env, ghCommand = "gh" } = {}) {
