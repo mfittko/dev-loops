@@ -5,7 +5,7 @@
 ## Scope overreach check
 
 ## Default pre-approval gate
-<!-- Resolve angles from config: resolveGateAngles(config, "preApproval") -->
+<!-- List angles with `dev-loops-run --repo-root <checkout> cli/index.mjs gates`, block under `pre-approval gate:`: skip the `requireCi:` line and take the first word of each line indented by exactly two spaces as an angle name (`(no angles configured)` means none). -->
 - configured angle checks: add one bullet per configured pre-approval angle (for example `kiss`, `srp`, `soc`, `deep`, `docs` when defaults apply)
 - fallback note: if parallel execution of the configured review angles is impractical, record why and confirm all configured angles were still covered
 
