@@ -6119,6 +6119,7 @@ async function startWithBody(body, { args = [], facts = {}, devloops, env = {} }
 
 for (const [label, line, options] of [
   ["the line", BASE_LINE, {}],
+  ["a value with the origin/ prefix", "Base branch: `origin/integration/v2`", {}],
   ["text after the closing backtick", `${BASE_LINE} (slice P0-B)\r`, {}],
   ["a grill stop", BASE_LINE, { facts: { comments: [] } }],
   ["a configured workflow.baseBranch, which the line overrides", BASE_LINE, { devloops: "version: 1\nworkflow:\n  baseBranch: other\n" }],
@@ -6135,6 +6136,8 @@ for (const [label, line] of [
   ["two lines", `${BASE_LINE}\nBase branch: \`main\``],
   ["a leading dash", "Base branch: `-x`"],
   ["a leading slash", "Base branch: `/x`"],
+  ["only the origin/ prefix", "Base branch: `origin/`"],
+  ["a leading dash after the origin/ prefix", "Base branch: `origin/-x`"],
   ["two dots", "Base branch: `a..b`"],
   ["a space", "Base branch: `a b`"],
   ["a shell character", "Base branch: `a;rm`"],

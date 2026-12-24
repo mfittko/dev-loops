@@ -497,7 +497,9 @@ function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
   const lines = stripFencedCode(body).match(/^Base branch:.*$/gm) ?? [];
   if (lines.length === 0) return null;
   const values = lines.map((line) => /^Base branch:[ \t]*`([^`]*)`/.exec(line)?.[1] ?? line);
-  if (values.length === 1 && isPlainBranchName(values[0])) return values[0];
+  // Callers prepend origin/, so a value that already carries it is reduced first.
+  const branch = values.length === 1 ? normalizeToBareBranch(values[0]) : "";
+  if (isPlainBranchName(branch)) return branch;
   const recovery = `Leave one \`Base branch:\` line that names a plain branch in backticks, then run \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\` and rerun startup.`;
   throw startupRefusal("base_branch_line_invalid",
     `issue #${issue} needs at most one \`Base branch:\` line with a plain branch name ([A-Za-z0-9._/-], no leading - or /, no ..); found ${JSON.stringify(values)}. ${recovery}`,
