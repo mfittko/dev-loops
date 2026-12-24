@@ -76,6 +76,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/check-retro-tooling.mjs", "standalone — retrospective-tooling check (whole script); its analyzeTranscript export is separately ratcheted as a predicate orphan"],
   ["scripts/loop/spec-context.mjs", "standalone — spec identity and changed-paths step of the gate round, agent-invoked from the gate-coordinator role template (ADR 2482, steps 4 and 13)"],
   ["scripts/loop/check-spawn-timeout.mjs", "standalone — lint for spawned children added without a timeout (developer checklist I1)"],
+  ["scripts/loop/pi-intercom-listener.mjs", "standalone — the orchestrator runs it as a harness background command (MAIN-AGENT-PI-LANE-HANDOFF)"],
   ["scripts/loop/conductor-monitor.mjs", "standalone — agent/operator conductor monitor tool (documented in scripts/README)"],
   ["scripts/loop/detect-refinement-grill-state.mjs", "standalone — refinement-grill state detector, agent-invoked"],
   ["scripts/loop/match-copilot-threads-to-gate-findings.mjs", "standalone — Copilot-thread vs gate-finding matcher (issue #3396), agent/operator-invoked report tool"],
