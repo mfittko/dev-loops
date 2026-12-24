@@ -295,6 +295,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
     assert.ok(refused.stdout.includes(`--prev-head ${priorHead} --head-sha`), refused.stdout);
+    assert.match(JSON.parse(refused.stdout).recovery, /resolve-angle-carry-forward\.mjs .*write-gate-context\.mjs .*--operator-focus-file.*--carried-angles.*plan\.carried\[\]\.angle.*re-run this fan-out/);
     // A refusal leaves no emit-plan (no reviewer prompt emitted).
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
 

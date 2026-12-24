@@ -111,7 +111,7 @@ Optional:
                                there once per successful run, last and atomically (temp file, then hard link; an existing report is never
                                replaced and a later run with the same path refuses): the result with outcome
                                "complete" or "incomplete", or on a refusal other than ci_pending
-                               { ok: false, outcome: "refused", error }. A full-phase order
+                               { ok: false, outcome: "refused", error, recovery? }. A full-phase order
                                derives it as <outputRef>.report (joinRef).
   --tmp-root <path>            Root tmp directory for the checkpoint and the pull
                                receipts (default: the main git worktree's tmp/, so

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rm,symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm,symlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5299,8 +5299,13 @@ test("the toolchain_root_mismatch refusal names its rerun as recovery", async ()
     await mkdir(path.join(dir, "scripts"), { recursive: true });
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
     const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url));
-    const run = await runNode(script, ["--findings-dir", dir, "--repo-root", dir], { cwd: dir });
-    assert.equal(run.code, 1, run.stderr);
-    assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run --repo-root ${dir} scripts/loop/consolidate-fanin.mjs --findings-dir ${dir} --repo-root ${dir}`);
+    // The absolute-script launcher form keeps the cwd, so relative argv paths still resolve.
+    const real = await realpath(dir);
+    for (const root of [dir, "."]) {
+      const run = await runNode(script, ["--findings-dir", dir, "--repo-root", root], { cwd: dir });
+      assert.equal(run.code, 1, run.stderr);
+      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mjs");
+      assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
+    }
   });
 });

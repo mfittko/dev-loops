@@ -546,8 +546,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return 2;
   };
   const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
-  const rebuildContext = `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRootFlag} with --base <the PR's base branch>`;
+  const rebuildContext = `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRootFlag} with --base <the PR's base branch> and the other flags of this round's context build (--harness, --validation-results, --known-findings, --operator-focus-file)`;
   const rebuildAndRerun = `${rebuildContext}, then re-run this fan-out`;
+  const carriedAnglesStep = "adding --carried-angles with the plan.carried[].angle names only when the new plan.carried is not empty";
   // Pre-fan-out CI re-check (GATE-EXEC-GATE-COORDINATOR): a round that fans out on unsettled CI loses its verdict.
   const ciFileArg = flagValue("ci-file");
   if (ciFileArg === "") {
@@ -682,7 +683,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         const prevHead = closedPrior.findLast((log) => priorHeads.has(log.headSha.trim().toLowerCase()))?.headSha.trim().toLowerCase();
         // No closed prior round (blocked, unfinished, or not a complete keyed ledger): no re-gate, dispatch like a first round.
         if (prevHead) {
-          return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree before dispatch — the resolver records the plan this step requires.`, recovery: `run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree, then re-run this fan-out` }, false);
+          return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree before dispatch — the resolver records the plan this step requires.`, recovery: `run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree, then ${rebuildContext}, ${carriedAnglesStep}, then re-run this fan-out` }, false);
         }
       }
     }
@@ -779,7 +780,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (LIFECYCLE_GATES.includes(gate) && carried.size > 0) {
     const cutoff = await latestQuarantineMs({ repo, pr, gate, tmpRoot: ledgerTmpRoot });
     if (cutoff !== null && (await stat(contextPath)).mtimeMs <= cutoff) {
-      return finish({ ok: false, error: `GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing — the gate-context artifact at ${JSON.stringify(contextPath)} carries angles but was built at or before the latest quarantine of this PR and gate; re-run resolve-angle-carry-forward.mjs, then rebuild the context without stale carried angles`, recovery: rebuildAndRerun }, false);
+      return finish({ ok: false, error: `GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing — the gate-context artifact at ${JSON.stringify(contextPath)} carries angles but was built at or before the latest quarantine of this PR and gate; re-run resolve-angle-carry-forward.mjs, then rebuild the context without stale carried angles`, recovery: `run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRootFlag} with --prev-head <the prior round head> from the current-head worktree, then ${rebuildContext}, without repeating the stale --carried-angles and ${carriedAnglesStep}, then re-run this fan-out` }, false);
     }
   }
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0
