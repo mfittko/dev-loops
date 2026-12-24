@@ -38,7 +38,14 @@ gates:
     angles:
       - name: scope
         persona: review
-        prompt: Check whether every changed file belongs in this PR. Flag unrelated or out-of-scope changes. The PR description's scope section is the contract.
+        prompt: >-
+          Check whether every changed file belongs in this PR. Flag unrelated or
+          out-of-scope changes. When the PR has a linked issue, the acceptance
+          criteria, the definition of done and the Non-goals of that issue are
+          the contract: report behavior that no row asks for and no row needs,
+          also when the PR description lists it. Tests, docs and support code
+          that a row needs are not added scope. With no linked issue, the scope
+          section of the PR description is the contract.
       - name: coverage
         developer-checklist:
           - "C1: For every new if, throw, catch, early return or refusal in your diff, add one test that reaches it."
@@ -227,7 +234,13 @@ gates:
           it; an input that only the old form refused. Report such a gap also
           when it predates the change, if the changed or newly routed path can
           reach it. A gap that the spec or the guard's registered rule names as
-          a limit is no finding. If the change is coherent and complete against
+          a limit is no finding. Read each acceptance criterion and each
+          definition-of-done row of the spec literally and find the code or the
+          test that delivers each phrase. Report a phrase with no counterpart,
+          an input or setting that the change reads and never applies, and a
+          literal requirement that the change narrows or makes optional. A row
+          of another slice, and a row that only a gate or merge outcome can
+          meet, is no finding. If the change is coherent and complete against
           the spec, return clean.
     # #1442 (ADR 0041 prose half): required fail-closed deslop angle for prose
     # deliverables. Runs the A/B-contrast-removal deslop step (ab-contrast-
@@ -468,7 +481,13 @@ gates:
           it; an input that only the old form refused. Report such a gap also
           when it predates the change, if the changed or newly routed path can
           reach it. A gap that the spec or the guard's registered rule names as
-          a limit is no finding. If the change is coherent and complete against
+          a limit is no finding. Read each acceptance criterion and each
+          definition-of-done row of the spec literally and find the code or the
+          test that delivers each phrase. Report a phrase with no counterpart,
+          an input or setting that the change reads and never applies, and a
+          literal requirement that the change narrows or makes optional. A row
+          of another slice, and a row that only a gate or merge outcome can
+          meet, is no finding. If the change is coherent and complete against
           the spec, return clean.
       - name: contradiction-lens
         persona: review
