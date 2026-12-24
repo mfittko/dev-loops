@@ -1,6 +1,7 @@
 // Node-id marker rule (#2937 AC16) and the judge finding for a body-only Copilot review.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { buildCopilotDispositionComment } from "../../packages/core/src/github/ask-merge-approval.mjs";
 import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mjs";
 import { buildJudgeFinding, copilotBodyJudgePath, resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mjs";
 
@@ -37,6 +38,26 @@ test("an operator marker with the node id still clears and leaves no judge findi
   assert.equal(feedback.copilotBodyFeedbackUnresolved, false);
   assert.equal(feedback.judgeFinding, null);
   assert.notEqual(feedback.bodyDisposition, null);
+});
+
+// ADR 3300: the comment the ask hook posts is the record the resolver reads.
+const resolveHookComment = (reviewId, headSha) => resolveCurrentHeadBodyFeedback(
+  { repo: "o/r", pr: 1, headSha: HEAD, reviewSummary, reviewThreads: [] },
+  { runChild: async () => ({ code: 0, stderr: "", stdout: `${JSON.stringify({ id: 1, body: buildCopilotDispositionComment({ reviewId, headSha }), user: { login: "alice" }, author_association: "OWNER" })}\n` }) },
+);
+
+test("the hook-posted comment clears a current-head body finding", async () => {
+  const feedback = await resolveHookComment(NODE_ID, HEAD);
+  assert.equal(feedback.copilotBodyFeedbackUnresolved, false);
+  assert.equal(feedback.bodyDisposition.operator, true);
+});
+
+test("the hook-posted comment for another head or another review id keeps the finding blocking", async () => {
+  for (const [reviewId, headSha] of [[NODE_ID, "b".repeat(40)], ["PRR_other", HEAD]]) {
+    const feedback = await resolveHookComment(reviewId, headSha);
+    assert.equal(feedback.copilotBodyFeedbackUnresolved, true, `${reviewId} ${headSha}`);
+    assert.equal(feedback.dispositionRequired.question, `Approve Copilot body disposition for o/r PR #1 review ${NODE_ID} at head ${HEAD}?`);
+  }
 });
 
 // ADR 0237: a zero-file review on the current head reads as unresolved body feedback.

@@ -25,6 +25,7 @@ import {
   COPILOT_DISPOSITION,
   isCopilotErrorReview,
 } from "@dev-loops/core/github/copilot-helpers";
+import { buildCopilotDispositionQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { isSanctionedCopilotReviewerLogin, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { createHash } from "node:crypto";
@@ -217,6 +218,8 @@ export async function resolveCopilotBodyDisposition({ repo, pr, headSha, reviewI
 // The exact operator marker line for a review, and the angle-result-shaped
 // finding the judge adjudicates for a body-only Copilot review.
 const markerLineFor = (reviewId, headSha) => `<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
+// The ask-dialog question that posts that marker line (ADR 3300).
+const questionFor = (repo, pr, reviewId, headSha) => (reviewId ? buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) : null);
 export function buildJudgeFinding(review) {
   const text = typeof review?.body === "string" ? review.body.trim() : "";
   const firstLine = text.split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
@@ -308,13 +311,13 @@ export function reviewHasOwnThread(reviewThreads, reviewId) {
  * `dispositionRequired` names the exit when either flag is set: the review a
  * copilot-body-disposition record must name (`reviewId`, null for an
  * ambiguous tie that no record can clear), its commit, the reason, an optional
- * `reasonCode` and the nullable `markerLine`. It is null when neither flag is
+ * `reasonCode`, the nullable `markerLine` and the nullable ask-dialog `question`. It is null when neither flag is
  * set. Gate coordination reads it as a non-blocking advisory per
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE; the loop detector, request tool and merge
  * path still block on the flags. `judgeFinding` is the finding routed to the
  * judge, or null.
  *
- * @returns {Promise<{ copilotBodyFeedbackUnresolved: boolean, copilotPriorHeadBodyFeedbackUnresolved: boolean, bodyDisposition: object|null, dispositionRequired: { reviewId: string|null, reviewCommitSha: string|null, reason: string, reasonCode?: string, markerLine: string|null }|null, judgeFinding: object|null }>}
+ * @returns {Promise<{ copilotBodyFeedbackUnresolved: boolean, copilotPriorHeadBodyFeedbackUnresolved: boolean, bodyDisposition: object|null, dispositionRequired: { reviewId: string|null, reviewCommitSha: string|null, reason: string, reasonCode?: string, markerLine: string|null, question: string|null }|null, judgeFinding: object|null }>}
  */
 export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, reviewSummary, reviewThreads }, runtime = {}) {
   const settled = { copilotBodyFeedbackUnresolved: false, copilotPriorHeadBodyFeedbackUnresolved: false, bodyDisposition: null, dispositionRequired: null, judgeFinding: null };
@@ -349,6 +352,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
             : "two or more tied current-head Copilot reviews carry body feedback, so no single copilot-body-disposition record can clear it",
           ...(record.reasonCode ? { reasonCode: record.reasonCode, reason: record.reason } : {}),
           markerLine: currentReviewId ? markerLineFor(currentReviewId, headSha) : null,
+          question: questionFor(repo, pr, currentReviewId, headSha),
         },
         judgeFinding,
       };
@@ -367,6 +371,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
         reviewCommitSha,
         reason: "two or more tied latest Copilot reviews carry body-only feedback, so no single copilot-body-disposition record can clear it",
         markerLine: null,
+        question: null,
       },
       // Every tied blocking body reaches the judge: no marker can clear a tie.
       judgeFinding: { angle: COPILOT_BODY_ANGLE, findings: blockingReviews.flatMap((r) => buildJudgeFinding(r).findings) },
@@ -388,6 +393,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
         reason: "the latest Copilot review, on an earlier head, carries body-only feedback with no trusted copilot-body-disposition record",
         ...(record.reasonCode ? { reasonCode: record.reasonCode, reason: record.reason } : {}),
         markerLine: reviewId ? markerLineFor(reviewId, headSha) : null,
+        question: questionFor(repo, pr, reviewId, headSha),
       },
       judgeFinding: buildJudgeFinding(review),
     };
