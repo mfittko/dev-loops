@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules,isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -3491,11 +3491,6 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
   const floorFired = plan !== null && (
     plan.floors.riskPath || plan.floors.sizeOutcome || plan.floors.ambiguity || plan.floors.unclassifiable
   );
-  // A fired floor refuses an explicit --angles override. Selection falls
-  // through to the same tier/dynamic best-effort path as every other diff.
-  // An explicit --angles set still gets the security-seam override.
-  // An explicit empty set is returned unchanged so the writer's empty-selection
-  // refusal still fires; the seam override must not turn it into a non-empty set.
   const staticResult = (recommendedAngles) => ({
     recommendedAngles,
     skippedAngles: [],
@@ -3504,6 +3499,11 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
     addedAngles: [],
     addedReasons: {},
   });
+  // A fired floor refuses an explicit --angles override. Selection falls
+  // through to the same tier/dynamic best-effort path as every other diff.
+  // An explicit --angles set still gets the security-seam override.
+  // An explicit empty set is returned unchanged so the writer's empty-selection
+  // refusal still fires; the seam override must not turn it into a non-empty set.
   if (Array.isArray(explicitAngles) && !floorFired && explicitAngles.length === 0) {
     return staticResult([]);
   }
