@@ -311,9 +311,9 @@ test("the runbook keeps the carry set on a stopped round and resumes a round wit
 });
 
 test("AC1: the runbook states the emit-once rule and how to read the saved emitter output without jq", () => {
-  assert.match(runbook, /without `jq`, use your file-read tool/);
+  assert.match(runbook, /else use your file-read tool/);
   const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
-  assert.match(step, /Never re-run it to view output, also with `--jq`: that breaks the round\./);
+  assert.match(step, /Never re-run it with `--jq` to view output: that breaks the round\./);
 });
 
 test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {

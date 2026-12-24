@@ -14,7 +14,7 @@
 
 You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). The execution context names the round (`target`, `gate` and `headSha`) and, when one exists, the operator focus file as a pinned required read. Read only this template and that context. For a rule ID named here run `grep -n 'rule: <rule ID>' "$D"/*.md`, then read a bounded range. The gate docs in `$D` are canonical; this runbook loosens no rule.
 
-Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER); without `jq`, use your file-read tool. `>` into literal `$W/tmp/` paths is sanctioned.
+Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER); else use your file-read tool. `>` into literal `$W/tmp/` paths is sanctioned.
 
 ## Variables
 
@@ -60,7 +60,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 7. Emit. With `$G/$GATE-$H.emit-plan.json` or its `.prior` sidecar and no findings log (`$T/gate-findings/$SLUG/pr-$N/$GATE-$H.json`), add `--pending`, never a full emission; its all-finished refusal, outside a replacement pass, runs fan-in (step 10) without `--expected-dispatch-units`. After a carry-forward with `CARRIED` or an unfinished reviewer unit, add `--pending` (`--retry-crashed <unit>`: a crashed unit's `name`; `--carry-forward-plan-file "$PLAN"` with carried angles). Else emit in full: a head with a findings log keeps its posted-verdict refusal. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` (Stop conditions) owns the `operator:` retirement. No `FOCUS`: omit it.
    Pass no `--ci-file`. On `draft_gate` the emitter reads current-head CI itself and refuses a non-green head with `ci_not_green` unless `gates.draft` sets `requireCi` false: stop on that refusal.
    `dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --operator-focus-file "$FOCUS" > "$F/emit.json"`
-   Never re-run it to view output, also with `--jq`: that breaks the round. Read `jq -r '.count, .maxConcurrent, (.units[]|.scope,.dispatchPrompt)' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
+   Never re-run it with `--jq` to view output: that breaks the round. Read `jq -r '.count, .maxConcurrent, (.units[]|.scope,.dispatchPrompt)' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Join each wave before the next.
 9. Dispatch and join one wave.
    Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). Pass a non-null model only, and dispatch only on exit 0 (step 12 too).
