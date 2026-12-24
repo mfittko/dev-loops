@@ -41,7 +41,8 @@ before requesting CI/Copilot, and again before merge.
   `Gate: unavailable (<error>)` line and no `Next:` line, `gate` is
   `{ "error": "..." }`, and the exit code stays 0. The gate read is read-only
   (the detector runs with `--read-only`): it posts and edits no PR comment, so a
-  base-merge carry that is not yet recorded prints as an earlier head.
+  base-merge carry that is not yet recorded prints as an earlier head. `Next:`
+  can then name a gate run that a default detector run would not.
 
 ### Deterministic auto-resolve (additive CHANGELOG and root lockfiles)
 

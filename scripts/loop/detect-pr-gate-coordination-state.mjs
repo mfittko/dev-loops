@@ -100,7 +100,8 @@ Optional:
                   yet recorded reports at its earlier head), write no Copilot
                   body judge file and no coordination snapshot, read no local
                   conflict files and skip the stale or exited runner claim
-                  refusal. The terminal runner release is unchanged.
+                  refusal. The base ref fetch and the terminal runner release
+                  are unchanged.
   --operator-focus-file <path>
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
