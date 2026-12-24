@@ -8,12 +8,90 @@ import { join } from "node:path";
 import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
-function stubGh({ code = 0, stdout, stderr = "" } = {}) {
-  return makeGhStub(
-    [{ code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr }],
-    { repeatLastOnOverflow: true },
-  );
+function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
+  const create = { code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr };
+  return makeGhStub(code === 0 ? [create, list] : [create], { repeatLastOnOverflow: true });
 }
+
+const NEW_TITLE = "MERGE_PR_OWNER hook denies a review agent's read-only command that only names merge-pr.mjs";
+
+const listOf = (...issues) => ({
+  stdout: JSON.stringify(issues.map(([number, title]) => ({ number, title, state: "OPEN", labels: [] }))),
+});
+
+async function runDuplicateCheck(title, list) {
+  const { run, calls } = stubGh({ list });
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(
+    ["--repo", "o/n", "--title", title, "--body", "b"],
+    { run, stdout, stderr, detectOriginSlug: () => "consumer/app" },
+  );
+  return { code, calls, out: JSON.parse(stdout.get()), stderr: stderr.get() };
+}
+
+test("runCli: reports the overlapping open title, leaves out the unrelated one and the new issue itself", async () => {
+  const { code, calls, out, stderr } = await runDuplicateCheck(NEW_TITLE, listOf(
+    [42, NEW_TITLE],
+    [7, "fix(hooks): the MERGE_PR_OWNER hook denies a read-only grep that names the merge script"],
+    [8, "feat(intake): add a board column"],
+  ));
+  assert.equal(code, 0);
+  assert.deepEqual(out.duplicateCheck, {
+    ok: true,
+    candidates: [{ number: 7, title: "fix(hooks): the MERGE_PR_OWNER hook denies a read-only grep that names the merge script" }],
+  });
+  assert.deepEqual(calls.map((args) => args.slice(0, 2)), [["issue", "create"], ["issue", "list"]]);
+  assert.deepEqual(calls[1], ["issue", "list", "--repo", "o/n", "--state", "open", "--limit", "500", "--json", "number,title,state,labels"]);
+  const note = stderr.split("\n").filter((line) => line.includes("duplicate"));
+  assert.equal(note.length, 1);
+  assert.match(note[0], /#7 "fix\(hooks\): the MERGE_PR_OWNER/);
+  assert.match(note[0], /edit-issue\.mjs --state closed --reason not_planned/);
+  assert.doesNotMatch(note[0], /#42|#8/);
+});
+
+test("runCli: the tokenizer ignores a conventional prefix, short words, numbers and case", async () => {
+  const { out } = await runDuplicateCheck("feat!: Refresh stale branch 4422 for the bot", listOf(
+    [3, "fix(loop)!: refresh STALE branch 1999 on a PR"],
+    [4, "docs: refresh stale branch"],
+    [5, "chore: 4422 the for bot"],
+  ));
+  assert.deepEqual(out.duplicateCheck.candidates.map((c) => c.number), [3, 4]);
+});
+
+test("runCli: a title with an empty token set yields no candidates", async () => {
+  const { out, stderr } = await runDuplicateCheck("fix: the bot 1234", listOf([3, "fix: the bot 1234"]));
+  assert.deepEqual(out.duplicateCheck, { ok: true, candidates: [] });
+  assert.doesNotMatch(stderr, /duplicate/);
+});
+
+test("runCli: sorts candidates by overlap, then number, keeps 5 and includes an overlap of exactly 0.5", async () => {
+  const { out } = await runDuplicateCheck("alpha bravo charlie delta", listOf(
+    [20, "alpha bravo"],
+    [19, "alpha bravo charlie"],
+    [18, "alpha bravo charlie delta"],
+    [11, "alpha bravo charlie"],
+    [10, "alpha bravo"],
+    [9, "alpha bravo"],
+    [1, "alpha echo"],
+  ));
+  assert.deepEqual(out.duplicateCheck.candidates.map((c) => c.number), [18, 11, 19, 9, 10]);
+});
+
+test("runCli: a failed list call still reports the created issue and skips the check", async () => {
+  const { code, out, stderr } = await runDuplicateCheck("T", { code: 1, stderr: "rate\nlimited" });
+  assert.equal(code, 0);
+  assert.equal(out.issueNumber, 42);
+  assert.equal(out.duplicateCheck.ok, false);
+  assert.match(out.duplicateCheck.reason, /gh issue list failed: rate\s+limited/);
+  assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
+});
+
+test("runCli: --help documents duplicateCheck", async () => {
+  const stdout = captureStream();
+  assert.equal(await runCli(["--help"], { stdout }), 0);
+  assert.match(stdout.get(), /duplicateCheck/);
+});
 
 test("parseCreateIssueCliArgs: requires --repo and --title", () => {
   assert.throws(() => parseCreateIssueCliArgs(["--repo", "o/n", "--body", "b"]), /requires both --repo/);
