@@ -3,14 +3,15 @@
  * Apply a thread-mode judge verdict (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX): write the capture without the declined threads for the
  * fixer and print the replies the coordinator posts. Reads only the pinned plan and its reads, so a rerun gives the same result.
  */
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { VALID_SEVERITIES, normalizeSeverity, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
+import { WorkOrderRefusal, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
 import { normalizeOperatorFocus } from "./_operator-focus.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
@@ -29,6 +30,12 @@ class Refusal extends Error {
 }
 
 const readJsonFile = async (file) => JSON.parse(await readFile(file, "utf8"));
+
+// Through a symlinked directory one file has two paths, so compare the real parent directory.
+const realTarget = async (file) => path.join(await realpath(path.dirname(file)), path.basename(file));
+
+// Longer than the minimum dismissal reason of reply-resolve-review-thread.mjs, so a short rationale never refuses the reply.
+const DECLINE_PREFIX = "Declined after the thread judge pass: ";
 
 function operatorDisposition(decision) {
   const text = decision.trim().toLowerCase();
@@ -50,18 +57,19 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
   const plan = await readJsonFile(planFile).catch(() => null);
   const order = plan?.workOrder;
   const reemit = `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${order?.target?.repo ?? "<owner/name>"} --pr ${order?.target?.pr ?? "<n>"} --unresolved --bodies --output <path>, then dev-loops-run scripts/loop/emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <current head> --threads-file <path> --spec-file <spec> --identity-file <identity> (spec-context.mjs at the current head)`;
-  if (order?.role !== "judge" || order.threadMode !== true) throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable thread-mode judge emit plan`, reemit);
-  const verdictPath = order.outputRefs[0];
+  const verdictPath = order?.outputRefs?.[0];
+  if (order?.role !== "judge" || order.threadMode !== true || !Array.isArray(order.outputRefs) || order.outputRefs.length !== 1 || typeof verdictPath !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable thread-mode judge emit plan`, reemit);
   const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then re-run apply-thread-judge.mjs with the same --plan`;
 
-  const delivery = await verifyPulledResult({ resultPath: verdictPath, receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
-  if (!delivery.ok) throw new Refusal(delivery.reason, `judge delivery evidence failed (${delivery.reason}) for ${verdictPath}: a verdict counts only after a matching pull of ${plan.workOrderRef}`, redispatch);
-  if (workOrderDigest(order) !== plan.workOrderDigest || materializationHash(renderWorkOrder(order, plan.executionIdentity)) !== delivery.receipt.materializationHash) {
-    throw new Refusal("plan_integrity", `--plan ${planPath} does not reproduce the work order execution ${plan.executionIdentity} pulled`, reemit);
-  }
+  // A replaced plan refuses first: a re-dispatch of its work order can never become applicable.
   const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
   if (current?.newestPlanPath) throw new Refusal("plan_superseded", current.stale, `dispatch and apply the newest emission: --plan ${current.newestPlanPath}`);
   if (order.headSha !== headSha) throw new Refusal("head_moved", `--plan ${planPath} judged head ${order.headSha}, not --head-sha ${headSha}`, reemit);
+  const delivery = await verifyPulledResult({ resultPath: verdictPath, receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
+  if (!delivery.ok) throw new Refusal(delivery.reason, `judge delivery evidence failed (${delivery.reason}) for ${verdictPath}: a verdict counts only after a matching pull of ${plan.workOrderRef}`, delivery.recovery ?? redispatch);
+  if (workOrderDigest(order) !== plan.workOrderDigest || materializationHash(renderWorkOrder(order, plan.executionIdentity)) !== delivery.receipt.materializationHash) {
+    throw new Refusal("plan_integrity", `--plan ${planPath} does not reproduce the work order execution ${plan.executionIdentity} pulled`, reemit);
+  }
   if (!current || current.stale || current.workOrderDigest !== plan.workOrderDigest) throw new Refusal("plan_stale", current?.stale ?? `no checkout holds the plan of ${plan.workOrderRef}`, reemit);
 
   let verdict;
@@ -89,15 +97,16 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
     const disposition = operator ?? judgeDisposition(entry, atRoundCap);
     if (disposition === "act") continue;
     const why = operator ? `Operator decision: ${decision}` : entry.rationale.trim();
-    declined.push(disposition === "defer"
-      ? { threadId, disposition: "deferred", body: `${why}\n\nFollow-up: ${(entry.followUpDraft?.title ?? entry.title).trim()}` }
-      : { threadId, disposition: "rejected", body: why });
+    const followUp = disposition === "defer" ? `\n\nFollow-up: ${(entry.followUpDraft?.title ?? entry.title).trim()}` : "";
+    // The reply writer refuses a bare issue or PR id.
+    declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: neutralizeBareIssuePrIds(`${DECLINE_PREFIX}${why}${followUp}`) });
   }
 
   const declinedThreadIds = declined.map((item) => item.threadId);
   const threads = capture.threads.filter((thread) => !declinedThreadIds.includes(thread.threadId));
   const outPath = path.resolve(cwd, out);
-  if ([planFile, verdictPath, ...order.requiredReads.map((read) => read.path)].includes(outPath)) throw new Refusal("out_overwrites_source", `--out ${out} is a source of this run`, "re-run with a --out path of its own");
+  const sources = await Promise.all([planFile, verdictPath, ...order.requiredReads.map((read) => read.path)].map(realTarget));
+  if (sources.includes(await realTarget(outPath))) throw new Refusal("out_overwrites_source", `--out ${out} is a source of this run`, "re-run with a --out path of its own");
   const tempPath = `${outPath}.tmp-${process.pid}`;
   await writeFile(tempPath, `${JSON.stringify({ ...capture, threads, declinedThreadIds }, null, 2)}\n`);
   await rename(tempPath, outPath);
@@ -128,8 +137,9 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   try {
     return emit(await applyThreadJudge({ planPath: values.plan, headSha: values["head-sha"].toLowerCase(), out: values.out, atRoundCap: values["at-round-cap"] === true, cwd, receiptTmpRoot }));
   } catch (error) {
-    if (!(error instanceof Refusal)) throw error;
-    return emit({ ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery });
+    if (!(error instanceof Refusal) && !(error instanceof WorkOrderRefusal)) throw error;
+    const recovery = error.recovery ?? "re-run capture-review-threads.mjs, then emit-judge-work-order.mjs --threads-file at the current head, and apply the new plan";
+    return emit({ ok: false, refusal: error.refusal, error: error.message, recovery });
   }
 }
 

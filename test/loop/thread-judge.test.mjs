@@ -1,9 +1,11 @@
 // Thread-mode judge: external review threads are judged before the fixer (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, realpath, utimes, writeFile } from "node:fs/promises";
+import { readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
+import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mjs";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mjs";
@@ -83,6 +85,7 @@ test("thread mode pins every non-gate thread with its path and line, and no gate
     assert.match(plan.workOrder.outputRefs[0], new RegExp(`gate-judge/o-r/pr-7/external_threads-${HEAD}/j[^/]+/judge-verdict\\.json$`));
     const text = await readFile(plan.promptPath, "utf8");
     assert.ok(text.includes("Possible null deref.") && !text.includes("A gate finding."));
+    assert.ok(text.includes(`"checkoutRoot": ${JSON.stringify(root)}`), "the order renders the code locator");
   });
 });
 
@@ -131,6 +134,7 @@ test("the pull serves a thread-mode work order and refuses one without its reads
   });
 });
 
+const PREFIX = "Declined after the thread judge pass: ";
 const THREE = [entry(0), entry(1, { disposition: "defer" }), entry(2, { disposition: "reject" })];
 
 test("apply keeps act threads and gate threads in --out and lists each declined thread once with its rationale", async () => {
@@ -139,9 +143,21 @@ test("apply keeps act threads and gate threads in --out and lists each declined 
     const result = await apply();
     assert.deepEqual(await keptIds(out), ["T_human", "T_gate"]);
     assert.deepEqual(result.declined, [
-      { threadId: "T_copilot", disposition: "deferred", body: "rationale 1\n\nFollow-up: follow up 1" },
-      { threadId: "T_bot", disposition: "rejected", body: "rationale 2" },
+      { threadId: "T_copilot", disposition: "deferred", body: `${PREFIX}rationale 1\n\nFollow-up: follow up 1` },
+      { threadId: "T_bot", disposition: "rejected", body: `${PREFIX}rationale 2` },
     ]);
+  });
+});
+
+test("a declined body passes the reply guards: no bare issue id and never below the dismissal minimum", async () => {
+  await withDir(async (root) => {
+    const { apply } = await judged(root, [entry(0, { disposition: "defer", rationale: "See #12.", followUpDraft: { title: "Track ##34", body: "b" } }), entry(1, { disposition: "reject", rationale: "No." }), entry(2)]);
+    const bodies = (await apply()).declined.map((item) => item.body);
+    assert.deepEqual(bodies, [`${PREFIX}See 12.\n\nFollow-up: Track 34`, `${PREFIX}No.`]);
+    for (const body of bodies) {
+      assert.equal(guardCommentBodyNoIssuePrIds(body), body);
+      assert.equal(validateResolutionMessage(body).hasDismissalReason, true);
+    }
   });
 });
 
@@ -165,7 +181,7 @@ test("apply declines a medium thread below the round cap and keeps it with --at-
 test("apply records a judge defer of a nit thread as rejected", async () => {
   await withDir(async (root) => {
     const { apply } = await judged(root, [entry(0, { disposition: "defer", severity: "nit" }), entry(1), entry(2)]);
-    assert.deepEqual((await apply()).declined, [{ threadId: "T_human", disposition: "rejected", body: "rationale 0" }]);
+    assert.deepEqual((await apply()).declined, [{ threadId: "T_human", disposition: "rejected", body: `${PREFIX}rationale 0` }]);
   });
 });
 
@@ -175,8 +191,8 @@ test("an operator thread disposition decides its thread whatever the judge retur
     const { apply, out } = await judged(root, [entry(0, { severity: "high" }), entry(1, { disposition: "reject" }), entry(2, { severity: "medium" })], { focus });
     const result = await apply({ atRoundCap: true });
     assert.deepEqual(result.declined, [
-      { threadId: "T_human", disposition: "rejected", body: "Operator decision: reject: we keep the name" },
-      { threadId: "T_bot", disposition: "deferred", body: "Operator decision: defer\n\nFollow-up: title 2" },
+      { threadId: "T_human", disposition: "rejected", body: `${PREFIX}Operator decision: reject: we keep the name` },
+      { threadId: "T_bot", disposition: "deferred", body: `${PREFIX}Operator decision: defer\n\nFollow-up: title 2` },
     ]);
     assert.deepEqual(await keptIds(out), ["T_copilot", "T_gate"]);
     assert.deepEqual(JSON.parse(await readFile(out, "utf8")).declinedThreadIds, ["T_human", "T_bot"]);
@@ -266,6 +282,55 @@ test("apply refuses a plan for an earlier head with head_moved", async () => {
   await withDir(async (root) => {
     const { apply, out } = await judged(root, THREE);
     await refused(apply({ headSha: "e".repeat(40) }), "head_moved", /capture-review-threads\.mjs.*emit-judge-work-order\.mjs/s);
+    assert.equal(existsSync(out), false);
+  });
+});
+
+test("apply refuses head_moved before the delivery checks when the judge wrote no verdict", async () => {
+  await withDir(async (root) => {
+    const { apply } = await judged(root, null);
+    await refused(apply({ headSha: "e".repeat(40) }), "head_moved", /capture-review-threads\.mjs/);
+    await refused(apply(), "result_missing", /re-dispatch the judge/);
+  });
+});
+
+test("apply takes the recovery of the delivery check when it names one", async () => {
+  await withDir(async (root) => {
+    const plan = await emitThreadJudgeWorkOrder(await seed(root));
+    await refused(applyThreadJudge({ planPath: plan.planPath, headSha: HEAD, out: "out.json", cwd: root, receiptTmpRoot: path.join(root, "tmp") }), "receipt_missing", /pull-work-order\.mjs/);
+  });
+});
+
+test("apply refuses a plan with missing or malformed outputRefs as invalid_plan", async () => {
+  await withDir(async (root) => {
+    const { apply, plan } = await judged(root, THREE);
+    const broken = path.join(root, "broken-plan.json");
+    for (const outputRefs of [undefined, [], "x", [7], ["a", "b"]]) {
+      await writeFile(broken, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, outputRefs } }));
+      await refused(apply({ planPath: broken }), "invalid_plan", /emit-judge-work-order\.mjs/);
+    }
+  });
+});
+
+test("apply refuses an --out that reaches a source through a symlinked directory", async () => {
+  await withDir(async (root) => {
+    const { apply } = await judged(root, THREE);
+    await symlink(root, path.join(root, "alias"));
+    await refused(apply({ out: "alias/threads.json" }), "out_overwrites_source", /--out path of its own/);
+  });
+});
+
+test("the CLI prints a work-order refusal and exits 1", async () => {
+  await withDir(async (root) => {
+    const { plan, out } = await judged(root, THREE);
+    const copy = path.join(root, "plan-copy.json");
+    await writeFile(copy, await readFile(plan.planPath));
+    await writeFile(plan.planPath, "{");
+    const { code, stdout } = await captured(() => applyMain(["--plan", copy, "--head-sha", HEAD, "--out", out], { cwd: root, receiptTmpRoot: path.join(root, "tmp") }));
+    assert.equal(code, 1, stdout);
+    const payload = JSON.parse(stdout);
+    assert.equal(payload.refusal, "local_materialization_integrity_failure");
+    assert.match(payload.recovery, /emit-judge-work-order\.mjs --threads-file/);
     assert.equal(existsSync(out), false);
   });
 });

@@ -129,7 +129,7 @@ After writing your verdict artifacts, return:
 
 ## Thread mode
 
-<!-- rule-ref: EXTERNAL-REVIEW-JUDGE-BEFORE-FIX --> `EXTERNAL-REVIEW-JUDGE-BEFORE-FIX`: when your execution context has `threadMode: true`, the findings are its `threads` list, the external review threads of this pickup, and there is no `findings`, `evidence` or `pr-body` read. Each numbered thread is one cluster, and `index` is its list number. `severity` (`high`, `question`, `medium`, `low` or `nit`) is required on every disposition, and you set it yourself. Write only `outputRefs[0]` and no spec-authority verdict: the Judgment lines on two artifacts and on the check-judge-decision run are for gate rounds only. An `operator-focus` read, when present, records the operator's per-thread decisions.
+<!-- rule-ref: EXTERNAL-REVIEW-JUDGE-BEFORE-FIX --> `EXTERNAL-REVIEW-JUDGE-BEFORE-FIX`: when your execution context has `threadMode: true`, the findings are its `threads` list, the external review threads of this pickup, and there is no `findings`, `evidence` or `pr-body` read. Each numbered thread is one cluster, and `index` is its list number. `checkoutRoot` is the absolute root of the checkout of this run; it is the code locator, so read each thread `path` under it. `severity` (`high`, `question`, `medium`, `low` or `nit`) is required on every disposition, and you set it yourself. Write only `outputRefs[0]` and no spec-authority verdict: the Judgment lines on two artifacts and on the check-judge-decision run are for gate rounds only. An `operator-focus` read, when present, records the operator's per-thread decisions.
 
 ## Judgment
 
