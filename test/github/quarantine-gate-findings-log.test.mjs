@@ -301,6 +301,40 @@ test("emit refuses an already-materialized carry-filtered context built before t
     const emitted = spawnSync("node", [emitCli, "--repo", REPO, "--pr", String(PR), "--gate", GATE, "--head-sha", HEAD, "--pending"], { encoding: "utf8", cwd: dir });
     assert.equal(emitted.status, 1);
     assert.match(emitted.stdout, /GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing/);
+    const { recovery } = JSON.parse(emitted.stdout);
+    assert.doesNotMatch(recovery, /--prev-head|resolve-angle-carry-forward/);
+    assert.match(recovery, /without --carried-angles, then re-run this fan-out without --pending and --carry-forward-plan-file$/);
+  });
+});
+
+test("the quarantine recovery names the surviving prior head of a valid carry-forward plan", async () => {
+  await withRepo(async (dir) => {
+    const survivor = "e".repeat(40);
+    const ctx = path.join(dir, "tmp", "gate-context", "o-r", "pr-7");
+    await mkdir(ctx, { recursive: true });
+    await writeFile(path.join(ctx, `${GATE}-${HEAD}.briefing-prefix.txt`), "## prefix\n", "utf8");
+    await writeFile(path.join(ctx, `${GATE}-${HEAD}.briefing-volatile.txt`), "# volatile\n", "utf8");
+    const contextFile = path.join(ctx, `${GATE}-${HEAD}.json`);
+    await writeFile(contextFile, JSON.stringify({
+      fanout: {
+        groups: [{ name: "contradiction-lens", angles: ["contradiction-lens"] }], pendingGroups: [],
+        preflight: { carriedAngles: ["contradiction-lens"] },
+      },
+    }), "utf8");
+    const past = new Date(Date.now() - 60000);
+    await utimes(contextFile, past, past);
+    await writeFile(path.join(dir, ".devloops"), `version: 1\ngates:\n  preApproval:\n    angles:\n      - name: "contradiction-lens"\n        persona: review\n        prompt: Review the angle.\n`, "utf8");
+    await seed(dir);
+    await run(dir);
+    const survivorLog = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: survivor, tmpRoot: "tmp" }));
+    await writeFile(survivorLog, JSON.stringify({ headSha: survivor, gate: GATE, repo: REPO, pr: PR, verdict: "clean", findings: [] }), "utf8");
+    const later = new Date(Date.now() + 5000);
+    await utimes(survivorLog, later, later);
+    await writeFile(path.join(dir, buildCarryForwardPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD, tmpRoot: "tmp" })), JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD, prevHead: survivor, carried: [] }), "utf8");
+    const emitted = spawnSync("node", [emitCli, "--repo", REPO, "--pr", String(PR), "--gate", GATE, "--head-sha", HEAD, "--pending"], { encoding: "utf8", cwd: dir });
+    assert.equal(emitted.status, 1);
+    assert.match(emitted.stdout, /GATE-EXEC-FINDINGS-LOG-QUARANTINE: refusing/);
+    assert.ok(JSON.parse(emitted.stdout).recovery.includes(`--prev-head ${survivor} --head-sha ${HEAD}`), emitted.stdout);
   });
 });
 

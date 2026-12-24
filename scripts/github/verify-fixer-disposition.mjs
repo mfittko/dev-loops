@@ -111,7 +111,7 @@ Optional:
                                there once per successful run, last and atomically (temp file, then hard link; an existing report is never
                                replaced and a later run with the same path refuses): the result with outcome
                                "complete" or "incomplete", or on a refusal other than ci_pending
-                               { ok: false, outcome: "refused", error }. A full-phase order
+                               { ok: false, outcome: "refused", error, recovery? }. A full-phase order
                                derives it as <outputRef>.report (joinRef).
   --tmp-root <path>            Root tmp directory for the checkpoint and the pull
                                receipts (default: the main git worktree's tmp/, so
@@ -132,7 +132,7 @@ Output for normal verification or --check (stdout, JSON):
     "actions": [{ threadId | reviewId, ok, step? , error? }] }
   A review-body run reports reviewId entries; its action step is marker_comment_posted.
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint"?: "..." }
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -414,8 +414,8 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     // A PR-body item is not an act item here (ADR 0271), so its records are not checked; the next gate round verifies the body.
     const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
     // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
-    const recovery = `; recovery: the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
-    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}${recovery}`);
+    const recovery = `the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
+    if (gaps.length > 0) throw Object.assign(new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}; recovery: ${recovery}`), { recovery });
   }
   return {
     handoff,
@@ -549,7 +549,7 @@ export async function verifyFixerDisposition(options, deps = {}) {
     result = await verifyFixerDispositionCore(options, deps);
   } catch (error) {
     // The original refusal always propagates; a failed publish must not replace it. A ci_pending refusal publishes nothing: the rerun after CI settles publishes the one final report.
-    if (!error?.ciPending) await publishReport(options.reportPath, { ok: false, outcome: "refused", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
+    if (!error?.ciPending) await publishReport(options.reportPath, { ok: false, outcome: "refused", error: error instanceof Error ? error.message : String(error), recovery: typeof error?.recovery === "string" ? error.recovery : undefined }).catch(() => {});
     throw error;
   }
   await publishReport(options.reportPath, { ...result, outcome: result.complete ? "complete" : "incomplete" });
@@ -622,10 +622,10 @@ async function verifyFixerDispositionCore(
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
-        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
+        ? `run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
         : "";
       const orderRead = orderCiUnreadable ? ` (the CI of order head ${orderHeadSha} could not be read)` : "";
-      throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery}`), code === "ci_pending" ? { ciPending: true } : {});
+      throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery && `; recovery: ${recovery}`}`), code === "ci_pending" ? { ciPending: true, recovery } : {});
     }
   }
   if (!options.check) {
@@ -816,7 +816,7 @@ async function main() {
     const result = await verifyFixerDisposition(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }
