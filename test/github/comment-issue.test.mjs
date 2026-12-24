@@ -380,6 +380,13 @@ for (const column of ["In Progress", "Done", "On hold"]) {
   });
 }
 
+test("runCli: with queue.statusColumns.on_hold renamed, a grill-clean prio:0 card in that column does not move", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Waiting"]]), extraConfig: "queue:\n  statusColumns:\n    on_hold: Waiting\n" });
+  assert.equal(r.board.get(7), "Waiting");
+  assert.equal(r.calls.some((args) => args.join(" ").includes("updateProjectV2ItemFieldValue")), false);
+  assert.equal(r.stderr, "");
+});
+
 for (const [name, opts] of [
   ["prio:2", { labels: ["prio:2"] }],
   ["prio:3", { labels: ["prio:3"] }],
