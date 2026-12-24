@@ -2516,12 +2516,12 @@ export function commandContainsCodeVerificationEntrypoint(command) {
 /**
  * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed on literal spellings only (ADR 0344). A segment names the recorder when,
  * after quotes and backslashes are stripped and backslash-newline continuations are joined, it holds a word ending
- * in `record-operator-decision.mjs`, or the words `decision record` next to a launcher word (`dev-loops`,
- * `dev-loops-run`, or a `cli/index.mjs` entrypoint under any runner). `canonical` is true only for a raw segment
+ * in `record-operator-decision.mjs`, or the words `decision record` directly after a launcher word (`dev-loops`,
+ * `dev-loops-run`, or an `index.mjs` entrypoint under any runner; ADR 3300 recorder matcher). `canonical` is true only for a raw segment
  * that starts byte for byte with `dev-loops-run cli/index.mjs decision record ` (single spaces, no continuation).
  * The `--repo-root` spelling is never canonical: its `permissions.ask` pattern is unverified in a live session.
  * Returns null when no segment names the recorder.
- * shortcut: a quoted `decision record` data word beside a launcher word counts as a mention, so a note that quotes
+ * shortcut: a quoted `cli/index.mjs decision record` inside another command's data counts as a mention, so a note that quotes
  * the command is denied too, unless the segment is a plain file command (`grep`, `git commit -m`) with no nested run; judging quotes would need the full tokenizer.
  * @param {string} command @returns {{canonical: boolean}|null}
  */
@@ -2541,8 +2541,17 @@ export function classifyDecisionRecorderCommand(command) {
       || /\bbisect\s+run\b|\bsubmodule\s+foreach\b|\bfilter-branch\b/i.test(segment);
     const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat|sed|find)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
-    const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
-    const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));
+    // The CLI reads namespace and subcommand at a fixed position, so only the two words directly after a launcher or entrypoint word count.
+    // The shell removes a redirection before the CLI reads its arguments, so the walk back to the entrypoint word skips redirections.
+    const cli = !fileCommand && words.some((w, i) => {
+      if (w !== "decision" || words[i + 1] !== "record") return false;
+      let j = i - 1;
+      for (;;) {
+        if (redirectionSkip(words[j] ?? "") === 1) j -= 1;
+        else if (redirectionSkip(words[j - 1] ?? "") === 2) j -= 2;
+        else return /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(words[j] ?? "");
+      }
+    });
     if (!script && !cli) continue;
     const canonical = !script && !continued && segments.length === 1 && segment.startsWith("dev-loops-run cli/index.mjs decision record ");
     found = { canonical: found?.canonical !== false && canonical };

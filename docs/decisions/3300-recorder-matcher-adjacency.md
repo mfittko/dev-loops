@@ -1,0 +1,26 @@
+# 3300. The recorder hook counts `decision record` only directly after its entrypoint
+
+## Status
+
+Accepted, 2026-12-24 ([issue 3300](https://github.com/mfittko/dev-loops/issues/3300), slice `recorder`).
+
+Amends [ADR 0344](./0344-recorder-hook-judges-literal-spellings.md): the words `decision record` must directly follow a launcher or entrypoint word.
+
+## Context
+
+The hook matched `decision record` anywhere after a launcher word. It denied `dev-loops-run cli/index.mjs issue create --title "ADR: decision record for X"`, which does not run the recorder. The CLI reads the namespace and subcommand as its first two arguments.
+
+## Decision
+
+The hook counts `decision record` only when `decision` is the word directly after a launcher or entrypoint word: `dev-loops`, `dev-loops-run`, or a word that is or ends in `/index.mjs`. A redirection between the two is skipped, because the shell removes it before the CLI reads its arguments. The `record-operator-decision.mjs` path word is judged as before.
+
+Ceiling: the rule judges the two words that directly follow that word, and the path word. `decision record` anywhere else in a segment (a title, a body value, a later argument) is no recorder spelling. A quoted `cli/index.mjs decision record` inside another command's data stays denied.
+
+## Rejected alternatives
+
+- A full tokenizer. The CLI reads the subcommand at a fixed position, so adjacency covers the plain runnable forms.
+
+## Consequences
+
+- A command that only mentions `decision record` in a title or body passes the hook.
+- A here-document, a here-string or a run-time-built word between the entrypoint word and `decision` is no longer judged. It joins the ceiling of ADR 0344.
