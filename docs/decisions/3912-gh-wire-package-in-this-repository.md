@@ -6,7 +6,7 @@ Accepted, 2026-12-24 (https://github.com/mfittko/dev-loops/issues/3912#issuecomm
 
 ## Context
 
-The code that calls GitHub is mixed with dev-loops rules. Issue creation also applies the label policy and adds the issue to the board. The merge script holds approvals, gate checks and the merge call. Each change to a GitHub call therefore needs the full review and test scope of dev-loops, and no other project can use the code.
+The code that calls GitHub is mixed with dev-loops rules. Issue creation also applies the label policy and adds the issue to the board. The merge script holds approvals, gate checks and the merge call. Each change to a GitHub call therefore needs the full review and test scope of dev-loops, and another project gets the code only together with the dev-loops rules in @dev-loops/core.
 
 [Issue 3912](https://github.com/mfittko/dev-loops/issues/3912) asks where the boundary is. [Epic 4471](https://github.com/mfittko/dev-loops/issues/4471) plans the work, and its package slice needs this record.
 
@@ -22,7 +22,7 @@ The record rests on these operator decisions:
 | The code is first separated and then moved. Both stages run on `integration/v2`. | 2026-12-24 | [epic 4471](https://github.com/mfittko/dev-loops/issues/4471) |
 | Shortcut support is not part of v2.0.0. The npm name of the package is `@dev-loops/gh-wire`, and the command is called `gh-wire`. | 2026-12-24 | [issue 3912, acceptance](https://github.com/mfittko/dev-loops/issues/3912#issuecomment-8042397111) |
 
-The two decisions of 2026-12-04 are also inputs to the v2 architecture record of issue 2996, which is still open. They match [issue 2995](https://github.com/mfittko/dev-loops/issues/2995), which asks for TypeScript on Node with Octokit in the same process.
+The two decisions of 2026-12-04 are also inputs to the v2 architecture record of issue 2996, which is still open. [Issue 2995](https://github.com/mfittko/dev-loops/issues/2995) also asks for TypeScript on Node with Octokit in the same process. It still asks for separated credentials in v2, and the decision of 2026-12-04 moves that part to v3.
 
 The other parts of the decision below were proposed in issue 3912, issue 3913 and epic 4471. The operator accepts them with this record.
 
@@ -71,7 +71,7 @@ Each write reports exactly one of these results:
 | already satisfied | The target state existed before the call. Nothing was written. |
 | rejected | The change was refused, and nothing was written. |
 | partial | Some steps of the operation were written and others were not. The result names both. |
-| unknown | The request may have reached GitHub, but no answer arrived. |
+| unknown | The request may have reached GitHub, but no answer arrived. For an operation with several steps, the result names the steps that GitHub confirmed before. |
 
 After `unknown`, the caller reads the state from GitHub before it writes again. gh-wire repeats a write by itself only when the first request certainly changed nothing. A cancelled local call proves nothing about GitHub.
 
