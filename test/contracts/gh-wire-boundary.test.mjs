@@ -13,8 +13,10 @@ import ts from "typescript";
 import * as primitives from "../../packages/core/src/cli/primitives.mjs";
 import { ghJson, parseJsonText } from "../../packages/core/src/github/gh.mjs";
 import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log.mjs";
+import * as issueOps from "../../packages/core/src/github/issue-ops.mjs";
+import * as issueReads from "../../packages/core/src/github/issue-reads.mjs";
 import * as reviewThreads from "../../packages/core/src/github/review-threads.mjs";
-import { runChild } from "../../packages/core/src/github/run-child.mjs";
+import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-child.mjs";
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
 import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
@@ -31,6 +33,8 @@ const GH_WIRE_MODULES = [
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
   "projects/board-access.mjs",
+  "github/issue-reads.mjs",
+  "github/ci-reads.mjs",
 ].map((file) => path.join(CORE, "src", file));
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;
@@ -129,6 +133,12 @@ test("runChild has exactly one instance", async () => {
 test("the old import paths return the same functions", () => {
   assert.equal(primitives.runChild, runChild);
   assert.equal(reviewThreads.parseJsonText, parseJsonText);
+  assert.equal(primitives.assertGhSuccess, assertGhSuccess);
+  assert.equal(scriptPrimitives.assertGhSuccess, assertGhSuccess);
+  for (const name of ["viewIssue", "VIEW_ISSUE_DEFAULT_FIELDS", "ISSUE_PARENT_QUERY", "buildIssueParentGhArgs"]) {
+    assert.ok(issueReads[name], name);
+    assert.equal(issueOps[name], issueReads[name], name);
+  }
 });
 
 describe("the call log resolves the same main checkout as parseMainWorktreePath", () => {
