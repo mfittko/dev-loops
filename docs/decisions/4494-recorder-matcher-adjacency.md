@@ -1,4 +1,4 @@
-# 3300. The recorder hook counts `decision record` only directly after its entrypoint
+# 4494. The recorder hook counts `decision record` only directly after its entrypoint
 
 ## Status
 

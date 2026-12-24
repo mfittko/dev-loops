@@ -8,7 +8,7 @@ Amends [ADR 0295](./0295-operator-decision-recorder.md): the Claude Bash hook no
 
 Amended by [3355](./3355-recorder-hook-nested-run-names-git-subcommands.md): the nested-run check narrows to whole-word flags and named git subcommands, and the hook names its accepted residuals.
 
-Amended by [3300](./3300-recorder-matcher-adjacency.md): `decision record` counts only directly after a launcher or entrypoint word.
+Amended by [4494](./4494-recorder-matcher-adjacency.md): `decision record` counts only directly after a launcher or entrypoint word.
 
 ## Context
 
