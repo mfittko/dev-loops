@@ -1,7 +1,7 @@
 // Thread-mode judge: external review threads are judged before the fixer (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
+import { readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -199,6 +199,14 @@ test("an operator thread disposition decides its thread whatever the judge retur
   });
 });
 
+test("an operator defer over a reject entry with a non-string follow-up title uses the entry title", async () => {
+  await withDir(async (root) => {
+    const focus = { items: [{ fingerprint: "T_human", decision: "defer" }] };
+    const { apply } = await judged(root, [entry(0, { disposition: "reject", followUpDraft: { title: 5 } }), entry(1), entry(2)], { focus });
+    assert.equal((await apply()).declined[0].body, `${PREFIX}Operator decision: defer\n\nFollow-up: title 0`);
+  });
+});
+
 test("a rerun on the same plan writes the same --out and declined list, and the CLI prints it", async () => {
   await withDir(async (root) => {
     const { plan, out } = await judged(root, THREE);
@@ -224,7 +232,7 @@ for (const [name, dispositions] of [
   test(`apply refuses ${name} and writes no output`, async () => {
     await withDir(async (root) => {
       const { apply, out, plan } = await judged(root, dispositions);
-      await refused(apply(), "invalid_verdict", new RegExp(`re-dispatch the judge with the same work order.*${plan.executionIdentity}`, "s"));
+      await refused(apply(), "invalid_verdict", new RegExp(`command rm -f \\S*${plan.executionIdentity}\\S*judge-verdict\\.json\\S*, then re-dispatch the judge with the same work order.*${plan.executionIdentity}`, "s"));
       assert.equal(existsSync(out), false);
     });
   });
@@ -251,11 +259,10 @@ test("a second emission at the same head supersedes the first; apply refuses the
   });
 });
 
-test("apply refuses a non-thread plan, an edited plan, a changed source, a foreign verdict head and an --out over a source", async () => {
+test("apply refuses a non-thread plan, an edited plan, a changed source, a foreign verdict head", async () => {
   await withDir(async (root) => {
     const { apply, out, plan } = await judged(root, THREE);
     await refused(apply({ planPath: "threads.json" }), "invalid_plan", /emit-judge-work-order\.mjs/);
-    await refused(apply({ out: "threads.json" }), "out_overwrites_source", /--out path of its own/);
 
     const edited = path.join(root, "edited-plan.json");
     const saved = JSON.parse(await readFile(plan.planPath, "utf8"));
@@ -309,14 +316,6 @@ test("apply refuses a plan with missing or malformed outputRefs as invalid_plan"
       await writeFile(broken, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, outputRefs } }));
       await refused(apply({ planPath: broken }), "invalid_plan", /emit-judge-work-order\.mjs/);
     }
-  });
-});
-
-test("apply refuses an --out that reaches a source through a symlinked directory", async () => {
-  await withDir(async (root) => {
-    const { apply } = await judged(root, THREE);
-    await symlink(root, path.join(root, "alias"));
-    await refused(apply({ out: "alias/threads.json" }), "out_overwrites_source", /--out path of its own/);
   });
 });
 

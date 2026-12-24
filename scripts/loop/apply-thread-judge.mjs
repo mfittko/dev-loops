@@ -3,10 +3,10 @@
  * Apply a thread-mode judge verdict (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX): write the capture without the declined threads for the
  * fixer and print the replies the coordinator posts. Reads only the pinned plan and its reads, so a rerun gives the same result.
  */
-import { readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitives";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { VALID_SEVERITIES, normalizeSeverity, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -18,7 +18,7 @@ import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } f
 
 const USAGE = `Usage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap]
 Applies the verdict of a thread-mode judge work order (emit-judge-work-order.mjs --threads-file). --head-sha is the current PR head.
---out receives the pinned capture without the declined threads (plus declinedThreadIds); pass it to emit-fixer-work-order.mjs --threads-file.
+--out takes a path of its own, never a source of this run, and receives the pinned capture without the declined threads (plus declinedThreadIds); pass it to emit-fixer-work-order.mjs --threads-file.
 Prints { ok, out, threadCount, declined: [{ threadId, disposition: "deferred"|"rejected", body }] }; threadCount is the number of threads in --out.
 A judge defer or reject of a high thread becomes act, and of a medium thread with --at-round-cap (pass it at the Copilot round cap). A judge defer of a nit thread is rejected.
 An operator focus item pinned by the order whose fingerprint is a thread id and whose decision is act, defer or reject:<reason> replaces the judge disposition.
@@ -30,9 +30,6 @@ class Refusal extends Error {
 }
 
 const readJsonFile = async (file) => JSON.parse(await readFile(file, "utf8"));
-
-// Through a symlinked directory one file has two paths, so compare the real parent directory.
-const realTarget = async (file) => path.join(await realpath(path.dirname(file)), path.basename(file));
 
 // Longer than the minimum dismissal reason of reply-resolve-review-thread.mjs, so a short rationale never refuses the reply.
 const DECLINE_PREFIX = "Declined after the thread judge pass: ";
@@ -73,7 +70,8 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
   if (!current || current.stale || current.workOrderDigest !== plan.workOrderDigest) throw new Refusal("plan_stale", current?.stale ?? `no checkout holds the plan of ${plan.workOrderRef}`, reemit);
 
   let verdict;
-  const invalid = (message) => new Refusal("invalid_verdict", `judge verdict ${verdictPath} ${message}`, redispatch);
+  // The refused file still postdates the first pull receipt, so a join would accept it before the new run writes.
+  const invalid = (message) => new Refusal("invalid_verdict", `judge verdict ${verdictPath} ${message}`, `command rm -f ${shellQuote(verdictPath)}, then ${redispatch}`);
   try { verdict = validateJudgeVerdict(await readJsonFile(verdictPath)); } catch (error) { throw invalid(`is refused: ${error.message}`); }
   if (verdict.headSha.trim().toLowerCase() !== headSha) throw invalid(`is for head ${verdict.headSha}, not ${headSha}`);
   const byIndex = new Map(verdict.dispositions.map((entry) => [entry.index, entry]));
@@ -97,7 +95,7 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
     const disposition = operator ?? judgeDisposition(entry, atRoundCap);
     if (disposition === "act") continue;
     const why = operator ? `Operator decision: ${decision}` : entry.rationale.trim();
-    const followUp = disposition === "defer" ? `\n\nFollow-up: ${(entry.followUpDraft?.title ?? entry.title).trim()}` : "";
+    const followUp = disposition === "defer" ? `\n\nFollow-up: ${(entry.disposition === "defer" ? entry.followUpDraft.title : entry.title).trim()}` : "";
     // The reply writer refuses a bare issue or PR id.
     declined.push({ threadId, disposition: disposition === "defer" ? "deferred" : "rejected", body: neutralizeBareIssuePrIds(`${DECLINE_PREFIX}${why}${followUp}`) });
   }
@@ -105,8 +103,6 @@ export async function applyThreadJudge({ planPath, headSha, out, atRoundCap = fa
   const declinedThreadIds = declined.map((item) => item.threadId);
   const threads = capture.threads.filter((thread) => !declinedThreadIds.includes(thread.threadId));
   const outPath = path.resolve(cwd, out);
-  const sources = await Promise.all([planFile, verdictPath, ...order.requiredReads.map((read) => read.path)].map(realTarget));
-  if (sources.includes(await realTarget(outPath))) throw new Refusal("out_overwrites_source", `--out ${out} is a source of this run`, "re-run with a --out path of its own");
   const tempPath = `${outPath}.tmp-${process.pid}`;
   await writeFile(tempPath, `${JSON.stringify({ ...capture, threads, declinedThreadIds }, null, 2)}\n`);
   await rename(tempPath, outPath);
