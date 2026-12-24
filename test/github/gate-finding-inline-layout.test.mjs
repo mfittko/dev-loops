@@ -883,8 +883,9 @@ test("a vocabulary refusal names the term and a recovery for the opener or the f
   assert.equal(opener.recovery, "edit the opener file to reword or remove the term");
   assert.match(opener.message, /Recovery: edit the opener file/);
   const finding = refused("The round is done.");
-  assert.match(finding.recovery, /^reword the named finding, rewrite the findings ledger through scripts\/github\/write-gate-findings-log\.mjs and rerun --submit pending$/);
+  assert.equal(finding.recovery, "change the text of the named finding with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help) and rerun --submit pending");
   assert.match(finding.message, /"round" in "The round is done\."/);
+  assert.equal(refused("The round is done.", "draft").recovery, "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), rerun --submit pending and then rerun the opener");
 });
 
 const judged = { ...holistic, clusterId: 0, judgeDetail: "The scale step never runs for a widget that renders late.", judgeFix: "Call the scale step from the ready callback." };
@@ -915,9 +916,10 @@ test("the judge's wording renders its problem once for a merged comment and keep
 
 test("the vocabulary guard still refuses a listed word that comes from the judge's wording", () => {
   const rendered = renderInlineCommentBody({ ...judged, judgeDetail: "The round count is wrong." }, { round: 1, humanLead: true, judgeWording: true });
-  const error = refused(rendered, "judge");
+  const error = refused(rendered);
   assert.match(error.message, /"round"/);
-  assert.match(error.recovery, /^reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite/);
+  assert.match(error.recovery, /--amend-text/);
+  assert.doesNotMatch(error.recovery, /judge verdict/);
 });
 
 test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", () => {

@@ -1088,6 +1088,8 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     priorItems: normalizePriorItems(parsed.priorItems),
     ...(typeof parsed.followUpFromHead === "string" && parsed.followUpFromHead ? { followUpFromHead: parsed.followUpFromHead } : {}),
+    // The record of --amend-text; its presence disqualifies the ledger as pre-approval closing evidence.
+    ...(parsed.amendments !== undefined ? { amendments: parsed.amendments } : {}),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
     specAuthority: parsed.specAuthority,
@@ -1552,7 +1554,7 @@ let knownRuleIds;
  * Fail-closed vocabulary guard of the human-mode review text (inline comment, body, body with opener).
  * It scans the visible part only: the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations.
  * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
- * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, "judge" (a comment that shows the judge's wording) names the finding and the judge's detail and fix in one message, anything else the finding and its ledger.
+ * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, anything else (finding or judge text) amends the ledger text.
  */
 export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding", where = "" } = {}) {
   // Fenced blocks follow CommonMark: the close is a run of the same character at least as long as the opener, and a backtick opener has no backtick in its info string. An unclosed fence stays visible.
@@ -1589,10 +1591,8 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
   const recovery = source === "opener"
     ? "edit the opener file to reword or remove the term"
     : source === "draft"
-      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
-      : source === "judge"
-        ? "reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs (with that verdict when you reworded it) and rerun --submit pending"
-        : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
+      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), rerun --submit pending and then rerun the opener"
+      : "change the text of the named finding with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help) and rerun --submit pending";
   const lineEnd = prose.indexOf("\n", index);
   const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
   throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });

@@ -204,8 +204,8 @@ Every command of this route runs with the round's checkout as the launcher root 
        kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.`
        For a human author the pending draft already renders in the human mode: inline comments with a severity label (`🔴 **High (blocking):**`, `🟠 **Medium:**`, `🟡 **Low:**`, `⚪ **Nit:**`, `🔵 **Question:**`), the problem and failing case, then `**Suggested fix:**`
        (a `suggestion` block when the fix is one fenced block; the judge's wording replaces the reviewer's text when the comment is the only inline comment of its cluster); a visible body with the opener, "A few more things" and "Later, not for this PR" (one item per judge cluster, with the cluster's `judgeTitle` as its text; each item opens with its label; a question keeps its whole text (the `judgeTitle`, else the summary), and a question that `judge-pass` moved from act to defer is listed under "A few more things"); and the one collapsed block at the end
-       with the metadata, where the rejected group lists every rejected finding with its judge reason. A vocabulary guard refuses gate words, angle labels and rule ids in the visible part: for a hit in the opener, edit the opener file; for a hit in a finding,
-       reword it, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; when the refused comment shows the judge's wording, the one recovery is to reword the finding or the judge's detail and fix text, whichever holds the word, then rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; for a hit in the kept part of an existing same-head pending draft, run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then reword, rewrite the ledger, rerun `--submit pending` and rerun the pending opener call as the Coordinator hand-back bullet states. It refuses with a named recovery on `--auto`, a missing
+       with the metadata, where the rejected group lists every rejected finding with its judge reason. A vocabulary guard refuses gate words, angle labels and rule ids in the visible part: for a hit in the opener, edit the opener file; for a hit in finding or judge text,
+       amend it with `--amend-text` (next bullet) and rerun `--submit pending`; for a hit in the kept part of an existing same-head pending draft, run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then rerun `--submit pending` and rerun the pending opener call as the Coordinator hand-back bullet states. It refuses with a named recovery on `--auto`, a missing
        `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
        unreadable opener file, an opener that holds an HTML comment, declaration, processing instruction (`<?`) or
        block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line, or an unclosed code fence (edit the opener file), no same-head pending draft, or an
@@ -213,6 +213,14 @@ Every command of this route runs with the round's checkout as the launcher root 
        required-approvals branch protection independently of dev-loops gates. On this gate
        only `act` or unjudged findings are inline; `defer` and `reject` findings sit
        in the report body.
+     - **Other text:** when the operator wants a fact or a word of a finding changed, amend the ledger. Never edit the ledger or the draft by hand. Run
+       `write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate review --head-sha <sha> --amend-text <path>` with the file
+       `{ "amendedBy": "operator <login>", "changes": [{ "fingerprint": "<16 hex>", "from": "<text>", "to": "<text>" }] }`;
+       the finding markers of the preview's `previewComments` hold the fingerprint. After an amendment, always rerun `--submit pending` before the submit.
+       Build that call from `submitCommand`: use `--submit pending` and drop `--human-opener-file <openerPath>` and `--interactive-confirm`.
+       Then run it again with `--human-opener-file <openerPath>` when the draft had an opener. Then preview again.
+       Never amend after the submit, because the next review round then does not find this round.
+       An amendment corrects a fact or a word. It does not change what the finding claims; a finding that is wrong as a whole stays the operator's choice in the submit question.
      - **Leave pending:** print the review URL and how to finish it
        (open the URL or run the result's `submitCommand`). Warn
        that the draft remains invisible to other reviewers.

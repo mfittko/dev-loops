@@ -36,6 +36,7 @@ import { writeRunContext } from "@dev-loops/core/loop/run-context";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
 import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -9878,6 +9879,7 @@ const OWN_PENDING_REVIEW = { id: 8001, state: "PENDING", commit_id: SINGLE_SURFA
 // The hash a preview of OWN_PENDING_REVIEW's unchanged body returns for a submit mode (ADR 3905): sha256 of the mode, a newline and the body.
 const previewHash = (submit, body) => createHash("sha256").update(`${submit}\n${body}`).digest("hex");
 const ownPendingSha = (submit) => previewHash(submit, OWN_PENDING_REVIEW.body);
+const draftCommentsEntry = (pages) => ({ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews/8001/comments?per_page=100"], stdout: `${JSON.stringify(pages)}\n` });
 
 for (const { submit, expectedEvent, needsConfirm } of [
   { submit: "comment", expectedEvent: "COMMENT", needsConfirm: false },
@@ -14004,6 +14006,8 @@ async function runHumanStyle(tempDir, { submit = "approve", opener = HUMAN_OPENE
     readEntry,
     readEntry,
     readEntry,
+    // One draft-comments read per preview.
+    ...Array(3).fill(draftCommentsEntry([[]])),
     { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews/8001/events", "--input", "-"], stdout: '{"id":8001,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8001"}\n' },
     { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/8001", "--input", "-"], stdout: '{"id":8001,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8001"}\n' },
     { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/8001"], stdout: "" },
@@ -14715,8 +14719,8 @@ test("human mode: a text that holds a gate term is refused with the finding reco
       try { await round.run(); } catch (e) { error = e; }
       assert.ok(error, "expected a refusal");
       assert.match(error.message, /human review text refused: it holds the gate term "(?:judge|ledger)"/);
-      if (findings[0].files) assert.match(error.message, /\(src\/db\.mjs:\d+\)\./, "an inline refusal names the finding");
-      assert.match(error.recovery, /write-gate-findings-log\.mjs.*--submit pending/);
+      if (findings[0].files) assert.ok(error.message.includes(`(src/db.mjs:${findings[0].line}, fingerprint ${fingerprintFinding(findings[0])}).`), "an inline refusal names the finding and its fingerprint");
+      assert.match(error.recovery, /write-gate-findings-log\.mjs.*--amend-text.*--submit pending/);
       assert.equal(round.calls.some((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m))), false, "no write, including the untrusted-comments note");
     }, { prefix: "dev-loops-upsert-human-refusal-" });
   }
@@ -14984,12 +14988,12 @@ test("human mode: one refusal recovery per rendered comment, with no source dete
     assert.ok(error, "expected a refusal");
     return error.recovery;
   };
-  const COMBINED = /^reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite/;
-  // A comment that shows the judge's wording gets the one combined recovery, whichever shown text holds the word.
-  assert.match(await recoveryOf(judged({ failingCase: "the retry round never ends" })), COMBINED);
-  assert.match(await recoveryOf(judged({ judgeDetail: "The retry round never ends." })), COMBINED);
-  // Blank judge text renders the reviewer's text only, so the finding recovery stays.
-  assert.match(await recoveryOf(judged({ judgeDetail: " ", summary: "the retry round never ends" })), /^reword the named finding, rewrite/);
+  // Finding text and judge text share the amendment recovery, and neither edits the judge verdict artifact.
+  for (const extra of [{ failingCase: "the retry round never ends" }, { judgeDetail: "The retry round never ends." }, { judgeDetail: " ", summary: "the retry round never ends" }]) {
+    const recovery = await recoveryOf(judged(extra));
+    assert.match(recovery, /^change the text of the named finding with .*--amend-text .* rerun --submit pending$/);
+    assert.doesNotMatch(recovery, /judge verdict/);
+  }
   // A word past the cut of judgeDetail is never shown and refuses nothing.
   await withTempDir(async (tempDir) => {
     const long = `${"Better wording that stays clean. ".repeat(14)}The retry round never ends.`;
@@ -15431,4 +15435,75 @@ test("entry: at the Copilot round cap (round_cap_reached) the absent-review fall
   await withFocusRound(items, { reviewThreadNodes: [gateThreadNode("1111111111111111")], ...atCap }, async ({ post, focus }) => {
     await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /GATE-EXEC-ROUND-CAP-THREAD-ROUTE/);
   });
+});
+
+const reviewRuntime = (runChild, repoRoot) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot });
+
+test("--gate review preview of a create returns previewComments equal to the comments the confirmed call sends", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeRoundLedger(tempDir, ROUND_LOGGED_AT);
+    const args = { ...pendingRoundArgs(ledgerPath), submit: "comment", interactiveConfirm: true };
+    const surface = () => reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }] });
+    const preview = makeGhMock(surface());
+    const previewed = await upsertCheckpointVerdict(args, reviewRuntime(preview.runChild, tempDir));
+    assert.equal(writeCalls(preview.calls).length, 0);
+    const confirm = makeGhMock([...surface(), { assertArgs: ["api", "-X", "POST", SAME_HEAD_REVIEWS_PATH, "--input", "-"], stdout: '{"id":970,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-970"}\n' }]);
+    await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, reviewRuntime(confirm.runChild, tempDir));
+    const sent = JSON.parse(writeCalls(confirm.calls)[0].stdinText).comments;
+    assert.equal(sent.length, 1);
+    assert.deepEqual(previewed.previewComments, sent.map(({ path: file, line, body }) => ({ path: file, line, body })));
+  }, { prefix: "dev-loops-upsert-preview-comments-" });
+});
+
+for (const submit of ["pending", "comment", "discard"]) {
+  test(`--gate review --submit ${submit} preview over an own same-head draft ${submit === "discard" ? "reads no draft comments" : "returns every draft comment"} and writes nothing`, async () => {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+      const { runChild, calls } = makeGhMock([
+        { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: `${JSON.stringify([OWN_PENDING_REVIEW])}\n` },
+        ...(submit === "discard" ? [] : [draftCommentsEntry([[{ path: "a.mjs", line: 3, body: "one" }], [{ path: "b.mjs", line: null, body: "two" }]])]),
+      ]);
+      const result = await upsertCheckpointVerdict({ ...pendingRoundArgs(ledgerPath), submit, interactiveConfirm: true }, reviewRuntime(runChild, tempDir));
+      assert.equal(result.action, "preview");
+      assert.deepEqual(result.previewComments, submit === "discard" ? undefined : [{ path: "a.mjs", line: 3, body: "one" }, { path: "b.mjs", body: "two" }]);
+      assert.equal(calls.length, submit === "discard" ? 1 : 2);
+      assert.equal(writeCalls(calls).length, 0);
+    }, { prefix: "dev-loops-upsert-preview-draft-comments-" });
+  });
+}
+
+test("--gate review preview over an own draft fails with the read error when the comments read fails", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+    const { runChild } = makeGhMock([
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: `${JSON.stringify([OWN_PENDING_REVIEW])}\n` },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews/8001/comments?per_page=100"], exitCode: 1, stderr: "HTTP 502: bad gateway\n" },
+    ]);
+    await assert.rejects(upsertCheckpointVerdict({ ...pendingRoundArgs(ledgerPath), submit: "comment", interactiveConfirm: true }, reviewRuntime(runChild, tempDir)), /HTTP 502/);
+  }, { prefix: "dev-loops-upsert-preview-draft-read-error-" });
+});
+
+test("--amend-text then --submit pending replaces the draft: the new review holds the amended text and never the old", async () => {
+  await withTempDir(async (tempDir) => {
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
+    const tmpRoot = path.join(tempDir, "tmp");
+    const ledgerPath = path.resolve(tempDir, buildLogPath({ repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, tmpRoot }));
+    const inline = { ...LOCATABLE_FINDING, summary: "Backoff takes about 0.8 days" };
+    const bodyFiled = { ...BODY_FILED_FINDING, summary: "The docs say about 0.8 days" };
+    await mkdir(path.dirname(ledgerPath), { recursive: true });
+    await writeSealed(ledgerPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", overallVerdict: "findings_present", loggedAt: OLDER_LOGGED_AT, findings: [inline, bodyFiled] }));
+    const amendPath = path.join(tempDir, "amend.json");
+    await writeFile(amendPath, JSON.stringify({ amendedBy: "operator x", changes: [inline, bodyFiled].map((f) => ({ fingerprint: fingerprintFinding(f), from: "about 0.8 days", to: "about 1.5 days" })) }), "utf8");
+    await writeGateFindingsLog({ repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, tmpRoot, amendText: amendPath }, { repoRoot: tempDir });
+
+    const { runChild, calls } = makeGhMock(replaceEntries(draftBody(ledgerLine(OLDER_LOGGED_AT))));
+    const result = await upsertCheckpointVerdict(pendingRoundArgs(ledgerPath), reviewRuntime(runChild, tempDir));
+    assert.equal(result.action, "created");
+    const writes = writeCalls(calls);
+    assert.deepEqual(writes.map((c) => c.args[c.args.indexOf("-X") + 1]), ["DELETE", "POST"]);
+    const payload = JSON.parse(writes[1].stdinText);
+    assert.match(payload.body, /about 1\.5 days/);
+    assert.match(payload.comments[0].body, /about 1\.5 days/);
+    assert.doesNotMatch(JSON.stringify(payload), /0\.8 days/);
+  }, { prefix: "dev-loops-upsert-amend-replace-" });
 });

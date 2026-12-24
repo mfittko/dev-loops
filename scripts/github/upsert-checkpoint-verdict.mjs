@@ -37,7 +37,7 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mjs";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
-import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { VALID_DISPOSITIONS, refuseOpenHumanDecision } from "./write-gate-findings-log.mjs";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import {
@@ -558,7 +558,10 @@ Optional:
                                             Alone it only PREVIEWS (ADR 3905), with
                                             every --submit mode: the call writes
                                             nothing and returns action "preview"
-                                            with previewBody and
+                                            with previewBody,
+                                            previewComments ([{ path, line,
+                                            body }], the inline comments;
+                                            absent on discard) and
                                             previewSha256 (the sha256 of
                                             the submit mode, a newline and
                                             previewBody); rerun with
@@ -1007,6 +1010,12 @@ function previewOrConfirm(options, submitMode, body, baseResult) {
     throw Object.assign(new Error(`--confirmed-preview refused: the hash does not match the body that would be submitted now. Recovery: ${recovery}.`), { recovery });
   }
   return null;
+}
+// The inline comments of the caller's pending draft, for a preview that would submit or rewrite it. GitHub can omit `line`.
+async function readDraftComments({ repo, pr }, reviewId, gh) {
+  const pages = await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews/${reviewId}/comments?per_page=100`], gh);
+  if (!Array.isArray(pages)) throw new Error(`Cannot preview: the inline comments of review ${reviewId} came back as ${typeof pages}, not a list of pages.`);
+  return flattenPaginatedSlurp(pages).map(({ path, line, body }) => ({ path, ...(Number.isInteger(line) ? { line } : {}), body }));
 }
 // --confirmed-preview carries the hash of a previewed body, so it only means something next to --interactive-confirm.
 function assertConfirmedPreviewFlags(options, makeError) {
@@ -4393,7 +4402,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       if (reviewSubmitMode === "pending") {
         // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).
         const pendingPreview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
-        if (pendingPreview) return pendingPreview;
+        if (pendingPreview) return { ...pendingPreview, previewComments: await readDraftComments(options, ownPending.id, gh) };
         if (wrappedBody === undefined) {
           return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
         }
@@ -4401,7 +4410,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         return markPendingDraftResult({ ...baseResult, action: "updated", commentId: updated.reviewId ?? ownPending.id, ...((updated.reviewUrl ?? ownPending.commentUrl) ? { commentUrl: updated.reviewUrl ?? ownPending.commentUrl } : {}) }, await readHumanAuthor());
       }
       const preview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
-      if (preview) return preview;
+      if (preview) return { ...preview, previewComments: await readDraftComments(options, ownPending.id, gh) };
       const submitted = await submitPendingReview(
         { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode), body: wrappedBody },
         gh,
@@ -4521,14 +4530,23 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      // The rendered comment is the only text scanned. A comment that shows the judge's wording gets the one recovery that names both texts; a word in judge text the comment never shows refuses nothing.
-      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: hasJudgeWording(finding) ? "judge" : "finding" });
+      // The rendered comment is the only text scanned, so a word in judge text the comment never shows refuses nothing.
+      const fingerprints = membersOf(finding).map(fingerprintFinding).join(", ");
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where: `${where}, fingerprint ${fingerprints}` });
     }
   }
+  // The inline comments of a created review; the preview lists the same ones.
+  const reviewComments = inlineFindings.map((finding) => ({
+    path: resolveFindingFile(finding),
+    line: finding.line,
+    side: "RIGHT",
+    body: renderInline(finding),
+  }));
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
   if (needsPreview) {
     const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
-    if (preview) return preview;
+    // A call over an own submitted review creates none, so it lists no comments.
+    if (preview) return ownSubmitted ? preview : { ...preview, previewComments: reviewComments.map(({ side, ...comment }) => comment) };
   }
   // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
   if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
@@ -4793,12 +4811,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     headSha: canonicalHeadSha,
     body: desiredBody,
     // Same-defect findings from different angles post as one merged comment.
-    comments: mergeSameDefectFindings(findingSurface?.locatable ?? []).map((finding) => ({
-      path: resolveFindingFile(finding),
-      line: finding.line,
-      side: "RIGHT",
-      body: renderInline(finding),
-    })),
+    comments: reviewComments,
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),
   }, gh);

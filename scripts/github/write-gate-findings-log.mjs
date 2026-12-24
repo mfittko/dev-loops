@@ -41,6 +41,16 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 const USAGE = `Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>]
 Write a durable <gate>-<headSha>.json log under deterministic tmp/ paths.
 Each log records roundCause: first, developer_findings (the prior round had act items), system_rerun (same head with an unchanged or missing PR body digest, or after a blocked round or a whole-round retirement), base_refresh (only base merges since the prior head, including conflicted merges), body_only (same head with a changed PR body digest, or after a scoped retirement) or other_head_move (the head moved with no act items and no base-only merge). A prior ledger with a seal mismatch, an unreadable prior ledger (invalid JSON or an invalid verdict), an unreadable retirement record and an unreadable retirement directory are skipped for this field and named in the result warning.
+Amend finding text (--gate review only):
+  write-gate-findings-log.mjs --gate review --repo <owner/name> --pr <number> --head-sha <sha> --amend-text <path> [--tmp-root <path>]
+  --amend-text <path>            JSON { "amendedBy": "operator <login>", "changes": [{ "fingerprint": "<16 hex>",
+                                 "from": "<literal text>", "to": "<text>" }] }. Changes the finding text of the live ledger in
+                                 place: each literal occurrence of from in summary, recommendation and failingCase of the
+                                 findings with that fingerprint, and in judgeTitle, judgeDetail, judgeFix and judgeReason
+                                 of their judge cluster. The fingerprint is the one in the finding markers of the preview.
+                                 The original is kept sealed as <ledger>.original-<12 hex> and the ledger records the change
+                                 in amendments. All changes apply or none. Accepts only --repo, --pr, --gate, --head-sha,
+                                 --tmp-root and the output flags.
 Required:
   --repo <owner/name>
   --pr <number>
@@ -628,6 +638,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       "context-tmp-root": { type: "string" },
       "spec-authority": { type: "string" },
       "rejudge-same-round": { type: "boolean" },
+      "amend-text": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -751,6 +762,11 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       options.specAuthority = requireTokenValue(token, parseError).trim();
       continue;
     }
+    if (token.name === "amend-text") {
+      options.amendText = requireTokenValue(token, parseError).trim();
+      if (options.amendText.length === 0) throw parseError("--amend-text requires a non-empty path");
+      continue;
+    }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
@@ -759,6 +775,12 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     .filter(k => options[k] === undefined);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
+  }
+  if (options.amendText !== undefined) {
+    const allowed = new Set(["repo", "pr", "gate", "head-sha", "tmp-root", "amend-text", ...Object.keys(JQ_OUTPUT_PARSE_OPTIONS)]);
+    const other = tokens.find((token) => token.kind === "option" && !allowed.has(token.name));
+    if (other) throw parseError(`--amend-text does not accept ${other.rawName}`);
+    return options;
   }
   if (options.findings === undefined && options.findingsFile === undefined) {
     throw parseError("Missing required arguments: findings (pass --findings <json> or --findings-file <path>)");
@@ -914,7 +936,82 @@ async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, head
   throw Object.assign(new Error(`GATE-EXEC-ROUND-RETIREMENT: angle artifact(s) no longer match the bytes fan-in consumed: ${changed.join(", ")}; no findings log is written. Recovery: ${recovery}`), { recovery });
 }
 
+const AMENDABLE_FINDING_FIELDS = ["summary", "recommendation", "failingCase"];
+const AMENDABLE_CLUSTER_FIELDS = ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"];
+
+async function readAmendment(amendPath) {
+  let input;
+  try {
+    input = JSON.parse(await readFile(amendPath, "utf8"));
+  } catch (error) {
+    throw parseError(`--amend-text cannot read "${amendPath}" as JSON: ${error.message}`);
+  }
+  const filled = (value) => typeof value === "string" && value.trim().length > 0;
+  if (!filled(input?.amendedBy)) throw parseError("--amend-text requires a non-empty amendedBy string");
+  if (!Array.isArray(input.changes) || input.changes.length === 0) throw parseError("--amend-text requires a non-empty changes list");
+  input.changes.forEach((change, i) => {
+    if (!/^[0-9a-f]{16}$/.test(change?.fingerprint) || typeof change.from !== "string" || change.from.length === 0 || typeof change.to !== "string") {
+      throw parseError(`--amend-text changes[${i}] must be { fingerprint: 16 hex chars, from: non-empty string, to: string }`);
+    }
+  });
+  return input;
+}
+
+// Changes finding text of the live `review` ledger. The live file is the one copy that wins; the saved original ends
+// in no `.json`, so no ledger scan reads it as a round or as a disposition source.
+async function amendFindingText(options, repoRoot) {
+  const refuse = (reason, recovery) => Object.assign(new Error(`--amend-text refused: ${reason} Recovery: ${recovery}.`), { recovery });
+  if (options.gate !== "review") {
+    throw refuse(`only a review ledger can be amended, not ${options.gate}.`, "rerun with --gate review for a review ledger; a draft_gate or pre_approval_gate ledger is merge evidence and stays as written");
+  }
+  const { amendedBy, changes } = await readAmendment(path.resolve(repoRoot, options.amendText));
+  if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
+  const logPath = buildLogPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) });
+  const fullPath = path.resolve(repoRoot, logPath);
+  let liveText;
+  try {
+    liveText = await readSealed(fullPath, { requireSeal: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    throw refuse(`no sealed live ledger at ${logPath} (the file or its seal is missing).`, "write the ledger of the round first with gate write-findings-log --gate review and the round's --findings-file");
+  }
+  const ledger = JSON.parse(liveText);
+  const fingerprints = ledger.findings.map((f) => fingerprintFinding(f));
+  for (const { fingerprint, from, to } of changes) {
+    const members = ledger.findings.filter((_, i) => fingerprints[i] === fingerprint);
+    if (members.length === 0) {
+      const listed = ledger.findings.map((f, i) => `${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
+      throw refuse(`unknown fingerprint ${fingerprint}. The live ledger holds: ${listed}.`, "copy the fingerprint from this list");
+    }
+    const clusters = new Set(members.map((f) => f.clusterId).filter(Number.isInteger));
+    const targets = [
+      ...members.flatMap((f) => AMENDABLE_FINDING_FIELDS.map((key) => [f, key])),
+      ...ledger.findings.filter((f) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f) => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
+    ].filter(([f, key]) => typeof f[key] === "string" && f[key].includes(from));
+    const fromLedger = `copy the text from the ledger at ${logPath}`;
+    if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)}.`, fromLedger);
+    for (const [f, key] of targets) {
+      // A function replacement keeps `$` sequences in `to` literal.
+      f[key] = f[key].replaceAll(from, () => to).trim();
+      if (f[key].length === 0) throw refuse(`the change leaves ${key} of finding ${fingerprint} empty.`, fromLedger);
+    }
+  }
+  ledger.findings.forEach((f, i) => {
+    if ("fingerprint" in f && fingerprintFinding(f) !== fingerprints[i]) f.fingerprint = fingerprintFinding(f);
+  });
+  // Saved first under a content-derived name, so a rerun after a crash writes the same original again.
+  const suffix = `.original-${createHash("sha256").update(liveText).digest("hex").slice(0, 12)}`;
+  await writeSealed(`${fullPath}${suffix}`, liveText);
+  const amendedAt = new Date().toISOString();
+  const originalPath = `${logPath}${suffix}`;
+  ledger.loggedAt = amendedAt;
+  ledger.amendments = [...(ledger.amendments ?? []), { amendedBy: amendedBy.trim(), amendedAt, originalPath, changes: changes.map(({ fingerprint, from, to }) => ({ fingerprint, from, to })) }];
+  await writeSealed(fullPath, JSON.stringify(ledger, null, 2) + "\n", { expectedLive: liveText });
+  return { ok: true, path: logPath, originalPath, log: ledger };
+}
+
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
+  if (options.amendText !== undefined) return amendFindingText(options, repoRoot);
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
   let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution } = await resolveFindings(options);
