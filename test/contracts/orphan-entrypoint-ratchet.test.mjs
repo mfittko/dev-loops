@@ -65,6 +65,8 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 // Re-sync by running the test with a deliberately-added/removed entry, or by
 // wiring/deleting a script and removing its line here.
 const ORPHAN_ALLOWLIST = new Map([
+  ["scripts/loop/check-refusal-recovery.mjs", "standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and the fixer runs --write-baseline"],
+  ["scripts/loop/detect-tracker-pr-state.mjs", "standalone — tracker-to-PR sync state detector, agent-invoked per skills/docs/tracker-first-loop-state.md"],
   ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of the auto grill (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
   ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
