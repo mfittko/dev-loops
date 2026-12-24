@@ -73,7 +73,8 @@ strategy: tracker-first          # renamed from "github-first" (still accepted, 
   Status mapping is `queue.statusColumns` (read by `loadStateColumnMap` in
   `packages/core/src/loop/queue-board-sync.mjs`, keyed by the
   `LOGICAL_COLUMN` values `next_up`, `in_progress`, `ready_for_review` and
-  `done`; unset keys fall back to `DEFAULT_STATE_COLUMN_NAMES`).
+  `done`; unset keys fall back to `DEFAULT_STATE_COLUMN_NAMES`). The optional
+  `on_hold` key has no default and no loop state maps to it.
 - `strategy: "tracker-first"` renames the former `"github-first"`.
   `loadDevLoopConfig` still accepts `"github-first"` and normalizes it to
   `"tracker-first"` (with a load-time warning) BEFORE that layer's schema

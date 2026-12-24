@@ -176,6 +176,24 @@ test("CLI --base main uses origin/main when local main is stale", async () => {
   }
 });
 
+test("CLI refuses an unsupported --jq filter with exit 2 and writes no gate-context artifact", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  const stderrWrite = process.stderr.write;
+  const priorExitCode = process.exitCode;
+  let err = "";
+  process.stderr.write = (chunk) => { err += String(chunk); return true; };
+  try {
+    await main(["--repo", "owner/repo", "--pr", "65", "--gate", "review", "--head-sha", headSha, "--angles", '["correctness"]', "--jq", "{a:.resolvedAngles}"], { repoRoot, run: stubGhRun });
+    assert.equal(process.exitCode, 2);
+    assert.match(err, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    assert.equal(existsSync(path.join(repoRoot, buildGateContextPath({ repo: "owner/repo", pr: 65, gate: "review", headSha }))), false);
+  } finally {
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode ?? 0;
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // Builds the unified gates.<gate>.angles array (D3: one array-of-objects,
 // string sugar for plain entries) from the old flat angles/mandatoryAngles/
 // excludeAngles lists these fixtures were originally written against, so the

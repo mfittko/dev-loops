@@ -13,7 +13,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { editPr } from "./edit-pr.mjs";
 import { viewPr } from "./view-pr.mjs";
 import { editIssue } from "./edit-issue.mjs";
@@ -262,6 +262,8 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (preflightError !== undefined) return preflightError;
   let result;
   try {
     result = await tickCheckboxes(options, { env, ghCommand, run, editPr: edit });

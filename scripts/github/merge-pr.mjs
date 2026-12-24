@@ -43,7 +43,7 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
 import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
@@ -139,7 +139,21 @@ Optional:
   --lightweight                This PR is light-dispatched: resolve the Copilot
                                round cap as the composed cap min(localImplementation.
                                lightMode.maxCopilotRounds ?? 1, refinement.
-                               maxCopilotRounds), as the loop does.
+                               maxCopilotRounds), as the loop does. Applies only
+                               when the gate evidence's pre_approval_gate entry has
+                               executionMode inline_single_agent and
+                               scopeUnderThreshold true (light dispatch re-derived
+                               from the merge-base diff) and carries no granted
+                               operator light track; in every other case, an
+                               unreadable entry included, merge ignores the flag
+                               and uses the full cap. A repo without required
+                               fan-out evidence records no such entry, and a repo
+                               with light mode disabled records one with
+                               scopeUnderThreshold false, so neither gets the
+                               lightweight cap. When the flag was ignored and the
+                               lightweight cap is lower than the full cap, a
+                               no_current_head_review refusal names the entry's
+                               facts.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
                                used. The evidence probe gets the same path, and the
                                act-list check drops each open act item whose
@@ -386,6 +400,7 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
           draftGate: parsed?.draftGate ?? null,
           failures,
           droppedActFps: parsed?.fanoutEnforcement?.actList?.dropped,
+          preApprovalGateEntry: (Array.isArray(parsed?.fanoutEnforcement?.gates) ? parsed.fanoutEnforcement.gates : []).find((g) => g?.name === "pre_approval_gate") ?? null,
         });
       },
     );
@@ -1198,12 +1213,19 @@ export async function mergePr(options, runtime = {}) {
     && evidence.currentHeadSha.length > 0
     && evidence.currentHeadSha !== currentHeadSha;
 
+  // --lightweight counts only when the pre_approval_gate entry re-derived light dispatch from the merge-base diff (ADR 0026); otherwise, an unreadable entry included, the full cap applies.
+  // A granted operator light track also sets scopeUnderThreshold, but such a PR is not light-dispatched (ADR 4190 decision 10).
+  const lightEntry = evidence.preApprovalGateEntry;
+  const lightDispatched = lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true
+    && lightEntry.lightTrack?.granted !== true;
+  const lightweight = options.lightweight === true && lightDispatched;
+
   // Only a head without a current-head Copilot review needs a sanctioned
   // disposition, so the extra config/compare work runs only then.
   const rawConvergenceState = evaluateCopilotConvergence({ currentHeadSha, reviews: rawReviews }).state;
   const copilotAbsentReviewDisposition = rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     ? await resolveCopilotAbsentReviewDisposition(
-      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight: options.lightweight === true, baseRefName, repoRoot },
+      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight, baseRefName, repoRoot },
       { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir },
     )
     : null;
@@ -1225,7 +1247,7 @@ export async function mergePr(options, runtime = {}) {
   // shared predicate, as the loop does. The converged-once form applies:
   // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
-    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
+    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight }) },
     { env, ghCommand, runChild, ghJson },
   );
 
@@ -1264,14 +1286,23 @@ export async function mergePr(options, runtime = {}) {
       : null,
   });
 
-  // A light-dispatched PR merged without --lightweight resolves the full cap and
-  // can refuse where the composed cap would grant the round-cap fallback. Name
-  // the remedy in the refusal itself.
+  // Where the composed cap is lower, a full-cap no-current-head-review refusal
+  // names the cap source: the --lightweight remedy for a light-dispatched PR
+  // merged without the flag, or the entry facts when the flag was ignored.
   const capConfig = configLoad?.config ?? { version: 1 };
-  const lightweightRemedy = !verdict.ok
+  const capNoteApplies = !verdict.ok
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
-    && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
+  const lightweightNote = !capNoteApplies ? null
+    : options.lightweight !== true && lightDispatched
+      ? "This PR was light-dispatched: re-run merge-pr with --lightweight so the composed lightweight round cap applies"
+      : options.lightweight === true && !lightDispatched
+        ? `--lightweight was ignored and the full round cap applies: the pre_approval_gate entry ${lightEntry && typeof lightEntry === "object"
+          ? lightEntry.lightTrack?.granted === true
+            ? "carries a granted operator light track, which is not light dispatch"
+            : `has executionMode ${JSON.stringify(lightEntry.executionMode ?? null)} and scopeUnderThreshold ${JSON.stringify(lightEntry.scopeUnderThreshold ?? null)}, not inline_single_agent under threshold`
+          : "is missing or unreadable"}`
+        : null;
   const { approval, failures: preconditionFailures } = projectMergeApproval({
     verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
     stableRelease: options.stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
@@ -1283,9 +1314,9 @@ export async function mergePr(options, runtime = {}) {
       mergeClass: approval.mergeClass, recovery: approval.codexRecovery,
     });
   }
-  const failures = lightweightRemedy
+  const failures = lightweightNote
     ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
-      ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
+      ? { ...f, reason: `${f.reason}. ${lightweightNote}` }
       : f))
     : preconditionFailures;
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
@@ -1536,6 +1567,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (preflightError !== undefined) return preflightError;
   try {
     const result = await mergePr(options, runtime);
     // --check exits 0 whenever the preconditions could be evaluated; ok:false in the JSON carries the failures.

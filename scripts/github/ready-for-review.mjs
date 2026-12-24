@@ -13,7 +13,7 @@ import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
@@ -38,9 +38,10 @@ Closes #N/Fixes #N reference; issue #1863) — no waiver surface for this
 check.
 
 Also enforces the fail-closed ADR tripwire (issue #1867): a PR touching a
-decision-shaped surface (skills/docs/*-contract.md, the shared gate config,
-or a rule-modality reversal) must add/update a docs/decisions/NNNN-*.md
-record or carry \`adr-tripwire:allow <reason>\` in its PR body. The waiver is
+decision-shaped surface (the trigger list is in
+skills/docs/decision-record-contract.md) must add/update a
+docs/decisions/NNNN-*.md record or carry \`adr-tripwire:allow <reason>\` in
+its PR body. The waiver is
 body-derived, so no flag surface exists or is needed.
 
 Also enforces the fail-closed comment-discipline guard
@@ -220,8 +221,8 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     throw new Error(`PR #${options.pr} blocked by size budget: ${sizeBudget.reasons.join("; ")}`);
   }
   // Fail-closed ADR tripwire (issue #1867): a PR touching a decision-shaped
-  // surface (skills/docs/*-contract.md, the shared gate config, or a
-  // rule-modality reversal) must add/update a docs/decisions/NNNN-*.md record
+  // surface (trigger list: skills/docs/decision-record-contract.md) must
+  // add/update a docs/decisions/NNNN-*.md record
   // or carry a valid `adr-tripwire:allow <reason>` waiver in its PR body. The
   // waiver is body-derived, so it is honored identically here and on
   // pre-pr-ready-gate.mjs's raw `gh pr ready` path — no flag surface.
@@ -298,6 +299,8 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseReadyForReviewCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
+  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (preflightError !== undefined) return preflightError;
   const result = await readyForReview(options, runtime);
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }

@@ -919,6 +919,26 @@ describe("schema validation", () => {
 
 });
 
+describe("decisions config", () => {
+  test("loads decisions.triggerPaths and rejects an unknown key or a bad list", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "decisions-config-"));
+    try {
+      const load = async (decisions) => {
+        await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, decisions }));
+        return loadDevLoopConfig({ repoRoot: dir });
+      };
+      const ok = await load({ triggerPaths: ["infra/**"] });
+      assert.deepEqual(ok.errors, []);
+      assert.deepEqual(ok.config.decisions.triggerPaths, ["infra/**"]);
+      for (const bad of [{ dir: "docs/adr" }, { triggerPaths: ["  "] }, { triggerPaths: "infra/**" }]) {
+        assert.match(JSON.stringify((await load(bad)).errors), /decisions/u);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // ============================================================================
 // DevLoopConfigSchema.safeParse tests
 // ============================================================================
@@ -2227,6 +2247,21 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
       assert.equal(mapping.columnNames.next_up, "Ready", "renamed display name observed");
       assert.equal(mapping.stateColumnMap.pr_draft, "in_progress", "per-state override observed");
       assert.equal(mapping.error, null);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("queue.statusColumns.on_hold validates, reaches loadStateColumnMap and is no stateColumnMap target", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-on-hold-"));
+    try {
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, undefined, "no default");
+      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    on_hold: Waiting\n");
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      assert.deepEqual((await loadDevLoopConfig({ repoRoot: tmpDir })).errors, []);
+      assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, "Waiting");
+      assert.ok(!FileConfigSchema.safeParse({ version: 1, queue: { stateColumnMap: { pr_draft: "on_hold" } } }).success);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

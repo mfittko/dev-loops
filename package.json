@@ -74,7 +74,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.0",
-    "@playwright/test": "^1.60.0"
+    "@playwright/test": "^1.60.0",
+    "typescript": "5.9.3"
   },
   "pi": {
     "extensions": [
@@ -89,7 +90,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "1.1.8",
-    "@dev-loops/core": "^1.3.0-pre.2",
+    "@dev-loops/core": "^1.3.0-pre.3",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
@@ -101,7 +102,7 @@
     "url": "https://github.com/mfittko/dev-loops/issues"
   },
   "homepage": "https://github.com/mfittko/dev-loops#readme",
-  "version": "1.3.0-pre.2",
+  "version": "1.3.0-pre.3",
   "files": [
     "cli/",
     "lib/",

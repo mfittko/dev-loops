@@ -89,6 +89,7 @@ Output filtering:
 - `scripts/github/verify-fresh-review-context.mjs`: ` Usage: verify-fresh-review-context.mjs [--help] [--scope <name>] [--context-path <path>] `
 - `scripts/github/view-issue.mjs`: ` Usage: view-issue.mjs --repo <owner/name> --issue <number> [--json <fields>] `
 - `scripts/github/view-pr.mjs`: ` Usage: view-pr.mjs --repo <owner/name> --pr <number> [--json <fields>] `
+- `scripts/github/wait-issue-comment.mjs`: ` Usage: wait-issue-comment.mjs --repo <owner/name> --issue <number> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>] `
 - `scripts/github/wait-pr-checks.mjs`: ` Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim] `
 - `scripts/github/withdraw-copilot-review-request.mjs`: ` Usage: node scripts/github/withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>] `
 - `scripts/github/write-gate-context.mjs`: ` Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>] `
@@ -141,6 +142,7 @@ Output filtering:
 - `scripts/loop/match-copilot-threads-to-gate-findings.mjs`: ` Usage: match-copilot-threads-to-gate-findings.mjs --threads <jsonl> --repo <owner/name> [--findings-root <dir>] [--repo-root <dir>] `
 - `scripts/loop/outer-loop.mjs` (`loop outer`: Run outer-loop detection): ` Usage: outer-loop.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/path-exists.mjs` (`loop path-exists`: Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)): ` Usage: path-exists.mjs --path <path> `
+- `scripts/loop/pi-intercom-listener.mjs`: ` Usage: pi-intercom-listener.mjs [--help] `
 - `scripts/loop/pr-runner-coordination.mjs` (`loop runner-coordination`: One-runner-per-PR claim helper (status, claim, assert, release, takeover, handoff)): ` Usage: pr-runner-coordination.mjs status --repo <owner/name> --pr <number> | pr-runner-coordination.mjs claim --repo <owner/name> --pr <number> [--run-id <id>] | pr-runner-coordination.mjs takeover --repo <owner/name> --pr <number> [--run-id <id>] | pr-runner-coordination.mjs assert --repo <owner/name> --pr <number> [--run-id <id>] [--require-existing] | pr-runner-coordination.mjs release --repo <owner/name> --pr <number> [--run-id <id>] | pr-runner-coordination.mjs handoff --repo <owner/name> --pr <number> [--run-id <id>] `
 - `scripts/loop/pre-commit-branch-guard.mjs`: ` Usage: pre-commit-branch-guard.mjs --expected-branch <name> [--require-worktree] [--block-main-checkout] `
 - `scripts/loop/pre-flight-gate.mjs` (`loop pre-flight-gate`: Gate local implementation mutations before planning or editing): ` Usage: pre-flight-gate.mjs [--expected-branch <name>] [--check-subagents] `

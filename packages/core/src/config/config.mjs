@@ -60,6 +60,8 @@ const BUILTIN_ROLE_TIERS = Object.freeze({
   "dev-loop": "inherit",
   // The gate coordinator also inherits by default; a `roleTiers` entry retargets it.
   "gate-coordinator": "inherit",
+  // Named here so a gate angle called `discussion` cannot set the model of the role.
+  discussion: "inherit",
   // The second-model reviewer (ADR 4177) takes the other harness's value of this tier.
   "adversarial-reviewer": "high",
 });
@@ -775,6 +777,7 @@ const QueueConfig = z.strictObject({
       in_progress: z.string().trim().min(1).optional(),
       ready_for_review: z.string().trim().min(1).optional(),
       done: z.string().trim().min(1).optional(),
+      on_hold: z.string().trim().min(1).describe("On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there.").optional(),
     })
     .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
     .optional(),
@@ -1075,6 +1078,11 @@ export const TrustConfig = z.strictObject({
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/, "a GitHub login (A-Z, a-z, 0-9, -; 1 to 39 characters) with an optional [bot] suffix")).describe("Exact, case-insensitive logins trusted as comment authors; a [bot] entry also requires type Bot.").optional(),
 });
 
+/** `decisions`: consumer settings for the ADR tripwire (ADR 4125). */
+const DecisionsConfig = z.strictObject({
+  triggerPaths: z.array(z.string().trim().min(1)).describe("Globs (* and **), repo-relative with no leading / or ./; use dir/** for a directory. A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
+});
+
 /** Internal path whitelist for internal-only PR detection — flat array of regex strings */
 const InternalPatternsConfig = z.array(z.string().trim().min(1)).min(1);
 
@@ -1129,6 +1137,7 @@ export const DevLoopConfigSchema = z.strictObject({
   uiReview: UiReviewConfig.optional(),
   postMerge: PostMergeConfig.optional(),
   standingAuthorizations: StandingAuthorizationsConfig.optional(),
+  decisions: DecisionsConfig.optional(),
   trust: TrustConfig.optional(),
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
@@ -1259,6 +1268,7 @@ export const FileConfigSchema = z.strictObject({
   uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),
   postMerge: PostMergeConfig.partial().describe("Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).").optional(),
   standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it).").optional(),
+  decisions: DecisionsConfig.describe("Decision-record settings read by the ADR tripwire.").optional(),
   trust: TrustConfig.describe("Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.").optional(),
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
