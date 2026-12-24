@@ -850,7 +850,7 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
-test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+test("a redirection, a -- word or a trailing slash beside the literal recorder words keeps the recorder deny", () => {
   for (const command of [
     "dev-loops-run cli/index.mjs 2>&1 decision record",
     "dev-loops-run cli/index.mjs 2> err.log decision record",
