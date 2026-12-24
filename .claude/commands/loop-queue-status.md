@@ -21,7 +21,7 @@ Show the dev-loop queue board. Takes no arguments; if `$ARGUMENTS` is non-empty,
      ...
    ```
 
-3. For each item in the In Progress column, run `dev-loops-run cli/index.mjs loop info --issue <issueNumber> --json --jq '.lane'` (use `--pr <prNumber>` when the item has no issue) and, when `stale` is true, print `  Stale lane: no activity for <ageMinutes> min. Resume: <resume>` under the item. Do not check items in other columns. This check reports only: it never resumes a lane.
+3. For each item in the In Progress column, run `dev-loops-run cli/index.mjs loop info --issue <issueNumber> --json --jq '.lane'` (use `--pr <prNumber>` when the item has no issue) and, when `stale` is true, print `  Stale lane: no activity for <ageMinutes> min. Resume: <resume>` under the item. For each item in the On hold column (the `.devloops` `queue.statusColumns.on_hold` value, else `On hold`), run `dev-loops-run cli/index.mjs loop info --issue <issueNumber> --json` (use `--pr <prNumber>` when the item has no issue) and print `  Next: <nextAction>. Last activity: <ageMinutes> min ago` under the item. `<nextAction>` is `.gate.nextAction` for a PR item and `.startup.nextAction` for an issue item; `<ageMinutes>` is `.lane.ageMinutes`. Print `unknown` for a missing value. Do not check items in other columns. This check reports only: it never resumes a lane.
 
 4. Next Up refill. The low-water mark is 2 and the refill target is 6. When a board is configured and the Next Up count is 2 or fewer, print one line: `Refill due: Next Up holds <n> items (low-water mark 2). Grill and promote Backlog items until Next Up holds 6.` Print no such line at 3 or more items, and none when no board is configured.
 

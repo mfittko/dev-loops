@@ -11,3 +11,8 @@ test("loop-queue-status names the low-water mark 2, the refill target 6 and the 
   assert.match(command, /2 or fewer/);
   assert.match(command, /none when no board is configured/);
 });
+
+test("loop-queue-status prints the next action and last-activity age of each On hold item from loop info", () => {
+  assert.match(command, /For each item in the On hold column \(the `\.devloops` `queue\.statusColumns\.on_hold` value, else `On hold`\), run `node [^`]*loop info --issue/);
+  assert.ok(command.includes("`  Next: <nextAction>. Last activity: <ageMinutes> min ago`"));
+});

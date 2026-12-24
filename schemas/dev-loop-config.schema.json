@@ -1640,10 +1640,15 @@
             "done": {
               "type": "string",
               "minLength": 1
+            },
+            "on_hold": {
+              "type": "string",
+              "minLength": 1,
+              "description": "On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there."
             }
           },
           "additionalProperties": false,
-          "description": "Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
+          "description": "Logical-column -> board display-name overrides.Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
         },
         "stateColumnMap": {
           "type": "object",
