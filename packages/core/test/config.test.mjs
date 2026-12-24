@@ -5047,7 +5047,15 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     assert.equal(plan.floors.riskPath, true);
   });
 
-  test("trivial micro-diff → inline, single combined reviewer covering mandatory angles", () => {
+  test("the plan holds only mode, reason and floors", () => {
+    const plan = resolveReviewProportionality(preApprovalTierConfig(), "preApproval", {
+      changedFiles: ["README.md"],
+      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
+    });
+    assert.deepEqual(Object.keys(plan).sort(), ["floors", "mode", "reason"]);
+  });
+
+  test("trivial micro-diff → inline", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 1, linesChanged: 1 },
@@ -5055,11 +5063,9 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
       sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
     });
     assert.equal(plan.mode, "inline");
-    assert.ok(plan.angles.includes("yagni"));
-    assert.ok(plan.angles.includes("contradiction-lens"));
   });
 
-  test("small non-risky diff outside the inline cap but matching a tier → full_fanout with a REDUCED angle set (still mandatory-complete)", () => {
+  test("small non-risky diff outside the inline cap → full_fanout over_threshold", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 5, linesChanged: 50 },
@@ -5068,20 +5074,16 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     });
     assert.equal(plan.mode, "full_fanout");
     assert.equal(plan.reason, "over_threshold");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["link-check", "yagni", "contradiction-lens"]));
   });
 
-  test("large/risky diff → full_fanout with a mandatory-complete best-effort subset", () => {
+  test("large/risky diff → full_fanout", () => {
     const config = preApprovalTierConfig();
-    const staticPool = resolveGateAngles(config, "preApproval");
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 20, linesChanged: 2000 },
       changedFiles: ["packages/core/src/loop/gate-fanin.mjs"],
       sizeOutcome: { outcome: "block", wholeLogicLoc: 1, tierLogicLoc: { t1: 50 } },
     });
     assert.equal(plan.mode, "full_fanout");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["yagni", "contradiction-lens", "renderer-security"]));
-    assert.ok(plan.angles.length < staticPool.length);
   });
 
   test("floors report which one fired, for auditability", () => {
@@ -5119,7 +5121,7 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     assert.equal(plan.mode, "full_fanout");
   });
 
-  test("a risk-path floor keeps full_fanout while preserving a matched tier's set", () => {
+  test("a risk-path floor keeps full_fanout for a diff that matches a tier", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       // Trivially small AND classifies as "docs" (matches the docs tier), but
@@ -5130,10 +5132,9 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     });
     assert.equal(plan.mode, "full_fanout");
     assert.equal(plan.reason, "risk_path_touch");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["yagni", "contradiction-lens", "link-check"]));
   });
 
-  test("a size-outcome floor keeps full_fanout while preserving a matched tier's set", () => {
+  test("a size-outcome floor keeps full_fanout for a diff that matches a tier", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 1, linesChanged: 1 },
@@ -5142,10 +5143,9 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     });
     assert.equal(plan.mode, "full_fanout");
     assert.equal(plan.reason, "size_outcome_t1");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["yagni", "contradiction-lens", "link-check"]));
   });
 
-  test("over-cap alone (no other risk signal) still honors a matched tier's REDUCED set — pre-existing diff-class-tier behavior is unaffected", () => {
+  test("over-cap alone (no other risk signal) reports over_threshold", () => {
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 5, linesChanged: 50 },
@@ -5154,12 +5154,10 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     });
     assert.equal(plan.mode, "full_fanout");
     assert.equal(plan.reason, "over_threshold");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["link-check", "yagni", "contradiction-lens"]));
   });
 
-  test("an unclassifiable diff forces full_fanout with a mandatory-complete best-effort subset", () => {
+  test("an unclassifiable diff forces full_fanout", () => {
     const config = preApprovalTierConfig();
-    const staticPool = resolveGateAngles(config, "preApproval");
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 1, linesChanged: 1 },
       // An unrecognized binary/asset extension → classifyFile reports "unknown"
@@ -5171,54 +5169,15 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     assert.equal(plan.mode, "full_fanout");
     assert.equal(plan.reason, "unclassifiable_diff");
     assert.equal(plan.floors.unclassifiable, true);
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["yagni", "contradiction-lens", "renderer-security"]));
-    assert.ok(plan.angles.length < staticPool.length);
   });
 
-  test("a no-tier-match config-source delta resolves to a mandatory-complete strict subset", () => {
-    const config = preApprovalTierConfig();
-    const staticPool = resolveGateAngles(config, "preApproval");
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 1, linesChanged: 2 },
-      changedFiles: [".devloops"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.deepStrictEqual(new Set(plan.angles), new Set(["yagni", "contradiction-lens", "renderer-security"]));
-    assert.ok(plan.angles.length < staticPool.length);
-  });
-
-  test("no-tier best-effort selection honors a consumer angle's declared file kind", () => {
-    const config = preApprovalTierConfig();
-    config.gates.preApproval.angles.push({ name: "config-consumer", kinds: ["config"] });
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 1, linesChanged: 2 },
-      changedFiles: [".devloops"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.ok(plan.angles.includes("config-consumer"));
-  });
-
-  test("an empty best-effort selection falls back to the static pool", () => {
-    const config = {
-      version: 1,
-      gates: { preApproval: { angles: ["kiss"] } },
-    };
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 1, linesChanged: 1 },
-      changedFiles: ["assets/blob.bin"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.deepEqual(plan.angles, ["kiss"]);
-  });
-
-  test("an empty dynamic selection for a degenerate pool falls back to the pool (resolver agrees with the composer)", async () => {
+  test("an empty dynamic selection for a degenerate pool falls back to the pool", async () => {
     // Degenerate but LEGAL pool: no mandatory angle and no always-include
     // angle, so a dynamic pass over an unclassifiable diff can prune every
     // candidate. The resolver must never resolve zero angles — it falls back to
-    // the static pool, exactly like the composer above (and like the pre-#2361
-    // behaviour), so the two callers agree for the identical input instead of
-    // one returning [] (which makes write-gate-context.mjs refuse to write the
-    // bundle for a gate whose angle set genuinely IS configured).
+    // the static pool (the pre-#2361 behaviour) and never returns [], which
+    // would make write-gate-context.mjs refuse to write the bundle for a gate
+    // whose angle set genuinely IS configured.
     const config = { version: 1, gates: { draft: { angles: ["kiss"] } } };
     const diff = { nameStatusOutput: "M\tassets/blob.bin" };
     const result = await resolveGateAnglesDynamic(config, "draft", { diff });
@@ -5227,81 +5186,13 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     // Whole pool selected → nothing is skipped and no skip reason is invented.
     assert.deepEqual(result.skippedAngles, []);
     assert.deepEqual(result.reasons, {});
-
-    const plan = resolveReviewProportionality(config, "draft", {
-      scope: { filesChanged: 1, linesChanged: 1 },
-      changedFiles: ["assets/blob.bin"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.deepEqual(plan.angles, ["kiss"]);
-    assert.deepEqual(result.recommendedAngles, plan.angles, "resolver and composer must agree");
   });
 
-  test("dynamic.subtractive:false restores the full static pool for a no-tier diff (composer agrees with the resolver)", () => {
-    // The documented opt-out (config.mjs schema describe: "set false to restore
-    // the full static angle pool") must hold for the composer too, not just
-    // resolveGateAnglesDynamic — both callers share one selection contract.
-    const config = {
-      version: 1,
-      gates: {
-        preApproval: {
-          dynamic: { subtractive: false },
-          angles: [
-            { name: "yagni", mandatory: true },
-            "correctness", "renderer-security", "link-check", "docs",
-          ],
-        },
-      },
-    };
-    const staticPool = resolveGateAngles(config, "preApproval");
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 1, linesChanged: 2 },
-      changedFiles: [".devloops"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.ok(staticPool.length > 1, "precondition: pool has optional angles to drop");
-    assert.deepStrictEqual(new Set(plan.angles), new Set(staticPool));
-  });
-
-  test("a gate with no configured angles preserves the null skill-default sentinel", () => {
-    const plan = resolveReviewProportionality({ version: 1 }, "preApproval", {});
-    assert.equal(plan.angles, null);
-    assert.deepEqual(plan.groups, []);
-  });
-
-  test("malformed changedFiles entries do not throw from best-effort classification", () => {
+  test("malformed changedFiles entries do not throw", () => {
     const config = preApprovalTierConfig();
     assert.doesNotThrow(() => resolveReviewProportionality(config, "preApproval", {
       changedFiles: [null, 42, {}, ""],
     }));
-  });
-
-  test("a gate:full label still forces the full configured pool (ADR 0048 escape hatch, unchanged)", () => {
-    const config = preApprovalTierConfig();
-    const staticPool = resolveGateAngles(config, "preApproval");
-    // The same trivially small docs diff that matches the docs tier above, and
-    // even a risky one: gate:full must not be narrowed by best-effort selection.
-    for (const changedFiles of [["docs/guide.md"], ["docs/decisions/0001-example.md"], ["packages/core/src/loop/gate-fanin.mjs"]]) {
-      const plan = resolveReviewProportionality(config, "preApproval", {
-        scope: { filesChanged: 1, linesChanged: 1 },
-        changedFiles,
-        sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-        hasFullLabel: true,
-      });
-      assert.deepStrictEqual(new Set(plan.angles), new Set(staticPool), JSON.stringify(changedFiles));
-    }
-  });
-
-  test("the plan carries grouping (angle set + execution mode + grouping, per GATE-EXEC-PROPORTIONALITY)", () => {
-    const config = preApprovalTierConfig();
-    const plan = resolveReviewProportionality(config, "preApproval", {
-      scope: { filesChanged: 1, linesChanged: 1 },
-      changedFiles: ["README.md"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.ok(Array.isArray(plan.groups));
-    const grouped = new Set(plan.groups.flatMap((g) => g.angles));
-    assert.deepStrictEqual(grouped, new Set(plan.angles));
   });
 });
 
@@ -5973,13 +5864,13 @@ describe("gates.contextExpansion", () => {
 
 test("parseGitNumstat skips excluded paths, counts binaries as 0 lines, and fails closed on renames", async () => {
   const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mjs");
-  assert.deepEqual(parseGitNumstat(""), { filesChanged: 0, linesChanged: 0, rawFilesChanged: 0, rawLinesChanged: 0 });
+  assert.deepEqual(parseGitNumstat(""), { filesChanged: 0, linesChanged: 0 });
   const out = [
     "3\t1\tsrc/a.mjs", "5\t0\tchanges/1-x.md", "-\t-\timg.png", "2\t0\t.claude/skills/s/SKILL.md",
     "4\t0\t", "src/b.mjs", "changes/2-y.md", // counted: old path not excluded
     "7\t0\t", "changes/3-z.md", "changes/4-z.md", // skipped: both excluded
   ].join("\0") + "\0";
-  assert.deepEqual(parseGitNumstat(out), { filesChanged: 3, linesChanged: 8, rawFilesChanged: 6, rawLinesChanged: 22 });
+  assert.deepEqual(parseGitNumstat(out), { filesChanged: 3, linesChanged: 8 });
 });
 
 // ============================================================================
@@ -6964,17 +6855,16 @@ describe("resolveGateAnglesDynamic", () => {
     for (const angle of mandatoryAngles) assert.ok(result.recommendedAngles.includes(angle));
   });
 
-  test("checkFloors:true with NO diff resolves the mandatory floor plus justified lenses, not the static pool", async () => {
+  test("checkFloors:true with NO diff returns the static pool", async () => {
     const config = tieredRiskyConfig();
     const staticPool = resolveGateAngles(config, "draft");
     const result = await resolveGateAnglesDynamic(config, "draft", {
       checkFloors: true,
       sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
     });
-    assert.ok(result.recommendedAngles.length < staticPool.length);
-    assert.ok(result.recommendedAngles.includes("pr-description"));
-    assert.equal(result.dynamicAnglesActive, true);
-    for (const angle of result.skippedAngles) assert.ok(result.reasons[angle]);
+    assert.deepEqual(result.recommendedAngles, staticPool);
+    assert.deepEqual(result.skippedAngles, []);
+    assert.equal(result.dynamicAnglesActive, false);
   });
 
   test("checkFloors:true with NO diff keeps the static pool when dynamic resolution is disabled", async () => {
