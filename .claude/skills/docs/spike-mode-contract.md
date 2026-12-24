@@ -72,6 +72,18 @@ node scripts/refine/exit-spike.mjs --spike-file <spike.md> --disposition <discar
 <!-- rule: SPIKE-EXIT-ELIGIBILITY -->
 `evaluateSpikeExit` (`packages/core/src/loop/spike-exit-contract.mjs`) MUST be eligible only from `spike_ready_for_exit`: from any other state it MUST fail closed with `not_ready_for_exit`, and an unrecognized disposition MUST fail closed with `unknown_disposition`. On a fail-closed path the CLI MUST make zero tracker mutation, write no plan file, and exit 1.
 
+## Stretch target
+
+The operator gives a spike a stretch target on request and writes it into the `## Question` text. A plain factual question needs none, and a spike without a target works as today.
+
+The target names the measured quantity, its baseline and the goal number. For the `spike-cache.md` [worked example](#worked-example): "Stretch target: p95 latency falls from 240ms to 24ms or less."
+
+In a spike with a stretch target:
+
+- `## Findings` states the number reached, what reaching it cost, and what stopped the spike from going further.
+- `## Recommendation` names the smallest part that brings most of the gain. A result below the target is a valid result. `discard` and `graduate` apply unchanged.
+- `DESIGN-SIMPLEST-FIRST` in [Structural quality](structural-quality.md) states its scope in such a spike.
+
 ## Exit dispositions
 
 The two dispositions are `SPIKE_EXIT_DISPOSITION.DISCARD` (`"discard"`) and `SPIKE_EXIT_DISPOSITION.GRADUATE` (`"graduate"`).

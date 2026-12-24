@@ -73,6 +73,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],
+  ["scripts/github/wait-issue-comment.mjs", "standalone — comment wait of the discussion role, agent-invoked from agents/discussion.agent.md"],
   ["scripts/loop/check-retro-tooling.mjs", "standalone — retrospective-tooling check (whole script); its analyzeTranscript export is separately ratcheted as a predicate orphan"],
   ["scripts/loop/spec-context.mjs", "standalone — spec identity and changed-paths step of the gate round, agent-invoked from the gate-coordinator role template (ADR 2482, steps 4 and 13)"],
   ["scripts/loop/check-spawn-timeout.mjs", "standalone — lint for spawned children added without a timeout (developer checklist I1)"],

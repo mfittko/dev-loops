@@ -348,6 +348,8 @@ The inventory counts tracked files at the capture revision. With the capture che
 | Pi extension (every tracked asset) | `extension/**` | 11 |
 | Runbook Markdown | `:(glob)**/*runbook*.md` | 2 (release runbook source and Claude projection, already counted) |
 
+Issue 4168 added `agents/discussion.agent.md` on 2026-12-24, after the capture, so the repository now holds ten agent roles.
+
 Owners below are source or workflow owners. Action applies to the instruction at the stated delivery site. Retain required local facts, semantic review guidance, and parser-sensitive syntax. Shorten general procedure where the same requirement remains available. Select scoped material at the point of use. Refer policy decisions to issue 3906. Projections follow decisions made at their source. A source change that affects both selection and prose runs through the mechanism slice of issue 2482 before the relevant cleanup phase.
 
 

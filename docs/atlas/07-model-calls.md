@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 ## Agent roles and model calls
 
-The repository defines nine agent roles as `agents/*.agent.md` files, plus a pre-push reviewer role that exists only in the model policy. One function, `resolveRoleModel` in `packages/core/src/config/config.mjs`, maps each role to a concrete model through tier aliases, and `.devloops` retargets those aliases for this repo. Workers never receive free-form prompts. An emitter writes an immutable, hash-bound work order, and the worker gets a pointer of at most 499 bytes that tells it to run `pull-work-order.mjs` with its execution identity. The pull verifies the work-order digest and the materialized file hash before it prints the order. Review, judge and fixer required reads carry sha256 digests. The judge pull also re-hashes every judge read and refuses a changed one, while a reviewer verifies its own reads. Coordinator reads are plain repository paths with no hash claim. Budgets cap reviewer units, judge rounds, fixer passes and coordinator phases. Every reviewer work order states its computed budget and tells the reviewer to emit a blocked result when it runs over. The other three role budgets are defined in code, but only tests call them.
+The repository defines ten agent roles as `agents/*.agent.md` files, plus a pre-push reviewer role that exists only in the model policy. One function, `resolveRoleModel` in `packages/core/src/config/config.mjs`, maps each role to a concrete model through tier aliases, and `.devloops` retargets those aliases for this repo. Workers never receive free-form prompts, except `discussion`, whose brief the main session writes itself, without an emitter. For every other worker, an emitter writes an immutable, hash-bound work order, and the worker gets a pointer of at most 499 bytes that tells it to run `pull-work-order.mjs` with its execution identity. The pull verifies the work-order digest and the materialized file hash before it prints the order. Review, judge and fixer required reads carry sha256 digests. The judge pull also re-hashes every judge read and refuses a changed one, while a reviewer verifies its own reads. Coordinator reads are plain repository paths with no hash claim. Budgets cap reviewer units, judge rounds, fixer passes and coordinator phases. Every reviewer work order states its computed budget and tells the reviewer to emit a blocked result when it runs over. The other three role budgets are defined in code, but only tests call them.
 
 <a id="d88"></a>
 
@@ -16,7 +16,7 @@ The repository defines nine agent roles as `agents/*.agent.md` files, plus a pre
 
 Type: `classDiagram`
 
-The nine agent files with their declared tools, context mode and invocability. Only `dev-loop` and `gate-coordinator` hold the `subagent` tool, so only they can dispatch other roles. `judge` is the one role that pins `claudeModel: opus` in frontmatter, as a fallback when the tier policy returns null. Derived from `agents/dev-loop.agent.md`, `agents/gate-coordinator.agent.md`, `agents/developer.agent.md`, `agents/fixer.agent.md`, `agents/refiner.agent.md`, `agents/docs.agent.md`, `agents/quality.agent.md`, `agents/review.agent.md` and `agents/judge.agent.md`.
+The ten agent files with their declared tools, context mode and invocability. Only `dev-loop` and `gate-coordinator` hold the `subagent` tool, so only they can dispatch other roles. `judge` is the one role that pins `claudeModel: opus` in frontmatter, as a fallback when the tier policy returns null. Derived from `agents/dev-loop.agent.md`, `agents/gate-coordinator.agent.md`, `agents/developer.agent.md`, `agents/fixer.agent.md`, `agents/refiner.agent.md`, `agents/docs.agent.md`, `agents/quality.agent.md`, `agents/review.agent.md`, `agents/judge.agent.md` and `agents/discussion.agent.md`.
 
 ```mermaid
 classDiagram
@@ -54,6 +54,11 @@ classDiagram
     +defaultContext: fork
     +claudeModel: opus
   }
+  class Discussion["discussion"] {
+    +tools: read search bash
+    +defaultContext: fresh
+    +dispatched by: main session
+  }
   DevLoop --> GateCoordinator : dispatches round
   DevLoop --> Developer : dispatches
   DevLoop --> Fixer : dispatches
@@ -70,7 +75,7 @@ classDiagram
 
 Type: `flowchart`
 
-The decision path in `resolveRoleModel`. A gate angle resolves through its own tier, then the repo-level `review` override, then the built-in `review` tier. A named role resolves through a concrete `models.roles` entry first, then `roleTiers`. A role name with no tier entry falls back to its reviewer persona's tier. A null tier mapping means inherit, so the harness picks the model. Claude Code generates agent assets with the same function, but with `config = {}`, so the committed `.claude/agents/*.md` tree bakes the built-in policy (opus for seven roles, no `model:` line for `dev-loop` and `gate-coordinator`). Derived from `packages/core/src/config/config.mjs` and `packages/core/src/claude/asset-generation.mjs`.
+The decision path in `resolveRoleModel`. A gate angle resolves through its own tier, then the repo-level `review` override, then the built-in `review` tier. A named role resolves through a concrete `models.roles` entry first, then `roleTiers`. A role name with no tier entry falls back to its reviewer persona's tier. A null tier mapping means inherit, so the harness picks the model. Claude Code generates agent assets with the same function, but with `config = {}`, so the committed `.claude/agents/*.md` tree bakes the built-in policy (opus for seven roles, no `model:` line for `dev-loop`, `gate-coordinator` and `discussion`). Derived from `packages/core/src/config/config.mjs` and `packages/core/src/claude/asset-generation.mjs`.
 
 ```mermaid
 flowchart TD
@@ -102,7 +107,7 @@ flowchart TD
 
 Type: `sankey-beta`
 
-Each role contributes a flow of 1. Flows run from the role through its tier alias to the Claude model that `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-role --role <role> --harness claude` returned for each of the ten roles on 2026-11-23. The built-in tiers map both `low` and `high` to opus. This repo's `.devloops` remaps `low` to sonnet and moves `developer`, `fixer`, `dev-loop` and `gate-coordinator` onto it, so six roles run on sonnet and four run on opus. Derived from `.devloops` (`models.tiers`, `models.roleTiers`) and the `BUILTIN_ROLE_TIERS` table in `packages/core/src/config/config.mjs`.
+Each role contributes a flow of 1. Flows run from the role through its tier alias to the Claude model that `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-role --role <role> --harness claude` returned for ten of the eleven roles on 2026-11-23. `discussion` was added on 2026-12-24; it has no tier and keeps the session model. The built-in tiers map both `low` and `high` to opus. This repo's `.devloops` remaps `low` to sonnet and moves `developer`, `fixer`, `dev-loop` and `gate-coordinator` onto it, so six roles run on sonnet and four run on opus. Derived from `.devloops` (`models.tiers`, `models.roleTiers`) and the `BUILTIN_ROLE_TIERS` table in `packages/core/src/config/config.mjs`.
 
 ```mermaid
 sankey-beta
@@ -116,9 +121,11 @@ refiner,tier high,1
 review,tier high,1
 judge,tier high,1
 pre-push-reviewer,tier pre-pr-strong,1
+discussion,inherit,1
 tier low,sonnet,6
 tier high,opus,3
 tier pre-pr-strong,opus,1
+inherit,session model,1
 ```
 
 <a id="d91"></a>
@@ -127,13 +134,14 @@ tier pre-pr-strong,opus,1
 
 Type: `pie`
 
-The count of roles per resolved Claude model in this repo. The ten values come from the same `gate resolve-role --role <role> --harness claude` loop over the ten roles. Gate review angles are not counted separately, because they resolve through the `review` tier: `gate resolve-role --gate draft_gate --angle correctness --harness claude` returned opus. Derived from `.devloops` and `packages/core/src/config/config.mjs`.
+The count of roles per resolved Claude model in this repo. The eleven values come from `gate resolve-role --role <role> --harness claude` over the eleven roles. Gate review angles are not counted separately, because they resolve through the `review` tier: `gate resolve-role --gate draft_gate --angle correctness --harness claude` returned opus. Derived from `.devloops` and `packages/core/src/config/config.mjs`.
 
 ```mermaid
 pie showData
   title Roles per Claude model (gate resolve-role)
   "sonnet" : 6
   "opus" : 4
+  "session model" : 1
 ```
 
 <a id="d92"></a>
