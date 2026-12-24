@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.3.0-pre.3
+
+### Added
+
+- `loop ensure-worktree --slug <name>` creates a loop-owned worktree for work with no issue or PR (#2680)
+- `gh-read.mjs` runs the generic GitHub reads that had no wrapper, from a closed GET-only op list (#2694)
+- `dev-loops loop board --json` prints every live or recent PR unit with its next action, gate rounds and pending operator actions (#2890)
+- With `queue.statusColumns.on_hold` set, a hand-back that waits on approval, a block or a question parks its card in that column (#3387)
+- `/loop-queue-status` shows the next action and last-activity age of each On hold item (#3387)
+- CI type-checks the JSDoc of `packages/core` with a pinned TypeScript and fails on a change of the per-file error baseline (#3808)
+- A teaser with the PR link, summary, gates, CI, size and open deferrals comes before each merge approval question (#3957)
+- The `discussion` agent holds a discussion with another agent in issue comments; set its model with `models.roleTiers.discussion` (#4168)
+- `scripts/efficiency/lane-tokens.mjs` prints one line with the token range of recent PR lanes or the tokens of one PR lane, and the orchestrator shows it in status replies (#4172)
+- `scripts/efficiency/audit.mjs` also reads Pi subagent transcripts and reports a `cost` field per row (#4172)
+- A spike can carry a measurable stretch target in its question, and its findings report the result against it (#4173)
+- A Claude Code orchestrator can hand whole lanes to a running Pi session through `scripts/loop/pi-intercom-listener.mjs` (#4175)
+- `run-second-model-review.mjs` runs one tool-less review by the other harness's model on a PR labeled `gate:adversarial`; no gate calls it yet (#4177)
+- A clean PR base refresh runs as one script, `scripts/loop/refresh-pr-base.mjs`, in a short developer worker instead of a full coordinator (#4422)
+- `create-issue.mjs` reports open issues with a similar title in `duplicateCheck`, as advice that never blocks the create (#3383)
+
+### Changed
+
+- `loop info --pr` shows the head, both gate verdicts, the gate boundary and the gate next action, and drops the Copilot loop `Next:` text (#2592)
+- `loop gate-coordination --read-only` posts no PR comment, writes no gate artifact and releases no runner claim, and `loop info --pr` reads the gate state this way (#2592)
+
+### Fixed
+
+- A bounded Copilot-review watch stops early when no review can arrive instead of spending its full timeout (#2437)
+- `merge-pr --lightweight` applies the lightweight Copilot round cap only when the gate evidence shows a light-dispatched PR (#2437)
+- Ten PR and review commands, such as `edit-pr.mjs` and `merge-pr.mjs`, now reject a bad `--jq` or `--fields` before they change a PR or write an output file (#2513)
+- Review instructions list angles with `dev-loops gates` or the gate-context bundle, so repository-added angles are not skipped (#2610)
+- A coordinator that no work order pull started now gets a hand-back recovery in place of a dead end (#4018)
+
 ## 1.3.0-pre.2
 
 ### Added
