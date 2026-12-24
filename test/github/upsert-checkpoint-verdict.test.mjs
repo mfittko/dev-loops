@@ -14346,6 +14346,7 @@ test("--interactive-confirm on approve over an own same-head submitted review wi
     const preview = makeGhMock(surface());
     const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
     assert.equal(previewed.action, "preview");
+    assert.equal("previewComments" in previewed, false);
     assert.equal(writeCalls(preview.calls).length, 0);
     const confirm = makeGhMock([...surface(), { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/980", "--input", "-"], stdout: '{"id":980,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-980"}\n' }]);
     const done = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
@@ -14726,6 +14727,20 @@ test("human mode: a text that holds a gate term is refused with the finding reco
   }
 });
 
+test("human mode: the refusal of a merged inline comment names each finding's fingerprint once", async () => {
+  const findings = [
+    humanAt({ summary: "The ledger is stale.", judgeDisposition: "act", defectKey: "merged" }),
+    humanAt({ angle: "docs", summary: "The cursor never closes.", judgeDisposition: "act", defectKey: "merged" }),
+  ];
+  await withTempDir(async (tempDir) => {
+    const round = await postHumanRound(tempDir, findings, { judgeSpecSource: "issue", post: false });
+    await assert.rejects(round.run(), (error) => {
+      assert.ok(error.message.includes(`fingerprint ${findings.map(fingerprintFinding).join(", ")}).`), error.message);
+      return true;
+    });
+  }, { prefix: "dev-loops-upsert-human-merged-refusal-" });
+});
+
 test("human mode: the visible part lists every finding without an inline comment that is not rejected, one linked line each", async () => {
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, HUMAN_ROUND_UNJUDGED, { judgeSpecSource: "none" });
@@ -14991,7 +15006,7 @@ test("human mode: one refusal recovery per rendered comment, with no source dete
   // Finding text and judge text share the amendment recovery, and neither edits the judge verdict artifact.
   for (const extra of [{ failingCase: "the retry round never ends" }, { judgeDetail: "The retry round never ends." }, { judgeDetail: " ", summary: "the retry round never ends" }]) {
     const recovery = await recoveryOf(judged(extra));
-    assert.match(recovery, /^change the text of the named finding with .*--amend-text .* rerun --submit pending$/);
+    assert.match(recovery, /^change the finding text with .*--amend-text .* rerun --submit pending$/);
     assert.doesNotMatch(recovery, /judge verdict/);
   }
   // A word past the cut of judgeDetail is never shown and refuses nothing.

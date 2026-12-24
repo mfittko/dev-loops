@@ -4654,7 +4654,7 @@ test("3308: the writer refuses a ledger-out stamped by another judge execution a
 });
 
 const AMEND_HEAD = "a".repeat(40);
-const amendFinding = (extra) => ({ severity: "medium", angle: "dry", summary: "Backoff takes about 0.8 days", recommendation: "Say about 0.8 days", files: ["src/a.mjs"], line: 4, clusterId: 0, judgeDisposition: "act", judgeDetail: "It waits about 0.8 days.", judgeFix: "Correct about 0.8 days.", ...extra });
+const amendFinding = (extra) => ({ severity: "medium", angle: "dry", summary: "Backoff takes about 0.8 days", recommendation: "Say about 0.8 days", files: ["src/a.mjs"], line: 4, clusterId: 0, judgeDisposition: "act", judgeDetail: "It waits about 0.8 days.", judgeFix: "Correct about 0.8 days.", failingCase: "about 0.8 days", judgeTitle: "about 0.8 days", judgeReason: "about 0.8 days", ...extra });
 const AMEND_FINDINGS = [amendFinding({ fingerprint: fingerprintFinding(amendFinding()) }), amendFinding({ summary: "Retry text is wrong", files: ["src/b.mjs"] })];
 
 async function withAmendLedger(run) {
@@ -4691,9 +4691,11 @@ test("--amend-text changes the finding and its cluster's judge text, and no othe
     assert.equal(after.findings[0].recommendation, "Say about 1.5 days");
     assert.equal(after.findings[0].fingerprint, fingerprintFinding(after.findings[0]));
     assert.notEqual(after.findings[0].fingerprint, first.fingerprint);
-    for (const f of after.findings) assert.deepEqual([f.judgeDetail, f.judgeFix], ["It waits about 1.5 days.", "Correct about 1.5 days."]);
+    assert.equal(after.findings[0].failingCase, "about 1.5 days");
+    for (const f of after.findings) assert.deepEqual([f.judgeTitle, f.judgeDetail, f.judgeFix, f.judgeReason], ["about 1.5 days", "It waits about 1.5 days.", "Correct about 1.5 days.", "about 1.5 days"]);
     assert.equal(after.findings[1].recommendation, "Say about 0.8 days", "a cluster member keeps its own text");
-    const untouched = ({ summary, recommendation, judgeDetail, judgeFix, fingerprint, ...rest }) => rest;
+    assert.equal(after.findings[1].failingCase, "about 0.8 days", "a cluster member keeps its own text");
+    const untouched = ({ summary, recommendation, failingCase, judgeTitle, judgeDetail, judgeFix, judgeReason, fingerprint, ...rest }) => rest;
     assert.deepEqual(after.findings.map(untouched), ledger.findings.map(untouched));
     assert.deepEqual([after.verdict, after.roundIdentity], [ledger.verdict, ledger.roundIdentity]);
   });
@@ -4810,6 +4812,7 @@ test("--amend-text accepts only its own flags and --help documents the file form
   }
   const help = execFileSync("node", [writeGateFindingsLogScript, "--help"], { encoding: "utf8" });
   assert.match(help, /--amend-text <path>[\s\S]*"amendedBy"[\s\S]*"fingerprint"/);
+  assert.match(help.replace(/\s+/g, " "), /When no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing\./);
 });
 
 test("--amend-text rerun after a crash saves the same original under the same name", async () => {

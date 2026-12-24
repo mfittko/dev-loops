@@ -222,7 +222,7 @@ Every command of this route runs with the round's checkout as the launcher root 
      - **Other text:** when the operator wants a fact or a word of a finding changed, amend the ledger. Never edit the ledger or the draft by hand. Run
        `write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate review --head-sha <sha> --amend-text <path>` with the file
        `{ "amendedBy": "operator <login>", "changes": [{ "fingerprint": "<16 hex>", "from": "<text>", "to": "<text>" }] }`;
-       the finding markers of the preview's `previewComments` hold the fingerprint (a finding without an inline comment has its marker in `previewBody`). After an amendment, always rerun `--submit pending` before the submit.
+       the finding markers of the preview's `previewComments` hold the fingerprint (a finding without an inline comment has its marker in `previewBody`). When no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing. After an amendment, always rerun `--submit pending` before the submit.
        Build that call from `submitCommand`: use `--submit pending` and drop `--human-opener-file <openerPath>`, `--require-pending` (it refuses after a discard) and `--interactive-confirm`.
        Then run it again with `--human-opener-file <openerPath>` when the draft had an opener. Then preview again.
        Never amend after the submit, because the next review round then does not find this round.

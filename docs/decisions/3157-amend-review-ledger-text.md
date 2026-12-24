@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-24 ([issue 3157](https://github.com/mfittko/dev-loops/issues/3157)). Builds on [ADR 0204](./0204-seal-gate-ledgers-against-out-of-band-writes.md), [ADR 3905](./3905-human-review-pending-opener.md), [ADR 3911](./3911-human-review-render.md) and [ADR 3998](./3998-verify-prior-pre-approval-acts-on-draft.md).
+Accepted — 2026-12-24 ([issue 3157](https://github.com/mfittko/dev-loops/issues/3157)). Amends [ADR 3911](./3911-human-review-render.md) for decision 4 (the recovery for a hit in finding text). Builds on [ADR 0204](./0204-seal-gate-ledgers-against-out-of-band-writes.md), [ADR 3905](./3905-human-review-pending-opener.md) and [ADR 3998](./3998-verify-prior-pre-approval-acts-on-draft.md).
 
 ## Context
 

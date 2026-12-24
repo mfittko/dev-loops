@@ -48,6 +48,8 @@ Amend finding text (--gate review only):
                                  place: each literal occurrence of from in summary, recommendation and failingCase of the
                                  findings with that fingerprint, and in judgeTitle, judgeDetail, judgeFix and judgeReason
                                  of their judge cluster. The fingerprint is the one in the finding markers of the preview.
+                                 When no preview exists, a call with an unknown fingerprint lists every finding with its
+                                 fingerprint and writes nothing.
                                  The original is kept sealed as <ledger>.original-<12 hex> and the ledger records the change
                                  in amendments. All changes apply or none. Accepts only --repo, --pr, --gate, --head-sha,
                                  --tmp-root and the output flags.

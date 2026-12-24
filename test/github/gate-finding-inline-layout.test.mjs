@@ -883,7 +883,7 @@ test("a vocabulary refusal names the term and a recovery for the opener or the f
   assert.equal(opener.recovery, "edit the opener file to reword or remove the term");
   assert.match(opener.message, /Recovery: edit the opener file/);
   const finding = refused("The round is done.");
-  assert.equal(finding.recovery, "change the text of the named finding with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help) and rerun --submit pending");
+  assert.equal(finding.recovery, "change the finding text with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help; when no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing) and rerun --submit pending");
   assert.match(finding.message, /"round" in "The round is done\."/);
   assert.equal(refused("The round is done.", "draft").recovery, "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), rerun --submit pending and then rerun the opener");
 });

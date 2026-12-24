@@ -1592,7 +1592,7 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
     ? "edit the opener file to reword or remove the term"
     : source === "draft"
       ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), rerun --submit pending and then rerun the opener"
-      : "change the text of the named finding with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help) and rerun --submit pending";
+      : "change the finding text with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help; when no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing) and rerun --submit pending";
   const lineEnd = prose.indexOf("\n", index);
   const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
   throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });

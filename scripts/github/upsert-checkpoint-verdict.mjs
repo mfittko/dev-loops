@@ -561,7 +561,8 @@ Optional:
                                             with previewBody,
                                             previewComments ([{ path, line,
                                             body }], the inline comments;
-                                            absent on discard) and
+                                            absent on discard and over the
+                                            caller's own submitted review) and
                                             previewSha256 (the sha256 of
                                             the submit mode, a newline and
                                             previewBody); rerun with
@@ -4531,7 +4532,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
       // The rendered comment is the only text scanned, so a word in judge text the comment never shows refuses nothing.
-      const fingerprints = membersOf(finding).map(fingerprintFinding).join(", ");
+      const fingerprints = [...new Set(membersOf(finding).map(fingerprintFinding))].join(", ");
       assertHumanReviewVocabulary(renderInline(finding), { angleNames, where: `${where}, fingerprint ${fingerprints}` });
     }
   }
