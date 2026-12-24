@@ -58,7 +58,7 @@ Before doing anything else:
 - Only an open decision or a rule or ADR citation finding is a gap. A missing implementation-spec section (acceptance criteria, AC / DoD matrix, non-goals, size forecast, `## Simplest design`) is not a gap.
 - The grill never emits `grill-clean`. The verdict is `N unresolved items` (`0 unresolved items` when none remain). `0 unresolved items` is not `grill-clean`: the issue is not promoted to Next Up and not implemented.
 - With `--auto`, the results comment is preparation: the evidence the grill found and an agenda of open decisions. It names the operator decisions the grill hands back.
-- An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path.
+- An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path, with the link form of the [RFC lifecycle](../docs/decision-record-contract.md#rfc-lifecycle).
 
 "Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mjs`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
 
