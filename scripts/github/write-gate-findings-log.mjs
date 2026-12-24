@@ -293,6 +293,8 @@ function validateFindingsArray(parsed, flagLabel) {
       entry.remedyKind = f.remedyKind;
     }
     if (f.failOpen === true) entry.failOpen = true;
+    // Kept so a --rejudge-same-round input still matches the live ledger; a --judge-verdict write clears it and re-marks.
+    if (f.pendingHumanDecision === true) entry.pendingHumanDecision = true;
     // Kept in the ledger only when it names a closed prior round's act fingerprint (writeGateFindingsLog checks).
     if (typeof f.resurfaces === "string" && /^[0-9a-f]{16}$/.test(f.resurfaces.trim())) entry.resurfaces = f.resurfaces.trim();
     if (typeof f.judgeRationale === "string" && f.judgeRationale.trim().length > 0) {
@@ -882,7 +884,11 @@ export async function refuseOpenHumanDecision(options, repoRoot, specDigest, out
   }
   if (open.length === 0) return;
   const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); ${outcome}. ${open.join("; ")}`;
-  const recovery = specDigest === undefined ? "rerun this post with --spec-authority <the spec-context.mjs --identity-out file of the current spec>" : HUMAN_DECISION_RECOVERY;
+  // The caller may have no --spec-authority flag of its own (reconcile-draft-gate.mjs), so name the full poster command.
+  const target = `--repo ${options.repo} --pr ${options.pr}`;
+  const recovery = specDigest === undefined
+    ? `run \`dev-loops gate upsert-verdict ${target} --gate ${options.gate} --head-sha ${options.headSha} --verdict clean --spec-authority <the spec-context.mjs --identity-out file of the current spec>\` with this round's --findings-ledger <path>, or for an inline verdict with --findings-summary <text> --next-action <text> --inline-reason <text> --findings-severity-counts <json>${options.gate === "draft_gate" ? `; on a ready PR, first run \`dev-loops pr convert-to-draft ${target}\`` : ""}`
+    : HUMAN_DECISION_RECOVERY;
   throw Object.assign(new Error(message), { recovery });
 }
 
@@ -1147,6 +1153,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       : clusterFindings(enriched.findings, { headSha: options.headSha }).clusters;
     findings = projectClusterDisposition(enriched.findings, clusters);
     assertNoProjectedForbiddenDefer(findings, clusters);
+    // A pending mark from an earlier judgment never survives a new one; the sibling spec-authority verdict re-marks.
+    for (const f of findings) delete f.pendingHumanDecision;
     scopeDrift = enriched.scopeDrift;
     if (specAuthorityIdentity !== undefined) {
       // judge-pass validates the spec-authority verdict over the findings read only, so validate the same prefix and re-attach the appended Copilot cluster.

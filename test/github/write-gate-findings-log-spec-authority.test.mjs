@@ -158,6 +158,36 @@ test("a spec_cannot_decide sibling decision lands as a pending open act item and
   });
 });
 
+test("a --rejudge-same-round write adds remedyKind pr_body beside a pending item and keeps its mark (issue 3056)", async () => {
+  const siblingVerdict = { ...VERDICT, decisions: [decision(0, "valid_compliant", { authorizedRemediation: "fix it", defectClass: "c", siteQuery: "q" }), decision(1, "spec_cannot_decide")] };
+  await withCase({ siblingVerdict }, async ({ run, ledgerPath, tmpDir }) => {
+    await run();
+    const [decidable, pending] = JSON.parse(await readFile(ledgerPath, "utf8")).findings;
+    await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: HEAD, verdict: "findings_present",
+      findings: JSON.stringify([{ ...decidable, remedyKind: "pr_body" }, pending]),
+      rejudgeSameRound: true, tmpRoot: tmpDir,
+    });
+    const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
+    assert.deepEqual(findings.map((f) => [f.remedyKind, f.pendingHumanDecision]), [["pr_body", undefined], [undefined, true]]);
+  });
+});
+
+test("a judged write drops an input pending mark that the new spec-authority verdict does not repeat (issue 3056)", async () => {
+  await withCase({ siblingVerdict: VERDICT }, async ({ ledgerPath, tmpDir }) => {
+    await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: HEAD, verdict: "clean",
+      findings: JSON.stringify([
+        { severity: "low", angle: "scope", summary: "conflicts with the spec" },
+        { severity: "low", angle: "docs", summary: "valid gap", pendingHumanDecision: true },
+      ]),
+      judgeVerdict: path.join(tmpDir, "judge-verdict.json"), specAuthority: path.join(tmpDir, "identity.json"), tmpRoot: tmpDir,
+    });
+    const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
+    assert.equal(findings[1].pendingHumanDecision, undefined);
+  });
+});
+
 test("an evidence-only valid_compliant sibling decision leaves zero open act items in the ledger", async () => {
   const siblingVerdict = {
     ...VERDICT,

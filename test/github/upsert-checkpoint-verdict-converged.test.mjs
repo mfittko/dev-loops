@@ -282,7 +282,7 @@ test("3056: body-only: an open human-decision record refuses the converged post 
       // No known spec digest: the record cannot be proven inert.
       const unpinned = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
       assert.match(unpinned.error, /no clean verdict is posted/);
-      assert.match(unpinned.recovery, /--spec-authority/);
+      assert.match(unpinned.recovery, new RegExp(`dev-loops gate upsert-verdict --repo owner/repo --pr 17 --gate draft_gate --head-sha ${A} --verdict clean --spec-authority <`));
       assert.equal(unpinned.puts.length, 0);
     }, { prefix: "dev-loops-converged-open-decision-" });
   } finally {

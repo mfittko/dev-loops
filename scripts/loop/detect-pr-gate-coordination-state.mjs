@@ -478,18 +478,19 @@ export function resolveLinkedIssuesFromPr(prData) {
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
-// The digests the spec source can have now: the single linked issue body and the PR description. Empty when a source was not read, so a pending human decision stays open.
+// The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
 function currentSpecDigests(prData, issueBodies) {
   const linked = resolveLinkedIssuesFromPr(prData);
   if (linked.length > 1 || linked.some((n) => !issueBodies.has(n))) return [];
-  return [...linked.map((n) => [issueBodies.get(n)]), [prData?.body, { prDescription: true }]].flatMap(([body, options]) => {
+  const digestOf = (body, options) => {
     try {
-      const digest = specDigestFromBody(body ?? "", options);
-      return digest ? [digest] : [];
+      return specDigestFromBody(body ?? "", options);
     } catch {
-      return [];
+      return null;
     }
-  });
+  };
+  const digest = (linked.length === 1 && digestOf(issueBodies.get(linked[0]))) || digestOf(prData?.body, { prDescription: true });
+  return digest ? [digest] : [];
 }
 
 async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
