@@ -1422,10 +1422,15 @@ test("--base set to the default branch gives the same result as no --base, at a 
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
-test("--base is repeated in the trusted-base recovery command", async () => {
+test("--base is repeated in the trusted-base recovery command and an unreachable origin gives the same result for --base main", async () => {
   const { repoRoot, headSha } = await fixture();
   try {
     execFileSync("git", ["remote", "set-url", "origin", path.join(repoRoot, "no-such-remote.git")], { cwd: repoRoot });
+    const outcome = async (extra) => {
+      const { status, reason } = await resolveValidation(preApproval(headSha, extra), { repoRoot });
+      return { status, reason };
+    };
+    assert.deepEqual(await outcome(["--base", "main"]), await outcome([]));
     const options = preApproval(headSha, ["--base", "integration/v2"]);
     const result = await resolveValidation(options, { repoRoot });
     const argv = execFileSync("sh", ["-c", `printf '%s\\0' ${result.recovery.split(" resolve-validation ")[1]}`], { encoding: "utf8" }).split("\0").filter(Boolean);
@@ -1434,16 +1439,31 @@ test("--base is repeated in the trusted-base recovery command", async () => {
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
-test("--base that is not on origin is incomplete at pre_approval_gate and unchecked at draft_gate", async () => {
+test("--base that is not on origin gives the same result as no --base at pre_approval_gate", async () => {
   const { repoRoot, headSha } = await fixture();
   try {
     const result = await resolveValidation(preApproval(headSha, ["--base", "no-such-branch"]), { repoRoot });
-    assert.equal(result.status, "incomplete");
-    assert.match(result.reason, /^trusted_base_fetch_failed: .*origin\/no-such-branch \(base_fetch_failed\)/);
-    assert.match(result.recovery, /resolve-validation .*--base no-such-branch/);
-    const draft = parseResolveValidationArgs([...args(headSha, "targeted"), "--suite", "test:scripts", "--base", "no-such-branch"]);
-    assert.equal((await resolveValidation(draft, { repoRoot })).status, "complete");
+    assert.equal(result.status, "complete", result.reason);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("a draft_gate run with --base names that base in the stale-head note", async () => {
+  const base = "version: 1\nvalidation:\n  mode: local\n  fullCommand: echo base-ran\n";
+  const { repoRoot, headSha: forkSha } = await bareFixture(base);
+  try {
+    await writeFile(path.join(repoRoot, "unrelated.txt"), "x");
+    execFileSync("git", ["add", "unrelated.txt"], { cwd: repoRoot });
+    commit(repoRoot, "integration moves on");
+    execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/integration/v2"], { cwd: repoRoot });
+    execFileSync("git", ["reset", "-q", "--hard", forkSha], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), base.replace("echo base-ran", "echo pr-edit"));
+    commit(repoRoot, "pr edit");
+    const result = await resolveValidation(parseResolveValidationArgs([...args(headOf(repoRoot)), "--base", "integration/v2"]), { repoRoot });
+    assert.match(result.reason, /read from the default branch \(origin\/HEAD\): a config-source change.*The head is also stale: base_stale_integrate_first.*origin\/integration\/v2/s);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+    await rm(`${repoRoot}-origin.git`, { recursive: true, force: true });
+  }
 });
 
 test("--base refuses a missing, repeated or invalid branch name and accepts any origin branch name", () => {

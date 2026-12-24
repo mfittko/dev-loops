@@ -422,7 +422,7 @@ Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewe
 
 `<M>` is the main checkout and `<W>` the issue worktree. The commands use the base `integration/v2`.
 
-The issue names its base with one body line ``Base branch: `integration/v2` ``. Text after the closing backtick is allowed. `loop startup --issue <n>` then prints `ensure-worktree` with `--base origin/integration/v2`; the line wins over `workflow.baseBranch`. Two such lines, or a name outside `[A-Za-z0-9._/-]` (or with a leading `-` or `/`, or `..`), stop startup with `base_branch_line_invalid`.
+The issue names its base with one body line ``Base branch: `integration/v2` ``. Text after the closing backtick is allowed. `loop startup --issue <n>` then prints `ensure-worktree` with `--base origin/integration/v2`; the line wins over `workflow.baseBranch`. Every line that starts with `Base branch:` counts, except inside a fenced code block. Two such lines, a value without backticks, or a name outside `[A-Za-z0-9._/-]` (or with a leading `-` or `/`, or `..`) stop startup with `base_branch_line_invalid`.
 
 ```sh
 dev-loops-run --repo-root <M> cli/index.mjs loop startup --issue <n>

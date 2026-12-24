@@ -6140,6 +6140,10 @@ for (const [label, line] of [
   ["a shell character", "Base branch: `a;rm`"],
   ["a command substitution", "Base branch: `$(id)`"],
   ["an empty value", "Base branch: ``"],
+  ["a value without backticks", "Base branch: integration/v2"],
+  ["only an opening backtick", "Base branch: `integration/v2"],
+  ["an empty line value", "Base branch:"],
+  ["two lines of which one has no backticks", `${BASE_LINE}\nBase branch: main`],
 ]) {
   test(`issue Base branch line: ${label} stops startup before any claim write`, async () => {
     await withTempDir(async (tempDir) => {
@@ -6163,6 +6167,40 @@ test("issue Base branch line: an issue without the line prints no --base", async
   const { nextAction } = JSON.parse(result.stdout);
   assert.match(nextAction, /--issue 735`/);
   assert.doesNotMatch(nextAction, /--base/);
+});
+
+const FENCED_LINE = "```md\nBase branch: `example`\n```";
+
+test("issue Base branch line: a fenced example does not count beside the issue's own line", async () => {
+  const result = await startWithBody(baseLineBody(`${BASE_LINE}\n\n${FENCED_LINE}`));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).nextAction, /--base origin\/integration\/v2`/);
+});
+
+test("issue Base branch line: only a fenced example prints no --base", async () => {
+  const result = await startWithBody(baseLineBody(FENCED_LINE));
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(JSON.parse(result.stdout).nextAction, /--base/);
+});
+
+test("issue Base branch line: Codex counts lane commits against that base", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
+    const git = (args, cwd = tempDir) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["update-ref", "refs/remotes/origin/integration/v2", git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "integration"])]);
+    const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 735 });
+    git(["worktree", "add", "--quiet", "--no-track", "-b", "issue-735", lane, "refs/remotes/origin/integration/v2"]);
+    const startup = () => withTempDir(async (stubDir) => {
+      const stub = await writeGhStubHelper(stubDir, [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body: baseLineBody(BASE_LINE) }), VIEWER_ENTRY, parentEntry(735)], { matchMode: "claims" });
+      const result = await runNode(["--issue", "735"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv(), CODEX_THREAD_ID: "worker", CLAUDECODE: undefined } });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    });
+    assert.equal((await startup()).laneCommits, undefined);
+    git(["commit", "--quiet", "--allow-empty", "-m", "worker completed"], lane);
+    assert.deepEqual((await startup()).laneCommits, { branch: "issue-735", head: git(["rev-parse", "HEAD"], lane) });
+  }, { prefix: "resolve-dev-loop-base-line-codex-" });
 });
 
 test("issue Base branch line: --input cannot set the base", async () => {

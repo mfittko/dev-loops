@@ -41,6 +41,7 @@ import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, sele
 import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
+import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
@@ -493,8 +494,9 @@ function startupRefusal(reason, message, detail, recovery) {
 }
 // The branch the issue body names on a `Base branch:` line, or null without one. The value reaches a printed shell command.
 function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
-  const values = [...body.matchAll(/^Base branch:[ \t]*`([^`\r\n]*)`/gm)].map((match) => match[1]);
-  if (values.length === 0) return null;
+  const lines = stripFencedCode(body).match(/^Base branch:.*$/gm) ?? [];
+  if (lines.length === 0) return null;
+  const values = lines.map((line) => /^Base branch:[ \t]*`([^`]*)`/.exec(line)?.[1] ?? line);
   if (values.length === 1 && isPlainBranchName(values[0])) return values[0];
   const recovery = `Leave one \`Base branch:\` line that names a plain branch in backticks, then run \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\` and rerun startup.`;
   throw startupRefusal("base_branch_line_invalid",
@@ -1940,7 +1942,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   }
   return failure;
 }
-function withIssueLaneCommits(result, { issue, cwd, config, env }) {
+function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
   if (resolveRuntimeHarness(env) !== "codex") return result;
   const gitEnv = gitEnvNoDirOverrides(env);
   const timeout = 10_000;
@@ -1957,7 +1959,7 @@ function withIssueLaneCommits(result, { issue, cwd, config, env }) {
     const mainCommon = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { ...gitOpts, cwd: main.path, timeout }).trim();
     if (realpathSync(common) !== realpathSync(mainCommon)) return result;
     const branch = lane.branch.replace(/^refs\/heads\//u, "");
-    const base = resolveBaseBranch(config, { cwd: main.path, env: gitEnv, timeout });
+    const base = baseBranch ?? resolveBaseBranch(config, { cwd: main.path, env: gitEnv, timeout });
     const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${head}`], { ...gitOpts, timeout }).trim();
     if (ahead === "0") return result;
     const nextAction = `Continue at the pre-PR review of head ${head} on ${branch} (PRE-PR-BEFORE-FIRST-PUSH).`;
@@ -2072,7 +2074,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
   }
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
-    result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });
+    result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv(), baseBranch: input.issueBaseBranch });
   }
   if (result.ok === false) {
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
