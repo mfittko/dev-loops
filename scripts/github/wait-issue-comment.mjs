@@ -82,6 +82,7 @@ export function parseWaitIssueCommentArgs(argv) {
 
 async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runChildImpl }) {
   const result = await runChildImpl("gh", ["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments?per_page=100`], env, undefined, { timeoutMs: 60_000 });
+  if (result.timedOut) throw new Error("gh command failed: timed out after 60000ms");
   if (result.code !== 0) throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   const newer = parseJsonText(result.stdout).flat()
     .filter((comment) => comment.id > lastReadId && !ownIds.has(comment.id))

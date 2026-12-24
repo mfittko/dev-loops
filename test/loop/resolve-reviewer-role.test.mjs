@@ -595,7 +595,7 @@ test("the discussion role inherits by default, also next to a gate angle of the 
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-const CLAUDE_ROLES = ["developer","docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
+const CLAUDE_ROLES = ["developer", "docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
 const TIERED_DEVLOOPS = "version: 1\nmodels:\n  tiers:\n    low:\n      claude: sonnet\n  roleTiers:\n    dev-loop: low\n    gate-coordinator: low\n";
 function claudeModel(dir, role) {
   const r = runCli(["--role", role, "--harness", "claude"], { cwd: dir });

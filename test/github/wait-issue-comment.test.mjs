@@ -74,6 +74,13 @@ test("a failed GitHub read throws", async () => {
   );
 });
 
+test("a GitHub read killed at its bound reports the timeout", async () => {
+  await assert.rejects(
+    runCli([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) }),
+    /gh command failed: timed out after 60000ms/,
+  );
+});
+
 test("refuses malformed arguments", () => {
   for (const argv of [
     ["--issue", "7", "--timeout", "0"],

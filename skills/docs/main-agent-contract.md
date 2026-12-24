@@ -401,6 +401,7 @@ because "the user said yes," not because it is running from a worktree.
 - PR listing through `scripts/github/gh-read.mjs pr-list` and issue search through `scripts/github/gh-read.mjs search-issues` (read-only GitHub API; the raw `gh pr list` and `gh search issues` reads still pass the Bash hook)
 - Write to `/tmp` or other non-repo paths (e.g., issue body drafts)
 - Delegate to the `dev-loop` agent (async, with worktree cwd)
+- Dispatch the `discussion` agent as [Issue discussion](#issue-discussion) states
 - Report findings, ask questions, get confirmation
 - Targeted read-only validation under the repository-pinned Bun 1.4.1 toolchain; local full-repository validation goes only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` inside `dev-loop`
 

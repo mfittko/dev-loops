@@ -22,7 +22,7 @@ The wait command reads and waits:
 
 `dev-loops-run --repo-root <checkout> scripts/github/wait-issue-comment.mjs --repo <owner/name> --issue <n> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>]`
 
-It returns the comments of trusted authors only. Report the `skippedLogins` it names. When the result has `outcome: "pending"`, run its `reissue` command as printed.
+It returns the comments of trusted authors only. Report the `skippedLogins` it names. When the result has `outcome: "pending"`, run its `reissue` command as printed. Run each wait in the foreground. On Claude Code, set the Bash tool timeout of each wait to 180000.
 
 Post a reply with the posting command of your brief. Write the body to stdin with `--body-file -` and a quoted heredoc. End it with the closing line of your side. The wrapper refuses `#<number>` references unless `--allowed-refs` lists them. Keep the id of each posted comment: the number after `#issuecomment-` in the printed `commentUrl`.
 
@@ -34,7 +34,7 @@ All waits of one run share 20 minutes. Run `date +%s` before the first wait and 
 
 1. Read the whole thread: run the wait command with `--timeout 0` and no `--last-read-id`.
 2. If the thread holds no position of your side, or the other side wrote last, check its claims and post your reply.
-3. Wait with `--last-read-id` set to the largest id the wait command has returned, and `--own-ids` set to the ids you posted in this run. Never set `--last-read-id` to the id of your own reply: a foreign comment can be older than your reply.
+3. Wait with `--last-read-id` set to the largest id the wait command has returned, and `--own-ids` set to the ids you posted in this run. If the wait command has returned no comment yet, omit `--last-read-id`. Never set `--last-read-id` to the id of your own reply: a foreign comment can be older than your reply.
 4. If the wait returns your own comment, add its id to `--own-ids` and wait again.
 5. Answer a new comment of the other side, then continue at step 3.
 
