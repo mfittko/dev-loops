@@ -33,7 +33,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 1. Head check. `git -C "$W" rev-parse HEAD` must equal $H. Else stop with `head_changed`. Then:
    `mkdir -p "$F" "$A"`
 2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). `incomplete` and `not_configured` (nonblocking) are valid evidence; continue. Exception: at `pre_approval_gate` a `reason` starting `trusted_base_fetch_failed` is no evidence; re-run once; if it recurs, stop with that token and hand back `reason` and `recovery`. `--profile auto` selects profile and suites from the changed paths; it takes no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
-   `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"`
+   `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --base "$BASE"`
 <!-- section: gate:review -->
 2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`. Capture every review thread of the PR:
    `dev-loops-run --repo-root "$W" scripts/github/capture-review-threads.mjs --repo "$R" --pr "$N" > "$F/threads.json"`

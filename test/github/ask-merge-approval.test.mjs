@@ -14,7 +14,9 @@ import {
   GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
   LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
   buildLightTrackComment, readLightTrackGrant, writeMergeOwnerGrant, consumeMergeOwnerGrant,
+  COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion, parseCopilotDispositionQuestion,
 } from "@dev-loops/core/github/ask-merge-approval";
+import { parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
@@ -1488,4 +1490,54 @@ test("the guard denies a Write, Edit, Bash and grant-function call on the merge-
     { tool_name: "Bash", tool_input: { command: `echo x > ${target}` } },
     { tool_name: "Bash", tool_input: { command: "node -e 'writeMergeOwnerGrant(\"x\")'" } },
   ]) assert.equal(decision(runHook(GUARD_HOOK, { ...input, cwd: f.root }, f.env)), "deny", JSON.stringify(input));
+});
+
+// ADR 3300: the Copilot disposition question posts the operator marker and writes no record.
+const REVIEW_ID = "PRR_kwDOAbc-1_x";
+const dispositionQuestion = (over = {}) => buildCopilotDispositionQuestion({ repo: REPO, pr: 7, reviewId: REVIEW_ID, headSha: HEAD, ...over });
+const DISPOSITION_OPTIONS = [{ label: "Yes", description: "Record the operator disposition" }, { label: "No", description: "Do not record" }];
+const dispositionPayload = (answer = "Yes", text = dispositionQuestion()) => askPayload(text, answer, { options: DISPOSITION_OPTIONS });
+
+test("the Copilot disposition question round-trips through its builder and parser, and each field has a reject case", () => {
+  assert.equal(COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion({ repo: "<owner/name>", pr: "<n>", reviewId: "<review-id>", headSha: "<40-hex>" }));
+  assert.deepEqual(parseCopilotDispositionQuestion(dispositionQuestion()), { repo: REPO, pr: 7, reviewId: REVIEW_ID, headSha: HEAD });
+  const rejected = [
+    dispositionQuestion({ repo: "../fixture" }), dispositionQuestion({ repo: "example/.." }), dispositionQuestion({ repo: "./x" }), dispositionQuestion({ repo: "example" }),
+    dispositionQuestion({ pr: 0 }), dispositionQuestion({ pr: "07" }), dispositionQuestion({ pr: "9007199254740993" }),
+    dispositionQuestion({ reviewId: "5648696420" }), dispositionQuestion({ reviewId: "PRR_" }), dispositionQuestion({ reviewId: "PRR_a b" }),
+    dispositionQuestion({ headSha: "a".repeat(39) }), dispositionQuestion({ headSha: "A".repeat(40) }),
+    `${dispositionQuestion()} `, `Please ${dispositionQuestion()}`,
+  ];
+  for (const text of rejected) assert.equal(parseCopilotDispositionQuestion(text), null, text);
+});
+
+test("an exact Yes posts the operator marker comment and leaves the approval directory empty", () => {
+  const f = fixture();
+  const r = runHook(POST_HOOK, dispositionPayload(), f.env);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /posted the operator disposition/);
+  const args = fs.readFileSync(f.out, "utf8");
+  assert.ok(args.startsWith(`pr\ncomment\n7\n--repo\n${REPO}\n--body\n`), args);
+  const body = args.slice(args.indexOf("--body\n") + 7).trimEnd();
+  assert.ok(body.split("\n")[0].includes(REVIEW_ID) && body.split("\n")[0].includes(HEAD), body);
+  const marker = parseCopilotBodyDispositionMarker(body);
+  assert.deepEqual([marker.reviewId, marker.headSha, marker.operator], [REVIEW_ID, HEAD, true]);
+  assert.equal(fs.existsSync(f.dir) ? fs.readdirSync(f.dir).length : 0, 0);
+});
+
+test("No, another answer and a near-miss question post nothing; a near miss replies with the template", () => {
+  const f = fixture();
+  const context = (payload) => JSON.parse(runHook(POST_HOOK, payload, f.env).stdout).hookSpecificOutput.additionalContext;
+  assert.match(context(dispositionPayload("No")), /declined/);
+  assert.match(context(dispositionPayload("Maybe")), /nothing posted/);
+  assert.match(context(askPayload(dispositionQuestion(), "Yes")), /nothing posted/, "other options");
+  const near = context(dispositionPayload("Yes", "Approve the Copilot body disposition of PR #7?"));
+  assert.ok(near.includes(COPILOT_DISPOSITION_QUESTION_TEMPLATE), near);
+  assert.equal(fs.existsSync(f.out), false);
+});
+
+test("a failed disposition post names the recovery: ask the question again", () => {
+  const f = fixture();
+  const r = runHook(POST_HOOK, dispositionPayload(), { ...f.env, DEVLOOPS_GH_COMMAND: "/usr/bin/false" });
+  assert.equal(r.status, 0);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /may still exist on the PR.*Ask the operator the question again/s);
 });

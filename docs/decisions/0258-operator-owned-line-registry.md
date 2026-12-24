@@ -6,6 +6,8 @@ Accepted, 2026-11-08 ([issue 2410](https://github.com/mfittko/dev-loops/issues/2
 
 Amends [0130](0130-comment-wrappers-refuse-operator-owned-lines.md) on the line set, the refusal point and one override. The rest of 0130 stands. Record 0130 stays unedited.
 
+Amended by [ADR 3300](./3300-copilot-disposition-by-question.md): decision 5 also wraps a bare `release v<digit>` run.
+
 ## Context
 
 ADR 0130 named two operator-owned lines and put the refusal in `comment-issue.mjs` and `edit-comment.mjs`. Three gaps remain. No writer refuses `approve release v<version>`, so an agent-written phrase passes the only tool check before an npm `latest` publish. No writer refuses the Copilot `operator` disposition marker, which the merge path and the below-cap convergence rule still read. The other sanctioned writers that call `guardCommentBodyNoIssuePrIds` do not refuse operator-owned lines. The operator and the agents share one GitHub credential, so only the write side can hold the boundary.

@@ -626,6 +626,7 @@ describe("round cap: an earlier-head body-only finding goes to the judge unless 
         assert.equal(detected.lifecycleState, "round_cap_clean_fallback");
         assert.ok(detected.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
         assert.equal(detected.copilotBodyDispositionRequired.reviewId, "PRR_round2");
+        assert.equal(detected.copilotBodyDispositionRequired.question, `Approve Copilot body disposition for ${REPO} PR #${PR} review PRR_round2 at head ${HEAD}?`);
         assert.equal(detected.copilotBodyJudgeFinding.angle, "copilot-body");
       }
     });
