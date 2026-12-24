@@ -173,7 +173,7 @@ export async function readReviewThreads(
       }
       let result;
       try {
-        result = await runChild(ghCommand, args, env);
+        result = await runChild(ghCommand, args, env); // spawn-timeout:allow both thread readers run unbounded, and a limit would change their behavior
       } catch (error) {
         if (fallback?.when(error)) {
           useFallback = true;
