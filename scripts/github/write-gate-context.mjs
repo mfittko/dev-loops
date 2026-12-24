@@ -4431,7 +4431,7 @@ export async function main(
     } else if (!refuses) {
       options.baseFreshness = { status: freshness.error, base: freshness.base };
     } else if (freshness.error !== "base_stale_integrate_first") {
-      throw new Error(`${freshness.error}: ${freshness.message}`);
+      throw Object.assign(new Error(`${freshness.error}: ${freshness.message}`), { recovery: freshness.recovery });
     } else {
       const shown = freshness.newerCommits.slice(0, 5).join("; ");
       const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
