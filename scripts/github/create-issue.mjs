@@ -232,13 +232,17 @@ export async function runCli(
   try {
     // Bounded so a hanging list call cannot delay the result of an issue that already exists.
     const deadline = Date.now() + 15_000;
-    const boundedRun = (c, a, e) => run(c, a, e, undefined, { remainingMs: () => deadline - Date.now() });
+    const boundedRun = async (c, a, e) => {
+      const listed = await run(c, a, e, undefined, { remainingMs: () => deadline - Date.now() });
+      if (listed.timedOut) throw new Error("gh issue list failed: timed out after 15s");
+      return listed;
+    };
     const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, ghCommand, run: boundedRun });
     const others = issues.filter((issue) => issue.number !== issueNumber);
     duplicateCheck = { ok: true, candidates: duplicateCandidates(options.title, others) };
     if (duplicateCheck.candidates.length > 0) {
       const list = duplicateCheck.candidates.map((c) => `#${c.number} ${JSON.stringify(c.title)}`).join(", ");
-      stderr.write(`[create-issue] Possible duplicate of ${list}. Review them; when one covers the same problem, close the new issue with edit-issue.mjs --state closed --reason not_planned and comment the link.\n`);
+      stderr.write(`[create-issue] Possible duplicate of ${list}. Review them; when one with a lower number covers the same problem, close the new issue with edit-issue.mjs --state closed --reason not_planned and comment the link.\n`);
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

@@ -26,7 +26,8 @@ async function runDuplicateCheck(title, list) {
   const stderr = captureStream();
   const code = await runCli(
     ["--repo", "o/n", "--title", title, "--body", "b"],
-    { run, stdout, stderr, detectOriginSlug: () => "consumer/app" },
+    // A fixed space-free cwd keeps the recovery command independent of the checkout path.
+    { run, stdout, stderr, cwd: "/nonexistent", detectOriginSlug: () => "consumer/app" },
   );
   return { code, calls, out: JSON.parse(stdout.get()), stderr: stderr.get() };
 }
@@ -47,6 +48,7 @@ test("runCli: reports the overlapping open title, leaves out the unrelated one a
   const note = stderr.split("\n").filter((line) => line.includes("duplicate"));
   assert.equal(note.length, 1);
   assert.match(note[0], /#7 "fix\(hooks\): the MERGE_PR_OWNER/);
+  assert.match(note[0], /with a lower number covers the same problem/);
   assert.match(note[0], /edit-issue\.mjs --state closed --reason not_planned/);
   assert.doesNotMatch(note[0], /#42|#8/);
 });
@@ -90,6 +92,15 @@ test("runCli: a failed list call still reports the created issue and skips the c
   const listOptions = parseListIssuesCliArgs(command.split(" "));
   assert.deepEqual([listOptions.repo, listOptions.state, listOptions.limit], ["o/n", "open", 500]);
   assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
+});
+
+test("runCli: a list call killed at the deadline is reported as a timeout", async () => {
+  const { run: create } = stubGh();
+  // makeGhStub drops `timedOut`, so the list result is returned directly.
+  const run = async (command, args) => (args[1] === "list" ? { code: null, stdout: "", stderr: "", timedOut: true } : create(command, args));
+  const stdout = captureStream();
+  await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run, stdout, stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
+  assert.equal(JSON.parse(stdout.get()).duplicateCheck.reason, "gh issue list failed: timed out after 15s");
 });
 
 test("runCli: only the list call runs under a deadline of at most 15 s", async () => {
