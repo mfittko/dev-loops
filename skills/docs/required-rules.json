@@ -1437,6 +1437,11 @@
       "enforcementNote": "Agent discipline across harnesses; the Claude PreToolUse Bash gate additionally denies a main agent git push that bypasses the default-branch guard."
     },
     {
+      "id": "MAIN-AGENT-BASE-REFRESH-WORKER",
+      "enforcement": "agent",
+      "enforcementNote": "Agent discipline across harnesses; the orchestrator routes a lone base_not_integrated to a developer refresh order."
+    },
+    {
       "id": "WORKTREE-WRONG-CHECKOUT-GUARD",
       "enforcement": "runtime"
     },

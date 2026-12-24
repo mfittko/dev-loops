@@ -31,7 +31,15 @@ subagent routes them to the orchestrator.
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
 <!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
-`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only without force, following step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved default branch; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only without force, following step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned, except that a developer worker pushes the clean base refresh of `MAIN-AGENT-BASE-REFRESH-WORKER`. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved default branch; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
+
+<!-- rule: MAIN-AGENT-BASE-REFRESH-WORKER -->
+`MAIN-AGENT-BASE-REFRESH-WORKER`: A clean base refresh runs in a short developer worker.
+
+1. Trigger. `merge-pr.mjs --check` lists `base_not_integrated` as its only failure, and the coordinator of the PR has handed back. This is a stale base with no other open work.
+2. Dispatch. The orchestrator writes the instruction file `{ "correction": "<text>" }` to a gitignored path under `tmp/` of the lane worktree. The text is fixed: `Base refresh only: run dev-loops-run --repo-root <lane worktree> scripts/loop/refresh-pr-base.mjs --repo <owner/name> --pr <n> once, edit no file, and hand back its stdout JSON and exit code.` It then runs `dev-loops-run --repo-root <lane worktree> scripts/loop/emit-worker-work-order.mjs --role developer --harness <claude|pi|codex> --repo <owner/name> --pr <n> --instruction-file <path>` and dispatches the printed `dispatchPayload` unchanged. It dispatches this refresh worker in place of a full coordinator.
+3. Outcome. On `verdict_current` the orchestrator runs `merge-pr.mjs --check` again. On `coordinator_required` it dispatches a coordinator, whose base refresh follows `COORDINATOR-ROUND-BOUNDARY-HANDBACK` unchanged. On exit 1 with a recovery that starts with `run the script again` it dispatches the refresh worker once more. On a repeated refusal, any other recovery, a hand-back without the script's JSON, or a refused work-order emission, it dispatches a coordinator.
+4. Boundary. The main agent runs `refresh-pr-base.mjs` never itself, and runs no `git merge`, `git commit` or `git push` on a lane branch. The emitted developer refresh order is the only developer dispatch of the main agent; every other worker dispatch stays inside `dev-loop`.
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Any actor except a read-only role may run it. The read-only roles are the judge on Claude Code, and the judge, the review role and an unresolved role on Pi. The judge stays denied through the read-only judge boundary of the Claude Code Bash hook (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
@@ -329,7 +337,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 
 <!-- pi-only -->
 > **Absolute read-only boundary (Pi).** The main agent must never mutate files tracked by the repository.
-> All tracked-file mutations flow through the `dev-loop` async subagent.
+> All tracked-file mutations flow through the `dev-loop` async subagent. The one exception is the developer refresh order of `MAIN-AGENT-BASE-REFRESH-WORKER`.
 
 ## Contract
 
@@ -337,7 +345,7 @@ The main agent is **read-only** for every file tracked by the repository. Every
 write, edit, delete, commit, branch, push, and PR lifecycle operation must flow
 through the `dev-loop` async subagent. The exceptions are the orchestrator-owned
 operations in [Sanctioned tooling](#sanctioned-tooling): merge, board status
-transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers.
+transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers. The one other exception is the developer refresh order of `MAIN-AGENT-BASE-REFRESH-WORKER`: its worker makes and pushes the merge commit through `scripts/loop/refresh-pr-base.mjs`, and the main agent itself runs no `git merge`, `git commit` or `git push` on a lane branch.
 
 This contract is a hard rule, not a default or guideline. The main agent must
 never rationalize a direct mutation — not because the work is small, not
@@ -366,7 +374,7 @@ because "the user said yes," not because it is running from a worktree.
 - `write`, `edit`, or delete any file tracked by the repo
 - `git commit`, `git push` (except ordinary release tag pushes under `MAIN-AGENT-ORCHESTRATOR-PUSH`), create branches, create worktrees
 - Run state-changing dev-loops CLI subcommands (`gate`, any state-changing `loop` subcommand, `pr` commands — those belong inside `dev-loop`). The orchestrator-owned operations in [Sanctioned tooling](#sanctioned-tooling) are the exception.
-- Delegate implementation to any agent other than `dev-loop`
+- Delegate implementation to any agent other than `dev-loop`. The one exception is the developer refresh order of `MAIN-AGENT-BASE-REFRESH-WORKER`.
 
 ## Dev-loop agent (async) owns
 
