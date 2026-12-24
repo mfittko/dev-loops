@@ -1343,3 +1343,138 @@ for (const [name, change] of [
     } finally { await rm(repoRoot, { recursive: true, force: true }); }
   });
 }
+
+// ── --base <branch> ─────────────────────────────────────────────────────────
+
+// Publish `integration/v2` with one commit on top of the fixture head, then give main a newer commit.
+async function integrationFixture() {
+  const { repoRoot, headSha: forkSha } = await fixture();
+  await writeFile(path.join(repoRoot, "scripts", "passing.mjs"), "console.log('integration')");
+  commit(repoRoot, "integration commit");
+  const headSha = headOf(repoRoot);
+  execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/integration/v2"], { cwd: repoRoot });
+  execFileSync("git", ["checkout", "-q", "--detach", forkSha], { cwd: repoRoot });
+  await writeFile(path.join(repoRoot, "main-only.txt"), "main\n");
+  execFileSync("git", ["add", "main-only.txt"], { cwd: repoRoot });
+  commit(repoRoot, "newer main commit");
+  execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/main"], { cwd: repoRoot });
+  execFileSync("git", ["checkout", "-q", "--detach", headSha], { cwd: repoRoot });
+  return { repoRoot, headSha };
+}
+const preApproval = (headSha, extra = []) => parseResolveValidationArgs([...args(headSha, "targeted", "pre_approval_gate"), "--suite", "test:scripts", ...extra]);
+
+test("--base completes for a head that contains that base and lacks commits of main", async () => {
+  const { repoRoot, headSha } = await integrationFixture();
+  try {
+    assert.equal((await resolveValidation(preApproval(headSha), { repoRoot })).status, "incomplete");
+    assert.equal((await resolveValidation(preApproval(headSha, ["--base", "integration/v2"]), { repoRoot })).status, "complete");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base stays incomplete for a head that lacks commits of that base, also when it contains main", async () => {
+  const { repoRoot } = await integrationFixture();
+  try {
+    execFileSync("git", ["checkout", "-q", "--detach", "origin/main"], { cwd: repoRoot });
+    for (const base of ["integration/v2", "origin/integration/v2"]) {
+      const result = await resolveValidation(preApproval(headOf(repoRoot), [`--base=${base}`]), { repoRoot });
+      assert.equal(result.status, "incomplete", base);
+      assert.match(result.reason, /^base_stale_integrate_first: head [0-9a-f]{40} does not contain origin\/integration\/v2/, base);
+    }
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base selects suites from the changed paths against that base, not against main", async () => {
+  const rules = `version: 1\nvalidation:\n  mode: local\n  paths:\n    - match: "a/**"\n      surface: a\n      commands: [bun run test:docs]\n      gateSuites: [test:docs]\n    - match: "b/**"\n      surface: b\n      commands: [bun run test:scripts]\n      gateSuites: [test:scripts]\n`;
+  const { repoRoot } = await fixture();
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), rules);
+    commit(repoRoot, "rules");
+    execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/main"], { cwd: repoRoot });
+    const change = async (dir) => {
+      await mkdir(path.join(repoRoot, dir));
+      await writeFile(path.join(repoRoot, dir, "file.txt"), dir);
+      execFileSync("git", ["add", dir], { cwd: repoRoot });
+      commit(repoRoot, dir);
+    };
+    // `a/` is on integration/v2 and not on main; the PR head adds `b/`.
+    await change("a");
+    execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/integration/v2"], { cwd: repoRoot });
+    await change("b");
+    const headSha = headOf(repoRoot);
+    const suites = async (extra) => (await resolveValidation(parseResolveValidationArgs([...args(headSha, "auto"), ...extra]), { repoRoot })).artifact.suites.map((s) => s.name);
+    assert.deepEqual(await suites(["--base", "integration/v2"]), ["test:scripts"]);
+    assert.deepEqual(await suites([]), ["test:docs", "test:scripts"]);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base set to the default branch gives the same result as no --base, at a current and at a stale head", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    const outcome = async (extra) => {
+      const { status, allPassed, profile, reason } = await resolveValidation(preApproval(headSha, extra), { repoRoot });
+      return { status, allPassed, profile, reason };
+    };
+    const current = await outcome([]);
+    assert.equal(current.status, "complete");
+    assert.deepEqual(await outcome(["--base", "main"]), current);
+    advanceOrigin(repoRoot);
+    const stale = await outcome([]);
+    assert.equal(stale.status, "incomplete");
+    assert.deepEqual(await outcome(["--base", "main"]), stale);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base is repeated in the trusted-base recovery command and an unreachable origin gives the same result for --base main", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    execFileSync("git", ["remote", "set-url", "origin", path.join(repoRoot, "no-such-remote.git")], { cwd: repoRoot });
+    const outcome = async (extra) => {
+      const { status, reason } = await resolveValidation(preApproval(headSha, extra), { repoRoot });
+      return { status, reason };
+    };
+    assert.deepEqual(await outcome(["--base", "main"]), await outcome([]));
+    const options = preApproval(headSha, ["--base", "integration/v2"]);
+    const result = await resolveValidation(options, { repoRoot });
+    const argv = execFileSync("sh", ["-c", `printf '%s\\0' ${result.recovery.split(" resolve-validation ")[1]}`], { encoding: "utf8" }).split("\0").filter(Boolean);
+    assert.equal(argv[argv.indexOf("--base") + 1], "integration/v2");
+    assert.deepEqual(parseResolveValidationArgs(argv), options);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("--base that is not on origin gives the same result as no --base at pre_approval_gate", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    const result = await resolveValidation(preApproval(headSha, ["--base", "no-such-branch"]), { repoRoot });
+    assert.equal(result.status, "complete", result.reason);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("a draft_gate run with --base names that base in the stale-head note", async () => {
+  const base = "version: 1\nvalidation:\n  mode: local\n  fullCommand: echo base-ran\n";
+  const { repoRoot, headSha: forkSha } = await bareFixture(base);
+  try {
+    await writeFile(path.join(repoRoot, "unrelated.txt"), "x");
+    execFileSync("git", ["add", "unrelated.txt"], { cwd: repoRoot });
+    commit(repoRoot, "integration moves on");
+    execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/integration/v2"], { cwd: repoRoot });
+    execFileSync("git", ["reset", "-q", "--hard", forkSha], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), base.replace("echo base-ran", "echo pr-edit"));
+    commit(repoRoot, "pr edit");
+    const result = await resolveValidation(parseResolveValidationArgs([...args(headOf(repoRoot)), "--base", "integration/v2"]), { repoRoot });
+    assert.match(result.reason, /read from the default branch \(origin\/HEAD\): a config-source change.*The head is also stale: base_stale_integrate_first.*origin\/integration\/v2/s);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+    await rm(`${repoRoot}-origin.git`, { recursive: true, force: true });
+  }
+});
+
+test("--base refuses a missing, repeated or invalid branch name and accepts any origin branch name", () => {
+  const rest = args("a".repeat(40));
+  for (const extra of [["--base"], ["--base="], ["--base", "-x"], ["--base", "HEAD"], ["--base", "a..b"], ["--base", "a b"], ["--base", "a~1"], ["--base", "a", "--base", "b"], ["--base", "origin/HEAD"], ["--base", "origin/"]]) {
+    assert.throws(() => parseResolveValidationArgs([...rest, ...extra]), /--base/, extra.join(" "));
+  }
+  for (const base of ["integration/v2", "origin/integration/v2"]) {
+    assert.equal(parseResolveValidationArgs([...rest, "--base", base]).base, "integration/v2", base);
+  }
+  assert.equal(parseResolveValidationArgs([...rest, "--base", "release+1"]).base, "release+1");
+});

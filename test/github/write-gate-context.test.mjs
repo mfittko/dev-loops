@@ -8804,7 +8804,7 @@ test("issue 2885: a failed preflight fetch exits 1 with base_fetch_failed, the P
   const { root, clone, headSha } = await makeOriginFixture();
   try {
     let received;
-    const failing = async ({ base }) => { received = base; return { ok: false, error: "base_fetch_failed", base, message: "x" }; };
+    const failing = async ({ base }) => { received = base; return { ok: false, error: "base_fetch_failed", base, message: "x", recovery: "operator: allow it" }; };
     const argv = ["--repo", "owner/repo", "--pr", "72", "--gate", "pre_approval_gate", "--head-sha", headSha, "--base", "origin/main", "--angles", '["correctness"]'];
     const before = process.exitCode;
     const realWrite = process.stderr.write.bind(process.stderr);
@@ -8814,6 +8814,7 @@ test("issue 2885: a failed preflight fetch exits 1 with base_fetch_failed, the P
       await mainImpl(argv, { repoRoot: clone, run: stubGhRun, checkBaseFreshness: failing });
       assert.equal(process.exitCode, 1);
       assert.match(errText, /base_fetch_failed/u);
+      assert.equal(JSON.parse(errText.trim().split("\n").at(-1)).recovery, "operator: allow it");
     } finally {
       process.stderr.write = realWrite;
       process.exitCode = before;
@@ -10275,6 +10276,7 @@ test("readsPrBody derives from the angle config and fails closed for an unknown 
     }
     assert.equal(readsPrBody("not-an-angle", config), true, "an unknown angle reads the body");
     assert.equal(readsPrBody("docs", config), false);
+    assert.equal(readsPrBody("holistic", config), false);
     const override = { gates: { draft: { angles: [{ name: "docs", prompt: "Compare the PR body to the docs." }] } } };
     assert.equal(readsPrBody("docs", override), true, "a config override that names the PR body changes the class");
     assert.equal(readsPrBody("docs", { gates: { draft: { angles: [{ name: "docs", prompt: "Docs.", readsPrBody: true }] } } }), true, "the declared attribute");

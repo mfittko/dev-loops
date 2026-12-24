@@ -195,6 +195,7 @@ changelog:
   required: true
 
 workflow:
+  baseBranch: integration/v2
   requireRetrospective: false
   requireDraftFirst: true
   devModeDefault: true

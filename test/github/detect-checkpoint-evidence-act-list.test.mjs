@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,9 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mjs";
 import { initGitFixture } from "../_helpers.mjs";
 
 // Merge's evidence probe refuses a current-head pre_approval_gate ledger whose
@@ -340,5 +342,99 @@ test("an uncarried stale-head marker never supplies an act list", async () => {
   await withLedgerRepos([{ findings: [ACT_ITEM] }], async (repo) => {
     const { enforcement } = await probeCarried(repo, PA_MARKER);
     assert.equal(enforcement.actList, undefined);
+  });
+});
+
+// The main checkout's log is read through its seal (ADR 0204); a linked-worktree copy is read as before.
+const DRAFT_REL = buildLogPath({ repo: "owner/repo", pr: "42", gate: "draft_gate", headSha: HEAD, tmpRoot: "tmp" });
+const sealFailure = (root, file, gate = "pre_approval_gate", head = HEAD) =>
+  `${gate}: gate_artifact_out_of_band_write: ${file} was edited after its writer sealed it. Recovery: run \`dev-loops-run --repo-root ${shellQuote(root)} scripts/github/quarantine-gate-findings-log.mjs --repo owner/repo --pr 42 --gate ${gate} --prev-head ${head}\`, then rerun the \`gate write-findings-log\` command of that round in the lane worktree (when its files are gone, run the gate round again; for a draft_gate round on a ready PR, run \`pr convert-to-draft\` first), then rerun the merge check`;
+
+async function writeSealedLog(root, rel, fields) {
+  const file = path.join(root, rel);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeSealed(file, JSON.stringify({ executionMode: "fanout_fanin", ...fields }));
+  return file;
+}
+const editFile = async (file, from, to) => writeFile(file, (await readFile(file, "utf8")).replace(from, to), "utf8");
+
+test("an edited pre_approval_gate log in the main checkout gives exactly one failure that names the recovery", async () => {
+  await withLedgerRepos([undefined], async (repo) => {
+    const file = await writeSealedLog(repo, LEDGER_REL, { findings: [REJECTED_ITEM] });
+    assert.deepEqual((await probe(repo, CONFIG_NO_FANOUT)).check.failures, []);
+    await writeSealedLog(repo, LEDGER_REL, { findings: [ACT_ITEM] });
+    await editFile(file, '"act"', '"reject"');
+    const { enforcement, check } = await probe(repo, CONFIG_NO_FANOUT);
+    assert.deepEqual(check.failures, [sealFailure(repo, file)]);
+    const skipped = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement, { skipFanoutLedgerCheck: true });
+    assert.equal(skipped.ok, true, JSON.stringify(skipped.failures));
+  });
+});
+
+const DRAFT_CONFIG = { gates: { requireFanoutEvidence: true, requireFanoutProvenance: true, draft: { required: true, angles: [{ name: "scope", mandatory: true }, { name: "docs" }] }, preApproval: { required: true } } };
+
+test("an edited draft_gate log gives one failure and no provenance or coverage failure, from the main or a linked checkout", async () => {
+  await withLedgerRepos([undefined, undefined], async (repo, roots) => {
+    const provenance = { distinctReviewers: 2, perAngle: [{ angle: "scope", reviewer: "a" }, { angle: "docs", reviewer: "b" }] };
+    const file = await writeSealedLog(repo, DRAFT_REL, { findings: [], provenance });
+    await editFile(file, /"perAngle":\[.*\]/, '"perAngle":[]');
+    const assertOnlySealFailure = async () => {
+      for (const cwd of roots) {
+        const enforcement = await buildFanoutEnforcement({
+          repo: "owner/repo", pr: "42", currentHeadSha: HEAD,
+          draftGateMarker: { visible: true, headSha: HEAD, executionMode: "fanout_fanin" }, preApprovalGateMarker: NO_DRAFT_MARKER, config: DRAFT_CONFIG, cwd,
+        });
+        const { failures } = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement);
+        assert.deepEqual(failures, [sealFailure(repo, file, "draft_gate")]);
+      }
+    };
+    await assertOnlySealFailure();
+    // A satisfying linked copy must not stop the read before the main copy.
+    await writeSealedLog(roots[1], DRAFT_REL, { findings: [], provenance });
+    await assertOnlySealFailure();
+  });
+});
+
+test("an edited carried log names the head of the log, not the PR head", async () => {
+  await withLedgerRepos([undefined], async (repo) => {
+    const file = await writeSealedLog(repo, LEDGER_REL, { findings: [REJECTED_ITEM] });
+    await editFile(file, '"reject"', '"act"');
+    const { check } = await probeCarried(repo, { ...PA_MARKER, carriedFrom: HEAD });
+    assert.ok(check.failures.includes(sealFailure(repo, file, "pre_approval_gate", HEAD)), JSON.stringify(check.failures));
+  });
+});
+
+test("after the quarantine a rewrite at the same head is accepted", async () => {
+  await withLedgerRepos([undefined, undefined], async (repo, roots) => {
+    const head = "a".repeat(40);
+    const options = { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: head, verdict: "clean", findings: "[]" };
+    const marker = { ...PA_MARKER, headSha: head, executionMode: "inline_single_agent" };
+    const failures = async () => buildPreMergeGateCheck(cleanEvidenceFor(head), 0, null, await buildFanoutEnforcement({
+      repo: "owner/repo", pr: "42", currentHeadSha: head, draftGateMarker: NO_DRAFT_MARKER, preApprovalGateMarker: marker, config: CONFIG_NO_FANOUT, cwd: repo,
+    })).failures;
+    await writeGateFindingsLog(options, { repoRoot: roots[1] });
+    const file = path.join(repo, buildLogPath({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: head, tmpRoot: "tmp" }));
+    await editFile(file, "clean", "clean ");
+    assert.deepEqual(await failures(), [sealFailure(repo, file, "pre_approval_gate", head)]);
+    await quarantineGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "pre_approval_gate", prevHead: head, repoRoot: repo });
+    await writeGateFindingsLog(options, { repoRoot: roots[1] });
+    assert.deepEqual(await failures(), []);
+  });
+});
+
+test("a log without its seal file is read as before", async () => {
+  await withLedgerRepos([undefined], async (repo) => {
+    const file = await writeSealedLog(repo, LEDGER_REL, { findings: [REJECTED_ITEM] });
+    await rm(`${file}.seal`);
+    assert.deepEqual((await probe(repo, CONFIG_NO_FANOUT)).check.failures, []);
+  });
+});
+
+test("a mismatched copy in a linked worktree adds no seal failure", async () => {
+  await withLedgerRepos([undefined, undefined], async (repo, roots) => {
+    await writeSealedLog(repo, LEDGER_REL, { findings: [REJECTED_ITEM] });
+    const copy = await writeSealedLog(roots[1], LEDGER_REL, { findings: [REJECTED_ITEM] });
+    await editFile(copy, "heading", "title");
+    assert.deepEqual((await probe(repo, CONFIG_NO_FANOUT)).check.failures, []);
   });
 });

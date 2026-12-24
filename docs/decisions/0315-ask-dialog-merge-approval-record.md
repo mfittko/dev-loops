@@ -12,6 +12,8 @@ Amended by [4190](4190-operator-light-track-grant-lifts-the-light-mode-threshold
 
 Amended by [3897](3897-merge-owner-grant-in-the-merge-wrapper.md): the approval directory also holds the `merge-owner/` grant directory, which no record reader reads, and the Limits gain the grant bypass.
 
+Amended by [3300](3300-copilot-disposition-by-question.md): the ask hook handles a fourth question kind, the Copilot body disposition, which posts a marker comment and writes no record.
+
 ## Context
 
 A size-budget-escalated or stable-release merge needs a fresh per-merge approval: an APPROVED review or an `approve merge <sha> [patch-id <id>]` comment. Agents never write that line (`OPERATOR-OWNED-LINE`). The operator and the agents share one GitHub credential. A comment an agent posts after an ask answer therefore looks the same as a forged one. The operator had to type a `gh pr comment` command by hand, which breaks the rule that the only human step is answering a question.

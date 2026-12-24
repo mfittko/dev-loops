@@ -1599,6 +1599,23 @@ test("detect-pr-gate-coordination-state ENTERS pre_approval for a thread-clean c
   assert.ok(!parsed.forbiddenActions.includes("run_pre_approval_gate"));
 });
 
+test("copilotBodyDispositionRequired carries the filled ask question, and null for a tie (ADR 3300)", async () => {
+  const load = async (ids) => {
+    const [prView, ...rest] = pathAGhEntries({ reviewBody: "### 🟡 Changes recommended\n\nFix it.", atCap: false });
+    const data = JSON.parse(prView.stdout);
+    const [only] = data.reviews;
+    data.reviews = ids.map((id) => ({ ...only, id }));
+    const env = writeGhStub(null, [{ ...prView, stdout: jsonLine(data) }, ...rest]);
+    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 266 }, buildMockRuntime(env, { repoRoot: capFixtureRepoRoot }));
+    return context.copilotBodyDispositionRequired;
+  };
+  const head = "def56789abcdef".padEnd(40, "0");
+  assert.equal((await load(["PRR_one"])).question, `Approve Copilot body disposition for owner/repo PR #266 review PRR_one at head ${head}?`);
+  const tied = await load(["PRR_one", "PRR_two"]);
+  assert.equal(tied.reviewId, null);
+  assert.equal(tied.question, null);
+});
+
 test("gate entry routes a current-head 🔵 body finding to the judge instead of the loop body-feedback signal (#2345, #2937)", async () => {
   const env = writeGhStub(null, pathAGhEntries({ reviewBody: "### 🔵 Needs a closer look\n\nA soft, conductor-overridable non-approval.", atCap: false }));
   const context = await loadPrGateCoordinationContext(
