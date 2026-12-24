@@ -1224,6 +1224,10 @@
       "enforcement": "runtime"
     },
     {
+      "id": "SPEC-AUTHORITY-SPEC-CHANGE-RECORD",
+      "enforcement": "doc"
+    },
+    {
       "id": "SPEC-AUTHORITY-STALE-REVISION-FAIL-CLOSED",
       "enforcement": "runtime"
     },

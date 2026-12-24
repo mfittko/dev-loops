@@ -62,6 +62,8 @@ import {
   isDeferredGateThread,
   isVisibleFinding,
   isLocatableFinding,
+  isFindingsLogName,
+  listLocalFindingsLogFiles,
   listPrReviews,
   PRIOR_ITEM_STATUS_LABELS,
   readGateFindingsLedger,
@@ -705,12 +707,16 @@ Optional:
                                             (the durable verdict record this call reports;
                                             this script posts no file) with the pinned
                                             revision identity via the ONE shared stamp
-                                            helper. Never changes the rendered comment
-                                            body. The flag also pins the spec for the
-                                            ac:<n>/dod:<n> tick skips. When absent,
-                                            the poster uses the findings ledger's
-                                            specAuthority.specDigest for that pin, and
+                                            helper. The flag also pins the spec for the
+                                            ac:<n>/dod:<n> tick skips and for the
+                                            "Spec change:" line. When absent, the
+                                            poster uses the findings ledger's
+                                            specAuthority.specDigest for both, and
                                             the result carries no specAuthority field.
+                                            A draft_gate or pre_approval_gate digest
+                                            that differs from the earliest draft_gate
+                                            findings log adds that line to the body
+                                            (SPEC-AUTHORITY-SPEC-CHANGE-RECORD).
   --context-tmp-root <path>                 Root tmp directory holding this round's
                                             gate-context bundle, including the
                                             <gate>-<head>.validation.json artifact a
@@ -737,6 +743,8 @@ Output (stdout, JSON):
   \`commentId\`/\`commentUrl\` identify the posted PR review (a legacy verdict issue
   comment when \`surface\` is "issue_comment"). \`round\`/\`inlineComments\`/
   \`bodyFiled\`/\`suppressed\` are present only for a --findings-ledger round.
+  \`specChange: { baselineHeadSha }\` is present only when the posted spec digest
+  differs from the earliest draft_gate findings log.
   \`openEarlierItems\` (present only for \`gate: "review"\` when the ledger's
   \`priorItems\` hold an item that is not \`addressed\`) lists those items.
   \`submit\` (present only for \`gate: "review"\`) echoes the resolved --submit
@@ -2015,7 +2023,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
 // The `loggedAt` values the review-ledger and round-started lines can carry.
 const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt, secondModelLine }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt, secondModelLine, specChange }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2045,6 +2053,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(reviewVerdict ? [`**Review verdict:** ${reviewVerdict}`] : []),
     ...(gate === "draft_gate" && normalizeFullHeadSha(closureFromHead ?? "") ? [`closure round: diff from ${normalizeFullHeadSha(closureFromHead)}`] : []),
     ...(staleBaseNote ? [`**Base freshness:** stale; ${staleBaseNote}`] : []),
+    ...(specChange ? [`**Spec change:** the spec differs from the first \`draft_gate\` round at head \`${specChange.baselineHeadSha}\``] : []),
     ...(Array.isArray(gateBlockers) && gateBlockers.length > 0 ? [`**Gate blockers:** ${formatGateBlockerCounts(gateBlockers)}`] : []),
     ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
@@ -2616,6 +2625,34 @@ async function loadMatchingFindingsLedger(options, headSha) {
     );
   }
   return ledger;
+}
+// The PR's findings logs of one gate that record a spec digest, retained rounds included. A log that cannot be read or fails its seal check is skipped.
+async function readSpecDigestLogs({ repo, pr, findingsLedger }, gate, headSha, repoRoot) {
+  const logs = [];
+  for (const tmpRoot of new Set([resolveGateArtifactTmpRoot(repoRoot), ledgerTmpRoot(findingsLedger)].filter(Boolean))) {
+    const listing = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }).catch(() => ({ filenames: [] }));
+    for (const name of listing.filenames.filter((n) => isFindingsLogName(gate, n))) {
+      try {
+        const log = await readGateFindingsLedger(path.join(listing.dir, name));
+        const digest = log.specAuthority?.specDigest;
+        if (log.repo === repo && log.pr === pr && log.gate === gate && digest) logs.push({ headSha: log.headSha, digest, at: Date.parse(log.loggedAt) });
+      } catch { /* the post never fails on an earlier log */ }
+    }
+  }
+  return logs;
+}
+// SPEC-AUTHORITY-SPEC-CHANGE-RECORD: the baseline is the earliest draft_gate digest of the PR, so later rounds never move it.
+async function resolveSpecChange(options, headSha, roundDigest, repoRoot) {
+  if (options.gate === "review" || !roundDigest) return {};
+  const drafts = await readSpecDigestLogs(options, "draft_gate", headSha, repoRoot);
+  const dated = drafts.filter((log) => Number.isFinite(log.at));
+  if (dated.length === 0) return {};
+  const baseline = dated.reduce((first, log) => (log.at < first.at ? log : first));
+  const ownLogs = options.gate === "draft_gate" ? drafts : await readSpecDigestLogs(options, options.gate, headSha, repoRoot);
+  const specChange = roundDigest === baseline.digest ? undefined : { baselineHeadSha: baseline.headSha };
+  // A same-head rerun can add or drop the line, which no parsed field of the existing comment shows, so it must not be a noop.
+  const lineMayDiffer = specChange !== undefined || ownLogs.some((log) => log.headSha === headSha && log.digest !== baseline.digest);
+  return { specChange, lineMayDiffer };
 }
 export const MERGED_THREAD_BODY_MAX = 4000;
 // ADR 0247: once per verdict write, ledger or not. Returns the reads so the ledger path reuses them; a read or post failure only warns.
@@ -4470,8 +4507,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // Unreadable labels keep the line; the post never fails on this read.
     }
   }
+  const { specChange, lineMayDiffer: specLineMayDiffer } = await resolveSpecChange(options, canonicalHeadSha, specAuthorityIdentity?.specDigest ?? preloadedFindingsLedger?.specAuthority?.specDigest, repoRoot);
   const mechanicalBody = renderGateReviewCommentBody({
     ...options,
+    specChange,
     headSha: canonicalHeadSha,
     converged: convergedMarker,
     staleBaseNote,
@@ -4697,6 +4736,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && (existing.sizeOutcome ?? null) === desiredSizeOutcome
     && (existing.sizeTouchesT1 ?? null) === desiredSizeTouchesT1
     && unpostedFindings === 0
+    && !specLineMayDiffer
     && !evidenceOnlyActNoLedger
     // ponytail: the existing summary carries no body, so the review-verdict /
     // gate-blockers lines cannot be compared. A composed checkpoint always
@@ -4784,6 +4824,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       ...(updateVerificationWarning ? { verificationWarning: updateVerificationWarning } : {}),
       ...(escalateGateFullLabel ? { gateFullLabelApplied: true } : {}),
       ...(specAuthority ? { specAuthority } : {}),
+      ...(specChange ? { specChange } : {}),
       ...compositionResultFields,
     };
   }
@@ -4888,6 +4929,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(minimizeWarning ? { minimizeWarning } : {}),
     ...(escalateGateFullLabel ? { gateFullLabelApplied: true } : {}),
     ...(specAuthority ? { specAuthority } : {}),
+    ...(specChange ? { specChange } : {}),
     ...compositionResultFields,
   };
   return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult, await readHumanAuthor()) : createdResult;
