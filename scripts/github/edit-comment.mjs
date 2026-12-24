@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+import { updateIssueComment } from "@dev-loops/core/github/issue-ops";
 import { parsePositiveInteger, parseAllowedRefsCsv, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
@@ -169,23 +170,10 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
   }
   const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
     && !isAlreadyMarked(body);
-  const result = await run(
-    ghCommand,
-    ["api", "-X", "PATCH", endpoint, "-f", `body=${keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body}`],
-    env,
+  return updateIssueComment(
+    { repo: options.repo, commentId: options.commentId, body: keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body },
+    { env, ghCommand, run },
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh api PATCH issues/comments failed: ${detail}`);
-  }
-  const payload = parseJsonText(result.stdout);
-  const commentUrl = typeof payload?.html_url === "string" && payload.html_url.trim().length > 0
-    ? payload.html_url.trim()
-    : null;
-  if (commentUrl === null) {
-    throw new Error(`gh api PATCH did not return a comment html_url (got: ${result.stdout.trim() || "<empty>"})`);
-  }
-  return { ok: true, repo: options.repo, commentId: options.commentId, commentUrl };
 }
 
 export async function runCli(

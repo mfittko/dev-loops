@@ -13,12 +13,11 @@
  * a stripped id could silently drop a needed cross-ref while still posting;
  * refusal forces the caller to make the cross-ref deliberate (or reword).
  *
- * Wire this into every comment/review write helper that posts a GENERATED
- * body (verdict comments, gate findings reviews, inline finding comments,
- * review-thread replies, and the generic comment/edit writers). Applying it at
- * the low-level POST/PATCH write point means current AND future comment flows
- * are guarded automatically — a future writer that routes through these
- * helpers cannot emit an issue/PR id without an explicit allowlist entry.
+ * Each dev-loops writer of a comment, a review or a thread reply that posts a
+ * GENERATED body (verdict comments, gate findings reviews, inline finding
+ * comments, review-thread replies, and the generic comment/edit writers)
+ * applies this guard before it calls a raw write. A raw write of the `gh`
+ * transport group does not apply it.
  *
  * Deliberate cross-reference mechanism: pass the id(s) to allow as
  * `allowedRefs: ["1670"]`. Aside from a genuine HTML numeric character

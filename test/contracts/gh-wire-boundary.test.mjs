@@ -34,6 +34,7 @@ const GH_WIRE_MODULES = [
   "github/repo-slug.mjs",
   "github/issue-reads.mjs",
   "github/ci-reads.mjs",
+  "github/issue-writes.mjs",
 ].map((file) => path.join(CORE, "src", file));
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;

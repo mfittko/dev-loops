@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { statSync } from "node:fs";
-import { assertGhSuccess, resolveBodyOrFile, runChild as defaultRunChild } from "../cli/primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../cli/primitives.mjs";
+import { NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile } from "./issue-writes.mjs";
 import { parseJsonText } from "./review-threads.mjs";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mjs";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
@@ -10,6 +9,7 @@ import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from ".
 import { readIssueList } from "./issue-reads.mjs";
 
 export { viewIssue, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mjs";
+export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, updateIssueComment } from "./issue-writes.mjs";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -18,12 +18,12 @@ export { viewIssue, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssuePar
  * adapter (`../tracker/github-adapter.mjs`) call one implementation instead
  * of duplicating gh-command construction. The CLI scripts keep their own
  * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list `gh`
- * calls; this module re-exports `viewIssue`, normalizes the list, and owns the
- * other `gh issue` calls and output shaping. Mirrors the existing `../projects/move-queue-item.mjs` /
+ * calls and `./issue-writes.mjs` the create, edit and comment writes; this
+ * module re-exports them, applies the comment reference guard before the post,
+ * normalizes the list, and owns the linked-PR and ownership reads. Mirrors the
+ * existing `../projects/move-queue-item.mjs` /
  * `../projects/list-queue-items.mjs` split (core logic + thin CLI wrapper).
  */
-
-const ISSUE_URL_NUMBER_PATTERN = /\/issues\/(\d+)(?:\D|$)/u;
 
 /** A coordinator unit is one closing issue; with several, `selected` must name one of them. */
 export function selectPrClosingIssue(pr, selected) {
@@ -57,183 +57,6 @@ export function parseIssueParent(response, repo) {
   return Number.isInteger(node?.number) && node.number > 0 && repoSlugEquals(node.repository?.nameWithOwner, repo) ? node.number : null;
 }
 
-// ── create-issue ────────────────────────────────────────────────────────
-
-// Build the `gh issue create` args. A --body-file path is forwarded straight
-// to gh so large bodies avoid command-length limits.
-export function buildCreateArgs(options) {
-  const args = ["issue", "create", "--repo", options.repo, "--title", options.title];
-  if (options.body !== undefined) {
-    args.push("--body", options.body);
-  } else {
-    args.push("--body-file", options.bodyFile);
-  }
-  if (options.milestone !== undefined) {
-    args.push("--milestone", options.milestone);
-  }
-  for (const l of options.labels ?? []) {
-    args.push("--label", l);
-  }
-  for (const u of options.assignees ?? []) {
-    args.push("--assignee", u);
-  }
-  return args;
-}
-
-// Reject a --body-file path that does not RESOLVE (following symlinks) to a
-// regular file. The CLI layer's literal-string rejections (`-`, `/dev/stdin`,
-// `/dev/fd/N`, ...) only catch known stdin-device spellings; a symlink to one
-// of those devices (or to /dev/null, a FIFO, etc.) dodges that regex yet still
-// reads as empty/non-file when `gh` re-reads the same path with stdin ignored.
-// `statSync` follows symlinks, so this closes that gap regardless of path shape.
-function assertRegularFilePath(path) {
-  if (!statSync(path).isFile()) {
-    throw new Error(`--body-file must be a regular file: ${path}`);
-  }
-}
-
-// Read (for validation only — the actual gh call still forwards the path, see
-// buildCreateArgs) and reject a --body-file that isn't a regular file or whose
-// content is empty/whitespace-only. This is the real guard behind the CLI's
-// stdin-device rejection: `gh` is spawned with stdin ignored, so it re-reads
-// the same path fresh — this validates what gh will actually see, not just the
-// path's literal spelling.
-export async function resolveCreateBody(options) {
-  if (options.bodyFile === undefined) return options.body;
-  assertRegularFilePath(options.bodyFile);
-  return await readFile(options.bodyFile, "utf8");
-}
-
-export async function createIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
-  assertGithubWriteStubbedInTestMode(run, "issue create", { env });
-  const body = await resolveCreateBody(options);
-  if (typeof body !== "string" || body.trim().length === 0) {
-    const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
-    throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
-  }
-  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
-  const args = buildCreateArgs(options);
-  const result = await run(ghCommand, args, env);
-  assertGhSuccess(result, "gh issue create");
-  // gh prints the created issue URL to stdout.
-  const url = (result.stdout ?? "").trim();
-  const match = ISSUE_URL_NUMBER_PATTERN.exec(url);
-  if (!match) {
-    throw new Error(`gh issue create returned no parseable issue URL: ${url || "<empty>"}`);
-  }
-  return { ok: true, issueNumber: Number(match[1]), url };
-}
-
-// ── edit-issue ──────────────────────────────────────────────────────────
-
-export function resolveEditBody(options) {
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
-}
-
-/** The `null`-refusal recovery of a writer that has no `--allow-empty-body` flag. */
-export const NO_OVERRIDE_BODY_REMEDY = " Fix the body source and retry.";
-
-// A body that is empty or only `null` is the signature of a failed read written
-// back (an unextracted `--jq` result). Refuse it unless the caller opts in.
-export function assertWritableBody(body, source, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
-  if (allowEmptyBody) return;
-  if (body.trim().length === 0) throw new Error(`${source} is empty`);
-  if (body.trim() === "null") {
-    throw new Error(`${source} is only \`null\`; a failed read written back would wipe the body.${remedy}`);
-  }
-}
-
-// Build the `gh issue edit` args and the parallel `edited` list (which fields
-// were touched) so callers get a stable summary without re-reading the issue.
-export async function buildEditArgs(options) {
-  const args = ["issue", "edit", String(options.issue), "--repo", options.repo];
-  const edited = [];
-  if (options.title !== undefined) {
-    args.push("--title", options.title);
-    edited.push("title");
-  }
-  const body = await resolveEditBody(options);
-  if (body !== undefined) {
-    if (options.bodyFile !== undefined && options.bodyFile !== "-") {
-      args.push("--body-file", options.bodyFile);
-    } else {
-      args.push("--body", body);
-    }
-    edited.push("body");
-  }
-  for (const u of options.addAssignees ?? []) {
-    args.push("--add-assignee", u);
-  }
-  if ((options.addAssignees ?? []).length > 0) edited.push("add-assignee");
-  for (const u of options.removeAssignees ?? []) {
-    args.push("--remove-assignee", u);
-  }
-  if ((options.removeAssignees ?? []).length > 0) edited.push("remove-assignee");
-  for (const l of options.addLabels ?? []) {
-    args.push("--add-label", l);
-  }
-  if ((options.addLabels ?? []).length > 0) edited.push("add-label");
-  for (const l of options.removeLabels ?? []) {
-    args.push("--remove-label", l);
-  }
-  if ((options.removeLabels ?? []).length > 0) edited.push("remove-label");
-  if (options.milestone !== undefined) {
-    args.push("--milestone", options.milestone);
-    edited.push("milestone");
-  }
-  return { args, edited };
-}
-
-// gh's own --reason values are space-separated ("not planned"), but the
-// CLI-facing flag value stays the underscore form (`not_planned`) since it's
-// stable and shell-friendly without quoting; map it here at the gh-args
-// boundary rather than changing the public flag value.
-const REASON_ARG_BY_CLI_VALUE = { not_planned: "not planned" };
-
-// Build the `gh issue close`/`gh issue reopen` args for a --state change. Kept
-// as a separate `gh` call from `gh issue edit` — that command has no --state
-// flag, so a state change is its own invocation, run after the edit call.
-export function buildStateChangeArgs(options) {
-  if (options.state === "closed") {
-    const args = ["issue", "close", String(options.issue), "--repo", options.repo];
-    if (options.reason !== undefined) {
-      args.push("--reason", REASON_ARG_BY_CLI_VALUE[options.reason] ?? options.reason);
-    }
-    return args;
-  }
-  if (options.state !== "open") {
-    // Fail closed: this is an exported seam, so an unexpected state must never
-    // silently degrade into a reopen.
-    throw new Error(`invalid state ${JSON.stringify(options.state)} — expected "open" or "closed"`);
-  }
-  return ["issue", "reopen", String(options.issue), "--repo", options.repo];
-}
-
-export async function editIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
-  assertGithubWriteStubbedInTestMode(run, "issue edit/close", { env });
-  const { args, edited } = await buildEditArgs(options);
-  // Skip the edit call entirely when --state is the only change requested —
-  // `gh issue edit` with no field flags errors ("no changed fields").
-  if (edited.length > 0) {
-    assertGhSuccess(await run(ghCommand, args, env), "gh issue edit");
-  }
-  if (options.state !== undefined) {
-    const stateArgs = buildStateChangeArgs(options);
-    const result = await run(ghCommand, stateArgs, env);
-    try {
-      assertGhSuccess(result, `gh issue ${options.state === "closed" ? "close" : "reopen"}`);
-    } catch (error) {
-      // Surface the edits that DID land before the state change failed, so a
-      // caller (or a human reading the error) knows the field edits are not
-      // rolled back — only the state change itself failed.
-      const landed = edited.length > 0 ? ` after edits were applied: ${edited.join(", ")}` : "";
-      throw new Error(`state change failed${landed} — ${error.message}`);
-    }
-    edited.push("state");
-  }
-  return { ok: true, repo: options.repo, issue: options.issue, edited };
-}
-
 // ── comment-issue ───────────────────────────────────────────────────────
 
 export function resolveCommentBody(options) {
@@ -248,21 +71,7 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  const result = await run(
-    ghCommand,
-    ["issue", "comment", String(options.issue), "--repo", options.repo, "--body", body],
-    env,
-  );
-  assertGhSuccess(result, "gh issue comment");
-  const commentUrl = result.stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .pop() ?? null;
-  if (commentUrl === null || !/^https?:\/\//u.test(commentUrl)) {
-    throw new Error(`gh issue comment did not return a comment URL (got: ${result.stdout.trim() || "<empty>"})`);
-  }
-  return { ok: true, repo: options.repo, issue: options.issue, commentUrl };
+  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, ghCommand, run });
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────
