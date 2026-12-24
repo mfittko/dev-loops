@@ -10,7 +10,7 @@ import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, re
 import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, QUESTION_DEFER_REASON, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 import { composeBodyOnlyConvergedDraftGate, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -4959,13 +4959,10 @@ export async function main(argv = process.argv.slice(2), runtime) {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  // Reject a syntactically invalid/conflicting --fields BEFORE the mutation
-  // below (createGateReview posts to GitHub), so a malformed --fields or a
-  // --fields+--jq/--silent conflict can never post the verdict then fail at
-  // emit time — mirrors preflightJqFilter's use in the other mutation CLIs.
-  const fieldsPreflightError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
-  if (fieldsPreflightError !== undefined) {
-    process.exitCode = fieldsPreflightError;
+  // Reject a bad --jq or --fields BEFORE the mutation below, so the verdict is never posted and then reported as failed.
+  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (preflightError !== undefined) {
+    process.exitCode = preflightError;
     return;
   }
   try {
