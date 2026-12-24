@@ -4,7 +4,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson, isRateLimitError } from "@dev-loops/core/github/gh";
+import { listCommitRuns, readPrHead } from "@dev-loops/core/github/ci-reads";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -199,35 +199,16 @@ function parsePositiveMs(raw, flag) {
 }
 
 function extractPrVisibleCheckNames(statusCheckRollup) {
-  if (!Array.isArray(statusCheckRollup)) return [];
   return statusCheckRollup
     .map((entry) => entry?.name || entry?.context)
     .filter((name) => typeof name === "string" && name.length > 0);
 }
 
-// A rate-limited GraphQL read falls back to the REST pulls endpoint, which has no
-// statusCheckRollup: prVisibleCheckNames stays null (expected checks unknown), so
+// A null rollup (REST fallback) keeps prVisibleCheckNames null (expected checks unknown), so
 // every non-loop check-run counts and a check-less head stays pending.
 async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
-  let headSha;
-  let prVisibleCheckNames = null;
-  try {
-    const payload = await ghJson(
-      ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
-      { env, ghCommand, runChild },
-    );
-    headSha = typeof payload.headRefOid === "string" ? payload.headRefOid.trim() : "";
-    prVisibleCheckNames = extractPrVisibleCheckNames(payload.statusCheckRollup);
-  } catch (error) {
-    if (!isRateLimitError(error)) throw error;
-    // A failed REST read surfaces the original rate-limit error so the caller's wait path engages.
-    const rest = await ghJson(["api", `repos/${repo}/pulls/${pr}`], { env, ghCommand, runChild }).catch(() => { throw error; });
-    headSha = typeof rest?.head?.sha === "string" ? rest.head.sha.trim() : "";
-  }
-  if (headSha.length === 0) {
-    throw new Error("Missing required PR facts: headRefOid");
-  }
-  return { headSha, prVisibleCheckNames };
+  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env, ghCommand, runChild });
+  return { headSha, prVisibleCheckNames: statusCheckRollup === null ? null : extractPrVisibleCheckNames(statusCheckRollup) };
 }
 
 /**
@@ -572,13 +553,7 @@ const FAILURE_RUN_CONCLUSIONS = new Set([
  * @returns {{ ciStatus: "success"|"failure"|"pending", failedRuns: Array<{ name: string, conclusion: string }>, runCount: number }}
  */
 async function fetchCommitCiState({ repo, commit }, { env, ghCommand }) {
-  const runs = await ghJson(
-    ["run", "list", "--repo", repo, "--commit", commit, "--limit", "100", "--json", "name,status,conclusion"],
-    { env, ghCommand, label: "gh run list" },
-  );
-  if (!Array.isArray(runs)) {
-    throw new Error("gh run list did not return a JSON array");
-  }
+  const runs = await listCommitRuns({ repo, commit }, { env, ghCommand });
   const failedRuns = runs
     .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion))
     .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion }));
