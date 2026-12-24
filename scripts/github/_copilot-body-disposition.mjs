@@ -35,6 +35,7 @@ import path from "node:path";
 import { isCommitContainedByHead } from "./_commit-containment.mjs";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
@@ -412,6 +413,38 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
 }
 
 /**
+ * The findings the judge disposes: the findings read, the pinned Copilot body cluster, then one cluster per pinned
+ * second-model finding (ADR 4177). A work order that pins neither leaves `findings` unchanged.
+ * A second-model finding carries its location in the summary and no `line`: it has no perAngle row, so no later round could close an inline thread of it.
+ */
+export async function withPinnedJudgeClusters(findings, order) {
+  const withBody = await withPinnedCopilotBodyCluster(findings, order);
+  const ids = order?.secondModelClusterIds;
+  if (!ids) return withBody;
+  const pinned = order.requiredReads?.find((read) => read?.kind === "second-model");
+  const refuse = (why) => new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
+  if (!pinned) throw refuse("the judge work order names secondModelClusterIds but pins no second-model read");
+  if (withBody.length !== ids[0]) throw refuse(`the findings input gives ${withBody.length} findings before the second-model clusters but the work order pinned them at ${ids[0]}`);
+  const bytes = await readFile(pinned.path).catch((error) => {
+    if (error?.code === "ENOENT") throw refuse(`${pinned.path} is gone`);
+    throw error;
+  });
+  if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw refuse(`${pinned.path} changed since the judge work order pinned it`);
+  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, line, summary, ...finding }, i) => ({
+    angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, summary: line === undefined ? summary : `${summary} (${finding.file}:${line})`, failingCase: trigger, clusterId: ids[i],
+  }))];
+}
+
+/**
+ * The severity of an act item before a failOpen promotion (ADR 0188), which the verdict raise reads. For a second-model
+ * finding it is the severity the judge set; `fallback` covers a finding with no input severity.
+ */
+export function severityBeforePromotion(input, judgeVerdict, fallback) {
+  if (input?.reportedSeverity === undefined) return input?.severity ?? fallback;
+  return normalizeSeverity(judgeVerdict.dispositions.find((d) => d?.index === input.clusterId)?.severity);
+}
+
+/**
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE: the verdict the ledger persists once the judge acted on the Copilot body cluster.
  * A `clean` fan-in verdict rises to `findings_present` when an acted Copilot finding has a blocking severity.
  * Shared by judge-pass and the findings-log writer so the two ledgers of one round carry one verdict.
@@ -421,10 +454,11 @@ export function raiseVerdictForActedCopilotBlock(verdict, actedCopilotSeverities
 }
 
 /**
- * Spec-authority covers the findings read only: drop a decision the judge keyed at the pinned Copilot body cluster
- * (the Copilot cluster keeps its relevance disposition). A work order with no pinned read leaves the verdict unchanged.
+ * Spec-authority covers the findings read only: drop a decision the judge keyed at an appended cluster, the pinned Copilot
+ * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
 export function withoutCopilotBodyDecision(verdict, order) {
-  if (!order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") || !Array.isArray(verdict?.decisions)) return verdict;
-  return { ...verdict, decisions: verdict.decisions.filter((d) => d?.index !== order.copilotBodyClusterId) };
+  const appended = [...(order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+  if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
+  return { ...verdict, decisions: verdict.decisions.filter((d) => !appended.includes(d?.index)) };
 }
