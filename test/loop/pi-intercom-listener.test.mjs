@@ -121,20 +121,25 @@ for (const [name, send, reason] of [
     assert.deepEqual(readdirSync(outbox), ["001-a.json.failed"]);
     const failure = out.lines.find((line) => line.file !== undefined);
     assert.match(failure.reason, reason);
-    assert.match(failure.recovery, /Check GitHub and the Pi session before writing the file again, because the message may still arrive/u);
+    assert.match(failure.recovery, /Check GitHub and the Pi session first, because the message may still arrive\. If it did not arrive, write the message under a new file name with `to` set to a live session id from the session list/u);
     assert.equal(sessionLines(out.lines).length, 2);
   });
 }
 
-test("a fixed session id held by a live process refuses as already connected", async () => {
-  const broker = stubBroker({ connect: async (registration) => {
-    if (registration.name === "claude-code-orchestrator") throw Object.assign(new Error("Intercom session is held by live process 1"), { code: "E_SESSION_HELD" });
-  } });
-  const out = capture();
-  assert.equal(await runListener([], { load: async () => broker.createClient, outbox: temp(), write: out.write }), 1);
-  assert.match(out.lines[0].error, /already connected/u);
-  assert.match(out.lines[0].recovery, /Stop the running listener/u);
-});
+for (const [name, extra, suffix] of [
+  ["with a holder pid", { holder: { pid: 1, cwd: "/x" } }, " (pid 1)"],
+  ["without a holder", {}, ""],
+]) {
+  test(`a fixed session id held by a live process refuses as already connected, ${name}`, async () => {
+    const broker = stubBroker({ connect: async (registration) => {
+      if (registration.name === "claude-code-orchestrator") throw Object.assign(new Error("Intercom session is held by live process 1"), { code: "E_SESSION_HELD", ...extra });
+    } });
+    const out = capture();
+    assert.equal(await runListener([], { load: async () => broker.createClient, outbox: temp(), write: out.write }), 1);
+    assert.equal(out.lines[0].error, `a session named claude-code-orchestrator is already connected${suffix}`);
+    assert.match(out.lines[0].recovery, /Stop the running listener/u);
+  });
+}
 
 test("a restart after a crash before the rename sends the same file again with the same messageId", async () => {
   const broker = stubBroker();
@@ -168,7 +173,7 @@ test("a second listener refuses with its recovery while the first is connected, 
   const out = capture();
   assert.equal(await runListener([], { load: async () => broker.createClient, outbox: temp(), write: out.write }), 1);
   assert.equal(out.lines.at(-1).ok, false);
-  assert.match(out.lines.at(-1).error, /already connected/u);
+  assert.equal(out.lines.at(-1).error, `a session named claude-code-orchestrator is already connected (pid ${process.pid})`);
   assert.match(out.lines.at(-1).recovery, /Stop the running listener/u);
   await first.listener.stop();
   const second = await start(broker);

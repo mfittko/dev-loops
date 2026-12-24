@@ -19,7 +19,8 @@ const POLL_MS = 1000;
 const COMMAND = "dev-loops-run --repo-root <checkout> scripts/loop/pi-intercom-listener.mjs";
 const USAGE = `Usage: pi-intercom-listener.mjs [--help]
 Hold the \`${NAME}\` intercom session, send each <main checkout>/tmp/intercom/outbox/NNN-<slug>.json
-({ "to": "<session name or id>", "text": "<text>" }) in name order, and print each inbound message as one JSON line.
+({ "to": "<session name or id>", "text": "<text>" }) in name order, and print each inbound message as one JSON line
+{ at, from, fromId, cwd, id, expectsReply, text }.
 A sent file gets the suffix .sent, a malformed or undelivered one .failed. Stdout is JSON lines.
 Each connected session is one line { session, id, cwd, model, status }, printed at start and after each delivery failure.
 Each failed file is one line { file, reason, recovery }.
@@ -56,14 +57,14 @@ export async function startListener({ createClient, outbox, write = (text) => pr
     next.on("error", () => {}); // the "disconnected" event reports a dead connection
     await next.connect(registration(name), sessionId);
   };
-  const alreadyConnected = () => refusal(`a session named ${NAME} is already connected`, `Stop the running listener, or keep using it. To replace it, stop it and run \`${COMMAND}\`.`);
+  const alreadyConnected = (pid) => refusal(`a session named ${NAME} is already connected${pid ? ` (pid ${pid})` : ""}`,`Stop the running listener, or keep using it. To replace it, stop it and run \`${COMMAND}\`.`);
   try {
     // A separate probe lists the sessions first, so the fixed name is registered only when it is free.
     const probe = createClient();
     await connect(probe, `${NAME}-probe`);
-    const held = (await probe.listSessions()).some((session) => session.name === NAME);
+    const held = (await probe.listSessions()).find((session) => session.name === NAME);
     await probe.disconnect();
-    if (held) throw alreadyConnected();
+    if (held) throw alreadyConnected(held.pid);
     client = createClient();
     // Attached before connect: the broker delivers queued messages at registration.
     client.on("message", (from, message) => print({ at: now().toISOString(), from: from.name, fromId: from.id, cwd: from.cwd, id: message.id, expectsReply: message.expectsReply === true, text: message.content.text }));
@@ -75,7 +76,7 @@ export async function startListener({ createClient, outbox, write = (text) => pr
     await connect(client, NAME, NAME);
   } catch (error) {
     if (error.recovery) throw error;
-    if (error.code === "E_SESSION_HELD") throw alreadyConnected();
+    if (error.code === "E_SESSION_HELD") throw alreadyConnected(error.holder?.pid);
     throw refusal(`cannot reach the intercom broker: ${error.message}`, `Start a Pi session with pi-intercom on this host and account, then run \`${COMMAND}\`. Until then use the handover file.`);
   }
 
@@ -113,7 +114,7 @@ export async function startListener({ createClient, outbox, write = (text) => pr
     rename(file, `${file}.${reason === undefined ? "sent" : "failed"}`);
     if (reason === undefined) return;
     print({ file, reason, recovery: unconfirmed
-      ? "Check GitHub and the Pi session before writing the file again, because the message may still arrive."
+      ? "Check GitHub and the Pi session first, because the message may still arrive. If it did not arrive, write the message under a new file name with `to` set to a live session id from the session list."
       : "Write the message under a new file name with `to` set to a live session id from the session list." });
     await printSessions();
   };
