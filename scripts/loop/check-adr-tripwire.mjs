@@ -3,8 +3,8 @@
  * check-adr-tripwire
  *
  * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects the four
- * highest-signal mechanical surfaces and requires an ADR (or an explicit
+ * tripwire, not an ADR-worthiness classifier: it detects a few
+ * high-signal mechanical surfaces and requires an ADR (or an explicit
  * waiver) alongside them, converting the advisory-first remainder of
  * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
  * A contract-doc edit is not a trigger (ADR 3782).
@@ -30,6 +30,11 @@
  *  4. standing-authorizations-change: the `standingAuthorizations` block of a
  *     changed devloops config source differs between base and head. Only a
  *     docs/decisions record satisfies it; no waiver applies.
+ *  5. adr-trigger-path: a changed path (old or new side) matches a
+ *     `decisions.triggerPaths` glob of the effective head `.devloops` family
+ *     file (ADR 4125).
+ *  6. adr-trigger-paths-removed: a changed `.devloops` family drops a glob that
+ *     the base list holds.
  *
  * A leftover `adr-tripwire:allow standing-authorization ...` line never
  * waives: it is an invalid marker, like a bare one.
@@ -51,6 +56,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
+import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
@@ -60,15 +66,18 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
-touching one of four decision-shaped surfaces must also add or update a
+touching a decision-shaped surface must also add or update a
 docs/decisions/NNNN-*.md record. The surfaces are
 extension-defaults.yaml (except angle prompt, developer-checklist and comments;
 invalid YAML trips the check), a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
 devloops config source (.devloops family or .pi/dev-loop/defaults.{yaml,yml,json}) whose
 GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
-maxLines/riskPaths, gates.fanout.sizeTiers), and a changed
-standingAuthorizations block. Instead of the record, the PR body may carry the
+maxLines/riskPaths, gates.fanout.sizeTiers), a changed
+standingAuthorizations block, a changed path (old or new side) that matches a glob
+in decisions.triggerPaths of the head .devloops family file (adr-trigger-path;
+.pi/dev-loop/defaults.* is not read), and a glob removed from that list
+(adr-trigger-paths-removed). Instead of the record, the PR body may carry the
 one-line waiver marker 'adr-tripwire:allow <reason>' (not for
 standingAuthorizations). Emits pass | block.
 
@@ -94,7 +103,7 @@ Output (stdout, JSON):
                                // 0 on pass, 2 on a usage error (fail-closed)
     "outcome": "pass"|"block",
     "satisfiedBy": "adr"|"waiver"|null,
-    "triggers": [{ "type": "gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"standing-authorizations-change"|"unresolvable-devloops-scan", "path": "...", ... }],
+    "triggers": [{ "type": "gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"standing-authorizations-change"|"unresolvable-devloops-scan"|"adr-trigger-path"|"adr-trigger-paths-removed", "path": "...", ... }],
     "adrFiles": ["docs/decisions/0052-..."],
     "waiver": { "requested": false, "valid": false, "reason": null },
                                // a leftover standing-authorization line sets
@@ -292,6 +301,19 @@ function gateDecisions(raw) {
   return { ...config, gates };
 }
 
+// First existing family file, the one the config loader reads.
+const effectiveFamilyName = (contents) => DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
+
+// Anything but a list of non-empty strings reads as []; the config schema refuses it at the gates.
+function triggerGlobs(contents) {
+  try {
+    const list = parseYaml(contents[effectiveFamilyName(contents)] ?? "")?.decisions?.triggerPaths;
+    return Array.isArray(list) && list.every((g) => typeof g === "string" && g.trim()) ? list.map((g) => g.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Compute the ADR-tripwire outcome for one diff. Pure — no git, no fs — so
  * fixtures can drive every branch directly.
@@ -376,13 +398,28 @@ export function computeAdrTripwire({
     // deleted shadowing file can expose a shadowed record). Any change is
     // decision-shaped and satisfied only by a decision record.
     const effectiveBlock = (contents) => {
-      const name = DEVLOOPS_CONFIG_PATHS.find((n) => contents[n] != null);
+      const name = effectiveFamilyName(contents);
       if (name === undefined) return "null";
       try { return JSON.stringify(parseYaml(contents[name])?.standingAuthorizations ?? null); } catch { return `unparseable:${contents[name]}`; }
     };
     if (effectiveBlock(baseContents) !== effectiveBlock(headContents)) {
       triggers.push({ type: "standing-authorizations-change", path: changedFamilyFile.path });
     }
+  }
+
+  // Matching the head list alone is sound: a list that passes the removal check holds every base glob.
+  const headGlobs = triggerGlobs(headContents);
+  for (const file of files) {
+    for (const glob of headGlobs) {
+      const path = [file.path, file.origPath].find((p) => matchesGlob(p, glob));
+      if (path === undefined) continue;
+      triggers.push({ type: "adr-trigger-path", path, glob });
+      break;
+    }
+  }
+  if (changedFamilyFile) {
+    const globs = triggerGlobs(baseContents).filter((g) => !headGlobs.includes(g));
+    if (globs.length > 0) triggers.push({ type: "adr-trigger-paths-removed", path: changedFamilyFile.path, globs });
   }
 
   // Rule-modality reversal scan over changed skills/docs markdown. Only
@@ -479,6 +516,8 @@ export function computeAdrTripwire({
     if (t.type === "unresolvable-rule-scan") return `${t.path}: rule-bearing doc changed but base+head content not both readable (fail-closed)`;
     if (t.type === "devloops-proportionality") return `${t.path}: GATE-EXEC-PROPORTIONALITY field(s) changed (${t.fields.join(", ")})`;
     if (t.type === "unresolvable-devloops-scan") return `${t.path}: changed but base+head content not both parsable as YAML (fail-closed)`;
+    if (t.type === "adr-trigger-path") return `${t.path}: matches decisions.triggerPaths glob ${t.glob}`;
+    if (t.type === "adr-trigger-paths-removed") return `${t.path}: decisions.triggerPaths glob(s) removed (${t.globs.join(", ")})`;
     return `${t.path}: decision-shaped surface touched`;
   });
   if (waiver.standing) {
@@ -545,6 +584,13 @@ export async function evaluateAdrTripwire({
         try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
       }
     }
+  }
+  // decisions.triggerPaths applies to every diff, so read the effective family file at head.
+  for (const name of DEVLOOPS_CONFIG_PATHS) {
+    if (headContents[name] === undefined) {
+      try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { continue; }
+    }
+    break;
   }
   return computeAdrTripwire({ nameStatusOutput, baseContents, headContents, prBody });
 }
