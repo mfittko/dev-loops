@@ -148,7 +148,7 @@ Non-UI work does not trigger the loop. It returns a skip outcome instead of fail
    - `designer` → run designer-persona review
    - `vision` → run the vision review template at `skills/dev-loop/templates/ui-vision-review.md`
 4. Run the selected review mode against the acceptance criteria and review brief.
-5. If the outcome is `continue_ui_fix_loop`, hand findings back to the fixer/developer.
+5. If the outcome is `continue_ui_fix_loop`, [route the findings to a fixer](../ui-review/SKILL.md#report).
 6. Regenerate the artifact bundle after the fix iteration.
 7. Re-run the selected review mode until the outcome is `ui_review_satisfied` or `blocked_needs_human_decision`.
 

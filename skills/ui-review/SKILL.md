@@ -178,6 +178,11 @@ operator-owned line. It re-reads the review after the submit and exits 1 with
 
 Order, for both profiles: submit the pending UI review with `loop ui-review-submit`, or discard it, before the next gate verdict post. A verdict post that meets the one-pending-review limit submits an own tool draft as a `COMMENT` review.
 
+After a submit with `--confirmed-preview`, route the findings to a fixer:
+
+- Inline findings are review threads. The lane re-runs `loop gate-coordination` and follows its `address_review_feedback` thread route in [Copilot PR follow-up](../copilot-pr-followup/SKILL.md), which replies to and resolves each thread after the fix push.
+- When the diagnose result has non-anchorable findings (`counts.nonAnchorable` above 0), the lane emits one more fixer order with `emit-fixer-work-order.mjs --review-id <reviewNodeId>` after the thread pass, because gate coordination routes no human review body. `reviewNodeId` is in the submit result.
+
 GitHub calls on the Comment path, for the permissions of an approval step:
 
 - Report: the `loop info` read, a secret gist (`gh gist create`, off Claude Code only, without `--hosted-url`) and the pending-review POST with no `event`.
