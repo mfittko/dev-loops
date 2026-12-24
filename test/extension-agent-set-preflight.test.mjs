@@ -168,15 +168,7 @@ for (const {
         PI_SUBAGENT_MAX_DEPTH: envDepth,
         [NATIVE_PI_CHILD_MARKER]: child,
       };
-      const previous = Object.entries(env).map(([key]) => [key, process.env[key]]);
-      const apply = (entries) => {
-        for (const [key, value] of entries) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      };
-      try {
-        apply(Object.entries(env));
+      await withEnv(env, async () => {
         const cwd = projectTool ? path.join(root, "project") : root;
         const result = await launch(cwd, input ?? { agent: "dev-loop" }, toolName, tools);
         if (blockedAt === undefined) {
@@ -190,9 +182,7 @@ for (const {
           assert.match(result.reason, /only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence/);
           if (fallback) assert.match(result.reason, /could not verify the configured ceiling/);
         }
-      } finally {
-        apply(previous);
-      }
+      });
     }));
 }
 
@@ -244,8 +234,9 @@ for (const { name, toolName, nativeChild } of [
     }));
 }
 
-async function withDepthThree(fn) {
-  const env = { PI_SUBAGENT_MAX_DEPTH: "3", [NATIVE_PI_CHILD_MARKER]: undefined };
+const DEPTH_THREE = { PI_SUBAGENT_MAX_DEPTH: "3", [NATIVE_PI_CHILD_MARKER]: undefined };
+
+async function withEnv(env, fn) {
   const previous = Object.keys(env).map((key) => [key, process.env[key]]);
   const apply = (entries) => {
     for (const [key, value] of entries) {
@@ -262,7 +253,7 @@ async function withDepthThree(fn) {
 }
 
 test("the rendered dev-loop agent launches with the tools of pi-subagents 0.91.0", () =>
-  withProject((root) => withDepthThree(async () => {
+  withProject((root) => withEnv(DEPTH_THREE, async () => {
     dl(root);
     renderProjectAgents(root);
     assert.deepEqual(await launch(root, { agent: "dev-loop" }, "subagent", [...builtinTools, ...subagentTools]), { block: false });
@@ -270,7 +261,7 @@ test("the rendered dev-loop agent launches with the tools of pi-subagents 0.91.0
 
 for (const toolName of ["subagent", "subagent_launch"]) {
   test(`${toolName}: a dev-loop launch with the tools of pi-subagents 0.90.0 is refused and names the upgrade`, () =>
-    withProject((root) => withDepthThree(async () => {
+    withProject((root) => withEnv(DEPTH_THREE, async () => {
       dl(root);
       renderProjectAgents(root);
       const olderTools = [...builtinTools, ...["subagent", "subagent_supervisor", "bg_wait"].map((name) => ({ name }))];
