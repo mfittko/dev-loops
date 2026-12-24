@@ -204,8 +204,8 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // duplicate-imperative-sentence scan blocks copied restatements. Non-owners may
   // summarize the owner without a pinned copied sentence.
 
-  assert.match(reviewTemplate, /resolveGateAngles/i);
-  assert.match(copilotFollowupSkill, /resolveGateAngles/i);
+  assert.match(reviewTemplate, /cli\/index\.mjs gates/);
+  assert.match(copilotFollowupSkill, /`resolvedAngles` of the gate-context bundle/);
   assert.match(reviewTemplate, /configured angle checks/i);
   assert.ok(extractRelativeMarkdownLinks(copilotFollowupSkill).some(({ rawTarget }) =>
     rawTarget === "../docs/gate-review-sub-loop-contract.md"));
