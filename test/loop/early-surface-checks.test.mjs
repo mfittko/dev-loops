@@ -49,7 +49,7 @@ test("a decision-shaped change pushed after PR creation is reported as a tripwir
     });
     const result = evaluatePrGateCoordination(input);
     assert.equal(result.adrTripwire.outcome, "block");
-    assert.equal(result.nextAction, "run_draft_gate");
+    assert.equal(result.nextAction, "resolve_adr_tripwire");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

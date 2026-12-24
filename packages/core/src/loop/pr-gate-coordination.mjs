@@ -965,8 +965,11 @@ export function buildSizeBudgetField(evaluation) {
 
 /**
  * ADR-TRIPWIRE-EARLY-SURFACE: attach the typed `adrTripwire` / `sizeBudget`
- * fields to a draft PR result. They stay advisory until current-head clean
- * `draft_gate` evidence would otherwise return `mark_ready_for_review`; then a
+ * fields to a draft PR result. A tripwire `block` stops the next `draft_gate`
+ * round itself, before current-head clean `draft_gate` evidence exists: the
+ * decision record must land first, so the reviewers read a head that holds
+ * it. The size budget and an unknown tripwire outcome stay advisory until
+ * clean evidence would otherwise return `mark_ready_for_review`; there a
  * block, or an unknown outcome, turns that into an operator stop.
  */
 function applyEarlySurfaceGuard(result, input) {
@@ -979,6 +982,19 @@ function applyEarlySurfaceGuard(result, input) {
     return result;
   }
   const withFields = { ...result, ...(adr ? { adrTripwire: adr } : {}), ...(size ? { sizeBudget: size } : {}) };
+  if (result.nextAction === PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE && adr?.outcome === "block") {
+    const forbiddenActions = [...result.forbiddenActions];
+    pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
+    return {
+      ...withFields,
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE,
+      allowedNextActions: [PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE],
+      forbiddenActions,
+      reason: `The ADR tripwire blocks this head before the next \`draft_gate\` round (ADR-TRIPWIRE-EARLY-SURFACE): resolve it by choosing exactly one remedy (${ADR_TRIPWIRE_REMEDIES.join("; or ")}).`,
+    };
+  }
   if (result.nextAction !== PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW) {
     return withFields;
   }

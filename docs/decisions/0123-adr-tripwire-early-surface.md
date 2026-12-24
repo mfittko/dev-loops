@@ -8,6 +8,8 @@ Amended by [4080](./4080-size-escalate-no-longer-stops-the-coordinator.md): afte
 
 Amended by [3843](./3843-amend-0123-stale-draft-gate-spec-digest-reroutes-draft-path.md): a stale draft_gate spec digest routes the draft path instead of `resolve_adr_tripwire`.
 
+Amended by [2671](./2671-draft-tripwire-block-stops-draft-round.md): a tripwire block on a draft PR gives `resolve_adr_tripwire` as soon as the outcome is `block`, before clean current-head `draft_gate` evidence exists; the no-resume clause gains an exception to add the decision record.
+
 ## Context
 
 Amends [0052](./0052-adr-tripwire-fail-closed.md): the tripwire stays fail-closed as 0052 defines it. This record only moves when the result is reported. Record 0052 stays unedited.
