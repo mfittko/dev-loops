@@ -2549,8 +2549,9 @@ export function classifyDecisionRecorderCommand(command) {
       if (w !== "decision" || words[i + 1] !== "record") return false;
       let j = i - 1;
       for (;;) {
-        if (words[j] === "--" || redirectionSkip(words[j] ?? "") === 1) j -= 1;
-        else if (redirectionSkip(words[j - 1] ?? "") === 2) j -= 2;
+        // Operator plus target first: a separate target may itself be `--` or look like a redirection.
+        if (redirectionSkip(words[j - 1] ?? "") === 2) j -= 2;
+        else if (words[j] === "--" || redirectionSkip(words[j] ?? "") === 1) j -= 1;
         else return /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)(?:\/\.?)*$/.test(words[j] ?? "");
       }
     });

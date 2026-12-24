@@ -863,6 +863,9 @@ test("a redirection beside the literal recorder words keeps the recorder deny", 
     "node cli/index.mjs>> out decision record",
     "dev-loops>out decision record",
     "npm exec dev-loops -- decision record",
+    "node cli/index.mjs > -- decision record",
+    "dev-loops decision record>out",
+    "node scripts/github/record-operator-decision.mjs>out",
   ]) {
     for (const role of [null, "developer"]) {
       const decision = decideBashGateDeny({ ...BASE, role, command });
