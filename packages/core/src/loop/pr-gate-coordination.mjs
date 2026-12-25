@@ -1721,7 +1721,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored has no fixer work: the same-head clean repost closes the defer, reject, evidence-only and pr_body threads.
+  // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored goes to the same-head clean repost first: it closes the defer, reject, evidence-only and pr_body threads.
   const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount > 0
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
   // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
@@ -1735,7 +1735,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
       nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
       ...remedyOrOperator(input, (r, n) => sameHeadCloseRemedy(r, n, "pre_approval_gate", currentHeadSha)),
-      reason: "The PR is ready for review and this head's pre_approval_gate verdict is clean, but every open review thread is gate-authored and no fixer work remains. The same-head clean gate verdict repost closes the threads the judge deferred or rejected, and those with an evidence-only or applied pr_body remedy. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision. A judge act thread with a code remedy that the repost leaves open goes to the fixer in a threads order.",
+      reason: "The PR is ready for review and this head's pre_approval_gate verdict is clean, but every open review thread is gate-authored. The same-head clean gate verdict repost closes the threads the judge deferred or rejected, and those with an evidence-only or applied pr_body remedy. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision. A judge act thread with a code remedy that the repost leaves open goes to the fixer in a threads order.",
     });
   }
 

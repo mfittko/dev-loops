@@ -2458,7 +2458,7 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
         "utf8",
       );
       if (carried?.from === "M") {
-        await writeFile(path.join(findingsDir, `${gate}-${m}.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: m,verdict: "clean", loggedAt: "2026-09-11T00:00:00.000Z", findings: carried.midFindings ?? [] }), "utf8");
+        await writeFile(path.join(findingsDir, `${gate}-${m}.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: m, verdict: "clean", loggedAt: "2026-09-11T00:00:00.000Z", findings: carried.midFindings ?? [] }), "utf8");
       }
       if (sameHeadAct) {
         await writeFile(path.join(findingsDir, `${gate}-${b}.round-1.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: b, verdict: "findings_present", loggedAt: "2026-09-12T00:00:00.000Z", findings: [{ ...actFinding, judgeDisposition: "act", judgeRationale: "fix it" }] }), "utf8");
