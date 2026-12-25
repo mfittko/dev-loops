@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-25 ([issue 4484](https://github.com/mfittko/dev-loops/issues/4484)).
 
-Amends [4089](./4089-next-up-priority-order.md) decision 6: a relabeled card keeps its place only until the next `queue reorder by-priority`, not indefinitely.
+Amends [4089](./4089-next-up-priority-order.md) decision 6: a relabeled card keeps its place only until the next `queue reorder by-priority`.
 
 ## Context
 
@@ -30,4 +30,4 @@ Rejected alternatives:
 
 ## Consequences
 
-An unattended start always takes the top-ranked Next Up item it may claim, and a stale `In Progress` column no longer blocks pickup. The conductor runs `queue reorder by-priority` after it changes the priority label of a `Next Up` card, instead of relying on placement-time order alone. A crash or a failed position write during the sort is safely recoverable: re-running `queue reorder by-priority` completes the order, because the sort stores no state.
+An unattended start always takes the top-ranked Next Up item it may claim, and a stale `In Progress` column no longer blocks pickup. The conductor runs `queue reorder by-priority` after it changes the priority label of a `Next Up` card. A crash or a failed position write during the sort is safely recoverable: re-running `queue reorder by-priority` completes the order, because the sort stores no state.

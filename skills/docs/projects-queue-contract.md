@@ -473,12 +473,12 @@ Every form, the flag form included, emits JSON with the resolved `item`, `after_
 `prNumber` (one of the latter two is `null`), and `status`. `order` returns a `moves` array
 (one entry per chained position mutation) plus the same `before`/`after` snapshots.
 
-> **`order` is not atomic.** It applies N sequential `updateProjectV2ItemPosition`
-> mutations with no rollback. If it fails partway, the board is left partially
-> reordered and the thrown error reports how many moves completed (for example
-> `order partially applied: 1 of 3 moves completed`). Re-running the **same**
-> `order <ref1> <ref2> ...` command is idempotent and is the supported recovery
-> path.
+> **`order` and `by-priority` are not atomic.** Each applies sequential
+> `updateProjectV2ItemPosition` mutations with no rollback. A partial failure
+> leaves the board partially reordered; the error reports completed moves (for
+> example `order partially applied: 1 of 3 moves completed` or `by-priority
+> partially applied: i of N ...`). Re-running the same command recovers it; a
+> column already in order returns `moves: []` with no write.
 
 Add `--dry-run` to any form to print the intended GraphQL mutation(s), including the chained
 mutations for `order`, without executing them. The output is `{ ok, dryRun: true, mutations,

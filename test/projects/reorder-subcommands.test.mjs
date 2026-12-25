@@ -527,7 +527,7 @@ describe("reorder — cross-project error", () => {
   });
 });
 
-// ── by-priority subcommand (#4484, QUEUE-NEXT-UP-PRIORITY-ORDER) ──────────
+// ── by-priority subcommand (QUEUE-NEXT-UP-PRIORITY-ORDER) ─────────────────
 // `queue reorder by-priority` sorts the Next Up column of --repo by priority
 // rank, ties keep their current order, writes only when the column is out
 // of order.
@@ -546,7 +546,7 @@ async function withTempDevloops(contents, fn) {
 
 // A board item fixture: { itemId, issueNumber|prNumber, status, labels: [...], repo }.
 // `executeByPriority` re-resolves every desired item by issue/PR NUMBER (never
-// node ID, #4484 pre-PR finding 1) before writing, so this mock answers both
+// node ID) before writing, so this mock answers both
 // the whole-board listing query (fieldValues shape) and the per-item
 // `issueOrPullRequest(number:...)` ref-resolution query (fieldValueByName
 // shape) from the same fixtures.
@@ -739,9 +739,9 @@ describe("queue reorder by-priority — sort (#4484)", () => {
       { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
     ];
     // The board scan still sees I1 in Next Up, but by the time by-priority
-    // re-resolves it by number (#4484 pre-PR finding 1) it has moved to
-    // another column — the shared mixed-Status-column guard in
-    // executeReorder must still fire before any write.
+    // re-resolves it by number it has moved to another column — the shared
+    // mixed-Status-column guard in executeReorder must still fire before any
+    // write.
     let mutationCalls = 0;
     const child = byPriorityRunChild({ items, refStatusOverrides: { I1: "In Progress" } });
     const counting = async (...a) => {
