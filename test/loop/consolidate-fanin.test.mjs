@@ -5025,9 +5025,10 @@ test("#2526: zero-unit carried-only derived provenance (full identity) is accept
     assert.deepEqual(ledger.provenance.perAngle.map((e) => [e.angle, e.reviewer, e.model, e.dispatchId]), planEntries.map((e) => [e.angle, "rev-x", "m1", "d1"]));
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 
@@ -5125,9 +5126,10 @@ test("#2526: a declared carried angle with a prior-head clean artifact derives c
     assert.deepEqual(ledger.provenance.perAngle, [{ angle: "coverage", reviewer: "rev-x", carriedFromHead: PRIOR_HEAD, carriedVerdict: "clean" }]);
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 

@@ -369,11 +369,11 @@ A withheld round MUST write the complete log with `write-gate-findings-log.mjs`
 
 - `upsert-checkpoint-verdict.mjs` refuses a `fanout_fanin` post lacking BOTH
   `--findings-json` and `--findings-ledger`, naming the missing proof flags.
-- `write-gate-findings-log.mjs` refuses a `fanout_fanin` write lacking both explicit
-  and wrapper-supplied provenance, writes no ledger, and names the mandatory angles.
+- `write-gate-findings-log.mjs` refuses a `fanout_fanin` write when the keyed fan-in
+  ledger supplies no provenance, writes no ledger, and names the mandatory angles.
   Its default `inline_single_agent` mode (applies only when neither an emit plan nor a
-  reviews dir exists at the head) is exempt from that absence guard. Whenever
-  explicit or `--findings`/`--findings-file` wrapper provenance is supplied, coverage is checked.
+  reviews dir exists at the head) is exempt from that absence guard. Coverage is checked
+  whenever the keyed fan-in ledger supplies provenance.
 - `detect-checkpoint-evidence.mjs` rejects absent/invalid mandatory-angle provenance
   by default. Only the CI verifier uses `--skip-fanout-ledger-check`; sanctioned
   pre-merge checks MUST NOT use that flag.
