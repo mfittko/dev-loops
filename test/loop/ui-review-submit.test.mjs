@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ const REVIEW_URL = "https://github.com/o/r/pull/7#pullrequestreview-99";
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-submit.mjs");
 
 const dir = mkdtempSync(path.join(tmpdir(), "ui-review-submit-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const summaryFile = path.join(dir, "summary.md");
 writeFileSync(summaryFile, "Adjudicated: the diagnostic is explained.\n");
 const emptyFile = path.join(dir, "empty.md");

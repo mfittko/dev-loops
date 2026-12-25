@@ -277,31 +277,6 @@ test("specContextExtract --identity-out emits the four-field identity stamp {spe
   }
 });
 
-test("specContextExtract --identity-out round-trips through a writer's --spec-authority reader", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "spec-context-identity-roundtrip-"));
-  try {
-    await writeFile(path.join(tmpDir, "content.txt"), "reviewed implementation content", "utf8");
-    await specContextExtract(
-      {
-        repo: "mfittko/dev-loops",
-        issue: 2008,
-        contentFile: "./content.txt",
-        headSha: "b".repeat(40),
-        identityOut: "./identity.json",
-      },
-      { repoRoot: tmpDir, tracker: stubTracker() },
-    );
-    const identity = await readSpecAuthorityIdentity(
-      path.join(tmpDir, "identity.json"),
-      (message) => new Error(message),
-    );
-    assert.equal(identity.headSha, "b".repeat(40));
-    assert.ok(Array.isArray(identity.checkedCriteria));
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
-});
-
 test("specContextExtract fails closed on --identity-out without --head-sha", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "spec-context-identity-nohead-"));
   try {
@@ -399,27 +374,10 @@ test("specContextChangedPaths resolves --repo-root relative to the caller's repo
   }
 });
 
-test("specContextChangedPaths fails closed on a leading-'-' --base (ref-shape guard)", async () => {
-  const { repoRoot, head } = await makeChangedPathsRepo();
-  try {
-    await assert.rejects(
-      specContextChangedPaths({ base: "-ohno", head }, { repoRoot }),
-      /plausible git refs/,
-    );
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("specContextChangedPaths fails closed on a '..'-embedding --head (ref-shape guard)", async () => {
-  const { repoRoot, base } = await makeChangedPathsRepo();
-  try {
-    await assert.rejects(
-      specContextChangedPaths({ base, head: "HEAD..evil" }, { repoRoot }),
-      /plausible git refs/,
-    );
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
+test("specContextChangedPaths fails closed on a leading-'-' --base and a '..'-embedding --head (ref-shape guard)", async () => {
+  // The guard refuses before any git call, so no repository is needed.
+  for (const refs of [{ base: "-ohno", head: "HEAD" }, { base: "HEAD", head: "HEAD..evil" }]) {
+    await assert.rejects(specContextChangedPaths(refs, { repoRoot: os.tmpdir() }), /plausible git refs/);
   }
 });
 

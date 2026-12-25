@@ -2428,6 +2428,13 @@ describe("role resolution", () => {
       }, "maxCopilotRounds"), 9);
     });
 
+    test("resolveRefinementConfig throws for an unknown key", () => {
+      assert.throws(
+        () => resolveRefinementConfig({ version: 1 }, "unknownKey"),
+        { message: "Unknown refinement config key: unknownKey" },
+      );
+    });
+
     test("resolveRefinementConfig resolves low-signal keys with defaults", () => {
       assert.equal(resolveRefinementConfig({ version: 1 }, "stopOnLowSignal"), false);
       assert.equal(resolveRefinementConfig({ version: 1 }, "lowSignalRoundThreshold"), 3);

@@ -8,7 +8,7 @@ import { test } from "bun:test";
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { initGitFixture } from "../_helpers.mjs";
+import { initGitFixture, seedFaninProvenance } from "../_helpers.mjs";
 
 // gate findings-log ledgers must land under the MAIN checkout's tmp/,
 // not the ephemeral linked worktree's cwd — so the orchestrator's merge (which
@@ -93,7 +93,7 @@ test("AC1: a gate run whose cwd is a linked worktree writes its ledger under the
     // repoRoot = the LINKED worktree, exactly as a coordinator running the gate
     // inside tmp/worktrees/<slug> would resolve it.
     await writeGateFindingsLog(
-      { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV },
+      await seedFaninProvenance({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV }, { repoRoot: linked }),
       { repoRoot: linked },
     );
 
@@ -109,7 +109,7 @@ test("AC3: the ledger records the real executionMode (fanout_fanin), never null"
   const { base, main, linked } = await makeRepoWithWorktrees();
   try {
     await writeGateFindingsLog(
-      { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV },
+      await seedFaninProvenance({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV }, { repoRoot: linked }),
       { repoRoot: linked },
     );
     const rel = buildLogPath({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" });
@@ -141,7 +141,7 @@ test("AC2: a worktree-written fanout_fanin ledger's provenance is verifiable fro
   try {
     // Write from the LINKED worktree (the coordinator's cwd).
     await writeGateFindingsLog(
-      { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV },
+      await seedFaninProvenance({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV }, { repoRoot: linked }),
       { repoRoot: linked },
     );
 
@@ -182,7 +182,7 @@ test("reader-side: a ledger written from one linked worktree is found by a reade
   try {
     // A prior round writes its ledger from the linked worktree (lands in main).
     await writeGateFindingsLog(
-      { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV },
+      await seedFaninProvenance({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV }, { repoRoot: linked }),
       { repoRoot: linked },
     );
 

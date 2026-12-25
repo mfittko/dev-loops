@@ -101,7 +101,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   a `nit` cluster member per `GATE-EXEC-LOW-ROUND-FLOOR`); the fixer addresses it. A medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names is never `act`; it takes `defer` (`DESIGN-SIMPLEST-FIRST`). Severity is an INPUT to the judgment, never an auto-gate:
   the judge adjudicates EVERY finding on its merits, and `GATE-EXEC-LOW-ROUND-FLOOR` bounds a cluster of only `low` and `nit` members.
 - `defer` — real but belongs in a follow-up, which includes a medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names (`DESIGN-SIMPLEST-FIRST`); MUST carry a `followUpDraft` (soft-cap contract):
-  the draft is the durable ledger record, and `judge-pass`'s batched deferral comment on a linked spec issue target (a PR target posts no comment; the verdict body's Details marker in the Deferred group records a folded finding, and the thread marker plus resolving reply a stamped thread)
+  the draft is the durable ledger record, and `judge-pass`'s batched deferral comment on a linked spec issue target (a PR target posts no comment; the verdict body's Details marker in the Deferred group records a folded finding, the visible body entry and its marker a finding without a thread, and the thread marker plus resolving reply a stamped thread)
   records the deferral (`GATE-EXEC-DEFERRAL-RECORD`). The defer bar is high (net-reduction policy): a `nit` MUST NOT get
   a verdict `disposition` of `defer` (merged into the ledger as `judgeDisposition`;
   `GATE-EXEC-LOW-ROUND-FLOOR` decides `act` or `reject` for an all-nit cluster, and the resolved thread note
@@ -215,7 +215,7 @@ comment on the deferral comment target via `commentDeferredFindings`
 (`scripts/github/_gate-finding-surface.mjs`). The target is the PR's linked spec issue when
 `tracker.provider` resolves to `github` and the PR has exactly one closing issue reference (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N);
 otherwise it is the PR itself, and a PR target posts no comment (a folded finding is recorded by its Details
-marker in the Deferred group, which carries `issue=<pr>`; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
+marker in the Deferred group, which carries `issue=<pr>`; a finding without a thread by its visible body entry and marker; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
 other than GitHub. The comment goes through the sanctioned `commentIssue` from
 `@dev-loops/core/github/issue-ops`, never a raw `gh` call. `close-gate-findings.mjs`'s own
 judge-defer pass routes through the SAME `commentDeferredFindings`, so both paths

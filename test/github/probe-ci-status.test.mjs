@@ -184,7 +184,8 @@ test("watch-ci returns changed when the head SHA advances mid-wait", async () =>
       ],
     },
     async (env) => {
-      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, fastDeps(env));
+      // timeoutMs 10 leaves two polls, so the head advances on the last one.
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 10 }, fastDeps(env));
       assert.equal(result.status, "changed");
       assert.equal(result.settled, false);
       assert.equal(result.headSha, "sha-b");
@@ -312,41 +313,28 @@ test("watch-ci single check (timeout-ms 0) settles no-checks success immediately
 test("watch-ci does NOT settle no-checks early when a check appears after zero-check polls", async () => {
   // Poll 1: zero check-runs (provider hasn't registered yet). Poll 2: a terminal
   // check appears. Must classify the check, NOT fabricate success on the race.
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-ci-late-"));
-  try {
-    const ghPath = path.join(tempDir, "gh");
-    const counterPath = path.join(tempDir, "cr-counter.txt");
-    await writeFile(counterPath, "0", "utf8");
-    const script = [
-      "#!/usr/bin/env node",
-      'const { readFileSync, writeFileSync } = require("node:fs");',
-      `const counterPath = ${JSON.stringify(counterPath)};`,
-      'const argv = process.argv.slice(2).join(" ");',
-      'const has = (n) => argv.includes(n);',
-      // Rollup lists no expected check on poll 1 (provider hasn't registered),
-      // so the head looks check-less until the run appears.
-      'if (has("pr") && has("view")) { process.stdout.write(JSON.stringify({ headRefOid: "sha-a", statusCheckRollup: [] })); process.exit(0); }',
-      'if (has("check-runs")) {',
-      '  const i = Number(readFileSync(counterPath, "utf8").trim() || "0");',
-      '  writeFileSync(counterPath, String(i + 1));',
-      '  const runs = i === 0 ? [] : [{ status: "completed", conclusion: "success", name: "build" }];',
-      '  process.stdout.write(JSON.stringify({ check_runs: runs })); process.exit(0);',
-      '}',
-      `if (has("/status")) { process.stdout.write(${JSON.stringify(statuses([]))}); process.exit(0); }`,
-      'process.stderr.write(`unexpected gh args: ${argv}\\n`); process.exit(97);',
-      "",
-    ].join("\n");
-    await writeFile(ghPath, script, "utf8");
-    await chmod(ghPath, 0o755);
-    const env = { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
-    const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, fastDeps(env));
-    assert.equal(result.status, "success");
-    assert.equal(result.ciStatus, "success"); // classified the real check, not none
-    assert.equal(result.attempts, 2);
-    assert.deepEqual(result.failedChecks, []);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  let checkRunsCount = 0;
+  await withGhStub(
+    {
+      routes: [
+        // Rollup lists no expected check on poll 1 (provider hasn't registered),
+        // so the head looks check-less until the run appears.
+        { match: ["pr", "view"], stdout: prView("sha-a", []) },
+        {
+          match: ["check-runs"],
+          stdout: () => checkRuns(checkRunsCount++ === 0 ? [] : [{ status: "completed", conclusion: "success", name: "build" }]),
+        },
+        { match: ["/status"], stdout: statuses([]) },
+      ],
+    },
+    async (env) => {
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, fastDeps(env));
+      assert.equal(result.status, "success");
+      assert.equal(result.ciStatus, "success"); // classified the real check, not none
+      assert.equal(result.attempts, 2);
+      assert.deepEqual(result.failedChecks, []);
+    },
+  );
 });
 
 test("watch-ci treats expected-but-unreported checks (rollup) as pending, not none", async () => {
@@ -488,47 +476,6 @@ test("watch-ci polls at t=0: an already-green head settles in one attempt with z
       assert.equal(delayCalls, 0);
     },
   );
-});
-
-test("watch-ci final fetch detects a head that advanced right before budget expiry -> changed", async () => {
-  // Head stays sha-a for every in-loop poll (all pending), then advances to sha-b
-  // on the FINAL re-resolve after the budget elapses. Must report "changed", not
-  // a stale-baseline timeout, so the caller re-baselines.
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-ci-finaladvance-"));
-  try {
-    const ghPath = path.join(tempDir, "gh");
-    const counterPath = path.join(tempDir, "prview-counter.txt");
-    await writeFile(counterPath, "0", "utf8");
-    // timeoutMs 10 / interval 10 -> budget floor(10/10)+1 = 2 in-loop polls
-    // (counter 0,1 -> sha-a), final re-resolve is the 3rd pr-view (counter 2 -> sha-b).
-    const script = [
-      "#!/usr/bin/env node",
-      'const { readFileSync, writeFileSync } = require("node:fs");',
-      `const counterPath = ${JSON.stringify(counterPath)};`,
-      'const argv = process.argv.slice(2).join(" ");',
-      'const has = (n) => argv.includes(n);',
-      'if (has("pr") && has("view")) {',
-      '  const i = Number(readFileSync(counterPath, "utf8").trim() || "0");',
-      '  writeFileSync(counterPath, String(i + 1));',
-      '  const sha = i < 2 ? "sha-a" : "sha-b";',
-      '  process.stdout.write(JSON.stringify({ headRefOid: sha, statusCheckRollup: [{ name: "build" }] }));',
-      '  process.exit(0);',
-      '}',
-      `if (has("check-runs")) { process.stdout.write(${JSON.stringify(checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]))}); process.exit(0); }`,
-      `if (has("/status")) { process.stdout.write(${JSON.stringify(statuses([]))}); process.exit(0); }`,
-      'process.stderr.write(`unexpected gh args: ${argv}\\n`); process.exit(97);',
-      "",
-    ].join("\n");
-    await writeFile(ghPath, script, "utf8");
-    await chmod(ghPath, 0o755);
-    const env = { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
-    const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 10 }, fastDeps(env));
-    assert.equal(result.status, "changed");
-    assert.equal(result.settled, false);
-    assert.equal(result.headSha, "sha-b");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
 });
 
 test("watch-ci parses defaults and flags", () => {
@@ -1034,41 +981,30 @@ test("watch-ci resets the stall when a stuck run starts progressing and settles 
   // Polls 1-2: all queued (stall accumulates but under the bail window). Poll 3:
   // the run starts progressing and completes success. Must settle success, NOT
   // bail stuck - the stall window resets the moment a job is picked up.
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-ci-stallreset-"));
-  try {
-    const ghPath = path.join(tempDir, "gh");
-    const counterPath = path.join(tempDir, "cr-counter.txt");
-    await writeFile(counterPath, "0", "utf8");
-    const script = [
-      "#!/usr/bin/env node",
-      'const { readFileSync, writeFileSync } = require("node:fs");',
-      `const counterPath = ${JSON.stringify(counterPath)};`,
-      'const argv = process.argv.slice(2).join(" ");',
-      'const has = (n) => argv.includes(n);',
-      `if (has("pr") && has("view")) { process.stdout.write(${JSON.stringify(prView("sha-a", ["build"]))}); process.exit(0); }`,
-      'if (has("check-runs")) {',
-      '  const i = Number(readFileSync(counterPath, "utf8").trim() || "0");',
-      '  writeFileSync(counterPath, String(i + 1));',
-      '  const run = i < 2 ? { status: "queued", conclusion: null, name: "build" } : { status: "completed", conclusion: "success", name: "build" };',
-      '  process.stdout.write(JSON.stringify({ check_runs: [run] })); process.exit(0);',
-      '}',
-      `if (has("/status")) { process.stdout.write(${JSON.stringify(statuses([]))}); process.exit(0); }`,
-      'process.stderr.write(`unexpected gh args: ${argv}\\n`); process.exit(97);',
-      "",
-    ].join("\n");
-    await writeFile(ghPath, script, "utf8");
-    await chmod(ghPath, 0o755);
-    const env = { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
-    const result = await watchCiStatus(
-      { repo: "owner/repo", pr: 7, pollIntervalMs: 30, timeoutMs: 10_000, stallBailMs: 100 },
-      advancingDeps(env),
-    );
-    assert.equal(result.status, "success");
-    assert.equal(result.settled, true);
-    assert.equal(result.attempts, 3);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  let checkRunsCount = 0;
+  await withGhStub(
+    {
+      routes: [
+        { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
+        {
+          match: ["check-runs"],
+          stdout: () => checkRuns([checkRunsCount++ < 2
+            ? { status: "queued", conclusion: null, name: "build" }
+            : { status: "completed", conclusion: "success", name: "build" }]),
+        },
+        { match: ["/status"], stdout: statuses([]) },
+      ],
+    },
+    async (env) => {
+      const result = await watchCiStatus(
+        { repo: "owner/repo", pr: 7, pollIntervalMs: 30, timeoutMs: 10_000, stallBailMs: 100 },
+        advancingDeps(env),
+      );
+      assert.equal(result.status, "success");
+      assert.equal(result.settled, true);
+      assert.equal(result.attempts, 3);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1111,7 +1047,8 @@ async function withGhRunListStub(routes, fn, { expectedCommit } = {}) {
     ].join("\n");
     await writeFile(ghPath, script, "utf8");
     await chmod(ghPath, 0o755);
-    const env = { ...process.env, PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
+    // The commit path ignores an injected runChild; the stub flag keeps this fake gh off the shared throttle.
+    const env = { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
     const result = await fn(env);
     if (expectedCommit !== undefined) {
       const invocations = (await readFile(argvLogPath, "utf8"))
