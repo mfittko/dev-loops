@@ -8349,6 +8349,7 @@ describe("refinement.personas", () => {
   const invalidRules = {
     "an unknown field": ["  - id: a-b\n    title: x\n    consumerApp: true\n", "usabilityRules.0"],
     "a missing title": ["  - id: a-b\n", "usabilityRules.0.title"],
+    "a whitespace-only title": ["  - id: a-b\n    title: '   '\n", "usabilityRules.0.title"],
     "an uppercase id": ["  - id: A-B\n    title: x\n", "usabilityRules.0.id"],
     "a duplicate id": ["  - id: a-b\n    title: x\n  - id: a-b\n    title: y\n", "usabilityRules.1.id"],
     "a shipped rule id": ["  - id: ux-simplicity\n    title: x\n", "usabilityRules.0.id"],

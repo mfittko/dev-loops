@@ -6,15 +6,19 @@ Canonical owner of the prose of the usability study rule catalog.
 
 The data module `packages/core/src/loop/usability-rule-catalog.mjs` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.
 
-A repository extends the catalog with the `usabilityRules` key of `.devloops`. The key holds rules only. Each entry has an `id` (lowercase letters, digits and hyphens) and a `title` that states the rule in one sentence. A config load refuses an `id` that the catalog already holds. The recovery is to rename or remove the named entry.
+The usability study route of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) has not shipped yet.
+
+A repository extends the catalog with the `usabilityRules` key of `.devloops`. The key holds rules only. Each entry has an `id` (lowercase letters, digits and hyphens) and a `title` that states the rule in one sentence. A config load refuses an `id` that the catalog already holds. The recovery is to rename or remove the named entry. A `usabilityRules` list in a higher config layer replaces the lower list whole. The shipped rules always stay.
 
 ```yaml
 usabilityRules:
-  - id: shop-one-cart
-    title: A user has one cart on all devices.
+  - id: shop-finding-names-provider
+    title: A finding about checkout names the payment provider on the screen.
 ```
 
-A consumer-app rule describes how the studied app behaves. Testers rate it and judges cite it. The route never writes product code.
+Findings can cite a repository rule. A repository rule is not a consumer-app rule, and testers do not rate it.
+
+A consumer-app rule describes how the studied app behaves. Testers rate it and judges cite it. Only `ux-instant-ui` and `ux-last-change-wins` are consumer-app rules. The route never writes product code.
 
 ### ux-named-heuristics
 
