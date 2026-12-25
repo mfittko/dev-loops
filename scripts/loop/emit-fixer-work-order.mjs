@@ -244,8 +244,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   catch (error) { throw new Refusal(`--completion-only refused: the plan or its pull receipt does not authenticate (${error.message})`, error.refusal, error.recovery); }
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
   const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
-  // A ci-failure order has no verifier step: its report is joined like every fixer report.
-  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)}` : "run the verifier steps of that order"} instead`);
+  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)} instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind !== "ci-failure" ? `; pass the plan's pinned ${sourceKind} copy ${pinned[0].path} as --${sourceKind}-file` : ""}`);
