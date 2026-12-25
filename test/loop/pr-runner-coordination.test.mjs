@@ -165,11 +165,11 @@ test("retained pre-claim exit signal cannot displace a fresh owner", async () =>
 // path resolution (git-common-dir anchoring) can be exercised for real.
 //
 // repoRoot/wtPath are deliberately left un-realpath'd (raw mkdtemp() output,
-// e.g. macOS's symlinked /var/... rather than /private/var/...): git returns a
-// relative --git-common-dir from a main checkout but an already-realpath'd
-// absolute one from a linked worktree, so the un-normalized paths are what
-// exercise resolveRepoCoordinationRoot's own canonicalization instead of
-// masking a divergence the test helper resolved away.
+// e.g. macOS's symlinked /var/... rather than /private/var/...): a linked
+// worktree's .git file holds a realpath'd path, while the raw mkdtemp cwd may
+// be a symlink spelling, so the un-normalized paths are what exercise
+// resolveRepoCoordinationRoot's own canonicalization instead of masking a
+// divergence the test helper resolved away.
 async function makeRepoWithWorktree() {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-git-"));
   const git = (args) => execFileAsync("git", args, { cwd: repoRoot, encoding: "utf8" });
@@ -1766,6 +1766,7 @@ test("native Codex runner claims and CLI handoff require the shared child identi
       assert.equal(invalid.code, 1);
       const payload = JSON.parse(invalid.stderr);
       assert.equal(payload.ok, false);
+      assert.match(payload.hint, /usage/i);
       assert.match(payload.error, extra[0] === "--unknown" ? /^Unknown argument: --unknown$/ : /--run-id/);
     }
     await runPrRunnerCoordination(options, { env, cwd: root });

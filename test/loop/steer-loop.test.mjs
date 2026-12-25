@@ -515,6 +515,7 @@ test("runSubmit operator mode rejects checkpoint-only inspection snapshots and k
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.equal(output.acknowledgement.reasonCode, "inspection_target_unidentifiable");
     assert.equal(output.acknowledgement.inspectedState, "waiting_for_copilot_review");
+    assert.match(output.acknowledgement.reason, /could not be confidently identified/i);
     assert.deepEqual(output.steeringState.events, []);
   });
 });
