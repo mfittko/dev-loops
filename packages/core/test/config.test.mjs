@@ -3510,7 +3510,7 @@ describe("shipped defaults docs and deep angle wiring", () => {
 
   const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-  test("D2: shipped defaults wire contract-surface by default and expose cluster-derived opt-in prompts", async () => {
+  test("D2: shipped defaults wire contract-surface by default and expose cluster-derived prompts", async () => {
     const result = await loadFrom({});
     const draftAngles = resolveGateAngles(result.config, "draft");
     const requiredAngles = [
@@ -3544,7 +3544,7 @@ describe("shipped defaults docs and deep angle wiring", () => {
     assert.match(roles["renderer-security"].prompt, /HTML text escaping, URL encoding, attribute encoding/i);
     assert.match(roles.determinism.prompt, /ordering, tie-breakers, localeCompare use/i);
   });
-  test("D1: shipped defaults keep docs opt-in, deep enabled by default, and resolve packaged persona prompts", async () => {
+  test("D1: shipped defaults run docs and deep by default for pre-approval and resolve packaged persona prompts", async () => {
     const result = await loadFrom({});
     const preApprovalAngles = resolveGateAngles(result.config, "preApproval");
     const docsRole = resolveReviewerRole(result.config, "docs");
@@ -6801,7 +6801,7 @@ describe("resolveRoleModel — angle vs role disambiguation (kind)", () => {
       if (harness === "claude") assert.notEqual(angle, docsRole);
     });
 
-    test(`correctness stays high when dispatched as an angle —${harness}`, () => {
+    test(`correctness stays high when dispatched as an angle — ${harness}`, () => {
       const expected = harness === "claude" ? "opus" : null;
       assert.equal(resolveRoleModel({}, { role: "correctness", harness, kind: "angle" }), expected);
     });
