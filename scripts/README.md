@@ -400,7 +400,7 @@ Required:
 - `--repo <owner/name>`
 
 Optional:
-- `--auto-resume` — inspect documented pi-subagents async/session artifacts on disk, detect orphaned open PR follow-up runs, and emit deterministic resume plans without executing `subagent({ action: "resume" })`
+- `--auto-resume` — inspect documented pi-subagents async/session artifacts on disk, detect orphaned open PR follow-up runs, and emit deterministic resume plans without executing `subagent_resume`
 
 Contract:
 - lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
@@ -606,10 +606,10 @@ Release-on-death & dead-claim supersession (#1706):
 - Anti-trap: a fresh heartbeat on a runner-coordination claim/lock is not proof of a live driver. The
   claim may be held by a completed/control run that claimed at takeover then ended without releasing,
   yet the heartbeat still reads fresh — which this rc.6 drive saw as repeated false "live owner /
-  standing down" stalls. LIVE means a subagent run verified via `subagent status` (a harness command,
-  not a repo script or CLI) showing an actively-updating `EXECUTING` child (a workflow child active
+  standing down" stalls. LIVE means a subagent run verified via the harness's status command (on Pi the
+  `subagent_status` tool; not a repo script or CLI) showing an actively-updating `EXECUTING` child (a workflow child active
   now with a recent update). Before any stand-down or dispatch decision, confirm real execution via
-  `subagent status`; never trust the claim heartbeat alone. Only genuinely-executing runs count as a
+  that command; never trust the claim heartbeat alone. Only genuinely-executing runs count as a
   live owner.
 
 ### `scripts/loop/detect-agent-stall.mjs`

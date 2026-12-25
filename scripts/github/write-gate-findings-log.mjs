@@ -72,26 +72,17 @@ Required:
                                  directory is refused (ledger_out_execution_mismatch).
 Optional:
   --verdict <clean|findings_present|blocked>
-  --provenance <json>            Fan-out provenance object: { distinctReviewers: <int>, perAngle: [{ angle, reviewer?, dispatchId?, model?, carriedFromHead?, carriedVerdict?, group? }] }
-                                 carriedFromHead (7-64 hex) marks an angle whose verdict was carried forward from that prior head (reviewer stays the prior reviewer)
-                                 carriedVerdict ("clean" only, requires carriedFromHead) labels a carried angle; only a clean angle carries forward
-                                 distinctReviewers must be <= the distinct reviewers recorded in perAngle (perAngle non-empty when distinctReviewers > 0)
-                                 no two fresh (non-carried) angles may share one reviewer identity, and every fresh angle must record one (reviewer or dispatchId) — one scoped reviewer per angle (use inline_single_agent + --inline-reason for a sanctioned single-reviewer run)
-                                 EXCEPTION: fresh angles sharing a reviewer may all declare the same "group" name (grouped fan-out dispatch); differing or missing group names still fail closed
-                                 Omitted, a "provenance" object embedded in the --findings/--findings-file wrapper
-                                 (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead? } object;
-                                 e.g. from consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
-                                 check — a malformed wrapper provenance fails closed identically.
-                                 Each artifactDigests entry is recomputed from the canonical angle artifact, and a mismatch or missing file refuses before the log is written.
-                                 Absent both, the log
-                                 is written with no provenance, as before, UNLESS --execution-mode fanout_fanin is also
-                                 given for a gate that configures a mandatory angle — see --execution-mode below.
   --execution-mode <fanout_fanin|inline_single_agent>
                                  How this round was executed (mirrors upsert-checkpoint-verdict.mjs's own
-                                 --execution-mode). A keyed emit plan at the head resolves an omitted mode to fanout_fanin and refuses inline_single_agent; a per-angle findings dir without an emit plan refuses an omitted mode and inline_single_agent. With neither, it defaults to inline_single_agent. In fanout_fanin mode, when the keyed fan-in ledger (under --context-tmp-root) exists, it supplies provenance, verifiedItems and overallVerdict (--verdict is then optional), and a differing --provenance is refused. A fanout_fanin write
+                                 --execution-mode). A keyed emit plan at the head resolves an omitted mode to fanout_fanin and refuses inline_single_agent; a per-angle findings dir without an emit plan refuses an omitted mode and inline_single_agent. With neither, it defaults to inline_single_agent. In fanout_fanin mode, when the keyed fan-in ledger (under --context-tmp-root) exists, it supplies provenance, verifiedItems, artifactDigests and overallVerdict (--verdict is then optional).
+                                 The keyed fan-in ledger is the only provenance source: a "provenance" field in the
+                                 --findings/--findings-file input is ignored. The recorded provenance is checked for shape,
+                                 reviewer pairing, mandatory angle coverage and the keyed emit plan.
+                                 Each artifactDigests entry is recomputed from the canonical angle artifact, and a mismatch or missing file refuses before the log is written.
+                                 A fanout_fanin write
                                  for a gate that configures mandatory angles (gates.<gate>.angles entries
-                                 with mandatory: true) FAILS CLOSED (throws, writes no ledger) when neither
-                                 an explicit --provenance nor a wrapper-supplied one is present. inline_single_agent
+                                 with mandatory: true) FAILS CLOSED (throws, writes no ledger) when the keyed
+                                 fan-in ledger supplies no provenance. inline_single_agent
                                  writes stay exempt from the provenance requirement (they carry no provenance);
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
@@ -99,12 +90,11 @@ Optional:
                                  gate context's verifiedItemLabels (pre_approval_gate only; --context-tmp-root) refuses
                                  (exit 1, no log) with refusal "verified_items_mismatch", the bad entries, the
                                  labels, and a recovery that rewrites verifiedItems from the labels and re-runs.
-  (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the --provenance carried rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
+  (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the carried provenance rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
   --inline-reason <text>         Why the round ran inline. Recorded as inlineReason on an inline_single_agent
                                  ledger and dropped on fanout_fanin; the poster reads it from --findings-ledger.
                                  An empty value is refused.
-  --emit-plan <path>             Legacy guard only. The keyed emit-fanout-dispatch plan under --context-tmp-root is verified automatically, so the sanctioned path omits this flag. When supplied, it fails closed unless the provenance matches the plan's round key and emitted fresh units exactly. An explicit --provenance must equal the keyed fan-in ledger provenance when that ledger exists. The plan is a guard only; it never supplies findings.
-  --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when --provenance is supplied. Omitted (default false) keeps current behavior.
+  --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when the keyed fan-in ledger supplies provenance. Omitted (default false) keeps current behavior.
   --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are
                                  enriched with the judge's relevance-based dispositions (judgeDisposition /
                                  judgeRationale / judgeCriterion / followUpDraft / judgeTitle / judgeDetail / judgeFix /
@@ -154,8 +144,8 @@ Optional:
                                  field for field; only remedyKind pr_body may be added to act findings
                                  (rejudge-field-changed). A live ledger that changes between the read
                                  and the write is refused (live_ledger_changed). --judge-verdict and --spec-authority
-                                 are refused with this flag (rejudge-input-unsupported). --verdict,
-                                 --provenance and --emit-plan are accepted and not written: the live
+                                 are refused with this flag (rejudge-input-unsupported). --verdict
+                                 is accepted and not written: the live
                                  ledger keeps its own values.
   --spec-authority <path>        JSON { specDigest, headSha, contentDigest, checkedCriteria }
                                   (issue 2008 / ADR 0061 AC1). When supplied, stamps the log
@@ -413,29 +403,29 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw parseError("--provenance must be valid JSON");
+    throw parseError("provenance must be valid JSON");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw parseError("--provenance must be a JSON object");
+    throw parseError("provenance must be a JSON object");
   }
   if (!Number.isInteger(parsed.distinctReviewers) || parsed.distinctReviewers < 0) {
-    throw parseError("--provenance.distinctReviewers must be a non-negative integer");
+    throw parseError("provenance.distinctReviewers must be a non-negative integer");
   }
   if (!Array.isArray(parsed.perAngle)) {
-    throw parseError("--provenance.perAngle must be an array");
+    throw parseError("provenance.perAngle must be an array");
   }
   const perAngle = parsed.perAngle.map((a, i) => {
     if (!a || typeof a !== "object" || Array.isArray(a)) {
-      throw parseError(`--provenance.perAngle[${i}] must be an object`);
+      throw parseError(`provenance.perAngle[${i}] must be an object`);
     }
     if (typeof a.angle !== "string" || a.angle.trim().length === 0) {
-      throw parseError(`--provenance.perAngle[${i}].angle is required`);
+      throw parseError(`provenance.perAngle[${i}].angle is required`);
     }
     const entry = { angle: a.angle.trim() };
     for (const key of ["reviewer", "dispatchId", "model", "group"]) {
       if (key in a) {
         if (typeof a[key] !== "string" || a[key].trim().length === 0) {
-          throw parseError(`--provenance.perAngle[${i}].${key} must be a non-empty string`);
+          throw parseError(`provenance.perAngle[${i}].${key} must be a non-empty string`);
         }
         entry[key] = a[key].trim();
       }
@@ -447,7 +437,7 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
     // distinctReviewers consistency check below.
     if ("carriedFromHead" in a) {
       if (typeof a.carriedFromHead !== "string" || !/^[0-9a-f]{7,64}$/i.test(a.carriedFromHead.trim())) {
-        throw parseError(`--provenance.perAngle[${i}].carriedFromHead must be a 7-64 char hex SHA`);
+        throw parseError(`provenance.perAngle[${i}].carriedFromHead must be a 7-64 char hex SHA`);
       }
       entry.carriedFromHead = a.carriedFromHead.trim().toLowerCase();
     }
@@ -456,10 +446,10 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
     // hold "findings_present"; they are read, never re-parsed here.
     if ("carriedVerdict" in a) {
       if (!("carriedFromHead" in a)) {
-        throw parseError(`--provenance.perAngle[${i}].carriedVerdict requires carriedFromHead (it only labels a carried entry)`);
+        throw parseError(`provenance.perAngle[${i}].carriedVerdict requires carriedFromHead (it only labels a carried entry)`);
       }
       if (a.carriedVerdict !== "clean") {
-        throw parseError(`--provenance.perAngle[${i}].carriedVerdict must be "clean" (only a clean angle carries forward)`);
+        throw parseError(`provenance.perAngle[${i}].carriedVerdict must be "clean" (only a clean angle carries forward)`);
       }
       entry.carriedVerdict = a.carriedVerdict;
     }
@@ -470,7 +460,7 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
   // many distinct recorded reviewer identities (closes the {n, perAngle:[]} loophole).
   const consistencyError = provenanceConsistencyError(normalized);
   if (consistencyError) {
-    throw parseError(`--${consistencyError}`);
+    throw parseError(consistencyError);
   }
   // One-scoped-reviewer-per-fresh-angle floor (ADR 0039): no two fresh
   // (non-carried) angles may share a reviewer identity, except fresh angles
@@ -480,7 +470,7 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
   // `dispatchUnits` (when recorded) is the membership the reviewers shared.
   const pairingError = fanoutReviewerPairingError(normalized.perAngle, resolvedGroups, dispatchUnits, unitBound);
   if (pairingError) {
-    throw parseError(`--provenance.perAngle ${pairingError}`);
+    throw parseError(`provenance.perAngle ${pairingError}`);
   }
   if (dispatchUnits !== null) normalized.dispatchUnits = dispatchUnits;
   const bound = resolveReviewerUnitBound(unitBound);
@@ -511,11 +501,11 @@ export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot 
   });
   if (missingMandatory.length > 0) {
     throw parseError(
-      `--provenance.perAngle is missing mandatory angle(s) for ${gate}: ${missingMandatory.join(", ")} (configured in gates.${gateKey}.mandatoryAngles)`,
+      `provenance.perAngle is missing mandatory angle(s) for ${gate}: ${missingMandatory.join(", ")} (configured in gates.${gateKey}.mandatoryAngles)`,
     );
   }
   if (foreignAngles.length > 0) {
-    const message = `--provenance.perAngle names angle(s) outside the configured pool for ${gate}: ${foreignAngles.join(", ")}`;
+    const message = `provenance.perAngle names angle(s) outside the configured pool for ${gate}: ${foreignAngles.join(", ")}`;
     if (resolveRejectForeignAngles(config)) {
       throw parseError(`${message} (add them to gates.${gateKey}.angles, or set gates.rejectForeignAngles: false to warn instead of fail)`);
     }
@@ -525,7 +515,7 @@ export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot 
 }
 
 /**
- * Guard caller-supplied provenance against the sanctioned emitter's persisted
+ * Guard the fan-in ledger's provenance against the sanctioned emitter's persisted
  * plan. The plan is never used to construct provenance: it only proves that
  * the already-validated fresh rows describe exactly the units actually emitted.
  */
@@ -535,20 +525,20 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   try {
     plan = JSON.parse(await readFile(fullPath, "utf8"));
   } catch (error) {
-    throw parseError(`GATE-EXEC-EMIT-PLAN-KEY: cannot verify emit-plan provenance: --emit-plan "${planPath}" could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
+    throw parseError(`GATE-EXEC-EMIT-PLAN-KEY: cannot verify emit-plan provenance: the emit plan "${planPath}" could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
   }
   const planHeadSha = normalizeFullHeadSha(plan?.headSha);
   const planPr = typeof plan?.pr === "string" && /^\d+$/.test(plan.pr) ? Number(plan.pr) : plan?.pr;
   if (plan?.repo !== round.repo || planPr !== round.pr || normalizeGate(plan?.gate) !== round.gate || planHeadSha !== round.headSha) {
-    throw parseError(`--emit-plan "${planPath}" is stamped for ${JSON.stringify({ repo: plan?.repo, pr: plan?.pr, gate: plan?.gate, headSha: plan?.headSha })} but this findings log writes ${JSON.stringify(round)} — a stale or foreign emit plan must not be consumed`);
+    throw parseError(`the emit plan "${planPath}" is stamped for ${JSON.stringify({ repo: plan?.repo, pr: plan?.pr, gate: plan?.gate, headSha: plan?.headSha })} but this findings log writes ${JSON.stringify(round)} — a stale or foreign emit plan must not be consumed`);
   }
   if (!Array.isArray(provenance?.perAngle)) {
-    throw parseError(`cannot verify --emit-plan "${planPath}": the findings log carries no provenance.perAngle. Run consolidate-fanin with --emit-plan and --ledger-out, or pass --provenance.`);
+    throw parseError(`cannot verify the emit plan "${planPath}": the findings log carries no provenance.perAngle. Recovery: rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then rerun this command.`);
   }
   const allCarried = plan.pending === true && provenance.perAngle.length > 0
     && provenance.perAngle.every((entry) => entry.carriedFromHead !== undefined);
   if (plan.ok !== true || !Array.isArray(plan.units) || (plan.units.length === 0 && !allCarried) || plan.count !== plan.units.length) {
-    throw parseError(`cannot verify emit-plan provenance: --emit-plan "${planPath}" must carry a non-empty units array whose length equals count, or a pending zero-unit plan backed entirely by carried provenance`);
+    throw parseError(`cannot verify emit-plan provenance: the emit plan "${planPath}" must carry a non-empty units array whose length equals count, or a pending zero-unit plan backed entirely by carried provenance`);
   }
   if (plan.units.length === 0) {
     verifyZeroUnitCarryProvenance(plan.carried, provenance.perAngle);
@@ -560,31 +550,31 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   for (let unitIndex = 0; unitIndex < plan.units.length; unitIndex += 1) {
     const unit = plan.units[unitIndex];
     if (!unit || typeof unit !== "object" || !Array.isArray(unit.angles) || unit.angles.length === 0) {
-      throw parseError(`cannot verify emit-plan provenance: --emit-plan units[${unitIndex}] must carry a non-empty angles array`);
+      throw parseError(`cannot verify emit-plan provenance: the emit plan units[${unitIndex}] must carry a non-empty angles array`);
     }
     const group = unit.group === null ? undefined : unit.group;
     if (group !== undefined && (typeof group !== "string" || group.trim().length === 0)) {
-      throw parseError(`cannot verify emit-plan provenance: --emit-plan units[${unitIndex}].group must be null or a non-empty string`);
+      throw parseError(`cannot verify emit-plan provenance: the emit plan units[${unitIndex}].group must be null or a non-empty string`);
     }
     // ADR0072: a one-angle split tail retains the original resolved group's name.
     if (unit.angles.length > 1 && group === undefined) {
-      throw parseError(`cannot verify emit-plan provenance: --emit-plan units[${unitIndex}].group must be non-empty for a multi-angle unit`);
+      throw parseError(`cannot verify emit-plan provenance: the emit plan units[${unitIndex}].group must be non-empty for a multi-angle unit`);
     }
     if (unit.angles.length === 1 && group !== undefined) {
       const previous = plan.units[unitIndex - 1];
       // At a unit bound of 1 every split sub-unit is itself a full-cap singleton, so the first has no predecessor.
       const bound = resolveReviewerUnitBound(plan.unitBound);
       if (bound !== 1 && (previous?.angles.length !== bound || previous.group?.trim() !== group.trim())) {
-        throw parseError(`cannot verify emit-plan provenance: --emit-plan units[${unitIndex}] is a grouped singleton without a preceding same-group full-cap split sibling`);
+        throw parseError(`cannot verify emit-plan provenance: the emit plan units[${unitIndex}] is a grouped singleton without a preceding same-group full-cap split sibling`);
       }
     }
     for (const rawAngle of unit.angles) {
       if (typeof rawAngle !== "string" || rawAngle.trim().length === 0) {
-        throw parseError(`cannot verify emit-plan provenance: --emit-plan units[${unitIndex}].angles must contain only non-empty strings`);
+        throw parseError(`cannot verify emit-plan provenance: the emit plan units[${unitIndex}].angles must contain only non-empty strings`);
       }
       const angle = rawAngle.trim();
       if (expected.has(angle)) {
-        throw parseError(`cannot verify emit-plan provenance: --emit-plan emits angle ${JSON.stringify(angle)} more than once`);
+        throw parseError(`cannot verify emit-plan provenance: the emit plan emits angle ${JSON.stringify(angle)} more than once`);
       }
       expected.set(angle, { group: group?.trim(), unitIndex });
     }
@@ -593,31 +583,31 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   const actual = new Map();
   for (const entry of provenance.perAngle.filter((item) => item.carriedFromHead === undefined)) {
     if (actual.has(entry.angle)) {
-      throw parseError(`--provenance.perAngle records fresh angle ${JSON.stringify(entry.angle)} more than once; it cannot correspond to one emitted unit`);
+      throw parseError(`provenance.perAngle records fresh angle ${JSON.stringify(entry.angle)} more than once; it cannot correspond to one emitted unit`);
     }
     actual.set(entry.angle, entry);
   }
   const missing = [...expected.keys()].filter((angle) => !actual.has(angle));
   const extra = [...actual.keys()].filter((angle) => !expected.has(angle));
   if (missing.length > 0 || extra.length > 0) {
-    throw parseError(`--provenance.perAngle does not correspond to --emit-plan fresh angles (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`);
+    throw parseError(`provenance.perAngle does not correspond to the emit plan fresh angles (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`);
   }
 
   const identitiesByUnit = new Map();
   for (const [angle, expectedEntry] of expected) {
     const actualEntry = actual.get(angle);
     if (actualEntry.group !== expectedEntry.group) {
-      throw parseError(`--provenance.perAngle angle ${JSON.stringify(angle)} records group ${JSON.stringify(actualEntry.group ?? null)} but --emit-plan records ${JSON.stringify(expectedEntry.group ?? null)}`);
+      throw parseError(`provenance.perAngle angle ${JSON.stringify(angle)} records group ${JSON.stringify(actualEntry.group ?? null)} but the emit plan records ${JSON.stringify(expectedEntry.group ?? null)}`);
     }
     const identity = actualEntry.reviewer ?? actualEntry.dispatchId;
     const prior = identitiesByUnit.get(expectedEntry.unitIndex);
     if (prior !== undefined && prior !== identity) {
-      throw parseError(`--provenance.perAngle records multiple reviewer identities for --emit-plan unit ${expectedEntry.unitIndex}; one emitted unit must correspond to one reviewer`);
+      throw parseError(`provenance.perAngle records multiple reviewer identities for the emit plan unit ${expectedEntry.unitIndex}; one emitted unit must correspond to one reviewer`);
     }
     identitiesByUnit.set(expectedEntry.unitIndex, identity);
   }
   if (provenance.distinctReviewers < plan.units.length) {
-    throw parseError(`--provenance.distinctReviewers (${provenance.distinctReviewers}) is smaller than --emit-plan's ${plan.units.length} fresh dispatch units`);
+    throw parseError(`provenance.distinctReviewers (${provenance.distinctReviewers}) is smaller than the emit plan's ${plan.units.length} fresh dispatch units`);
   }
 }
 export function parseWriteGateFindingsLogCliArgs(argv) {
@@ -632,10 +622,8 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       verdict: { type: "string" },
       findings: { type: "string" },
       "findings-file": { type: "string" },
-      provenance: { type: "string" },
       "execution-mode": { type: "string" },
       "inline-reason": { type: "string" },
-      "emit-plan": { type: "string" },
       "full-label": { type: "boolean" },
       "judge-verdict": { type: "string" },
       "tmp-root": { type: "string" },
@@ -714,10 +702,6 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       options.findingsFile = findingsFile;
       continue;
     }
-    if (token.name === "provenance") {
-      options.provenance = requireTokenValue(token, parseError);
-      continue;
-    }
     if (token.name === "execution-mode") {
       const mode = normalizeExecutionMode(requireTokenValue(token, parseError));
       if (!mode) throw parseError("--execution-mode must be one of: fanout_fanin, inline_single_agent");
@@ -729,12 +713,6 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       if (reason.length === 0) throw parseError("--inline-reason must be a non-empty string");
       if (reason.length > MAX_GATE_COMMENT_TEXT_LENGTH) throw parseError(`--inline-reason must be at most ${MAX_GATE_COMMENT_TEXT_LENGTH} characters`);
       options.inlineReason = reason;
-      continue;
-    }
-    if (token.name === "emit-plan") {
-      const emitPlan = requireTokenValue(token, parseError).trim();
-      if (emitPlan.length === 0) throw parseError("--emit-plan requires a non-empty path");
-      options.emitPlan = emitPlan;
       continue;
     }
     if (token.name === "full-label") {
@@ -794,9 +772,6 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
   }
   if (options.rejudgeSameRound && (options.judgeVerdict !== undefined || options.specAuthority !== undefined)) {
     throw parseError("GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round does not accept --judge-verdict or --spec-authority; only the findings are compared (rejudge-input-unsupported)");
-  }
-  if (options.emitPlan !== undefined && options.provenance === undefined) {
-    throw parseError("--emit-plan requires --provenance so the emitted units have caller-supplied provenance to validate");
   }
   return options;
 }
@@ -1026,7 +1001,9 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (options.amendText !== undefined) return amendFindingText(options, repoRoot);
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
-  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution } = await resolveFindings(options);
+  // A `provenance` field of the findings input is never read: the keyed fan-in ledger is its only source.
+  let ledgerProvenance;
+  let { findings: rawFindings, overallVerdict, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -1069,16 +1046,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     if (faninLedger === null || typeof faninLedger !== "object" || Array.isArray(faninLedger)) {
       throw parseError(`fan-in ledger ${faninLedgerPath} could not be read/parsed: expected a JSON object`);
     }
-    if (options.provenance !== undefined) {
-      let explicit;
-      try { explicit = JSON.parse(options.provenance); } catch (error) {
-        throw parseError(`--provenance is not valid JSON: ${error instanceof Error ? error.message : String(error)}; omit --provenance, the fan-in ledger supplies it`);
-      }
-      if (!isDeepStrictEqual(explicit, faninLedger.provenance)) {
-        throw parseError(`--provenance differs from the fan-in ledger's provenance (${faninLedgerPath}); omit --provenance, the ledger supplies it`);
-      }
-    }
-    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
+    ({ overallVerdict, provenance: ledgerProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
   } else if (executionMode === "fanout_fanin" && hasEmitPlan) {
     throw parseError(`Cannot write a fanout_fanin findings log: emit plan ${emitPlanPath} exists but the keyed fan-in ledger ${faninLedgerPath} does not. Run consolidate-fanin with --emit-plan and --ledger-out first.`);
   }
@@ -1369,15 +1337,12 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     persistedVerdict = "findings_present";
     if (normalizedOverallVerdict !== undefined && normalizedOverallVerdict !== "blocked") normalizedOverallVerdict = "findings_present";
   }
-  // Resolve + validate a candidate provenance JSON STRING through the exact
-  // same path an explicit --provenance takes: resolve this round's dispatch
-  // groups first (so a claimed `group` is cross-checked against the gate's
-  // configured grouping table — see fanoutReviewerPairingError — not just
-  // self-attested; a raw-JSON parse failure here is swallowed, the real error
-  // resurfaces inside parseProvenanceJson), then run parseProvenanceJson
-  // itself. Shared by the explicit --provenance path and the wrapper-supplied
-  // fallback below so a malformed wrapper provenance fails closed identically
-  // to a malformed --provenance flag — never a parallel validator.
+  // Resolve + validate the fan-in ledger's provenance JSON STRING: resolve this
+  // round's dispatch groups first (so a claimed `group` is cross-checked
+  // against the gate's configured grouping table — see
+  // fanoutReviewerPairingError — not just self-attested; a raw-JSON parse
+  // failure here is swallowed, the real error resurfaces inside
+  // parseProvenanceJson), then run parseProvenanceJson itself.
   const resolveAndValidateProvenance = async (rawProvenanceJson) => {
     let resolvedGroups = null;
     let config = null;
@@ -1398,27 +1363,14 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     const unitBound = resolveReviewerUnitBound(fanout?.unitBound);
     return parseProvenanceJson(rawProvenanceJson, resolvedGroups, dispatchUnits, unitBound);
   };
-  let provenance;
-  if (faninLedger === undefined && options.provenance !== undefined) {
-    provenance = await resolveAndValidateProvenance(options.provenance);
-  } else if (wrapperProvenance !== undefined && wrapperProvenance !== null) {
-    // No explicit --provenance flag, but the --findings/--findings-file
-    // wrapper itself carries a "provenance" field (caller-supplied, e.g. the
-    // conductor's own hand-composed --ledger-out wrapper) — persist THAT into
-    // the durable ledger instead of leaving it byte-identical to a bare-array
-    // write. Re-serialized through JSON.stringify so it runs through the identical
-    // parseProvenanceJson validation core an explicit --provenance would: a
-    // malformed wrapper provenance fails closed the same way. An explicit
-    // --provenance flag (above) always takes precedence over this.
-    provenance = await resolveAndValidateProvenance(JSON.stringify(wrapperProvenance));
-  } else {
-    provenance = undefined;
-  }
+  // The keyed fan-in ledger is the one provenance source (ADR 0184); absent it, the log carries none.
+  const provenance = ledgerProvenance !== undefined && ledgerProvenance !== null
+    ? await resolveAndValidateProvenance(JSON.stringify(ledgerProvenance))
+    : undefined;
   // Write-time fail-closed guard: a fanout_fanin write for a gate that
   // configures mandatory angles must never persist a durable ledger with no
-  // provenance (neither an explicit --provenance nor a wrapper-supplied
-  // one) — omitting it here is exactly the omitting-conductor bug this guard
-  // closes, since it would otherwise silently diverge from the posted
+  // provenance from the keyed fan-in ledger, since it would otherwise
+  // silently diverge from the posted
   // verdict comment's own provenance. inline_single_agent stays exempt (it
   // legitimately carries no provenance; the ledger still records executionMode),
   // and a gate with no mandatory angles configured has no coverage obligation to
@@ -1429,17 +1381,13 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     const mandatoryAngles = options.gate === "review" ? [] : resolveGateAngleContract(config, gateKey).mandatoryAngles;
     if (mandatoryAngles.length > 0) {
       throw parseError(
-        `Cannot write a fanout_fanin findings log for ${options.gate} (pr ${options.pr}, head ${options.headSha}): gates.${gateKey}.angles configures mandatory angle(s) (${mandatoryAngles.join(", ")}) whose coverage this ledger must prove, but no provenance was supplied. Pass --provenance <json> covering the mandatory angles, or write through a --findings/--findings-file wrapper that already carries its own "provenance".`,
+        `Cannot write a fanout_fanin findings log for ${options.gate} (pr ${options.pr}, head ${options.headSha}): gates.${gateKey}.angles configures mandatory angle(s) (${mandatoryAngles.join(", ")}) whose coverage this ledger must prove, but no provenance was supplied by the keyed fan-in ledger ${faninLedgerPath}. Recovery: if the round used another tmp root, rerun this command with --context-tmp-root <that root>. Otherwise, if the emit plan ${emitPlanPath} exists, rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then rerun this command. Otherwise run the gate round.`,
       );
     }
   }
-  // The keyed plan is always validated when present; an explicit --emit-plan
-  // is an additional guard, never a replacement.
-  const emitPlansToVerify = [];
-  if (hasEmitPlan) emitPlansToVerify.push(emitPlanPath);
-  if (options.emitPlan !== undefined && path.resolve(repoRoot, options.emitPlan) !== emitPlanPath) emitPlansToVerify.push(options.emitPlan);
-  for (const planPath of emitPlansToVerify) {
-    await verifyEmitPlanProvenance(planPath, provenance, {
+  // The keyed plan is always validated when present.
+  if (hasEmitPlan) {
+    await verifyEmitPlanProvenance(emitPlanPath, provenance, {
       repo: options.repo,
       pr: options.pr,
       gate: options.gate,
