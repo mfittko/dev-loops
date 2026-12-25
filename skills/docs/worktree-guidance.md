@@ -225,14 +225,14 @@ elsewhere refuses the install) — see `installCommitMsgGuard` in
 
 <!-- rule: WORKTREE-WRONG-CHECKOUT-GUARD -->
 `WORKTREE-WRONG-CHECKOUT-GUARD`: under the Claude harness, the PreToolUse
-`Edit`/`Write` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
+`Edit`/`Write`/`NotebookEdit` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
 `decideWorktreeCheckoutGuard`) refuses a file mutation that would land on the
 MAIN checkout while a worktree cycle is active. The "active worktree" is the
 one CONTAINING the call context's `cwd`. A write is refused when cwd sits inside
 a listed worktree and the target resolves to a non-gitignored file in the main
 checkout (`git check-ignore`, so a new untracked source file is caught too); the
 refusal names the worktree-local path to use instead. This guard is ALWAYS ON:
-it runs in-process on every `Edit`/`Write` and needs no hook install. It is the
+it runs in-process on every `Edit`/`Write`/`NotebookEdit` and needs no hook install. It is the
 tool-call-time counterpart to the commit-time
 `pre-commit-branch-guard.mjs --block-main-checkout` check.
 
