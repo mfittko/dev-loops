@@ -37,18 +37,22 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
   assert.ok(contract.includes(`<!-- rule: ${FALLBACK} -->`));
   assert.ok(contract.indexOf(`rule: ${FALLBACK} -->`) > contract.indexOf("rule: COORDINATOR-SINGLE-CHILD-JOIN -->"));
-  assert.match(contract, /after one `timeout` outcome of the fixer join, the coordinator ends its turn once to receive the fixer's completion notification\. It treats the final completion notification as the join, re-runs the same `--artifact` join once with `--timeout 0`/);
-  assert.match(contract, /Only when no report exists does it act on the hand-back text or typed code the notification carries \(for example `ci_failed`, `ci_pending`, `ci_unknown`\)\. It does not repeat the wait/);
-  assert.match(contract, /re-runs the same `--artifact` join once with `--timeout 0` and acts on the published report when it returns `all_done`\. Only when no report exists does it act on the hand-back text or typed code/);
+  const fallback = contract.slice(contract.indexOf(`rule: ${FALLBACK} -->`), contract.indexOf("**Re-run rule:**"));
+  assert.match(fallback, /after a `timeout` outcome of the fixer join, the coordinator keeps its turn open and runs the original `--artifact` command again with its original `--timeout`, never the last `reissue`, whose `--timeout` is only the rest\./);
+  assert.match(fallback, /After each call, `pending` or `timeout`, it reads the queued notifications first\. When the final completion notification of the child is there, it treats that notification as the join, runs the same `--artifact` command once with `--timeout 0` /);
+  assert.match(fallback, /The bound is three consecutive `timeout` outcomes of the original command \(27 minutes at the default 540 seconds\)\. After the third, the coordinator ends the turn with the plain-text pause of `COORDINATOR-HANDBACK-ONE-REPORT`, which names the child by agent id and `joinRef`\. This is the only turn end during the join\./);
+  assert.doesNotMatch(fallback, /ends its turn once/);
+  assert.match(contract, /Only when no report exists does it act on the hand-back text or typed code the notification carries \(for example `ci_failed`, `ci_pending`, `ci_unknown`\)\. It does not repeat the join after that/);
+  assert.match(contract, /runs the same `--artifact` command once with `--timeout 0` and acts on the published report when it returns `all_done`\. Only when no report exists does it act on the hand-back text or typed code/);
   assert.match(contract, /A ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`, because red or unsettled CI writes no handoff\./);
   assert.match(contract, /Pi: no fallback is needed\. The child call blocks/);
-  assert.match(contract, /An interim or "has not reported yet" notification is not the join: the coordinator ends its turn again and runs the `--timeout 0` join only after the final completion notification/);
-  assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` after one `timeout`/);
+  assert.match(contract, /An interim notification \("has not reported yet", "waiting on its own background work"\) changes nothing: it is not the join, and the join goes on/);
+  assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`\. That notification is the join signal/);
   assert.match(contract, /A full-phase fixer that exits before step 6 publishes the report/);
   const antiPattern = read("skills/docs/anti-patterns.md");
   assert.ok(!antiPattern.includes("GATE-EXEC-WAVE-JOIN") && antiPattern.includes(`\`${FALLBACK}\``));
   assert.doesNotMatch(antiPattern, /The one Claude Code exception/);
-  assert.match(read("skills/dev-loop/SKILL.md"), new RegExp(`do not end the turn to await it, except the single turn end that \`${FALLBACK}\` sanctions`));
+  assert.match(read("skills/dev-loop/SKILL.md"), new RegExp(`do not end the turn to await it, except the pause that \`${FALLBACK}\` sanctions after its bound`));
   assert.ok(JSON.parse(read("skills/docs/required-rules.json")).requiredRules.some((rule) => rule.id === FALLBACK));
   assert.match(read("docs/decisions/0223-single-child-join-final-on-write-and-notification-fallback.md"), /Amends \[0218\]/);
   for (const file of ["skills/dev-loop/SKILL.md", "agents/templates/coordinator.md", ".claude/skills/dev-loop/SKILL.md"]) {
@@ -111,3 +115,10 @@ test("the harness-join bullet and the dev-loop agent no longer join the fixer th
   for (const file of ["skills/docs/gate-coordinator-fanout-contract.md", "agents/templates/coordinator.md"]) assert.ok(read(file).includes("COORDINATOR-SINGLE-CHILD-JOIN"), file);
 });
 
+
+test("no instruction for a join tells a coordinator to end its turn after one timeout", () => {
+  const files = ["skills/docs/gate-coordinator-fanout-contract.md", "skills/docs/main-agent-contract.md", "skills/docs/anti-patterns.md", "skills/dev-loop/SKILL.md"];
+  for (const file of [...files, ...files.map((name) => `.claude/${name}`), "agents/templates/coordinator.md", "scripts/loop/wait-for-gate-units.mjs"]) {
+    assert.doesNotMatch(read(file), /single turn end|end (the|its|your) turn once|ends (the|its) turn once/i, file);
+  }
+});

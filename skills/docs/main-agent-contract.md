@@ -313,7 +313,7 @@ The following is the one canonical list of run-ending cases (the "run-ending cas
 back only at `final_approval_ready`, the end of a gate round, the end of a fix pass, a stop that needs a decision, the route's own terminal
 completion, a changed route, a lockout, genuine recovery, an unavailable actor, a runtime
 constraint, or explicit operator direction. The end of a gate round or a fix pass is a run-ending case only at a stop: a non-routine `nextAction` or the routine-boundary cap. The one other hand-back is the interim hand-back sent with a child in flight under `GATE-EXEC-HARNESS-JOIN`, which names no run-ending case. The issue-to-PR re-target caused by the unit's own draft PR is a continuation, not a changed route. When the orchestrator dispatches a replacement for one of those
-reasons, it emits the work order with
+reasons, it first runs the worker check of `COORDINATOR-HANDBACK-ONE-REPORT` (Claude Code), then emits the work order with
 `scripts/loop/emit-coordinator-work-order.mjs --input <startup-output path> --harness <claude|pi|codex> --entry <queue|direct>`
 and dispatches the printed `dispatchPayload` unchanged. The input is the startup-output path a
 coordinator named in its hand-back; the orchestrator still
@@ -345,6 +345,8 @@ The rule binds the coordinator on every harness, so it stays outside the section
 
 - A pause ends the turn with plain text and never calls `SubagentHandback`. The harness "report has not been delivered" prompt after a pause is answered in plain text too.
 - An answer to a question typed into the dev-loop coordinator's thread, and a duplicate child wake, are pauses when a child is in flight and the run state did not change (no dispatch, push, gate result or new stop). With no child in flight, the dev-loop coordinator answers and continues its runnable next step in the same turn.
+- A pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file (developer, quality, docs), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`. An answer to a typed question or a duplicate wake does not end a join: the coordinator answers and continues the join in the same turn.
+- Before the orchestrator dispatches a replacement coordinator, it reads `ListAgents` and compares it with the workers that the earlier coordinator dispatched. Their agent ids are in its last report, else in the `Agent` results of its output file. While one of them is `running`, the orchestrator dispatches no replacement and waits for the completion notification of that worker, which arrives in the main session. A worker that hangs follows the agent-level stall paragraph of [`skills/dev-loop/SKILL.md`](../dev-loop/SKILL.md), probed with `--session <worker transcript> --threshold-min 30` (the default of 5 would hit a worker that waits for its own test run). On `stalled` the orchestrator stops the worker and then dispatches the replacement.
 - The one `SubagentHandback` call of a run carries its final report at one of the run-ending cases in the Unit coordinator boundaries section, the one canonical list.
 - The dev-loop coordinator never calls `SubagentHandback` while a child is in flight. Every report with a child in flight is a plain-text pause.
 - A turn end with no child in flight is never a pause. The dev-loop coordinator never ends silently while its next step is runnable.

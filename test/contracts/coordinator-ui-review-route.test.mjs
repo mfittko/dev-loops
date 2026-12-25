@@ -24,7 +24,7 @@ test("the coordinator template names the CLI path of the ui_review route for eve
 
 test("the notification fallback names the ui_review vision reviewer and its --timeout 30 rerun", () => {
   const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
-  assert.match(contract, /The `ui_review` vision reviewer .*after one `timeout` of its join.*with `--timeout 30`/);
+  assert.match(contract, /The `ui_review` vision reviewer .*gets the same repeat, notification check and bound after a `timeout` of its join.*with `--timeout 30`/);
   assert.match(contract, /^- Claude Code interim notification: .*`--timeout 30` for the `ui_review` vision reviewer/m);
 });
 

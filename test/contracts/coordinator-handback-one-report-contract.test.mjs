@@ -108,6 +108,21 @@ test("the packet list cites the hand-back rule and no hand-back goes out with a 
   assert.match(await readRepo(GATE), /on Pi a hand-back, on Claude Code a plain-text pause under `COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
 
+test("COORDINATOR-HANDBACK-ONE-REPORT limits pauses during a join", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(developer, quality, docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
+  assert.match(text, /does not end a join: the coordinator answers and continues the join in the same turn/);
+});
+
+test("no replacement coordinator starts while a worker of the lane runs, and a hung worker is stopped", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /Before the orchestrator dispatches a replacement coordinator, it reads `ListAgents` and compares it with the workers that the earlier coordinator dispatched\./);
+  assert.match(text, /While one of them is `running`, the orchestrator dispatches no replacement and waits for the completion notification of that worker, which arrives in the main session\./);
+  assert.match(text, /agent-level stall paragraph.*`--session <worker transcript> --threshold-min 30`.*On `stalled` the orchestrator stops the worker and then dispatches the replacement\./s);
+  assert.match(await readRepo(MAIN), /When the orchestrator dispatches a replacement for one of those\nreasons, it first runs the worker check of `COORDINATOR-HANDBACK-ONE-REPORT`/);
+  assert.match(await readRepo("skills/dev-loop/SKILL.md"), /On Claude Code, a coordinator whose worker still runs is not stalled; probe the worker under `COORDINATOR-HANDBACK-ONE-REPORT`/);
+});
+
 test("required-rules lists both rules", async () => {
   const { requiredRules: rules } = JSON.parse(await readRepo("skills/docs/required-rules.json"));
   for (const id of [ONE, READ]) assert.ok(rules.some((r) => r.id === id), `${id} listed`);
