@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { initGitFixture, runNode } from "../_helpers.mjs";
+import { initGitFixture, runNode, writeGhStub } from "../_helpers.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused, not read as a missing ledger.
 
@@ -57,7 +57,8 @@ test("--tmp-root equal to the main checkout tmp/ carries forward end to end", as
     mkdirSync(path.dirname(logPath), { recursive: true });
     writeFileSync(logPath, JSON.stringify({ headSha: prev, verdict: "clean", provenance: { distinctReviewers: 1, perAngle } }));
     const argv = ["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--prev-head", prev, "--head-sha", head, "--tmp-root", tmpRoot];
-    const result = await runNode(SCRIPT, argv, { cwd: linked });
+    const { env } = await writeGhStub(base, [{ assertArgs: ["pr", "view", "labels"], stdout: '{"labels":[]}\n' }]);
+    const result = await runNode(SCRIPT, argv, { cwd: linked, env });
     assert.equal(result.code, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /linked worktree/);
     const planPath = buildCarryForwardPlanPath({ repo: "o/r", pr: 7, gate: "draft_gate", headSha: head, tmpRoot });
