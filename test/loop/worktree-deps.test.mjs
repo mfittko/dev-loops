@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+import { defaultInstallDeps, depsFingerprint, ensureDeps,refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-"));
@@ -110,7 +110,15 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
     const record = () => readFileSync(path.join(stubDir, "record"), "utf8").trim().split("\n");
     const args = "install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile";
 
-    assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
+    // The helper must set CI itself, also on a runner that already exports CI=true.
+    const realCi = process.env.CI;
+    process.env.CI = "0";
+    try {
+      assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
+    } finally {
+      if (realCi === undefined) delete process.env.CI;
+      else process.env.CI = realCi;
+    }
     assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true"]);
     assert.equal(existsSync(path.join(worktree, "node_modules")), false);
     assert.equal(existsSync(path.join(other, "marker")), true);
@@ -134,6 +142,29 @@ test("ensureDeps: a failed pnpm install reports the stdout tail when stderr is e
     }
     assert.match(stderr, /pnpm install .*failed \(continuing\)/);
   });
+});
+
+test("pnpm: a matching stamp behind a node_modules link neither skips the install nor gets deleted", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-link-"));
+  try {
+    const worktree = path.join(dir, "worktree");
+    const other = path.join(dir, "other");
+    mkdirSync(worktree);
+    mkdirSync(other);
+    writeFileSync(path.join(worktree, "pnpm-lock.yaml"), "lock-1");
+    const stamp = path.join(other, ".dev-loops-deps-stamp");
+    writeFileSync(stamp, depsFingerprint(worktree));
+    for (const run of [refreshDepsIfChanged, ensureDeps]) {
+      rmSync(path.join(worktree, "node_modules"), { recursive: true, force: true });
+      symlinkSync(other, path.join(worktree, "node_modules"));
+      let installs = 0;
+      assert.equal(run(worktree, () => { installs += 1; return { ok: true }; }).ran, true);
+      assert.equal(installs, 1);
+      assert.equal(readFileSync(stamp, "utf8"), depsFingerprint(worktree));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("both lockfiles: bun wins and a changed pnpm-lock.yaml triggers no install", () => {

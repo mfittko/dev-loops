@@ -11,6 +11,13 @@ function findLockfile(dir) {
   return ["bun.lock", "pnpm-lock.yaml"].find((name) => existsSync(path.join(dir, name)));
 }
 
+// pnpm writes through a linked node_modules into the link target, and a stamp there is not this worktree's.
+function dropPnpmModulesLink(dir) {
+  if (findLockfile(dir) !== "pnpm-lock.yaml") return;
+  const modules = path.join(dir, "node_modules");
+  if (lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(modules);
+}
+
 // Fail-soft frozen install in a worktree without its own node_modules so it never resolves packages from the main
 // checkout's stale node_modules. No lifecycle script and no .pnpmfile.cjs of the checked-out content runs.
 export function defaultInstallDeps(cwd) {
@@ -19,9 +26,7 @@ export function defaultInstallDeps(cwd) {
   let args = ["install", "--frozen-lockfile", "--ignore-scripts"];
   let env = process.env;
   if (pnpm) {
-    // pnpm writes through a linked node_modules into the link target.
-    const modules = path.join(cwd, "node_modules");
-    if (lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(modules);
+    dropPnpmModulesLink(cwd);
     bin = "pnpm";
     args = ["install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts", "--ignore-pnpmfile"];
     // Without an own workspace file pnpm would install into an ancestor checkout's workspace.
@@ -61,9 +66,10 @@ function warn(message) {
 export function refreshDepsIfChanged(worktreePath, installDeps = defaultInstallDeps) {
   if (!findLockfile(worktreePath)) return { ok: true, ran: false, reason: NO_LOCKFILE };
   try {
+    dropPnpmModulesLink(worktreePath);
     if (readFileSync(path.join(worktreePath, DEPS_STAMP), "utf8") === depsFingerprint(worktreePath)) return { ok: true, ran: false, reason: "deps unchanged" };
   } catch {
-    // unreadable stamp or fingerprint: fall through to ensureDeps, which reports a fingerprint failure
+    // unreadable stamp or fingerprint, or a link that stays: fall through to ensureDeps, which reports the failure
   }
   return ensureDeps(worktreePath, installDeps);
 }
@@ -79,6 +85,7 @@ export function ensureDeps(worktreePath, installDeps = defaultInstallDeps) {
     } catch (err) {
       warn(`deps fingerprint failed (continuing): ${err?.message ?? err}`);
     }
+    dropPnpmModulesLink(worktreePath);
     try {
       rmSync(path.join(worktreePath, DEPS_STAMP), { force: true }); // only a completed install may leave a stamp
     } catch (err) {
