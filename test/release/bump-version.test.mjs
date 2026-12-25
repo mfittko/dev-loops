@@ -37,8 +37,9 @@ function lockfile(version) {
   return `{\n  "workspaces": {\n    "": { "dependencies": { "${CORE_DEP}": "^${version}" } },\n    "packages/core": { "name": "${CORE_DEP}", "version": "${version}" }\n  }\n}\n`;
 }
 
-// A minimal `.claude` plugin lock fixture carrying just the two first-party lockstep entries
-// `writeClaudePluginPin` mutates (#2123) — mirrors the committed lock's relevant shape.
+// A minimal `.claude` plugin lock fixture mirroring the committed lock's relevant shape: the two
+// first-party entries `writeClaudePluginPin` mutates carry a stale integrity value, and one
+// third-party `yaml` entry must stay unchanged after a bump.
 function claudePluginLock(version) {
   return {
     lockfileVersion: 3,

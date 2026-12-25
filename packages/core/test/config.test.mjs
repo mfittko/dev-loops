@@ -1491,30 +1491,19 @@ describe("loadDevLoopConfig — devloopsOverride (#1972)", () => {
   });
 
   test("#1972: raw: null skips the devloops layer entirely, even with a .devloops on disk", async () => {
-    const tmpDirWithDisk = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-null-disk-"));
-    const tmpDirNoDevloops = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-null-bare-"));
-    try {
-      // A .devloops exists on disk at repoRoot and would change the config if read.
-      await writeFile(
-        path.join(tmpDirWithDisk, ".devloops"),
-        "version: 1\nworkflow:\n  requireRetrospective: true\n",
-      );
-      const overridden = await loadDevLoopConfig({
-        repoRoot: tmpDirWithDisk,
-        devloopsOverride: { raw: null },
-      });
-      // A genuinely bare repoRoot (no .devloops, no override option at all).
-      const bare = await loadDevLoopConfig({ repoRoot: tmpDirNoDevloops });
+    // A .devloops exists on disk at repoRoot and would change the config if read.
+    const overridden = await loadFrom(
+      { ".devloops": "version: 1\nworkflow:\n  requireRetrospective: true\n" },
+      { devloopsOverride: { raw: null } },
+    );
+    // A genuinely bare repoRoot (no .devloops, no override option at all).
+    const bare = await loadFrom({});
 
-      assert.deepEqual(overridden.errors, []);
-      // Merged config stays at extensionDefaults+defaults — identical to the
-      // no-.devloops-at-all case — despite the on-disk file existing.
-      assert.deepEqual(overridden.config, bare.config);
-      assert.equal(overridden.config.workflow.requireRetrospective, false);
-    } finally {
-      await rm(tmpDirWithDisk, { recursive: true, force: true });
-      await rm(tmpDirNoDevloops, { recursive: true, force: true });
-    }
+    assert.deepEqual(overridden.errors, []);
+    // Merged config stays at extensionDefaults+defaults — identical to the
+    // no-.devloops-at-all case — despite the on-disk file existing.
+    assert.deepEqual(overridden.config, bare.config);
+    assert.equal(overridden.config.workflow.requireRetrospective, false);
   });
 
   test("#1972: malformed raw YAML records a structured devloops-layer error instead of throwing", async () => {
@@ -2023,7 +2012,7 @@ describe("extension defaults", () => {
 });
 
 // ============================================================================
-// Role resolution tests (R1–R9)
+// Role resolution tests
 // ============================================================================
 
 describe("role resolution", () => {
@@ -6812,7 +6801,7 @@ describe("resolveRoleModel — angle vs role disambiguation (kind)", () => {
       if (harness === "claude") assert.notEqual(angle, docsRole);
     });
 
-    test(`correctness stays high whether dispatched as angle or auto — ${harness}`, () => {
+    test(`correctness stays high when dispatched as an angle —${harness}`, () => {
       const expected = harness === "claude" ? "opus" : null;
       assert.equal(resolveRoleModel({}, { role: "correctness", harness, kind: "angle" }), expected);
     });
