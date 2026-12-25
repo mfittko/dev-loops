@@ -8,6 +8,8 @@ Amends the concurrency posture ADR 0049 introduced: `gates.fanout.sequential` st
 knob, but this repo no longer sets it. `gates.fanout.maxConcurrent` (#1601, ADR 0048) is unchanged
 — no new mechanism or knob ships.
 
+Amended by [ADR 4503](./4503-pi-subagents-091-is-the-supported-version.md): the wait tool of a Pi coordinator is `subagent_wait`.
+
 ## Context
 
 A 2026-08-31 session burned 8+ dispatch trees across 3 model tiers and surfaced four recoverable
