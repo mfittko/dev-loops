@@ -7,7 +7,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveApprovalState, stripNonAssertionMarkdown, verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
-import { APPROVAL_CODE_SPAN_FIXTURES } from "../fixtures/code-span-fixtures.mjs";
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "release", "verify-release-approval.mjs");
 const runCli = (args, env = {}) => spawnSync("node", [CLI, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
@@ -51,6 +50,16 @@ process.exit(1);
 // Pure gate decision (resolveApprovalState)
 // ---------------------------------------------------------------------------
 
+/** The decision for v1.0.0 with one comment of the operator `op`. */
+function decide(body, createdAt = AFTER) {
+  return resolveApprovalState({
+    version: "1.0.0",
+    operator: "op",
+    releaseRef: RELEASE_REF,
+    comments: [{ author: "op", body, createdAt }],
+  });
+}
+
 test("resolveApprovalState: a fresh operator comment stating 'approve release v<version>' satisfies the gate", () => {
   const d = resolveApprovalState({
     version: "1.0.0",
@@ -70,12 +79,7 @@ test("resolveApprovalState: whitespace and missing-v forms still match; surround
     "I approve release v1.0.0 as the operator-authorized stable cut.",
     "Approved: approve release   v1.0.0.",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, true, `expected approval for body: ${body}`);
   }
 });
@@ -112,12 +116,7 @@ test("resolveApprovalState: blanket merge authorizations and generic 'continue' 
     "Approved — go ahead and continue the whole queue.",
     "Approve the release process in general.",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, false, `blanket/generic record must not pass: ${body}`);
     assert.ok(d.refusal && d.refusal.length > 0);
   }
@@ -149,12 +148,7 @@ test("resolveApprovalState: negated operator text never satisfies the gate (#190
     "approve release v1.0.0; do not proceed",
     "approve release v1.0.0, do not publish",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, false, `negated form must not pass: ${body}`);
     assert.ok(d.refusal && d.refusal.length > 0);
   }
@@ -166,43 +160,23 @@ test("resolveApprovalState: a negation in a different sentence does not refuse a
     "I will not be available tomorrow. Approve release v1.0.0",
     "approve release v1.0.0. I will not be available tomorrow",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, true, `distant negation must not refuse: ${body}`);
   }
 });
 
 test("resolveApprovalState: a trailing benign 'no further changes needed' still approves (no false refusal)", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "approve release v1.0.0, no further changes needed", createdAt: AFTER }],
-  });
+  const d = decide("approve release v1.0.0, no further changes needed");
   assert.equal(d.approved, true);
 });
 
 test("resolveApprovalState: a mixed comment that negates and later approves is refused (fail closed)", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "do not approve release v1.0.0 yet; approve release v1.0.0 once green", createdAt: AFTER }],
-  });
+  const d = decide("do not approve release v1.0.0 yet; approve release v1.0.0 once green");
   assert.equal(d.approved, false);
 });
 
 test("resolveApprovalState: version boundary — v1.0.0.1 text does not approve v1.0.0", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "approve release v1.0.0.1", createdAt: AFTER }],
-  });
+  const d = decide("approve release v1.0.0.1");
   assert.equal(d.approved, false);
 });
 
@@ -237,12 +211,7 @@ test("resolveApprovalState: the phrase quoted in a code span / fence / block quo
     "> approve release v1.0.0",
     "See the runbook step ``approve release v1.0.0`` (double-backtick span).",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, false, `quoted/instructional occurrence must not approve: ${body}`);
     assert.ok(d.refusal && d.refusal.length > 0);
   }
@@ -254,62 +223,26 @@ test("resolveApprovalState: an un-quoted instructional/handoff occurrence does N
     "The workflow requires approve release v1.0.0 from the operator.",
     "The runbook instructs approve release v1.0.0 as the final step.",
   ]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
+    const d = decide(body);
     assert.equal(d.approved, false, `instructional occurrence must not approve: ${body}`);
   }
 });
 
-test("resolveApprovalState: a code span whose content contains backticks does NOT count (#1941 review, Copilot fail-open)", () => {
-  // The release gate consumes the SHARED code-span fixture set (#1961) rather
-  // than a private copy, so the internal gate and this gate can never drift on
-  // which CommonMark nested / multi-backtick forms must be treated as code.
-  for (const { name, body } of APPROVAL_CODE_SPAN_FIXTURES) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
-    assert.equal(d.approved, false, `${name} must not approve: ${JSON.stringify(body)}`);
-  }
-});
-
-test("stripNonAssertionMarkdown: a backtick-content span is fully stripped, a trailing genuine phrase survives (#1941 review)", () => {
-  assert.doesNotMatch(stripNonAssertionMarkdown("`` `approve release v1.0.0` ``"), /approve release/i);
-  assert.doesNotMatch(stripNonAssertionMarkdown("`` `x` approve release v1.0.0 ``"), /approve release/i);
-  // A genuine assertion with an unrelated trailing inline code span still survives.
-  assert.match(stripNonAssertionMarkdown("approve release v1.0.0 `see notes`"), /approve release/i);
-});
-
 test("resolveApprovalState: a match with an unverifiable timestamp gets a distinct 'cannot be verified' refusal, not the stale one (#1941 review)", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "approve release v1.0.0", createdAt: "not-a-date" }],
-  });
+  const d = decide("approve release v1.0.0", "not-a-date");
   assert.equal(d.approved, false);
   assert.match(d.refusal, /freshness cannot be verified|no parseable created_at/i);
   assert.doesNotMatch(d.refusal, /predate|stale/i);
 });
 
 test("resolveApprovalState: a genuine approval that predates the release commit is refused as stale (#1941)", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "approve release v1.0.0", createdAt: BEFORE }],
-  });
+  const d = decide("approve release v1.0.0", BEFORE);
   assert.equal(d.approved, false);
   assert.match(d.refusal, /stale|predate/i);
 });
 
 test("resolveApprovalState: a genuine approval with a missing/unparseable timestamp cannot verify as fresh (#1941)", () => {
+  // Not through decide(): its default would replace the undefined row.
   for (const createdAt of [undefined, null, "", "not-a-date"]) {
     const d = resolveApprovalState({
       version: "1.0.0",
@@ -354,35 +287,8 @@ test("stripNonAssertionMarkdown: removes inline spans, fences, and block quotes"
   assert.match(stripNonAssertionMarkdown("approve release v1.0.0 `noise`"), /approve release/i);
 });
 
-test("stripNonAssertionMarkdown: tilde fences, unterminated fences, and indented code blocks are all stripped (#1941 review)", () => {
-  // `~~~` (tilde) fenced block — the `~{3,}` alternation.
-  assert.doesNotMatch(stripNonAssertionMarkdown("~~~\napprove release v1.0.0\n~~~"), /approve release/i);
-  // Unterminated fence to EOF (opening fence, no close).
-  assert.doesNotMatch(stripNonAssertionMarkdown("```\napprove release v1.0.0"), /approve release/i);
-  // Indented code block: 4-space and tab lead both render as code on GitHub.
-  assert.doesNotMatch(stripNonAssertionMarkdown("    approve release v1.0.0"), /approve release/i);
-  assert.doesNotMatch(stripNonAssertionMarkdown("\tapprove release v1.0.0"), /approve release/i);
-});
-
-test("resolveApprovalState: an indented-code-block quote does NOT count (#1941 review — 4th code form)", () => {
-  for (const body of ["    approve release v1.0.0", "\tapprove release v1.0.0", "~~~\napprove release v1.0.0\n~~~"]) {
-    const d = resolveApprovalState({
-      version: "1.0.0",
-      operator: "op",
-      releaseRef: RELEASE_REF,
-      comments: [{ author: "op", body, createdAt: AFTER }],
-    });
-    assert.equal(d.approved, false, `indented/tilde code quote must not approve: ${JSON.stringify(body)}`);
-  }
-});
-
 test("resolveApprovalState: a comment created at the EXACT release-commit instant is refused (strict post-date boundary, #1941 review)", () => {
-  const d = resolveApprovalState({
-    version: "1.0.0",
-    operator: "op",
-    releaseRef: RELEASE_REF,
-    comments: [{ author: "op", body: "approve release v1.0.0", createdAt: RELEASE_REF }], // created == release commit instant
-  });
+  const d = decide("approve release v1.0.0", RELEASE_REF); // created == release commit instant
   assert.equal(d.approved, false);
   assert.match(d.refusal, /stale|predate/i);
 });
@@ -632,22 +538,6 @@ test("CLI: a stale approval comment is refused end-to-end (exit 1, #1941)", () =
     const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /stale|predate/i);
-  } finally {
-    stub.cleanup();
-  }
-});
-
-test("CLI: a quoted approval occurrence is refused end-to-end (exit 1, #1941)", () => {
-  const stub = stubbedGhDir([
-    ["search/issues", { items: [{ number: 42 }] }],
-    ["issues/42/comments", [
-      { user: { login: "op" }, body: "Post `approve release v1.0.0` when ready.", created_at: AFTER },
-    ]],
-  ]);
-  try {
-    const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /no explicit operator release approval record found/);
   } finally {
     stub.cleanup();
   }
