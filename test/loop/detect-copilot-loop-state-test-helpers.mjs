@@ -66,7 +66,7 @@ export const writeJson = writeJsonHelper;
  * Each matching entry is claimed at most once via the claims directory.
  * Each entry: { assertArgs?, stdout?, stderr?, exitCode? }
  */
-export const writeGhStub = async (_tempDir, entries) => {
+export const writeGhStub = async (entries) => {
   const { runChild: baseRunChild } = makeGhMock(entries, { matchMode: "claims" });
   const runChild = async (command, args, env, stdinText) => {
     const result = await baseRunChild(command, args, env, stdinText);
@@ -91,29 +91,16 @@ function makeReviewThreadsPayload(nodes = []) {
   };
 }
 
-export function makeThread({ id, isResolved = false, comments }) {
-  return {
-    id,
-    isResolved,
-    comments: {
-      nodes: comments,
-    },
-  };
-}
-
-export function makeComment({ id, body, login = "reviewer", type = "User" }) {
-  return {
-    id,
-    body,
-    author: {
-      login,
-      __typename: type,
-    },
-  };
+/** The two head-scoped CI reads, as extra entries for `writeAutoDetectGhStub`. */
+export function headCiEntries({ checkRuns = [], statuses = [] } = {}) {
+  const read = (endpoint, payload) => ({
+    assertArgs: ["api", "--paginate", "--slurp", `repos/owner/repo/commits/newsha/${endpoint}?per_page=100`],
+    stdout: `${JSON.stringify(payload)}\n`,
+  });
+  return [read("check-runs", { check_runs: checkRuns }), read("status", { statuses })];
 }
 
 export async function writeAutoDetectGhStub(
-  tempDir,
   {
     repo = "owner/repo",
     pr,
@@ -121,6 +108,7 @@ export async function writeAutoDetectGhStub(
     requestedReviewers = { users: [], teams: [] },
     reviewThreads = [],
     skipRequestedReviewers = false,
+    extraEntries = [],
   } = {},
 ) {
   const entries = [
@@ -153,5 +141,5 @@ export async function writeAutoDetectGhStub(
 `,
   });
 
-  return writeGhStub(tempDir, entries);
+  return writeGhStub([...entries, ...extraEntries]);
 }

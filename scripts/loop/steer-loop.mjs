@@ -401,86 +401,35 @@ async function loadOrCreateSteeringState(filePath, runId, target = null) {
   }
   return steeringState;
 }
-function rejectUnsteerableInspection(inspection, { runId, eventId, seq, directiveKind, directiveText, readbackPath }) {
+// The rejection as plain data, or null when the inspected run can be steered.
+function rejectUnsteerableInspection(inspection, runId) {
+  const inspectedState = inspection.layers?.copilot?.currentState;
+  const refuse = (reasonCode, reason, safePointCategory = null) => ({
+    resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
+    reasonCode,
+    reason,
+    inspectedState: inspectedState ?? "unknown",
+    safePointCategory,
+  });
   if (inspection.activeStateFamily !== ACTIVE_STATE_FAMILY) {
-    const reasonCode = "inspection_unsupported_state_family";
-    const result = buildLowLevelResult({
-      eventId,
-      seq,
-      resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-      reasonCode,
-      reason: `inspection target family '${inspection.activeStateFamily}' is unsupported for operator-facing steering`,
-    });
-    return {
-      acknowledgement: buildAcknowledgement({
-        repo: inspection.target?.repo,
-        pr: inspection.target?.pr,
-        runId,
-        directiveKind,
-        directiveText,
-        resultCode: result.result,
-        reason: result.reason,
-        reasonCode: result.reasonCode,
-        inspectedState: inspection.layers?.copilot?.currentState ?? "unknown",
-        safePointCategory: null,
-        readbackPath,
-      }),
-      result,
-    };
+    return refuse(
+      "inspection_unsupported_state_family",
+      `inspection target family '${inspection.activeStateFamily}' is unsupported for operator-facing steering`,
+    );
   }
   if (inspection.runId !== runId) {
-    const reasonCode = "inspection_run_mismatch";
-    const result = buildLowLevelResult({
-      eventId,
-      seq,
-      resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-      reasonCode,
-      reason: `inspection run mismatch: expected ${JSON.stringify(runId)} but inspected ${JSON.stringify(inspection.runId)}`,
-    });
-    return {
-      acknowledgement: buildAcknowledgement({
-        repo: inspection.target?.repo,
-        pr: inspection.target?.pr,
-        runId,
-        directiveKind,
-        directiveText,
-        resultCode: result.result,
-        reason: result.reason,
-        reasonCode: result.reasonCode,
-        inspectedState: inspection.layers?.copilot?.currentState ?? "unknown",
-        safePointCategory: null,
-        readbackPath,
-      }),
-      result,
-    };
+    return refuse(
+      "inspection_run_mismatch",
+      `inspection run mismatch: expected ${JSON.stringify(runId)} but inspected ${JSON.stringify(inspection.runId)}`,
+    );
   }
-  const inspectedState = inspection.layers?.copilot?.currentState;
   const safePointCategory = typeof inspectedState === "string" ? classifySafePoint(inspectedState) : null;
   if (typeof inspectedState !== "string" || inspection.statusClass === "unknown") {
-    const reasonCode = "inspection_target_unidentifiable";
-    const result = buildLowLevelResult({
-      eventId,
-      seq,
-      resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-      reasonCode,
-      reason: "target run could not be confidently identified from the inspection snapshot",
-    });
-    return {
-      acknowledgement: buildAcknowledgement({
-        repo: inspection.target?.repo,
-        pr: inspection.target?.pr,
-        runId,
-        directiveKind,
-        directiveText,
-        resultCode: result.result,
-        reason: result.reason,
-        reasonCode: result.reasonCode,
-        inspectedState: inspectedState ?? "unknown",
-        safePointCategory,
-        readbackPath,
-      }),
-      result,
-    };
+    return refuse(
+      "inspection_target_unidentifiable",
+      "target run could not be confidently identified from the inspection snapshot",
+      safePointCategory,
+    );
   }
   if (
     inspection.sourceMode !== SOURCE_MODE.LIVE_DETECTOR_BACKED
@@ -496,30 +445,11 @@ function rejectUnsteerableInspection(inspection, { runId, eventId, seq, directiv
       `stale=${inspection.markers.stale.length}`,
       `conflicts=${inspection.markers.conflicts.length}`,
     ].join(", ");
-    const reasonCode = "inspection_not_authoritative";
-    const result = buildLowLevelResult({
-      eventId,
-      seq,
-      resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-      reasonCode,
-      reason: `inspection snapshot is degraded or stale and cannot be steered safely (${detail})`,
-    });
-    return {
-      acknowledgement: buildAcknowledgement({
-        repo: inspection.target?.repo,
-        pr: inspection.target?.pr,
-        runId,
-        directiveKind,
-        directiveText,
-        resultCode: result.result,
-        reason: result.reason,
-        reasonCode: result.reasonCode,
-        inspectedState,
-        safePointCategory,
-        readbackPath,
-      }),
-      result,
-    };
+    return refuse(
+      "inspection_not_authoritative",
+      `inspection snapshot is degraded or stale and cannot be steered safely (${detail})`,
+      safePointCategory,
+    );
   }
   return null;
 }
@@ -570,30 +500,16 @@ export async function runSubmit(
   let validationRejection = null;
   if (options.repo !== undefined && options.pr !== undefined) {
     if (persistedTargetMismatch !== null) {
-      const safeReadbackPath = buildReadbackPath({
-        repo: options.repo,
-        pr: options.pr,
-        runId,
-        stateFilePath: defaultTargetStateFilePath,
-      });
       validationRejection = {
-        acknowledgement: buildAcknowledgement({
+        resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
+        reason: `steering state file does not match the requested target (${persistedTargetMismatch})`,
+        inspectedState: "unknown",
+        safePointCategory: null,
+        readbackPath: buildReadbackPath({
           repo: options.repo,
           pr: options.pr,
           runId,
-          directiveKind: options.kind,
-          directiveText: options.directive,
-          resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-          reason: `steering state file does not match the requested target (${persistedTargetMismatch})`,
-          inspectedState: "unknown",
-          safePointCategory: null,
-          readbackPath: safeReadbackPath,
-        }),
-        result: buildLowLevelResult({
-          eventId,
-          seq: options.seq,
-          resultCode: STEERING_RESULT.REJECTED_UNSAFE_NOW,
-          reason: `steering state file does not match the requested target (${persistedTargetMismatch})`,
+          stateFilePath: defaultTargetStateFilePath,
         }),
       };
     } else {
@@ -603,60 +519,23 @@ export async function runSubmit(
         steeringStateFile: stateFilePath,
         copilotInputPath: options.copilotInputPath,
         reviewerInputPath: options.reviewerInputPath,
+        // Submit reads neither the round metrics nor the lifecycle phase.
+        includeLoopIterations: false,
       }, { env, ghCommand });
       inspectedState = inspection.layers?.copilot?.currentState;
       safePointCategory = inspectedState ? classifySafePoint(inspectedState) : null;
+      const invalid = (reason) => ({
+        resultCode: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
+        reason,
+        inspectedState: inspectedState ?? "unknown",
+        safePointCategory,
+      });
       if (options.applyMode !== "immediate") {
-        validationRejection = {
-          acknowledgement: buildAcknowledgement({
-            repo: options.repo,
-            pr: options.pr,
-            runId,
-            directiveKind: options.kind,
-            directiveText: options.directive,
-            resultCode: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-            reason: "external operator submit does not accept --apply-mode overrides in this first slice",
-            inspectedState: inspectedState ?? "unknown",
-            safePointCategory,
-            readbackPath,
-          }),
-          result: buildLowLevelResult({
-            eventId,
-            seq: options.seq,
-            resultCode: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-            reason: "external operator submit does not accept --apply-mode overrides in this first slice",
-          }),
-        };
+        validationRejection = invalid("external operator submit does not accept --apply-mode overrides in this first slice");
       } else if (options.kind !== STEERING_KIND.STOP_AT_NEXT_SAFE_GATE) {
-        validationRejection = {
-          acknowledgement: buildAcknowledgement({
-            repo: options.repo,
-            pr: options.pr,
-            runId,
-            directiveKind: options.kind,
-            directiveText: options.directive,
-            resultCode: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-            reason: "external operator submit accepts only stop_at_next_safe_gate in this first slice",
-            inspectedState: inspectedState ?? "unknown",
-            safePointCategory,
-            readbackPath,
-          }),
-          result: buildLowLevelResult({
-            eventId,
-            seq: options.seq,
-            resultCode: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-            reason: "external operator submit accepts only stop_at_next_safe_gate in this first slice",
-          }),
-        };
+        validationRejection = invalid("external operator submit accepts only stop_at_next_safe_gate in this first slice");
       } else {
-        validationRejection = rejectUnsteerableInspection(inspection, {
-          runId,
-          eventId,
-          seq: options.seq,
-          directiveKind: options.kind,
-          directiveText: options.directive,
-          readbackPath,
-        });
+        validationRejection = rejectUnsteerableInspection(inspection, runId);
       }
     }
   }
@@ -667,10 +546,19 @@ export async function runSubmit(
     } catch {
       steeringState = createSteeringState(runId, target);
     }
+    const { resultCode, reason, reasonCode } = validationRejection;
     process.exitCode = emitResult({
       ok: true,
-      acknowledgement: validationRejection.acknowledgement,
-      result: validationRejection.result,
+      acknowledgement: buildAcknowledgement({
+        repo: options.repo,
+        pr: options.pr,
+        runId,
+        directiveKind: options.kind,
+        directiveText: options.directive,
+        readbackPath,
+        ...validationRejection,
+      }),
+      result: buildLowLevelResult({ eventId, seq: options.seq, resultCode, reason, reasonCode }),
       steeringState,
     }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;

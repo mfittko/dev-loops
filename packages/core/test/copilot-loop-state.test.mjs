@@ -254,7 +254,6 @@ const convergedZeroCiSnapshot = (ciStatus) => ({
 test("interpretLoopState with preApprovalRequireCi:false routes zero-check CI (none) to ready, not waiting_for_ci", () => {
   const result = interpretLoopState(convergedZeroCiSnapshot("none"), { preApprovalRequireCi: false });
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
-  assert.notEqual(result.state, STATE.WAITING_FOR_CI);
 });
 
 test("interpretLoopState default (no flag) still routes zero-check CI (none) to waiting_for_ci", () => {
@@ -265,7 +264,6 @@ test("interpretLoopState default (no flag) still routes zero-check CI (none) to 
 test("interpretLoopState with preApprovalRequireCi:false ignores a real CI failure (not blocked)", () => {
   const result = interpretLoopState(convergedZeroCiSnapshot("failure"), { preApprovalRequireCi: false });
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
-  assert.notEqual(result.state, STATE.BLOCKED_NEEDS_USER_DECISION);
 });
 
 test("interpretLoopState default (no flag) still blocks on a real CI failure", () => {
@@ -312,7 +310,7 @@ test("interpretLoopState routes to already_fixed_needs_reply_resolve even with p
   const result = interpretLoopState({
     prExists: true,
     prNumber: 17,
-    copilotReviewRequestStatus: "none",
+    copilotReviewRequestStatus: "requested",
     copilotReviewPresent: true,
     unresolvedThreadCount: 1,
     actionableThreadCount: 1,
@@ -320,37 +318,6 @@ test("interpretLoopState routes to already_fixed_needs_reply_resolve even with p
   });
   assert.equal(result.state, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE);
   assert.deepEqual(result.allowedTransitions, [STATE.READY_TO_REREQUEST_REVIEW]);
-});
-
-// ---------------------------------------------------------------------------
-// Regression: unavailable/failed must stop/report, not sleep/watch
-// ---------------------------------------------------------------------------
-
-test("interpretLoopState does not enter wait states after unavailable review request", () => {
-  const result = interpretLoopState({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "unavailable",
-    copilotReviewPresent: false,
-    unresolvedThreadCount: 0,
-  });
-  assert.equal(result.state, STATE.REVIEW_REQUEST_UNAVAILABLE);
-  assert.notEqual(result.state, STATE.WAITING_FOR_COPILOT_REVIEW);
-  assert.notEqual(result.state, STATE.WAITING_FOR_CI);
-  assert.deepEqual(result.allowedTransitions, []);
-});
-
-test("interpretLoopState does not enter wait states after failed review request", () => {
-  const result = interpretLoopState({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "failed",
-    copilotReviewPresent: false,
-    unresolvedThreadCount: 0,
-  });
-  assert.equal(result.state, STATE.BLOCKED_NEEDS_USER_DECISION);
-  assert.notEqual(result.state, STATE.WAITING_FOR_COPILOT_REVIEW);
-  assert.deepEqual(result.allowedTransitions, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -382,7 +349,6 @@ test("interpretLoopState returns waiting_for_ci for open PR with no review when 
     ciStatus: "none",
   });
   assert.equal(result.state, STATE.WAITING_FOR_CI);
-  assert.notEqual(result.state, STATE.PR_READY_NO_FEEDBACK);
 });
 
 test("interpretLoopState returns waiting_for_copilot_review when Copilot is in requested_reviewers", () => {
@@ -506,24 +472,10 @@ test("a suppressed_post_convergence request routes to the round-cap converged/pr
 
   const interpretation = interpretLoopState(snapshot, { maxCopilotRounds: 2 });
   assert.equal(interpretation.state, STATE.ROUND_CAP_CLEAN_FALLBACK);
-  assert.notEqual(interpretation.state, STATE.WAITING_FOR_COPILOT_REVIEW);
 
   const summary = summarizeLoopInterpretation(interpretation, { maxCopilotRounds: 2 });
   assert.equal(summary.loopDisposition, DISPOSITION.DONE);
   assert.equal(summary.terminal, true);
-});
-
-test("interpretLoopState stays in waiting_for_copilot_review when review is not yet on current head", () => {
-  // Copilot is in requested_reviewers but has NOT submitted a review on this head yet
-  const result = interpretLoopState({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "requested",
-    copilotReviewPresent: false,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-  });
-  assert.equal(result.state, STATE.WAITING_FOR_COPILOT_REVIEW);
 });
 
 test("interpretLoopState keeps waiting_for_copilot_review while request is active even when ci is pending", () => {
@@ -570,35 +522,6 @@ test("interpretLoopState treats crediblyGreen as a gate-eligible CI state", () =
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
   assert.equal(result.autoRerequestEligible, false);
   assert.equal(result.sameHeadCleanConverged, true);
-});
-
-test("interpretLoopState allows clean current-head convergence once request status is settled", () => {
-  const result = interpretLoopState({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: true,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    ciStatus: "success",
-  });
-  assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
-  assert.equal(result.autoRerequestEligible, false);
-  assert.equal(result.sameHeadCleanConverged, true);
-});
-
-test("interpretLoopState returns waiting_for_ci when Copilot has reviewed and ciStatus is none", () => {
-  const result = interpretLoopState({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    unresolvedThreadCount: 0,
-    ciStatus: "none",
-  });
-  assert.equal(result.state, STATE.WAITING_FOR_CI);
-  assert.notEqual(result.state, STATE.READY_TO_REREQUEST_REVIEW);
 });
 
 test("interpretLoopState returns waiting_for_ci when CI is pending and no unresolved threads", () => {
@@ -743,18 +666,22 @@ test("summarizeLoopInterpretation marks blocked states as terminal", () => {
 // Low-signal heuristic
 // ---------------------------------------------------------------------------
 
+// Reviewed, thread-clean, green-CI PR five rounds in; each test states what differs.
+const reviewed = (overrides = {}) => ({
+  prExists: true,
+  prNumber: 17,
+  copilotReviewRequestStatus: "none",
+  copilotReviewPresent: true,
+  copilotReviewOnCurrentHead: false,
+  unresolvedThreadCount: 0,
+  actionableThreadCount: 0,
+  copilotReviewRoundCount: 5,
+  ciStatus: "success",
+  ...overrides,
+});
+
 test("interpretLoopState applies low-signal heuristic when conditions met", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 1,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ actionableThreadCount: 1 });
 
   const refinementConfig = {
     stopOnLowSignal: true,
@@ -771,17 +698,7 @@ test("interpretLoopState applies low-signal heuristic when conditions met", () =
 });
 
 test("interpretLoopState does not apply low-signal when stopOnLowSignal is false", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 1,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ actionableThreadCount: 1 });
 
   const refinementConfig = {
     stopOnLowSignal: false,
@@ -794,17 +711,7 @@ test("interpretLoopState does not apply low-signal when stopOnLowSignal is false
 });
 
 test("interpretLoopState does not apply low-signal when round count below threshold", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 2,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 2 });
 
   const refinementConfig = {
     stopOnLowSignal: true,
@@ -817,17 +724,7 @@ test("interpretLoopState does not apply low-signal when round count below thresh
 });
 
 test("interpretLoopState does not apply low-signal when actionable threads exceed limit", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 5,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ actionableThreadCount: 5 });
 
   const refinementConfig = {
     stopOnLowSignal: true,
@@ -839,34 +736,8 @@ test("interpretLoopState does not apply low-signal when actionable threads excee
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
 });
 
-test("interpretLoopState does not apply low-signal without refinement config", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 10,
-    ciStatus: "success",
-  };
-
-  const result = interpretLoopState(snapshot);
-  assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
-});
-
 test("interpretLoopState does not apply low-signal to non-READY_TO_REREQUEST_REVIEW states", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    unresolvedThreadCount: 2,
-    actionableThreadCount: 2,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewOnCurrentHead: undefined, unresolvedThreadCount: 2, actionableThreadCount: 2 });
 
   const refinementConfig = {
     stopOnLowSignal: true,
@@ -885,17 +756,7 @@ test("LOW_SIGNAL_CONVERGED state is terminal", () => {
 });
 
 test("summarizeLoopInterpretation marks LOW_SIGNAL_CONVERGED as terminal", () => {
-  const summary = summarizeLoopInterpretation({
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 1,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  }, {
+  const summary = summarizeLoopInterpretation(reviewed({ actionableThreadCount: 1 }), {
     stopOnLowSignal: true,
     lowSignalRoundThreshold: 3,
     lowSignalMaxComments: 2,
@@ -906,17 +767,7 @@ test("summarizeLoopInterpretation marks LOW_SIGNAL_CONVERGED as terminal", () =>
 });
 
 test("interpretLoopState uses config default thresholds when not provided", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 4,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 4 });
 
   const refinementConfig = { stopOnLowSignal: true };
 
@@ -928,49 +779,25 @@ test("interpretLoopState uses config default thresholds when not provided", () =
 // ── Signal-gated suppression tests ───────────────────────────────────────
 
 test("interpretLoopState suppresses when lastCopilotRoundMaxSignal is mid and threshold met", () => {
-  const snapshot = {
-    prExists: true, prNumber: 17,
-    copilotReviewRequestStatus: "none", copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false, unresolvedThreadCount: 0,
-    actionableThreadCount: 2, copilotReviewRoundCount: 5,
-    lastCopilotRoundMaxSignal: "mid", ciStatus: "success",
-  };
+  const snapshot = reviewed({ actionableThreadCount: 2, lastCopilotRoundMaxSignal: "mid" });
   const config = { stopOnLowSignal: true, lowSignalRoundThreshold: 3, lowSignalMaxComments: 2 };
   assert.equal(interpretLoopState(snapshot, config).state, STATE.LOW_SIGNAL_CONVERGED);
 });
 
 test("interpretLoopState suppresses when lastCopilotRoundMaxSignal is low", () => {
-  const snapshot = {
-    prExists: true, prNumber: 17,
-    copilotReviewRequestStatus: "none", copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false, unresolvedThreadCount: 0,
-    actionableThreadCount: 0, copilotReviewRoundCount: 4,
-    lastCopilotRoundMaxSignal: "low", ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 4, lastCopilotRoundMaxSignal: "low" });
   const config = { stopOnLowSignal: true, lowSignalRoundThreshold: 3, lowSignalMaxComments: 2 };
   assert.equal(interpretLoopState(snapshot, config).state, STATE.LOW_SIGNAL_CONVERGED);
 });
 
 test("interpretLoopState does NOT suppress when lastCopilotRoundMaxSignal is high", () => {
-  const snapshot = {
-    prExists: true, prNumber: 17,
-    copilotReviewRequestStatus: "none", copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false, unresolvedThreadCount: 0,
-    actionableThreadCount: 0, copilotReviewRoundCount: 5,
-    lastCopilotRoundMaxSignal: "high", ciStatus: "success",
-  };
+  const snapshot = reviewed({ lastCopilotRoundMaxSignal: "high" });
   const config = { stopOnLowSignal: true, lowSignalRoundThreshold: 1, lowSignalMaxComments: 2 };
   assert.equal(interpretLoopState(snapshot, config).state, STATE.READY_TO_REREQUEST_REVIEW);
 });
 
 test("interpretLoopState falls back to actionableThreadCount when signal data is null", () => {
-  const snapshot = {
-    prExists: true, prNumber: 17,
-    copilotReviewRequestStatus: "none", copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false, unresolvedThreadCount: 0,
-    actionableThreadCount: 0, copilotReviewRoundCount: 4,
-    lastCopilotRoundMaxSignal: null, ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 4, lastCopilotRoundMaxSignal: null });
   const config = { stopOnLowSignal: true, lowSignalRoundThreshold: 3, lowSignalMaxComments: 2 };
   assert.equal(interpretLoopState(snapshot, config).state, STATE.LOW_SIGNAL_CONVERGED);
 });
@@ -985,17 +812,7 @@ test("ROUND_CAP_REACHED and ROUND_CAP_CLEAN_FALLBACK are terminal states", () =>
 });
 
 test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with unresolved threads", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 2,
-    actionableThreadCount: 2,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ unresolvedThreadCount: 2, actionableThreadCount: 2 });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1006,17 +823,7 @@ test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with
 });
 
 test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-request) when round cap reached after new commits with clean PR and green CI", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed();
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1032,17 +839,7 @@ test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-reque
 });
 
 test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-request) when round cap reached after new commits with crediblyGreen CI", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "crediblyGreen",
-  };
+  const snapshot = reviewed({ ciStatus: "crediblyGreen" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1053,16 +850,7 @@ test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-reque
 });
 
 test("interpretLoopState fails closed to ROUND_CAP_CLEAN_FALLBACK when round-cap snapshot omits current-head review signal", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewOnCurrentHead: undefined });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1073,17 +861,7 @@ test("interpretLoopState fails closed to ROUND_CAP_CLEAN_FALLBACK when round-cap
 });
 
 test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK at round cap when current head already has submitted Copilot review", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: true,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewOnCurrentHead: true });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1097,17 +875,7 @@ test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK at round cap when cu
 });
 
 test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with clean threads but failing CI", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "failure",
-  };
+  const snapshot = reviewed({ ciStatus: "failure" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1118,17 +886,7 @@ test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with
 });
 
 test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with clean threads and pending CI", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "pending",
-  };
+  const snapshot = reviewed({ ciStatus: "pending" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1139,17 +897,7 @@ test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with
 });
 
 test("interpretLoopState does not apply round cap when copilotReviewRoundCount is below maxCopilotRounds", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 3,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 3 });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1181,18 +929,8 @@ test("isCopilotRoundCapReached is false when maxCopilotRounds is null, 0, or abs
   assert.equal(isCopilotRoundCapReached({ copilotReviewRoundCount: 5, maxCopilotRounds: undefined }), false);
 });
 
-test("interpretLoopState does not apply round cap when maxCopilotRounds is not configured", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 10,
-    ciStatus: "success",
-  };
+test("interpretLoopState applies neither the round cap nor the low-signal rule without refinement config", () => {
+  const snapshot = reviewed({ copilotReviewRoundCount: 10 });
 
   // No refinementConfig at all
   const result = interpretLoopState(snapshot);
@@ -1201,17 +939,7 @@ test("interpretLoopState does not apply round cap when maxCopilotRounds is not c
 });
 
 test("interpretLoopState does not apply round cap when maxCopilotRounds is 0 or negative", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed();
 
   const result0 = interpretLoopState(snapshot, { maxCopilotRounds: 0 });
   assert.equal(result0.state, STATE.READY_TO_REREQUEST_REVIEW);
@@ -1221,16 +949,7 @@ test("interpretLoopState does not apply round cap when maxCopilotRounds is 0 or 
 });
 
 test("round cap overrides unresolved-thread routing when maxCopilotRounds is exceeded", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    unresolvedThreadCount: 3,
-    actionableThreadCount: 3,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewOnCurrentHead: undefined, unresolvedThreadCount: 3, actionableThreadCount: 3 });
 
   const refinementConfig = { maxCopilotRounds: 3 };
 
@@ -1245,39 +964,18 @@ test("round cap overrides unresolved-thread routing when maxCopilotRounds is exc
 // the cap is reached with a clean PR. The clean fallback takes priority over the
 // stale assignment because no further Copilot round is permitted past the cap.
 test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK when cap reached with clean PR despite lingering already-requested assignment", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 847,
-    copilotReviewRequestStatus: "already-requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ prNumber: 847, copilotReviewRequestStatus: "already-requested" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
   const result = interpretLoopState(snapshot, refinementConfig);
-  assert.notEqual(result.state, STATE.WAITING_FOR_COPILOT_REVIEW);
   assert.equal(result.state, STATE.ROUND_CAP_CLEAN_FALLBACK);
   assert.equal(result.roundCapCleanEligible, true);
   assert.equal(result.autoRerequestEligible, false);
 });
 
 test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-request) when cap reached with clean PR, head advanced, and lingering requested assignment", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 847,
-    copilotReviewRequestStatus: "requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "crediblyGreen",
-  };
+  const snapshot = reviewed({ prNumber: 847, copilotReviewRequestStatus: "requested", ciStatus: "crediblyGreen" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1289,17 +987,12 @@ test("interpretLoopState routes to ROUND_CAP_CLEAN_FALLBACK (no illegal re-reque
 });
 
 test("interpretLoopState keeps WAITING_FOR_COPILOT_REVIEW when cap NOT reached with already-requested assignment (regression guard)", () => {
-  const snapshot = {
-    prExists: true,
+  const snapshot = reviewed({
     prNumber: 847,
     copilotReviewRequestStatus: "already-requested",
     copilotReviewPresent: false,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
     copilotReviewRoundCount: 2,
-    ciStatus: "success",
-  };
+  });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1309,17 +1002,12 @@ test("interpretLoopState keeps WAITING_FOR_COPILOT_REVIEW when cap NOT reached w
 });
 
 test("interpretLoopState keeps UNRESOLVED_FEEDBACK_PRESENT (not a clean fallback) when cap reached with unresolved threads and an in-flight request", () => {
-  const snapshot = {
-    prExists: true,
+  const snapshot = reviewed({
     prNumber: 847,
     copilotReviewRequestStatus: "already-requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
     unresolvedThreadCount: 2,
     actionableThreadCount: 2,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1331,17 +1019,7 @@ test("interpretLoopState keeps UNRESOLVED_FEEDBACK_PRESENT (not a clean fallback
 });
 
 test("interpretLoopState does not produce a clean fallback when cap reached with failing CI and already-requested assignment", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 847,
-    copilotReviewRequestStatus: "already-requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "failure",
-  };
+  const snapshot = reviewed({ prNumber: 847, copilotReviewRequestStatus: "already-requested", ciStatus: "failure" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1386,17 +1064,7 @@ test("summarizeLoopInterpretation marks ROUND_CAP_CLEAN_FALLBACK as done and ter
 });
 
 test("interpretLoopState returns false for roundCapCleanEligible in normal READY_TO_REREQUEST_REVIEW state", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 2,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRoundCount: 2 });
 
   const result = interpretLoopState(snapshot, { maxCopilotRounds: 5 });
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
@@ -1404,17 +1072,7 @@ test("interpretLoopState returns false for roundCapCleanEligible in normal READY
 });
 
 test("round cap clean fallback takes priority over a lingering in-flight Copilot review request (no waiting dead-end)", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRequestStatus: "requested" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1422,23 +1080,12 @@ test("round cap clean fallback takes priority over a lingering in-flight Copilot
   // request is for a forbidden over-cap round. With a clean PR, the loop must proceed
   // to the pre_approval_gate fallback rather than dead-end at WAITING_FOR_COPILOT_REVIEW.
   const result = interpretLoopState(snapshot, refinementConfig);
-  assert.notEqual(result.state, STATE.WAITING_FOR_COPILOT_REVIEW);
   assert.equal(result.state, STATE.ROUND_CAP_CLEAN_FALLBACK);
   assert.equal(result.roundCapCleanEligible, true);
 });
 
 test("round cap with in-flight request but NOT clean stays in fix/wait routing (no premature clean fallback)", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "requested",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "pending",
-  };
+  const snapshot = reviewed({ copilotReviewRequestStatus: "requested", ciStatus: "pending" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1450,17 +1097,7 @@ test("round cap with in-flight request but NOT clean stays in fix/wait routing (
 });
 
 test("round cap does not override BLOCKED_NEEDS_USER_DECISION from failed review request", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "failed",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-  };
+  const snapshot = reviewed({ copilotReviewRequestStatus: "failed" });
 
   const refinementConfig = { maxCopilotRounds: 5 };
 
@@ -1471,18 +1108,7 @@ test("round cap does not override BLOCKED_NEEDS_USER_DECISION from failed review
 });
 
 test("round-cap clean fallback takes priority over the low-signal heuristic at the cap", () => {
-  const snapshot = {
-    prExists: true,
-    prNumber: 17,
-    copilotReviewRequestStatus: "none",
-    copilotReviewPresent: true,
-    copilotReviewOnCurrentHead: false,
-    unresolvedThreadCount: 0,
-    actionableThreadCount: 0,
-    copilotReviewRoundCount: 5,
-    ciStatus: "success",
-    lastCopilotRoundMaxSignal: "low",
-  };
+  const snapshot = reviewed({ lastCopilotRoundMaxSignal: "low" });
 
   const refinementConfig = {
     maxCopilotRounds: 5,
@@ -1520,7 +1146,6 @@ test("interpretLoopState routes to UNRESOLVED_FEEDBACK_PRESENT when a body-only 
 
   const result = interpretLoopState(snapshot);
   assert.equal(result.state, STATE.UNRESOLVED_FEEDBACK_PRESENT);
-  assert.notEqual(result.state, STATE.READY_TO_REREQUEST_REVIEW);
   assert.equal(result.sameHeadCleanConverged, false);
 
   const summary = summarizeLoopInterpretation(result);
@@ -1543,7 +1168,6 @@ test("interpretLoopState blocks at ROUND_CAP_REACHED (not ROUND_CAP_CLEAN_FALLBA
   };
 
   const result = interpretLoopState(snapshot, { maxCopilotRounds: 2 });
-  assert.notEqual(result.state, STATE.ROUND_CAP_CLEAN_FALLBACK);
   assert.equal(result.state, STATE.ROUND_CAP_REACHED);
 
   // Contrast: the same snapshot with no body finding stays on the pre-existing
@@ -1567,6 +1191,7 @@ test("interpretLoopState converges exactly as before when copilotBodyFeedbackUnr
 
   const result = interpretLoopState(snapshot);
   assert.equal(result.state, STATE.READY_TO_REREQUEST_REVIEW);
+  assert.equal(result.autoRerequestEligible, false);
   assert.equal(result.sameHeadCleanConverged, true);
 
   const summary = summarizeLoopInterpretation(result);
