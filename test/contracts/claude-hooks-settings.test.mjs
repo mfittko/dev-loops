@@ -98,7 +98,7 @@ test(".claude/settings.json and .claude/hooks/hooks.json register the same (even
 test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} (#824)", () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", "hooks", "hooks.json"), "utf8")).hooks;
   const bashGate = hooks.PreToolUse.find((h) => h.matcher === "Bash");
-  const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write");
+  const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write|NotebookEdit");
   const subagentStop = hooks.SubagentStop?.find((h) => h.matcher === "*");
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-write-guard\.mjs/);
@@ -504,6 +504,17 @@ test("write-guard hook denies a main-agent repo mutation under strict enforcemen
   assert.equal(code, 0);
   assert.ok(json, "expected a structured decision");
   assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /Main-agent read-only boundary/);
+});
+
+test("write-guard hook denies a main-agent notebook_path mutation of a tracked file under strict enforcement", () => {
+  const { code, json } = runHook(
+    "pre-tool-use-write-guard.mjs",
+    { tool_name: "NotebookEdit", tool_input: { notebook_path: path.join(repoRoot, "package.json") }, cwd: repoRoot },
+    { DEVLOOPS_MAIN_AGENT_READONLY: "1" },
+  );
+  assert.equal(code, 0);
+  assert.equal(json?.hookSpecificOutput.permissionDecision, "deny");
   assert.match(json.hookSpecificOutput.permissionDecisionReason, /Main-agent read-only boundary/);
 });
 

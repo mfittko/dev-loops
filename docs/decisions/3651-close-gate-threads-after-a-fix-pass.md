@@ -6,6 +6,8 @@ Accepted — 2026-11-30 ([issue 3651](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 3852](./3852-fixed-act-close-accepts-carried-clean-angle.md): the fresh-round clause of the fixed-act close.
 
+Amended by [ADR 4529](./4529-fixed-act-close-needs-a-pr-commit.md): a different head alone is not enough, the PR needs a commit of its own after the act head.
+
 Amends [ADR 0291](./0291-fixer-focus-items-carry-reply-disposition-and-thread-binding.md) (the reply disposition, the reply note and the threadId binding are deleted).
 
 Amends [ADR 0088](./0088-answered-judge-rejected-question-reject-close.md). That record says `close-gate-findings.mjs` reject-closes a judge-rejected `question` thread only after the thread carries an answer reply. This record drops the answer condition. The reject close of a medium, low or nit defect thread (ADR 0144) and the question handling of ADR 0345 stay as decided.
