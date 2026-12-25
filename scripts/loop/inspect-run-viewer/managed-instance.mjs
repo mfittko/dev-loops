@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { normalizeCliRepoOption } from './cli.mjs';
 import { DEFAULT_HOST, DEFAULT_PORT } from './constants.mjs';
-import { formatInspectRunViewerUrl, listListeningPidsForPort } from './server.mjs';
+import { formatInspectRunViewerUrl, isMissingLsofError, listListeningPidsForPort } from './server.mjs';
 
 export const INSPECT_RUN_VIEWER_SURFACE_ID = 'inspect-run-viewer';
 export const INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH = '.pi/ui-servers/inspect-run-viewer.json';
@@ -16,9 +16,7 @@ function sleep(ms) {
 }
 
 function normalizeListenerDiscoveryError(error) {
-  const missingLsof = error?.code === 'ENOENT'
-    && (error?.path === 'lsof' || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? '')));
-  if (!missingLsof) {
+  if (!isMissingLsofError(error)) {
     return error;
   }
   return new Error('inspect-run viewer lifecycle requires lsof/POSIX support to inspect local listeners; install lsof or use the script fallback.');
@@ -366,6 +364,24 @@ export function createInspectRunViewerLifecycleManager({
     });
   }
 
+  // Returns the failed-stop result, or null after it removed the record. Signals only a live recorded pid that owns the port.
+  async function clearStaleRecord(snapshot) {
+    if (snapshot.record?.pid
+      && snapshot.listeners.includes(snapshot.record.pid)
+      && await isProcessAliveImpl(snapshot.record.pid)) {
+      const exited = await stopAndWait(snapshot.record);
+      if (!exited) {
+        return buildFailedStopResult({
+          record: snapshot.record,
+          recordPath: snapshot.recordPath,
+          detail: 'Managed inspect-run viewer stayed bound to the port after SIGTERM; keeping the stale record for manual cleanup.',
+        });
+      }
+    }
+    await removeManagedRecord(snapshot.recordPath);
+    return null;
+  }
+
   async function startFresh({ repoRoot, requestedRepo }) {
     const launchArgs = buildLaunchArgs(requestedRepo);
     const recordPath = path.join(repoRoot, INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH);
@@ -482,24 +498,10 @@ export function createInspectRunViewerLifecycleManager({
         }
         await removeManagedRecord(snapshot.recordPath);
       } else if (snapshot.state === 'stale_record') {
-        if (snapshot.record?.pid
-          && snapshot.listeners.includes(snapshot.record.pid)
-          && await isProcessAliveImpl(snapshot.record.pid)) {
-          const exited = await stopAndWait(snapshot.record);
-          if (!exited) {
-            return {
-              ...buildFailedStopResult({
-                record: snapshot.record,
-                recordPath: snapshot.recordPath,
-                detail: 'Managed inspect-run viewer stayed bound to the port after SIGTERM; keeping the stale record for manual cleanup.',
-              }),
-              startedFresh: false,
-              reusedExisting: false,
-              resumedExisting: false,
-            };
-          }
+        const failed = await clearStaleRecord(snapshot);
+        if (failed) {
+          return { ...failed, startedFresh: false, reusedExisting: false, resumedExisting: false };
         }
-        await removeManagedRecord(snapshot.recordPath);
       }
 
       return maybeOpenBrowser(await startFresh({ repoRoot, requestedRepo }));
@@ -609,19 +611,10 @@ export function createInspectRunViewerLifecycleManager({
       }
 
       if (snapshot.state === 'stale_record') {
-        if (snapshot.record?.pid
-          && snapshot.listeners.includes(snapshot.record.pid)
-          && await isProcessAliveImpl(snapshot.record.pid)) {
-          const exited = await stopAndWait(snapshot.record);
-          if (!exited) {
-            return buildFailedStopResult({
-              record: snapshot.record,
-              recordPath: snapshot.recordPath,
-              detail: 'Managed inspect-run viewer stayed bound to the port after SIGTERM; keeping the stale record for manual cleanup.',
-            });
-          }
+        const failed = await clearStaleRecord(snapshot);
+        if (failed) {
+          return failed;
         }
-        await removeManagedRecord(snapshot.recordPath);
         const listeners = await listListeningPids(snapshot.record?.port ?? DEFAULT_PORT);
         return {
           state: listeners.length > 0 ? 'conflict_unmanaged_listener' : 'stopped',
@@ -671,19 +664,10 @@ export function createInspectRunViewerLifecycleManager({
         }
         await removeManagedRecord(snapshot.recordPath);
       } else if (snapshot.state === 'stale_record') {
-        if (snapshot.record?.pid
-          && snapshot.listeners.includes(snapshot.record.pid)
-          && await isProcessAliveImpl(snapshot.record.pid)) {
-          const exited = await stopAndWait(snapshot.record);
-          if (!exited) {
-            return buildFailedStopResult({
-              record: snapshot.record,
-              recordPath: snapshot.recordPath,
-              detail: 'Managed inspect-run viewer stayed bound to the port after SIGTERM; keeping the stale record for manual cleanup.',
-            });
-          }
+        const failed = await clearStaleRecord(snapshot);
+        if (failed) {
+          return failed;
         }
-        await removeManagedRecord(snapshot.recordPath);
       }
 
       const restarted = await startFresh({ repoRoot, requestedRepo: restartRepo });
