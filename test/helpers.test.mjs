@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "bun:test";
 import { ensureWritableNpmCacheEnv, makeJsonGhStub, runNode, withTempDir } from "./_helpers.mjs";
@@ -69,3 +70,23 @@ test("runNode preserves child termination signals in its result and stderr", asy
     assert.equal(result.stderr, "context without newline\nrunNode: child terminated by signal SIGTERM\n");
   }, { prefix: "run-node-signal-" });
 });
+
+test("a test that calls gh without a stub fails with the call text, in every file of a parallel worker", async () => {
+  await withTempDir(async (directory) => {
+    const tmp = path.join(directory, "tmp");
+    fs.mkdirSync(tmp);
+    const files = ["a", "b", "c", "d"].map((name) => path.join(directory, `${name}.test.mjs`));
+    const source = 'import { spawnSync } from "node:child_process";\nimport { test } from "bun:test";\ntest("ignores the refusal", () => { spawnSync("gh", ["pr", "view", "7"]); });\n';
+    for (const file of files) await writeFile(file, source);
+    await writeFile(files[0], `${source}test("calls no gh", () => {});\n`);
+    const preload = path.resolve(import.meta.dirname, "_gh-call-log-preload.mjs");
+    const run = spawnSync(process.execPath, ["test", "--preload", preload, "--parallel=2", "--no-isolate", ...files], {
+      cwd: directory, encoding: "utf8", timeout: 20_000, env: { ...process.env, TMPDIR: tmp },
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /called gh without a stub \(use writeGhStub or makeGhMock[^\n]*\ngh pr view 7\n/);
+    assert.match(run.stderr, /^ 1 pass$/m);
+    assert.match(run.stderr, /^ 4 fail$/m);
+    assert.deepEqual(fs.readdirSync(tmp).filter((name) => name.startsWith("devloops-gh-call-log-")), []);
+  });
+}, 30_000);
