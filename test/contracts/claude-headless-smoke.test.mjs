@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { withTempDir, writeGhStub } from "../_helpers.mjs";
 
 // #775: headless entry + read-only info smoke. CI exercises the read-only path and the entry's
 // --dry-run (the live `claude -p` agent run needs an API key and is out of CI scope).
@@ -11,24 +12,27 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const PI_IMPORT_RE = /\b(?:from|import)\s+['"]@earendil-works\/pi-[^'"]+['"]|\bimport\(\s*['"]@earendil-works\/pi-/;
 
-function runNode(scriptRel, args) {
-  return spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, scriptRel), ...args], { cwd: repoRoot, encoding: "utf8" });
+function runNode(scriptRel, args, env = process.env) {
+  return spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, scriptRel), ...args], { cwd: repoRoot, encoding: "utf8", env });
 }
 
-test("headless-info-smoke runs the offline read-only status path and exits 0 (no GitHub auth, Pi-free)", () => {
+test("headless-info-smoke runs the offline read-only status path and exits 0 (no GitHub auth, Pi-free)", async () => {
   // Run with GitHub auth env explicitly removed to prove the default smoke is secret-free
   // (hermetic CI verify job has no token); the default path is `dev-loops status` (offline).
   const env = { ...process.env };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
-  const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mjs")], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    env,
+  await withTempDir(async (dir) => {
+    const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
+    const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mjs")], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...env, ...ghEnv },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /dev-loops status:/);
+    assert.match(res.stdout, /"ok":true,"smoke":"headless-info"/);
   });
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /dev-loops status:/);
-  assert.match(res.stdout, /"ok":true,"smoke":"headless-info"/);
 });
 
 test("headless-dev-loop --dry-run prints a claude -p invocation carrying DEVLOOPS_RUN_ID, without spawning claude", () => {
@@ -45,10 +49,13 @@ test("headless-dev-loop --dry-run prints a claude -p invocation carrying DEVLOOP
   assert.equal(res.stderr, "", "dry-run should not warn/persist");
 });
 
-test("headless-info-smoke --loop-info without a target fails fast (no hidden issue default)", () => {
-  const res = runNode("scripts/claude/headless-info-smoke.mjs", ["--loop-info"]);
-  assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /--loop-info requires an explicit --issue/);
+test("headless-info-smoke --loop-info without a target fails fast (no hidden issue default)", async () => {
+  await withTempDir(async (dir) => {
+    const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
+    const res = runNode("scripts/claude/headless-info-smoke.mjs", ["--loop-info"], { ...process.env, ...ghEnv });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--loop-info requires an explicit --issue/);
+  });
 });
 
 test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
