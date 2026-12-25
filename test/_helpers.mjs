@@ -399,11 +399,11 @@ export function initGitFixture(dir, { remote, branch, commit = "init" } = {}) {
 }
 
 // Merge a base branch that holds its own commit into the checked-out branch, as a base refresh does.
-export function mergeBaseBranch(dir, name = "base") {
-  runGitFixture(dir, ["switch", "-q", "-c", name]);
+export function mergeBaseBranch(dir) {
+  runGitFixture(dir, ["switch", "-q", "-c", "base"]);
   runGitFixture(dir, ["commit", "-q", "--allow-empty", "-m", "base work"]);
   runGitFixture(dir, ["switch", "-q", "-"]);
-  runGitFixture(dir, ["merge", "-q", "--no-ff", "-m", "merge base", name]);
+  runGitFixture(dir, ["merge", "-q", "--no-ff", "-m", "merge base", "base"]);
 }
 
 // A real commit outside the history of HEAD, as the old head of a rebased branch is.
