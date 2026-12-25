@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -2315,16 +2315,8 @@ export function resolveRefinementConfig(config, key) {
       : null;
   }
 
-  if (key === "fanOut") {
-    return config?.refinement?.fanOut ?? DEFAULT_REFINEMENT_CONFIG.fanOut;
-  }
-
-  if (key === "mode") {
-    return config?.refinement?.mode ?? DEFAULT_REFINEMENT_CONFIG.mode;
-  }
-
-  if (key === "maxCopilotRounds") {
-    return config?.refinement?.maxCopilotRounds ?? DEFAULT_REFINEMENT_CONFIG.maxCopilotRounds;
+  if (key === "fanOut" || key === "mode" || key === "maxCopilotRounds") {
+    return config?.refinement?.[key] ?? DEFAULT_REFINEMENT_CONFIG[key];
   }
 
   if (key === "stopOnLowSignal") {
@@ -3424,7 +3416,7 @@ export function resolveReviewProportionality(config, gate, {
  * @returns {{ recommendedAngles: string[] | null, skippedAngles: string[], reasons: Record<string,string>, dynamicAnglesActive: boolean, addedAngles: string[], addedReasons: Record<string,string> }}
  */
 export async function resolveGateAnglesDynamic(config, gate, options = {}) {
-  const result = await selectGateAnglesDynamic(config, gate, options);
+  const result = selectGateAnglesDynamic(config, gate, options);
   if (!Array.isArray(result.recommendedAngles)) return result;
   // Config-disabled angles never reach the pool, so record each as a dropped
   // entry; no angle drop is silent.
@@ -3441,10 +3433,9 @@ export async function resolveGateAnglesDynamic(config, gate, options = {}) {
 // Security-seam override shared by the explicit, tier and static paths: on a
 // seam diff, threat-model is added past `enabled: false` and recorded as an
 // added angle so the override is never silent.
-async function applySeamOverride(config, gate, diff, result, seamFirstRound) {
+function applySeamOverride(config, gate, diff, result, seamFirstRound) {
   const { recommendedAngles, skippedAngles, reasons } = result;
   if (!diff || !seamFirstRound || !SEAM_GATES.has(gate) || recommendedAngles.includes(SECURITY_SEAM_ANGLE)) return result;
-  const { analyzeDiff } = await import("../analysis/diff-analyzer.mjs");
   const seamCategories = analyzeDiff({
     nameStatusOutput: diff.nameStatusOutput,
     diffOutput: diff.diffOutput,
@@ -3462,7 +3453,7 @@ async function applySeamOverride(config, gate, diff, result, seamFirstRound) {
   };
 }
 
-async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" } = {}) {
+function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" } = {}) {
   // Tier scope facts: changedFiles/filesChanged from T0, linesChanged from T1's
   // real added+deleted count (analyzeDiff's inferred-category path reports a
   // fake 0 for an unambiguous docs-only diff — see analyzeT1/analyzeDiff).
@@ -3470,9 +3461,9 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   let filesChanged;
   let linesChanged;
   let prosePresent = false;
+  let rules;
   if (diff) {
-    const { analyzeT0, analyzeT1 } = await import("../analysis/diff-analyzer.mjs");
-    const rules = resolveClassifyRules(config);
+    rules = resolveClassifyRules(config);
     const t0 = analyzeT0(diff.nameStatusOutput, rules);
     // AC5: a rename row feeds BOTH endpoints, matching the `--no-renames` readers
     // in resolve-gate-dispatch and detect-change-scope (analyzeT0 keeps only the destination).
@@ -3500,30 +3491,24 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const floorFired = plan !== null && (
     plan.floors.riskPath || plan.floors.sizeOutcome || plan.floors.ambiguity || plan.floors.unclassifiable
   );
+  const staticResult = (recommendedAngles) => ({
+    recommendedAngles,
+    skippedAngles: [],
+    reasons: {},
+    dynamicAnglesActive: false,
+    addedAngles: [],
+    addedReasons: {},
+  });
   // A fired floor refuses an explicit --angles override. Selection falls
   // through to the same tier/dynamic best-effort path as every other diff.
   // An explicit --angles set still gets the security-seam override.
   // An explicit empty set is returned unchanged so the writer's empty-selection
   // refusal still fires; the seam override must not turn it into a non-empty set.
   if (Array.isArray(explicitAngles) && !floorFired && explicitAngles.length === 0) {
-    return {
-      recommendedAngles: [],
-      skippedAngles: [],
-      reasons: {},
-      dynamicAnglesActive: false,
-      addedAngles: [],
-      addedReasons: {},
-    };
+    return staticResult([]);
   }
   if (Array.isArray(explicitAngles) && !floorFired) {
-    return applySeamOverride(config, gate, diff, {
-      recommendedAngles: [...explicitAngles],
-      skippedAngles: [],
-      reasons: {},
-      dynamicAnglesActive: false,
-      addedAngles: [],
-      addedReasons: {},
-    }, seamFirstRound);
+    return applySeamOverride(config, gate, diff, staticResult([...explicitAngles]), seamFirstRound);
   }
   const tierResult = resolveGateTier(config, gate, { changedFiles, filesChanged, linesChanged, hasFullLabel });
   if (tierResult.tier) {
@@ -3550,20 +3535,13 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const gateConfig = resolveGateConfig(config, gate);
   const staticAngles = resolveGateAngles(config, gate);
   if (staticAngles === null) {
-    return { recommendedAngles: null, skippedAngles: [], reasons: {}, dynamicAnglesActive: false, addedAngles: [], addedReasons: {} };
+    return staticResult(null);
   }
 
   if (!gateConfig.dynamicAngles || !diff) {
     // No diff to select on (a thin briefing) or dynamic resolution explicitly
     // disabled by config: the static pool.
-    return applySeamOverride(config, gate, diff, {
-      recommendedAngles: staticAngles,
-      skippedAngles: [],
-      reasons: {},
-      dynamicAnglesActive: false,
-      addedAngles: [],
-      addedReasons: {},
-    }, seamFirstRound);
+    return applySeamOverride(config, gate, diff, staticResult(staticAngles), seamFirstRound);
   }
 
   // Split into mandatory (always run) and candidate pool (dynamic selection)
@@ -3572,18 +3550,16 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const candidatePool = staticAngles.filter(a => !mandatory.has(a));
 
   // Dynamic resolution
-  const { analyzeDiff } = await import("../analysis/diff-analyzer.mjs");
   const analysis = analyzeDiff({
     nameStatusOutput: diff.nameStatusOutput,
     diffOutput: diff.diffOutput,
-    rules: resolveClassifyRules(config),
+    rules,
   });
 
   const categories = [...new Set(analysis.t1?.changeCategories ?? [])];
   // File kinds present in the diff, to honor a consumer angle's `kinds`
   // binding. classifyFile is the same classifier the categories above derive
   // from, so this adds no new classification surface.
-  const rules = resolveClassifyRules(config);
   const fileKinds = [...new Set((analysis.t0?.files ?? []).map((f) => classifyFile(f, rules)))];
 
   // excludeAngles is a hard ceiling: computed once and reused both to cap the
@@ -3658,20 +3634,8 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
  * @returns {string|boolean}
  */
 export function resolveWorkflowConfig(config, key) {
-  if (key === "asyncStartMode") {
-    return config?.workflow?.asyncStartMode ?? DEFAULT_WORKFLOW_CONFIG.asyncStartMode;
-  }
-
-  if (key === "requireRetrospective") {
-    return config?.workflow?.requireRetrospective ?? DEFAULT_WORKFLOW_CONFIG.requireRetrospective;
-  }
-
-  if (key === "requireDraftFirst") {
-    return config?.workflow?.requireDraftFirst ?? DEFAULT_WORKFLOW_CONFIG.requireDraftFirst;
-  }
-
-  if (key === "devModeDefault") {
-    return config?.workflow?.devModeDefault ?? DEFAULT_WORKFLOW_CONFIG.devModeDefault;
+  if (key === "asyncStartMode" || key === "requireRetrospective" || key === "requireDraftFirst" || key === "devModeDefault") {
+    return config?.workflow?.[key] ?? DEFAULT_WORKFLOW_CONFIG[key];
   }
 
   if (key === "stallDetection") {
