@@ -16,7 +16,7 @@ dev-loops reaches the outside world through a small set of seams. GitHub is reac
 
 Type: `flowchart`
 
-The diagram shows each external system and the module family that reaches it. The insight is that GitHub and Copilot share one exit point, the `gh` binary, and most callers spawn it through `runChild` in `packages/core/src/github/run-child.mjs` (re-exported by `cli/primitives.mjs`), so auth, rate limits and test doubles are handled at one seam. The raw issue reads live in `packages/core/src/github/issue-reads.mjs` and the raw CI reads in `packages/core/src/github/ci-reads.mjs`; both import only the transport, and the dev-loops callers apply the policy to their results. The issue and comment writes live in `packages/core/src/github/issue-writes.mjs`, which also imports only the transport; the dev-loops callers apply their guards before a write. `grep -l runChild scripts/github/*.mjs | wc -l` gives 54 scripts and `grep -lE 'github/gh(\.mjs)?"' scripts/github/*.mjs | wc -l` gives 20 scripts that import the `gh.mjs` helpers. Derived from `packages/core/src/cli/primitives.mjs`, `packages/core/src/github/gh.mjs`, `packages/core/src/github/issue-ops.mjs`, `packages/core/src/github/issue-reads.mjs`, `packages/core/src/github/issue-writes.mjs`, `packages/core/src/github/ci-reads.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `scripts/github/request-copilot-review.mjs`, `scripts/claude/headless-dev-loop.mjs`, `packages/core/src/github/run-child.mjs`, `extension/pi-extension-adapter.ts` and `packages/core/src/loop/codex-execution-evidence.mjs`.
+The diagram shows each external system and the module family that reaches it. The insight is that GitHub and Copilot share one exit point, the `gh` binary, and most callers spawn it through `runChild` in `packages/core/src/github/run-child.mjs` (re-exported by `cli/primitives.mjs`), so auth, rate limits and test doubles are handled at one seam. The shared raw reads of pull requests, review threads, comments and reviews live in `packages/core/src/github/pr-reads.mjs`; they return the text of every author, and the calling script filters by trust. Some scripts still make these reads with direct `gh` calls, for example `scripts/github/detect-checkpoint-evidence.mjs`. The raw issue reads live in `packages/core/src/github/issue-reads.mjs` and the raw CI reads in `packages/core/src/github/ci-reads.mjs`; both import only the transport, and the dev-loops callers apply the policy to their results. The issue and comment writes live in `packages/core/src/github/issue-writes.mjs`, which also imports only the transport; the dev-loops callers apply their guards before a write. `grep -l runChild scripts/github/*.mjs | wc -l` gives 53 scripts and `grep -lE 'github/gh(\.mjs)?"' scripts/github/*.mjs | wc -l` gives 20 scripts that import the `gh.mjs` helpers. Derived from `packages/core/src/cli/primitives.mjs`, `packages/core/src/github/gh.mjs`, `packages/core/src/github/pr-reads.mjs`, `packages/core/src/github/issue-ops.mjs`, `packages/core/src/github/issue-reads.mjs`, `packages/core/src/github/issue-writes.mjs`, `packages/core/src/github/ci-reads.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `scripts/github/request-copilot-review.mjs`, `scripts/claude/headless-dev-loop.mjs`, `packages/core/src/github/run-child.mjs`, `extension/pi-extension-adapter.ts` and `packages/core/src/loop/codex-execution-evidence.mjs`.
 
 ```mermaid
 flowchart LR
@@ -24,6 +24,7 @@ flowchart LR
     RC["github/run-child runChild"]
     GH["github/gh.mjs"]
     IO["github/issue-ops"]
+    PR["github/pr-reads"]
     IR["github/issue-reads"]
     IW["github/issue-writes"]
     CR["github/ci-reads"]
@@ -40,6 +41,9 @@ flowchart LR
   SC --> RC
   TR --> IO
   IO --> RC
+  SC --> PR
+  PR --> GH
+  PR --> RC
   SC --> CR
   IO --> IR
   IR --> RC
@@ -296,14 +300,14 @@ mindmap
 
 Type: `pie`
 
-The chart shows how the GitHub wrapper scripts reach GraphQL. Most scripts use REST through `gh pr`, `gh issue` or `gh api`; GraphQL is reserved for review threads, project boards and cross-checks. Scripts can also reach GraphQL indirectly through imported core modules, which this count does not see. Counts come from `ls scripts/github/*.mjs | wc -l` (94), `grep -l '"graphql"' scripts/github/*.mjs | wc -l` (10) and `grep -lE '"graphql"|ghGraphql' scripts/github/*.mjs | wc -l` (12). Derived from `scripts/github/`.
+The chart shows how the GitHub wrapper scripts reach GraphQL. Most scripts use REST through `gh pr`, `gh issue` or `gh api`; GraphQL is reserved for review threads, project boards and cross-checks. Scripts can also reach GraphQL indirectly through imported core modules, which this count does not see. Counts come from `ls scripts/github/*.mjs | wc -l` (100), `grep -l '"graphql"' scripts/github/*.mjs | wc -l` (8) and `grep -lE '"graphql"|ghGraphql' scripts/github/*.mjs | wc -l` (10). Derived from `scripts/github/`.
 
 ```mermaid
 pie showData
   title "scripts/github/*.mjs by direct GraphQL use"
-  "literal graphql argument" : 10
+  "literal graphql argument" : 8
   "ghGraphql helper only" : 2
-  "neither" : 82
+  "neither" : 90
 ```
 
 <a id="d81"></a>
@@ -366,7 +370,7 @@ classDiagram
 
 Type: `sequenceDiagram`
 
-The diagram shows the seven hook registrations the plugin installs and when Claude Code fires them. PreToolUse hooks can deny a tool call. The approval guard runs first on Bash, Read, Edit, Write, NotebookEdit, Grep, Glob and MCP calls and denies a call that names the merge approval record. The answers guard denies an AskUserQuestion approval question that carries a pre-filled `answers` map, and the AskUserQuestion PostToolUse hook records the operator's yes answer. The SubagentStop guard refuses a stop with exit 2 when a worktree under `tmp/worktrees/` is dirty. The bash gate denies raw `gh pr create`, raw `gh pr merge`, raw PR-body writes, raw comment writes and `git stash`. Counts come from `.claude/hooks/hooks.json` (7 registrations) and `ls .claude/hooks/*.mjs | wc -l` (17 files: 7 hooks and 10 helper modules). Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
+The diagram shows the seven hook registrations the plugin installs and when Claude Code fires them. PreToolUse hooks can deny a tool call. The approval guard runs first on Bash, Read, Edit, Write, NotebookEdit, Grep, Glob and MCP calls and denies a call that names the merge approval record. The answers guard denies an AskUserQuestion approval question that carries a pre-filled `answers` map, and the AskUserQuestion PostToolUse hook records the operator's yes answer. The SubagentStop guard refuses a stop with exit 2 when a worktree under `tmp/worktrees/` is dirty. The bash gate denies raw `gh pr create`, raw `gh pr merge`, raw PR-body writes, raw comment writes and `git stash`. Counts come from `.claude/hooks/hooks.json` (7 registrations) and `ls .claude/hooks/*.mjs | wc -l` (18 files: 7 hooks and 11 helper modules). Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
 
 ```mermaid
 sequenceDiagram

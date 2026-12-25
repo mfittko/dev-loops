@@ -1,56 +1,15 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { LIST_REVIEW_THREADS_QUERY, readReviewThreads } from "@dev-loops/core/github/pr-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isTrustedGraphqlComment, UNTRUSTED_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { authorMatchesFilter } from "./_review-thread-mutations.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
-// Dedicated query: unlike capture-review-threads.mjs's REVIEW_THREADS_QUERY
-// (which fetches ALL comments per thread), this tool needs only the FIRST
-// comment per thread (the reply-resolve target), so the smaller page keeps
-// listings cheap. Both queries paginate past 100 threads.
-export const LIST_REVIEW_THREADS_QUERY = [
-  "query($owner: String!, $name: String!, $pr: Int!, $after: String) {",
-  "  repository(owner: $owner, name: $name) {",
-  "    pullRequest(number: $pr) {",
-  "      reviewThreads(first: 25, after: $after) {",
-  "        pageInfo {",
-  "          hasNextPage",
-  "          endCursor",
-  "        }",
-  "        nodes {",
-  "          id",
-  "          isResolved",
-  "          isOutdated",
-  "          path",
-  "          line",
-  "          comments(first: 100) {",
-  "            pageInfo {",
-  "              hasNextPage",
-  "            }",
-  "            nodes {",
-  "              databaseId",
-  "              body",
-  "              authorAssociation",
-  "              viewerDidAuthor",
-  "              pullRequestReview {",
-  "                state",
-  "              }",
-  "              author {",
-  "                login",
-  "                __typename",
-  "              }",
-  "            }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
+export { LIST_REVIEW_THREADS_QUERY };
 
 // Bounded excerpt so a listing over many threads stays scannable; full body
 // text is available from capture-review-threads.mjs when actually needed.
@@ -165,25 +124,6 @@ export function parseListReviewThreadsCliArgs(argv) {
   return options;
 }
 
-function buildQueryArgs({ owner, name, pr, after }) {
-  const args = [
-    "api",
-    "graphql",
-    "--field",
-    `owner=${owner}`,
-    "--field",
-    `name=${name}`,
-    "--field",
-    `pr=${pr}`,
-    "--field",
-    `query=${LIST_REVIEW_THREADS_QUERY}`,
-  ];
-  if (typeof after === "string" && after.length > 0) {
-    args.push("--field", `after=${after}`);
-  }
-  return args;
-}
-
 function readThreadsConnection(payload) {
   const connection = payload?.data?.repository?.pullRequest?.reviewThreads;
   if (!connection || typeof connection !== "object") {
@@ -254,41 +194,21 @@ export async function fetchAllReviewThreadsWithSkips(
   { repo, pr },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild, bodyMax = BODY_EXCERPT_MAX_CHARS } = {},
 ) {
-  const { owner, name } = parseRepoSlug(repo);
+  const nodes = await readReviewThreads({ repo, pr }, {
+    query: LIST_REVIEW_THREADS_QUERY,
+    // 10k threads at 25/page, the same thread ceiling as capture-review-threads.mjs.
+    maxPages: 400,
+    readPage: readThreadsConnection,
+    env,
+    ghCommand,
+    runChild,
+  });
   const threads = [];
   const skipped = [];
-  let after = null;
-  let pages = 0;
-  // 10k threads at 25/page (25 threads x 100 comments bounds each response; same thread ceiling as capture-review-threads.mjs), so a
-  // payload cycling cursors or inventing fresh ones forever fails closed.
-  const MAX_PAGES = 400;
-  while (true) {
-    if (pages >= MAX_PAGES) {
-      throw new Error(`Invalid review-threads GraphQL payload: pagination exceeded ${MAX_PAGES} pages without completing`);
-    }
-    pages += 1;
-    const result = await runChild(ghCommand, buildQueryArgs({ owner, name, pr, after }), env);
-    if (result.code !== 0) {
-      const detail = result.stderr.trim() || `exit code ${result.code}`;
-      throw new Error(`gh command failed: ${detail}`);
-    }
-    const payload = parseJsonText(result.stdout);
-    const { nodes, hasNextPage, endCursor } = readThreadsConnection(payload);
-    for (const node of nodes) {
-      const normalized = normalizeThreadNode(node, bodyMax);
-      if (normalized.skipped) skipped.push(normalized.skipped);
-      else threads.push(normalized);
-    }
-    if (!hasNextPage) {
-      break;
-    }
-    if (!endCursor) {
-      throw new Error("Invalid review-threads GraphQL payload: pageInfo.hasNextPage is true but endCursor is missing");
-    }
-    if (endCursor === after) {
-      throw new Error("Invalid review-threads GraphQL payload: pagination did not advance (endCursor repeated)");
-    }
-    after = endCursor;
+  for (const node of nodes) {
+    const normalized = normalizeThreadNode(node, bodyMax);
+    if (normalized.skipped) skipped.push(normalized.skipped);
+    else threads.push(normalized);
   }
   return { threads, skipped };
 }
