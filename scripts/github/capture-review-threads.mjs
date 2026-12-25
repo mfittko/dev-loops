@@ -11,53 +11,11 @@ import {
 } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { readReviewThreads, REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
 import { isGhBinaryMissing, restGraphqlJson } from "./_gh-rest-fallback.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-export const REVIEW_THREADS_QUERY = [
-  "query($owner: String!, $name: String!, $pr: Int!, $after: String) {",
-  "  repository(owner: $owner, name: $name) {",
-  "    pullRequest(number: $pr) {",
-  "      reviewThreads(first: 100, after: $after) {",
-  "        pageInfo {",
-  "          hasNextPage",
-  "          endCursor",
-  "        }",
-  "        nodes {",
-  "          id",
-  "          isResolved",
-  "          isOutdated",
-  "          path",
-  "          line",
-  "          comments(first: 100) {",
-  "            pageInfo {",
-  "              hasNextPage",
-  "            }",
-  "            nodes {",
-  "              id",
-  "              databaseId",
-  "              body",
-  "              createdAt",
-  "              authorAssociation",
-  "              viewerDidAuthor",
-  "              pullRequestReview {",
-  "                id",
-  "                body",
-  "                state",
-  "              }",
-  "              author {",
-  "                login",
-  "                __typename",
-  "              }",
-  "            }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
+export { REVIEW_THREADS_QUERY };
 const HELP = `Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>]
 Capture review threads from a GitHub PR or from a local JSON snapshot.
 Modes:
@@ -215,68 +173,18 @@ function readThreadsConnection(payload) {
 // threads"). Returns the merged raw thread-node array, which the parsers accept
 // directly.
 export async function fetchGithubReviewThreadsPayload(
-  { repo, pr },
+  target,
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
-  const { owner, name } = parseRepoSlug(repo);
-  const nodes = [];
-  let after = null;
-  let useRestFallback = false;
-  let pages = 0;
-  while (true) {
-    if (pages >= MAX_REVIEW_THREAD_PAGES) {
-      throw new Error(`Invalid review-threads GraphQL payload: pagination exceeded ${MAX_REVIEW_THREAD_PAGES} pages without completing`);
-    }
-    let payload;
-    if (useRestFallback) {
-      payload = await restGraphqlJson(REVIEW_THREADS_QUERY, { owner, name, pr, after }, env);
-    } else {
-      const args = [
-        "api",
-        "graphql",
-        "--field",
-        `owner=${owner}`,
-        "--field",
-        `name=${name}`,
-        "--field",
-        `pr=${pr}`,
-        "--field",
-        `query=${REVIEW_THREADS_QUERY}`,
-      ];
-      if (typeof after === "string" && after.length > 0) {
-        args.push("--field", `after=${after}`);
-      }
-      let result;
-      try {
-        result = await runChild(ghCommand, args, env);
-      } catch (error) {
-        if (isGhBinaryMissing(error)) {
-          useRestFallback = true;
-          continue;
-        }
-        throw error;
-      }
-      if (result.code !== 0) {
-        const detail = result.stderr.trim() || `exit code ${result.code}`;
-        throw new Error(`gh command failed: ${detail}`);
-      }
-      payload = parseJsonText(result.stdout);
-    }
-    const page = readThreadsConnection(payload);
-    pages += 1;
-    nodes.push(...page.nodes);
-    if (!page.hasNextPage) {
-      break;
-    }
-    if (!page.endCursor) {
-      throw new Error("Invalid review-threads GraphQL payload: pageInfo.hasNextPage is true but endCursor is missing");
-    }
-    if (page.endCursor === after) {
-      throw new Error("Invalid review-threads GraphQL payload: pagination did not advance (endCursor repeated)");
-    }
-    after = page.endCursor;
-  }
-  return nodes;
+  return readReviewThreads(target, {
+    query: REVIEW_THREADS_QUERY,
+    maxPages: MAX_REVIEW_THREAD_PAGES,
+    readPage: readThreadsConnection,
+    fallback: { when: isGhBinaryMissing, read: restGraphqlJson },
+    env,
+    ghCommand,
+    runChild,
+  });
 }
 function createSuccessPayload(source, result, outputPath) {
   return {
