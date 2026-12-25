@@ -81,7 +81,8 @@ export function stripPiOnlyBlocks(body) {
  * Rewrite the Pi package-local CLI invocation into the Claude launcher form.
  * The Pi runtime sources invoke the CLI as `node <dev-loops-package-root>/cli/index.mjs`
  * (resolves unambiguously from the installed package). The Claude plugin does NOT bundle `cli/`,
- * so for the generated tree those tokens become `dev-loops-run cli/index.mjs`. The launcher
+ * `scripts/` or `skills/dev-loop/scripts/`, so for the generated tree `node <dev-loops-package-root>/<path>`
+ * becomes `dev-loops-run <path>`. The launcher
  * resolves a live dev-loops checkout first and otherwise the plugin's pinned installed package
  * (`.claude/package.json`), so the generator stays repository-agnostic. The Pi-only
  * package-root resolution note is removed separately by `stripPiOnlyBlocks`.
@@ -91,10 +92,9 @@ export function stripPiOnlyBlocks(body) {
  */
 export function rewriteCliInvocation(body) {
   return String(body)
-    .split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run cli/index.mjs")
-    .split("node <dev-loops-package-root>/scripts/").join("dev-loops-run scripts/")
-    // Only `<dir>/<file>` paths map to repo-root `scripts/<dir>/`; a top-level token is a skill-local
-    // script (e.g. skills/dev-loop/scripts/post-gate-verdict-fallback.mjs) the launcher cannot resolve.
+    .split("node <dev-loops-package-root>/").join("dev-loops-run ")
+    // Only `<dir>/<file>` paths map to repo-root `scripts/<dir>/`; sources name a skill-local script
+    // by its full package path, which the line above covers.
     .replace(/node <resolved-skill-scripts>\/(?=[^/\s`]+\/)/g, "dev-loops-run scripts/")
     // A source link `agents/<name>.agent.md` names the generated `.claude/agents/<name>.md` in the mirror.
     .replace(/(agents\/[a-z0-9-]+)\.agent\.md(?=[)#])/g, "$1.md");
