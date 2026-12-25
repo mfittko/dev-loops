@@ -328,8 +328,6 @@ const rollupPr = (mergeStateStatus, statusCheckRollup) => ({
 // wiring (statusCheckRollup requested + forwarded) and the UNSTABLE branch.
 // `rules` answers GET repos/<repo>/rules/branches/main; null makes the call fail.
 async function runPrInfoWithRollup(mergeStateStatus, statusCheckRollup, rules = [], extraArgs = []) {
-  const { runCli } = await import("../../scripts/loop/info.mjs");
-  let stdout = "";
   const gh = (args) => {
     if (args[0] === "api" && args[1] === `repos/${ROLLUP_REPO}/rules/branches/main?per_page=100` && rules !== null) {
       return JSON.stringify(rules);
@@ -344,12 +342,8 @@ async function runPrInfoWithRollup(mergeStateStatus, statusCheckRollup, rules = 
     }
     throw new Error(`stub: unexpected gh ${args.join(" ")}`);
   };
-  await runCli(["--pr", "42", "--repo", ROLLUP_REPO, ...extraArgs], {
-    stdout: { write: (chunk) => { stdout += chunk; } },
-    gh,
-    readback: () => { throw new Error("stub: no handoff or gate readback"); },
-  });
-  return { stdout };
+  const readback = () => { throw new Error("stub: no handoff or gate readback"); };
+  return { stdout: await runPrCli(extraArgs, readback, { pr: "42", repo: ROLLUP_REPO, gh }) };
 }
 
 // A real process run with a gh on PATH, so the gate detector child fails for real.
@@ -977,12 +971,16 @@ test("formatPrSummary prints a multi-line gate readback error on one line and no
   assert.doesNotMatch(out, /continue to pre_approval_gate|Next:/);
 });
 
-async function runPrCli(extraArgs, readback) {
+async function runPrCli(extraArgs, readback, {
+  pr = "2586",
+  repo = "o/r",
+  gh = () => JSON.stringify({ number: 2586, title: "t", state: "CLOSED" }),
+} = {}) {
   const { runCli } = await import("../../scripts/loop/info.mjs");
   let out = "";
-  await runCli(["--pr", "2586", "--repo", "o/r", ...extraArgs], {
+  await runCli(["--pr", pr, "--repo", repo, ...extraArgs], {
     stdout: { write: (chunk) => { out += chunk; } },
-    gh: () => JSON.stringify({ number: 2586, title: "t", state: "CLOSED" }),
+    gh,
     readback,
   });
   return out;
