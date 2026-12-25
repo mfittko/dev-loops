@@ -1,4 +1,4 @@
-// Regression: the writer's CLI entry with --provenance must not deadlock.
+// Regression: the writer's CLI entry must not deadlock when it records provenance.
 //
 // Recording provenance makes the writer read this round's dispatch membership
 // from the keyed gate-context artifact. That path builder lives in
@@ -22,7 +22,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
 const HEAD_SHA = "a1".repeat(20);
@@ -44,10 +44,14 @@ const DEVLOOPS = [
   "",
 ].join("\n");
 
-test("CLI entry with --provenance writes the ledger instead of deadlocking on an import cycle", async () => {
+test("CLI entry with a keyed fan-in ledger records its provenance instead of deadlocking on an import cycle", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-cli-provenance-"));
   try {
     await writeFile(path.join(repoRoot, ".devloops"), DEVLOOPS, "utf8");
+    await seedFaninProvenance({
+      repo: REPO, pr: 42, gate: "draft_gate", headSha: HEAD_SHA, verdict: "clean",
+      provenance: { distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "reviewer-1" }] },
+    }, { repoRoot });
     const result = await runNodeHelper(writeGateFindingsLogScript, [
       "--repo", REPO,
       "--pr", "42",
@@ -55,7 +59,7 @@ test("CLI entry with --provenance writes the ledger instead of deadlocking on an
       "--head-sha", HEAD_SHA,
       "--verdict", "clean",
       "--findings", JSON.stringify([{ severity: "low", angle: "scope", summary: "a low finding" }]),
-      "--provenance", JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "reviewer-1" }] }),
+      "--execution-mode", "fanout_fanin",
       "--tmp-root", repoRoot,
     ], { cwd: repoRoot, execPath: Bun.which("node") ?? "node" });
 

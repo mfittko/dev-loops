@@ -16,7 +16,7 @@
  * with no edge between them, so that cycle cannot come back.
  *
  * Regression coverage: test/github/write-gate-findings-log-cli-provenance.test.mjs
- * spawns the writer as a CLI child under Node with --provenance (the whole
+ * spawns the writer as a CLI child under Node with a keyed fan-in ledger that supplies provenance (the whole
  * existing suite imports the modules, which is exactly the blind spot that let
  * the cycle ship).
  */
