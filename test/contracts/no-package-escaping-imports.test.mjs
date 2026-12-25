@@ -253,8 +253,8 @@ test("root package relative imports never resolve outside the shipped files set"
 // devDependency) but breaks the module graph in a consumer install that never
 // opted in. The packed-install smoke is the end-to-end proof, but it self-skips
 // on registry trouble — so pin the invariant hermetically too. A closed set of
-// two names needs no resolver: a static specifier is enough to flag.
-// Derived from the manifest, not hardcoded: a third optional peer added later
+// names needs no resolver: a static specifier is enough to flag.
+// Derived from the manifest, not hardcoded: an optional peer added later
 // is then guarded by this same check, which is the property the escaping-import
 // contract above is built on.
 async function readRootPackage() {
@@ -294,7 +294,7 @@ function optionalPeersOf(pkg) {
 // `^`-anchor with `m` also means only the FIRST import on a physical line is
 // seen, so a compact `import{a}from"x";import{b}from"y";` under-reports; the
 // shipped tree has no such line outside the vendored bundle (itself skipped).
-// The lookahead skips `import type`/`export type` statements: they are erased at load.
+// The lookahead skips `import type {`/`import type *` and their `export` twins: they are erased at load.
 const STATIC_SPECIFIER_RE = /^[ \t]*(?!(?:import|export)\s+type\s*[{*])(?:import\s*(?:[\w$*,{}\s]*?\bfrom\s*)?|export\s*[\w$*,{}\s]*?\bfrom\s*)["']([^"']+)["']/gm;
 
 test("shipped files never statically import an optional peer dependency", async () => {
@@ -506,6 +506,7 @@ test("STATIC_SPECIFIER_RE catches every static form and no dynamic one", () => {
   // Type-only statements are erased when the file loads.
   assert.deepEqual(specifiers('import type { A } from "@playwright/test";'), []);
   assert.deepEqual(specifiers('export type { A } from "@playwright/test";'), []);
+  assert.deepEqual(specifiers('import type from "@playwright/test";'), ["@playwright/test"]);
 
   // Multi-line binding lists, including the re-export twin — the dominant
   // multi-name style in this tree, and the shape a future dependency arrives
