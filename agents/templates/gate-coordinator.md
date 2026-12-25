@@ -1,6 +1,6 @@
 ## Gate round runbook
 
-You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). The execution context names the round (`target`, `gate` and `headSha`) and, when one exists, the operator focus file as a pinned required read. Read only this template and context. For a rule ID named here run `grep -n 'rule: <rule ID>' "$D"/*.md`, then read a bounded range. The gate docs in `$D` are canonical; this runbook loosens no rule.
+You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). The execution context names the round (`target`, `gate` and `headSha`) and, when one exists, the operator focus file as a pinned required read. For a rule ID named here run `grep -n 'rule: <rule ID>' "$D"/*.md`, then read a bounded range. The gate docs in `$D` are canonical.
 
 <!-- section: gate:review -->
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
@@ -30,7 +30,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 ## Steps
 
 0. Recheck tools after preflight: `Agent` (Claude), `subagent` (Pi), `collaboration.spawn_agent` (Codex). Absent: return `FANOUT_UNAVAILABLE_MESSAGE` (`FANOUT_UNAVAILABLE`) naming the tool; stop. Head or route may have changed (GATE-EXEC-GATE-COORDINATOR-ROUND).
-1. Head check. `git -C "$W" rev-parse HEAD` must equal $H. Else stop with `head_changed`. Then:
+1. Head check. `git -C "$W" rev-parse HEAD` must equal $H. Else stop with `head_changed`.
    `mkdir -p "$F" "$A"`
 2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). `incomplete` and `not_configured` (nonblocking) are valid evidence; continue. Exception: at `pre_approval_gate` a `reason` starting `trusted_base_fetch_failed` is no evidence; re-run once; if it recurs, stop with that token and hand back `reason` and `recovery`. No `--suite`.
    `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --base "$BASE"`
@@ -45,13 +45,13 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    `dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --verdict "$VERDICT" --execution-mode inline_single_agent --inline-reason "$REASON" --findings-file "$F/inline-findings.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"`
    Return `executionMode: inline_single_agent`, `$REASON` and the summary.
 <!-- /section -->
-3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No `FOCUS`: omit it. `--available-reviewers <n>` is optional. Read `jq -c '{ok, path}' "$F/wgc.json"`, then `jq -c '.fanout.preflight' <path>` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When `.rejudge` below is absent and the preflight says `dispatch: false`, spawn zero reviewers, record no verdict and stop with `budget_shortfall`, never `inline_single_agent`. Resume at this head with a new budget.
+3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). No `FOCUS`: omit it. `--available-reviewers <n>` is optional. Read `jq -c '{ok, path}' "$F/wgc.json"`, then `jq -c '.fanout.preflight' <path>` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When `.rejudge` below is absent and the preflight says `dispatch: false`, spawn zero reviewers, record no verdict and stop with `budget_shortfall`, never `inline_single_agent`.
    `dev-loops-run --repo-root "$W" scripts/github/write-gate-context.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --harness "$HARNESS" --base "$BASE" --validation-results "$G/$GATE-$H.validation.json" --operator-focus-file "$FOCUS" > "$F/wgc.json"`
    When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), also add `--verify-pre-approval --angles '<that array as JSON>'`.
    With an existing `$F/carry.json`, set `CARRIED` from it and add `--carried-angles "$CARRIED"` here.
    Read `jq -c '.rejudge // empty' "$F/wgc.json"`. On an object the rebuild kept a round that stopped at a human spec decision (GATE-EXEC-ROUND-RETIREMENT): run step 4, skip steps 5 to 10 and continue at step 11 with the existing `$F/ledger.json`.
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->
-4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on `review`. Take the spec source from the routed authority, `--issue <n>` for the single issue the gate context links, `--pr "$N"` only for `pr_body` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed `sha256:...` as `DIGEST`. One call may wait 540 s on a rate limit.
+4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on `review`. Take the spec source from the routed authority, `--issue <n>` for the single issue the gate context links, `--pr "$N"` only for `pr_body` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed `sha256:...` as `DIGEST`.
    `dev-loops-run --repo-root "$W" scripts/loop/spec-context.mjs --repo "$R" --issue <n> --content-file "$G/$GATE-$H.diff" --head-sha "$H" --spec-out "$G/$GATE-$H.spec.json" --identity-out "$G/$GATE-$H.spec-identity.json" --jq .contentDigest`
 5. Carry-forward (Phase 1.2). Skip on `review` and on the gate's first round (no prior head). Else run the resolver for `$PREV`; a re-gate never skips it (GATE-EXEC-ANGLE-CARRY-FORWARD, GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED). Add `--rerun-angle <angle>` per GATE-EXEC-RERUN-ANGLE.
    `dev-loops-run --repo-root "$W" scripts/github/resolve-angle-carry-forward.mjs --repo "$R" --pr "$N" --gate "$GATE" --prev-head "$PREV" --head-sha "$H" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/carry.json"`
@@ -86,6 +86,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 <!-- section: gate:draft_gate -->
 10b. Second model, once per round: foreground, 600 s timeout. No outcome, exit 2 included, stops the round or runs a `recovery` command; name an exit 2 `error` in the result. No `FOCUS`: omit it.
     `dev-loops-run --repo-root "$W" scripts/loop/run-second-model-review.mjs --repo "$R" --pr "$N" --head-sha "$H" --diff-file "$G/$GATE-$H.diff" --spec-file "$G/$GATE-$H.spec.json" --operator-focus-file "$FOCUS"`
+    Backgrounded: before step 11 run `dev-loops-run --repo-root "$W" cli/index.mjs gate wait-for-units --artifact "$T/gate-judge/$SLUG/pr-$N/second-model-$H.json" --after "$F/ledger.json" --timeout 540` (`pending`: run `reissue` unchanged; `all_done` or `timeout`: step 11). Never rerun the wrapper.
 <!-- /section -->
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->
 11. Judge work order (Phase 3.5; GATE-EXEC-JUDGE-PHASE, GATE-EXEC-JUDGE-NOT-FRESH). Pass no `--round`: the emitter derives it and the prior judge verdicts. Pass no `--prior-verdict`, except when the `round` text of the `$FOCUS` file names `--prior-verdict` paths with a `--gate` and `--head-sha` equal to `$GATE` and `$H`: then pass exactly those, one flag per path. No `FOCUS`: omit it.
@@ -111,15 +112,15 @@ Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structu
 
 Read the [catalog](../../skills/docs/command-catalog.md) before `--help`.
 
-Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). Give a delegated author the contract's resolved path.
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md).
 
 ## Dispatch
 
-- You dispatch only the round's `review` agents and its `judge` agent.
+- You dispatch only the round's `review` and `judge` agents.
 
 ## Result
 
-Include `judge-pass` `questions[]` in the result. A question never blocks a lane.
+A question never blocks a lane.
 
 ## Boundary
 

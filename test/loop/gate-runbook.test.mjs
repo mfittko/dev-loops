@@ -99,7 +99,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.deepEqual(names, [
     "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
-    "run-second-model-review", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
+    "run-second-model-review", "wait-for-units", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
@@ -444,7 +444,11 @@ test("the second-model wrapper runs once per round, only in the draft_gate secti
   // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
   assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
   assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery` command; name an exit 2 `error` in the result\./);
-  assert.match(source, /\nsecondModelError: step 10b, if present\n/);
+  // A review past 180 s is backgrounded on Claude Code: join its result file before the judge work order.
+  const join = runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order"));
+  assert.ok(join.includes('--artifact "$T/gate-judge/$SLUG/pr-$N/second-model-$H.json" --after "$F/ledger.json" --timeout 540'));
+  assert.match(join, /`all_done` or `timeout`: step 11\)\. Never rerun the wrapper\./);
+  assert.match(source,/\nsecondModelError: step 10b, if present\n/);
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {
