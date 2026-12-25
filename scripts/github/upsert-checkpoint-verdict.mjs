@@ -296,8 +296,9 @@ const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <nu
 The --findings-json structured per-angle path is preferred for --execution-mode fanout_fanin, except on --gate draft_gate while gates.draft.maxReviewRounds > 0 (GATE-EXEC-ROUND-CAP): there --findings-ledger carrying overallVerdict is the only accepted input, and --findings-json and --findings-file posts are refused (an inline clean with only --findings-summary stays accepted, as reconcile-draft-gate posts it, except at round N+1, where every post but --converged-json is refused with round_cap_reached, ADR 0208).
 Post the gate round's SINGLE visible surface: one PR review of type COMMENT whose
 body carries the checkpoint verdict fields and, with --findings-ledger, the
-round's body-filed findings, while every locatable finding becomes one of that
-review's inline comments. A finding's text appears exactly ONCE across the round.
+round's body-filed findings, while a locatable finding that may open a thread
+(GATE-COMMENT-INLINE-SEVERITY-FLOOR) becomes one of that review's inline comments.
+A finding's text appears exactly ONCE across the round.
 Same-head reruns are idempotent: if a visible marker already exists for the same
 \`gate + headSha\`, this helper updates its body in place when correction is needed
 and suppresses duplicate reposts when the existing visible surface already matches.
@@ -469,9 +470,11 @@ Optional:
                                             a failed body fetch or edit posts no
                                             verdict. Turns the posted review
                                             into the round's single finding
-                                            surface: an in-diff file:line finding
-                                            becomes an inline review comment, every
-                                            other finding is body-filed, and the
+                                            surface: an in-diff file:line finding that
+                                            may open a thread becomes an inline review
+                                            comment (GATE-COMMENT-INLINE-SEVERITY-FLOOR),
+                                            every other finding is listed in the body,
+                                            and the
                                             per-angle breakdown degrades to
                                             \`angle → verdict (+ count)\` one-liners
                                             so no finding's text is rendered twice.
@@ -479,7 +482,9 @@ Optional:
                                             OWN-AUTHORED review body or review
                                             thread (fingerprint match, resolved
                                             threads included) is dropped before
-                                            posting. Omit it and the body keeps the
+                                            posting; an act finding is dropped only
+                                            by a thread, and an update ignores the
+                                            body it rewrites. Omit it and the body keeps the
                                             full per-angle breakdown, with no
                                             inline comments. For --execution-mode
                                             fanout_fanin WITHOUT --findings-json (a
@@ -2712,7 +2717,7 @@ async function postSkipNoteFromRead({ options, headSha, read }, gh) {
     process.stderr.write(`warning: could not post the untrusted-comments note: ${error.message}\n`);
   }
 }
-async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, preloadedLedger, inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
+async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, updatingReviewId = null, preloadedLedger,inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
   // The withheld-tier coverage check above already loaded and validated this
   // same --findings-ledger file for this same round; reuse it instead of
   // reading it a second time (undefined means it was never preloaded, e.g. a
@@ -2722,7 +2727,12 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     return null;
   }
   const { login, reviews, issueComments, threads } = roundRead;
-  const suppressed = collectSuppressedFingerprints({ reviews, threads, login });
+  // The review that an update rewrites must not suppress its own entries, or the new body drops them.
+  const isUpdating = (r) => updatingReviewId !== null && r.id === updatingReviewId;
+  const suppressed = collectSuppressedFingerprints({ reviews: reviews.filter((r) => !isUpdating(r)), threads, login });
+  // An act finding that only a body marker records was rejected or deferred before, or has no thread: keep listing it.
+  const threaded = collectSuppressedFingerprints({ reviews: [], threads, login });
+  const alreadyInBody = collectSuppressedFingerprints({ reviews: reviews.filter(isUpdating), threads: [], login });
   const round = await resolveGateRound({
     repo: options.repo,
     pr: options.pr,
@@ -2733,7 +2743,8 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     repoRoot,
   });
   // A non-act repeat that the judge bound to a posted fingerprint through `resurfaces` opens no new thread.
-  const isSuppressed = (f) => suppressed.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && suppressed.has(f.resurfaces));
+  const isRecorded = (f, set) => set.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && set.has(f.resurfaces));
+  const isSuppressed = (f) => isRecorded(f, f.judgeDisposition === "act" ? threaded : suppressed);
   const candidates = ledger.findings.filter((f) => !isSuppressed(f));
   // The judge's verdict decides body visibility and inline threads (GATE-COMMENT-INLINE-SEVERITY-FLOOR).
   // On a create, a locatable finding at or above the inline floor, or visible, takes the inline track when
@@ -2749,6 +2760,8 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
   const surface = {
     round,
     suppressedCount: ledger.findings.length - candidates.length,
+    // Candidates the updated review does not list yet; zero keeps a same-head rerun a noop.
+    unpostedCount: candidates.filter((f) => !isRecorded(f, alreadyInBody)).length,
     locatable: [],
     nonLocatable: nonFolded,
     folded,
@@ -4493,6 +4506,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       headSha: canonicalHeadSha,
       repoRoot,
       isUpdate: existing !== null,
+      updatingReviewId: existing?.surface === "review" ? existing.commentId : null,
       preloadedLedger: roundLedger,
       inlineSeverityFloor: activeGateConfig.inlineSeverityFloor,
       blockingSeverities: activeGateConfig.blockCleanOnFindingSeverities ?? [],
@@ -4553,8 +4567,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
   const inlineClusters = new Set((findingSurface?.locatable ?? []).map((f) => f.clusterId).filter(Number.isInteger));
+  // The visible human part lists a deferred medium after the collapsed findings, its place before it became body-visible.
+  const deferredMedium = (f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "medium";
   const desiredBody = humanMode
-    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded].filter((f) => !inlineClusters.has(f.clusterId)) : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
+    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable.filter((f) => !deferredMedium(f)), ...findingSurface.folded, ...findingSurface.nonLocatable.filter(deferredMedium)].filter((f) => !inlineClusters.has(f.clusterId)) : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
     : mechanicalBody;
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
   // raw issue/PR id (fail-closed unless explicitly allowlisted). Guarded here at
@@ -4750,9 +4766,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // Folded findings (GATE-COMMENT-INLINE-SEVERITY-FLOOR) count toward "unposted" too: a rerun that adds a
   // brand-new below-floor finding never before fingerprinted must still force
   // a re-post (the new Details entry), not fall through to noop.
-  const unpostedFindings = findingSurface
-    ? findingSurface.locatable.length + findingSurface.nonLocatable.length + findingSurface.folded.length
-    : 0;
+  const unpostedFindings = findingSurface?.unpostedCount ?? 0;
   // Size-budget fields join the noop comparison so a size-budget evaluation run
   // for the first time at an otherwise-unchanged head still forces a re-post
   // rather than silently keeping stale evidence.
@@ -4808,6 +4822,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
       executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
       ...findingSurfaceFields,
+      // A noop posts nothing: every finding the existing body already lists counts as suppressed.
+      ...(findingSurface ? { bodyFiled: 0, folded: 0, suppressed: findingSurface.suppressedCount + findingSurface.nonLocatable.length + findingSurface.folded.length } : {}),
       ...(existingInlineReason ? { inlineReason: existingInlineReason } : {}),
       ...(warning ? { warning } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),

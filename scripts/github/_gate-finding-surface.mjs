@@ -290,7 +290,7 @@ export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
 // A judge `defer` disposition (judge-pass.mjs's relevance defer) is recorded as ONE
 // batched comment per tool run on the linked spec issue (the configured
 // tracker is GitHub and the PR has exactly one closing issue reference). A PR
-// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, a stamped
+// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, one without a thread by its visible body entry, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
 // issue here.
 
@@ -464,7 +464,7 @@ async function fetchDeferralRecord(
  * Post a round's deferred findings as ONE batched comment on the linked spec
  * issue (resolveDeferralCommentTarget); a PR target posts nothing and every entry
  * counts as recorded: a stamped thread by its thread marker (`issue=<pr>`) and resolving reply, a folded
- * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), so a caller's
+ * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), a finding without a thread by its visible body entry and marker, so a caller's
  * `foldedFiled` counts those folded entries again on a rerun. Entries whose fingerprint the target
  * already lists are skipped; nothing is posted when none remain. Returns
  * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
@@ -483,7 +483,7 @@ export async function commentDeferredFindings(
   }
   const { target, fromClosing } = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
   // A PR target needs no comment: a stamped thread is recorded by its thread marker (issue=<pr>)
-  // and resolving reply, a folded entry by its Details marker in the verdict body, so every entry counts as recorded.
+  // and resolving reply, a finding without a thread by its body entry (folded or visible), so every entry counts as recorded.
   if (target === pr) {
     return { issueNumber: target, appendedFingerprints: new Set(entries.map((entry) => entry.fingerprint)) };
   }
@@ -836,7 +836,7 @@ export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (severity === "question" || !SEVERITY_ORDER.includes(severity)) return true;
   if (blockingSeverities.some((s) => normalizeSeverity(s) === severity)) return true;
   if (finding.judgeDisposition === "defer" && severity === "medium") return true;
-  if (finding.judgeDisposition === "reject" && SAFETY_FLOOR_ANGLES.includes(baseAngleName(String(finding.angle ?? "")))) return true;
+  if (finding.judgeDisposition === "reject" && SAFETY_FLOOR_ANGLES.includes(baseAngleName(String(finding.angle ?? "")).toLowerCase())) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);
 }
 

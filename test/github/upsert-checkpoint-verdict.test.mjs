@@ -8717,6 +8717,70 @@ for (const [label, threads, suppressed] of [["new findings", [], 0], ["findings 
   });
 }
 
+// A draft_gate review this poster submitted earlier, listing `listed` as body entries.
+const ownReviewListing = (listed, verdict) => ({
+  id: 706,
+  submitted_at: "2026-08-03T10:00:00Z",
+  html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-706",
+  user: { login: "gate-bot" },
+  author_association: "OWNER",
+  body: renderGateReviewCommentBody({
+    gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict, findingsSummary: "1 finding", nextAction: "rerun gate",
+    executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)", round: 1, nonLocatableFindings: [listed],
+  }),
+});
+
+test("upsert-checkpoint-verdict --findings-ledger: a same-head update keeps the deferred medium that the rewritten body lists", async () => {
+  await withTempDir(async (tempDir) => {
+    const deferred = { severity: "medium", angle: "coverage", summary: "deferred medium kept on update", judgeDisposition: "defer" };
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [deferred], { verdict: "clean" });
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ reviews: [ownReviewListing(deferred, "blocked")], files: null }),
+      { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/706", "--input", "-"], stdout: '{"id":706,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-706"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "clean", findingsSummary: "1 finding",
+      findingsLedger: ledgerPath, nextAction: "mark ready for review", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.action, "updated");
+    assert.match(JSON.parse(calls.find((c) => c.args.includes("PUT")).stdinText).body, /deferred medium kept on update/);
+  }, { prefix: "dev-loops-upsert-update-keeps-body-" });
+});
+
+test("upsert-checkpoint-verdict --findings-ledger: a same-head rerun over a body that already lists the finding is a noop", async () => {
+  await withTempDir(async (tempDir) => {
+    const deferred = { severity: "medium", angle: "coverage", summary: "deferred medium already listed", judgeDisposition: "defer" };
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [deferred]);
+    const { runChild, calls } = makeGhMock(singleSurfaceLeadingEntries({ reviews: [ownReviewListing(deferred, "findings_present")], files: null }));
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "1 finding",
+      findingsLedger: ledgerPath, nextAction: "rerun gate", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.action, "noop");
+    assert.ok(!calls.some((c) => c.args.includes("PUT") || c.args.includes("POST")));
+  }, { prefix: "dev-loops-upsert-update-noop-body-" });
+});
+
+test("upsert-checkpoint-verdict --findings-ledger: an act finding recorded only by an earlier body marker opens a thread", async () => {
+  await withTempDir(async (tempDir) => {
+    const finding = onLine(2, "medium", "act", "rejected earlier and accepted now");
+    const earlier = ownReviewListing({ ...finding, judgeDisposition: "reject" }, "findings_present");
+    earlier.body = earlier.body.replaceAll(SINGLE_SURFACE_HEAD, "f".repeat(40));
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [finding]);
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ reviews: [earlier], files: THREAD_FILES, lightFacts: false }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":725,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-725"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "1 finding",
+      findingsLedger: ledgerPath, nextAction: "stay draft and fix", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.suppressed, 0);
+    const posted = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText);
+    assert.deepEqual(posted.comments.map((c) => c.line), [2]);
+  }, { prefix: "dev-loops-upsert-act-after-reject-" });
+});
+
 // #2263: an ALL-folded round (every candidate ranks below the inline severity
 // floor) needs no locatability decision at all, so resolveFindingSurface must
 // skip the fetchPrFiles diff round-trip entirely — not just skip inline
@@ -14773,6 +14837,14 @@ async function humanRound(tempDir, findings, options) {
   return { ...JSON.parse(post.stdinText), calls: round.calls };
 }
 const humanVisiblePart = (body) => body.slice(0, body.indexOf(HUMAN_BLOCK_OPEN));
+
+test("human mode: a deferred medium stays listed after the collapsed deferred findings", async () => {
+  await withTempDir(async (tempDir) => {
+    const later = (severity, summary) => humanAt({ severity, angle: "docs", files: undefined, line: undefined, summary, judgeDisposition: "defer" });
+    const { body } = await humanRound(tempDir, [later("medium", "Move the helper."), later("low", "Rename the field.")], { judgeSpecSource: "issue" });
+    assert.match(humanVisiblePart(body), /Rename the field\.\n- [^\n]*Move the helper\./);
+  }, { prefix: "dev-loops-upsert-human-order-" });
+});
 const withoutExemptText = (text) => text.replace(/<!--[\s\S]*?-->/g, "").replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "").replace(/\]\([^)\s]*\)/g, "]");
 
 test("human mode: no human-visible text holds a gate term, an angle label or a rule id, and the collapsed block still holds them", async () => {

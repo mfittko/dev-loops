@@ -26,7 +26,7 @@ Gate-review verdicts expose the gate, reviewed head, result and currency in the 
 `GATE-COMMENT-SINGLE-SURFACE`: A gate round produces exactly ONE new visible surface: a single PR
 review of type COMMENT, posted by `upsert-checkpoint-verdict.mjs`. Its body carries the required
 verdict fields below. With `--findings-ledger`, the same review also carries the round's
-findings: locatable ones as its inline comments, the rest body-filed in full in the body list.
+findings: the locatable ones that may open a thread (`GATE-COMMENT-INLINE-SEVERITY-FLOOR`) as its inline comments, the rest in the body.
 Each finding carries an invisible fingerprint+disposition marker that `GATE-EXEC-FINDING-THREADS`
 reads back for cross-round suppression and deferral tracking
 ([Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
@@ -37,7 +37,7 @@ ADR 0247, `GATE-REVIEW-COMMENT-TRUST`; it names counts and author logins, never 
 the batched deferral comment (`<!-- dev-loops:deferred-summary -->`) that `judge-pass.mjs` and
 `close-gate-findings.mjs` post for a round's deferred findings, at most one per tool run, on the
 linked spec issue (ADR 0092, `GATE-EXEC-DEFERRAL-RECORD`) on lifecycle gates; the standalone `review` gate posts no deferral comment on any target (`REVIEW-GATE-JUDGE-PHASE`). When the target is the PR itself no
-deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a stamped thread by its thread marker plus resolving reply.
+deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a finding without a thread by its visible body entry and marker, a stamped thread by its thread marker plus resolving reply.
 
 <!-- rule: GATE-COMMENT-SUPERSEDE-OUTDATED -->
 `GATE-COMMENT-SUPERSEDE-OUTDATED`: When a new `draft_gate` (resp. `pre_approval_gate`) verdict
@@ -51,11 +51,11 @@ post. Minimizing collapses and never deletes.
 
 The body's per-angle breakdown has up to THREE TRACKS, rendered at TOP LEVEL, NEVER as a markdown
 table. The third, folded, track is disposition-gated (`GATE-COMMENT-INLINE-SEVERITY-FLOOR` below):
-1. **Locatable findings** (each carried by its own inline PR review comment, or by one merged comment per `GATE-COMMENT-INLINE-LAYOUT`) are never
+1. **Locatable findings with a thread** (each carried by its own inline PR review comment, or by one merged comment per `GATE-COMMENT-INLINE-LAYOUT`) are never
    enumerated per-finding in the body. The body states only one aggregate `**Inline findings:**`
    line: the count, a severity breakdown (leading emoji per the legend below, with the severity
    word), and the distinct touched angle names, pointing the reader to the inline comments.
-2. **Non-locatable (body-only) findings** render in full, each as its own plain bulleted list
+2. **Body-only findings** (visible and without a thread) render in full, each as its own plain bulleted list
    item (never a table row), findings-first and severity-ordered, with a leading severity emoji
    marker (🔴 high · 🟠 medium · 🟡 low · ⚪ nit · 🔵 question, alongside the severity word), the
    finding's summary, its `file:line` linked to the blob at the reviewed head SHA when known, and
@@ -521,8 +521,8 @@ follow-up relies on normal review/fix loops and the recurring per-head `pre_appr
   for the current head), the PR MUST receive a visible checkpoint verdict comment.
 - If the `draft_gate` verdict is `findings_present` or `blocked`, the comment MUST
   state that the PR stays draft and fixes are required before retrying. Exception: when the
-  visible set has no `act` finding, no visible finding (including any visible suppressed finding
-  from an earlier round) and no gate blocker, `Next action` reads `rerun gate` per
+  round has no visible finding that is accepted, not judged or `high` (findings an earlier round
+  posted count), no open act item and no gate blocker, `Next action` reads `rerun gate` per
   `GATE-COMMENT-INLINE-SEVERITY-FLOOR`.
 - After the PR leaves draft, existing clean `draft_gate` evidence remains valid as a
   one-time transition record. Later head changes do not invalidate this record.

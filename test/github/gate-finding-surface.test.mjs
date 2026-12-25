@@ -488,7 +488,7 @@ test("isVisibleFinding: act and blocking severities are visible whatever the flo
 
 test("isVisibleFinding: a rejected finding of threat-model, renderer-security or input-validation is visible at every severity, also in a delta chunk", () => {
   const v = { floor: "medium", blockingSeverities: ["high"] };
-  for (const angle of ["threat-model", "renderer-security", "input-validation", "threat-model-delta-at-abc1234"]) {
+  for (const angle of ["threat-model", "renderer-security", "input-validation", "threat-model-delta-at-abc1234", "Threat-Model"]) {
     for (const severity of ["low", "nit", "medium"]) {
       assert.equal(isVisibleFinding({ severity, angle, judgeDisposition: "reject" }, v), true, `${angle} ${severity}`);
     }
