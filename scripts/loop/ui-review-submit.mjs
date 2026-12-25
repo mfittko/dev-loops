@@ -20,7 +20,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { submitPendingReview } from "../github/_gate-finding-surface.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const GH_TIMEOUT_MS = 60_000;
 const HEAD_RE = /^[0-9a-f]{40}$/u;
@@ -135,6 +135,11 @@ export async function runCli(
 ) {
   const options = parseUiReviewSubmitCliArgs(argv);
   if (options.help) { stdout.write(`${USAGE}\n`); return; }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
+    return;
+  }
 
   let summary;
   try {

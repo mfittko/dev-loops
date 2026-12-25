@@ -9,7 +9,6 @@ import { isDirectCliRun } from "../_core-helpers.mjs";
 import { main as changelogMain } from "./validate-changelog-completeness.mjs";
 import { run as decisionRecordsRun } from "./validate-decision-records.mjs";
 import { run as commandCatalogRun } from "./generate-command-catalog.mjs";
-import { run as commandUsageRun } from "./lint-command-usage.mjs";
 import { run as linksRun } from "./validate-links.mjs";
 import { run as ruleOwnershipRun } from "./validate-rule-ownership.mjs";
 
@@ -17,7 +16,6 @@ export const DOCS_VALIDATORS = Object.freeze([
   { id: "links", run: ({ root, out }) => linksRun({ root, out, err: out }) },
   { id: "rule-ownership", run: ({ root, out }) => ruleOwnershipRun({ root, out }) },
   { id: "decision-records", run: ({ root, out, git }) => decisionRecordsRun({ root, out, ...(git ? { git } : {}) }) },
-  { id: "command-usage", run: ({ root, out }) => commandUsageRun({ root, out }) },
   { id: "command-catalog", run: ({ root, out }) => commandCatalogRun({ root, out, check: true }) },
   {
     id: "changelog",

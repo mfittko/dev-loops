@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-11-02. Amends [ADR 0166](0166-liveness-first-fixer-lifecycle-requirements.md) requirement 3 (findings outside the act list can enter a fixer order) and [ADR 0233](0233-fixer-work-order-from-review-body.md) (the review-body decision names three fixer sources; this record adds a fourth).
+Accepted — 2026-11-02 ([PR 3026](https://github.com/mfittko/dev-loops/pull/3026)). Amends [ADR 0166](0166-liveness-first-fixer-lifecycle-requirements.md) requirement 3 (findings outside the act list can enter a fixer order) and [ADR 0233](0233-fixer-work-order-from-review-body.md) (the review-body decision names three fixer sources; this record adds a fourth).
+
+Amended by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md): the intake of delta review findings and the clauses on the `commit_only` phase, its sequence marker and the delta record. Their code is deleted. The CI failure source `--ci-file` stays in force (operator decision of 2026-12-24, [issue 4495](https://github.com/mfittko/dev-loops/issues/4495)).
 
 ## Context
 

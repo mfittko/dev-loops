@@ -56,8 +56,7 @@ What this PR changes and why. One or two sentences of the problem it solves.
 
 ## Validation
 
-- Targeted local checks: `<command>` — pass.
-- Full CI or sanctioned full-validation evidence: `<check/artifact>` — pass or incomplete.
-- Record each validation command or named check with its stable pass/fail outcome only. Do NOT paste volatile aggregate test/assertion/asset counts, durations, or timestamps (OPS-PR-VALIDATION-STABLE-EVIDENCE); those live in the head-stamped gate artifacts.
+- `<exact command, with the path of each changed test file>`: pass.
+- Record each validation command or named check with its stable pass/fail outcome only. Leave out a check that has not finished; the checks of the PR show CI. Do NOT paste volatile aggregate test/assertion/asset counts, durations, or timestamps (OPS-PR-VALIDATION-STABLE-EVIDENCE); those live in the head-stamped gate artifacts.
 
 Closes #N
