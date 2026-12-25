@@ -266,7 +266,7 @@ const QUEUE_DESCRIPTIONS = {
   list: "List queue board items",
   add: "Add issue/PR to queue board",
   move: "Move queue item between Status columns",
-  reorder: "Reorder items (move-to-top/move-after/order, --dry-run)",
+  reorder: "Reorder items (move-to-top/move-after/order/by-priority, --dry-run)",
   remove: "Remove one mistakenly added item from the board (proven by direct item lookup)",
   "archive-done": "Archive closed Done items older than a duration",
   "sync-status": "Sync a queued issue/PR's board Status column (best-effort)",
