@@ -3405,14 +3405,13 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // gate-coordination reads operator closures only from this flag.
     const focusFlag = options.operatorFocusFile === undefined ? "" : ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}`;
     const coordinate = `run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}${focusFlag}\``;
-    const nextRound = `${coordinate} and run the next draft_gate round it names`;
     const posted = evidence.draftGate?.verdict;
     if (posted !== "findings_present") throw refuse(`--converged-json: the low-only post needs a posted findings_present draft_gate verdict at ${canonicalHeadSha} (got ${JSON.stringify(posted ?? null)})`, `${coordinate} and follow its \`nextAction\``);
     const exit = await checkLowOnlyDraftExit(
       { repo: options.repo, pr: options.pr, reviewedHeadSha: canonicalHeadSha, fixedHeadSha: evidence.currentHeadSha, findings: ledgerFindings, actItems, specDigest: preloadedFindingsLedger.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest },
-      { repoRoot, runtime: { env, ghCommand, runChild }, bodyRead: { contextTmpRoot: options.contextTmpRoot, findingsLedger: options.findingsLedger } },
+      { repoRoot, runtime: { env, ghCommand, runChild }, bodyRead: { contextTmpRoot: options.contextTmpRoot, findingsLedger: options.findingsLedger }, focusFlag },
     );
-    if (!exit.ok) throw refuse(`${exit.refusal}: ${exit.reason}`, nextRound);
+    if (!exit.ok) throw refuse(`${exit.refusal}: ${exit.reason}`, exit.recovery);
     if (!exit.unchangedBodyShas) return;
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], { env, ghCommand, runChild });
     if (exit.unchangedBodyShas.includes(checkboxNeutralSha256(live.body))) {

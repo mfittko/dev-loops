@@ -859,8 +859,8 @@ export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHea
  * `findings` is the judged ledger of the reviewed head (`specDigest` its spec identity), `actItems` its accepted findings. `bodyRead` locates the
  * reviewed PR-body read. Returns `{ ok: true }`, with `unchangedBodyShas` when a PR-body item is accepted, or `{ ok: false, refusal, reason }`.
  */
-export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }, { repoRoot, runtime = {}, bodyRead = {} }) {
-  const no = (refusal, reason) => ({ ok: false, refusal, reason });
+export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }, { repoRoot, runtime = {}, bodyRead = {}, focusFlag = "" }) {
+  const no = (refusal, reason) => ({ ok: false, refusal, reason, recovery: `run \`loop gate-coordination --repo ${repo} --pr ${pr}${focusFlag}\` and run the next draft_gate round it names` });
   const message = (error) => (error instanceof Error ? error.message : String(error));
   if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
   if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
