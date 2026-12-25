@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * decision record — the sanctioned writer of an operator decision comment (OPERATOR-DECISION-RECORDER).
- * Slice 1 writes the record-only kinds `accept`, `exempt` and `defer`. The `permissions.ask` rule in
+ * It writes the record-only kinds `accept`, `exempt` and `defer`. The `permissions.ask` rule in
  * .claude/settings.json is the operator's approval prompt, so the recorder runs only under Claude
  * (`CLAUDECODE=1`); any other harness refuses with `harness_without_permission_prompt`.
  */
@@ -22,7 +22,6 @@ const USAGE = `Usage: dev-loops-run cli/index.mjs decision record --repo <owner/
 Post one operator decision comment: a reason line, a \`dev-loops:operator-decision\` header, the quoted question and answer, then the body.
 The operator answer file is JSON: {"question": "...", "option": "...", "answer": "..."} as the question tool returned them.
 --head is required for a PR target (it must be the live head) and refused for an issue target.
-The kinds approve-merge, adr-allow and copilot-disposition are not yet supported.
 Runs only under Claude Code (CLAUDECODE=1) behind the \`permissions.ask\` prompt; elsewhere it refuses with
 reason harness_without_permission_prompt and the operator posts the line by hand.
 Success (stdout, JSON): { "ok": true, "action": "decision_recorded", "repo": "...", "target": "...", "number": 0, "kind": "...", "commentUrl": "..." }

@@ -217,10 +217,10 @@ test("the gate-coordinator agent pulls its brief, and its role template names th
   assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "template boundary");
 });
 
-test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent, subagent_supervisor and bg_wait tools", async () => {
+test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent and subagent_reply tools", async () => {
   const rendered = renderPiAgent(await readRepo(GATE_COORDINATOR_AGENT));
   const toolsLine = rendered.split("\n").find((line) => line.startsWith("tools:"));
-  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_supervisor", "bg_wait"]);
+  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_reply"]);
 });
 
 test("every gate-coordinator dispatch site names the gate-coordinator agent", async () => {

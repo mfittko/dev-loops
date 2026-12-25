@@ -21,7 +21,7 @@ import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/githu
 import { existsSync } from "node:fs";
 import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
 import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
-import { initGitFixture, runGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
 const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
@@ -112,26 +112,23 @@ test("parseWriteGateFindingsLogCliArgs refuses --judge-verdict and --spec-author
   }
 });
 
-test("parseWriteGateFindingsLogCliArgs keeps --emit-plan optional and requires provenance when supplied", () => {
-  assert.throws(() => parseWriteGateFindingsLogCliArgs([
-    "--repo", "owner/repo",
-    "--pr", "42",
-    "--gate", "draft_gate",
-    "--head-sha", "abc1234567890abcdef000000000000000000000",
-    "--verdict", "clean",
-    "--findings", "[]",
-    "--emit-plan", "/tmp/plan.json",
-  ]), /--emit-plan requires --provenance/);
-
-  const withoutPlan = parseWriteGateFindingsLogCliArgs([
-    "--repo", "owner/repo",
-    "--pr", "42",
-    "--gate", "draft_gate",
-    "--head-sha", "abc1234567890abcdef000000000000000000000",
-    "--verdict", "clean",
-    "--findings", "[]",
-  ]);
-  assert.equal(withoutPlan.emitPlan, undefined);
+test("write-gate-findings-log CLI refuses --provenance and --emit-plan as unknown arguments and writes no log (issue 2526)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-removed-flags-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const logPath = path.resolve(tmpDir, buildLogPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha, tmpRoot: tmpDir }));
+    for (const [flag, value] of [["--provenance", JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "r" }] })], ["--emit-plan", path.join(tmpDir, "plan.json")]]) {
+      const result = await runNodeHelper(writeGateFindingsLogScript, [
+        "--repo", "owner/repo", "--pr", "42", "--gate", "draft_gate", "--head-sha", headSha, "--verdict", "clean",
+        "--findings", "[]", "--tmp-root", tmpDir, "--context-tmp-root", tmpDir, flag, value,
+      ], { cwd: tmpDir });
+      assert.equal(result.code, 1, flag);
+      assert.match(result.stderr, new RegExp(`Unknown argument: ${flag}`));
+      assert.equal(existsSync(logPath), false, flag);
+    }
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("carry-forward uses the real emitter's pending plan for fresh-only provenance", async () => {
@@ -215,7 +212,7 @@ test("verifyEmitPlanProvenance rejects fresh-angle drift instead of treating the
         distinctReviewers: 1,
         perAngle: [{ angle: "coverage", reviewer: "review-a" }],
       }, { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha }, { repoRoot }),
-      /does not correspond to --emit-plan fresh angles \(missing: scope; extra: coverage\)/,
+      /does not correspond to the emit plan fresh angles \(missing: scope; extra: coverage\)/,
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -244,7 +241,7 @@ test("verifyEmitPlanProvenance rejects multiple reviewer identities for one emit
           { angle: "pr-description", reviewer: "review-b", group: "process" },
         ],
       }, { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha }, { repoRoot }),
-      /multiple reviewer identities for --emit-plan unit 0/,
+      /multiple reviewer identities for the emit plan unit 0/,
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -1536,7 +1533,7 @@ test("parseProvenanceJson rejects carriedVerdict on a FRESH (non-carried) angle"
 test("writeGateFindingsLog records a clean carried angle's provenance in a findings_present round", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-carried-clean-"));
   try {
-    const result = await writeGateFindingsLog({
+    const result = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "a/b",
       pr: 1,
       gate: "draft_gate",
@@ -1552,7 +1549,8 @@ test("writeGateFindingsLog records a clean carried angle's provenance in a findi
         ],
       }),
       tmpRoot: dir,
-    });
+      contextTmpRoot: dir,
+    }, { repoRoot: dir }));
     const written = JSON.parse(await readFile(result.path, "utf8"));
     assert.equal(written.verdict, "findings_present");
     assert.equal(written.provenance.perAngle[0].carriedFromHead, "b".repeat(40));
@@ -1607,7 +1605,7 @@ test("parseProvenanceJson rejects one reviewer covering two fresh angles (under-
       distinctReviewers: 1,
       perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "safety", reviewer: "review-a" }],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1653,7 +1651,7 @@ test("parseProvenanceJson rejects two fresh angles sharing a reviewer under DIFF
         { angle: "scope", reviewer: "review-a", group: "process" },
       ],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1666,7 +1664,7 @@ test("parseProvenanceJson rejects two fresh angles sharing a reviewer where only
         { angle: "link-check", reviewer: "review-a" },
       ],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1681,27 +1679,34 @@ test("parseProvenanceJson rejects a non-string group value", () => {
 });
 
 test("writeGateFindingsLog rejects a 2-fresh-angle/1-reviewer ledger (write-time floor, always-on)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-      provenance: JSON.stringify({
-        distinctReviewers: 1,
-        perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "coverage", reviewer: "review-a" }],
-      }),
-    });
-  }, /one-scoped-reviewer-per-angle contract/);
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-floor-"));
+  try {
+    await assert.rejects(async () => {
+      await writeGateFindingsLog(await seedFaninProvenance({
+        repo: "a/b",
+        pr: 1,
+        gate: "draft_gate",
+        headSha: "abc1234500000000000000000000000000000000",
+        verdict: "clean",
+        findings: "[]",
+        provenance: JSON.stringify({
+          distinctReviewers: 1,
+          perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "coverage", reviewer: "review-a" }],
+        }),
+        tmpRoot: tmpDir,
+        contextTmpRoot: tmpDir,
+      }, { repoRoot: tmpDir }));
+    }, /one-scoped-reviewer-per-angle contract/);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("writeGateFindingsLog accepts a one-reviewer-per-fresh-angle ledger", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pairing-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1713,8 +1718,9 @@ test("writeGateFindingsLog accepts a one-reviewer-per-fresh-angle ledger", async
           perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "pr-checklist", reviewer: "review-b" }],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1754,7 +1760,7 @@ test("writeGateFindingsLog accepts a grouped-dispatch ledger where one reviewer 
     );
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-grouped-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1769,8 +1775,9 @@ test("writeGateFindingsLog accepts a grouped-dispatch ledger where one reviewer 
           ],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1812,7 +1819,7 @@ test("writeGateFindingsLog accepts a grouped-provenance ledger under --full-labe
     );
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-full-label-grouped-out-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1828,8 +1835,9 @@ test("writeGateFindingsLog accepts a grouped-provenance ledger under --full-labe
         }),
         fullLabel: true,
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1842,7 +1850,7 @@ test("writeGateFindingsLog rejects a grouped-dispatch ledger whose declared grou
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-grouped-fabricated-"));
     try {
       await assert.rejects(
-        () => writeGateFindingsLog({
+        async () => writeGateFindingsLog(await seedFaninProvenance({
           repo: "a/b",
           pr: 1,
           gate: "pre_approval_gate",
@@ -1861,7 +1869,7 @@ test("writeGateFindingsLog rejects a grouped-dispatch ledger whose declared grou
             ],
           }),
           tmpRoot: tmpDir,
-        }, { repoRoot }),
+        }, { repoRoot }), { repoRoot }),
         /does not place all of them in one group/,
       );
     } finally {
@@ -1874,7 +1882,7 @@ test("writeGateFindingsLog accepts a carried-angle ledger that reuses the prior 
   await withAngleContractRepo(async (repoRoot) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-carried-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1891,18 +1899,19 @@ test("writeGateFindingsLog accepts a carried-angle ledger that reuses the prior 
           ],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
 });
 
-test("writeGateFindingsLog records provenance in the ledger when passed", async () => {
+test("writeGateFindingsLog records the keyed fan-in ledger's provenance", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-test-"));
   try {
-    await writeGateFindingsLog({
+    await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo",
       pr: 7,
       gate: "pre_approval_gate",
@@ -1915,7 +1924,7 @@ test("writeGateFindingsLog records provenance in the ledger when passed", async 
       // but the packaged extension defaults still apply regardless of repoRoot.
       provenance: JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }, { angle: "holistic", reviewer: "review-d" }] }),
       tmpRoot: tmpDir,
-    }, { repoRoot: tmpDir });
+    }, { repoRoot: tmpDir }), { repoRoot: tmpDir });
     const fullPath = path.join(tmpDir, "gate-findings", "owner-repo", "pr-7", "pre_approval_gate-abc1234567890abcdef000000000000000000000.json");
     const parsed = JSON.parse(await readFile(fullPath, "utf8"));
     assert.equal(parsed.provenance.distinctReviewers, 4);
@@ -1946,71 +1955,66 @@ test("writeGateFindingsLog omits provenance key entirely when absent (byte-ident
 });
 
 test("writeGateFindingsLog rejects malformed provenance", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-      provenance: JSON.stringify({ distinctReviewers: -1, perAngle: [] }),
-    });
-  }, /distinctReviewers must be a non-negative integer/);
-});
-
-// --- Wrapper-supplied provenance fallback (issue #2202: consolidate-fanin's
-// --ledger-out wrapper derives provenance on a fully-carried clean re-gate) ---
-
-test("writeGateFindingsLog fails closed on a malformed wrapper-supplied provenance (no explicit --provenance)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify({ findings: [], provenance: { distinctReviewers: -1, perAngle: [] } }),
-    });
-  }, /distinctReviewers must be a non-negative integer/);
-});
-
-test("writeGateFindingsLog prefers an explicit --provenance over a wrapper-supplied provenance", async () => {
-  await withAngleContractRepo(async (repoRoot) => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-wrapper-prov-"));
-    try {
-      const result = await writeGateFindingsLog({
-        repo: "owner/repo",
-        pr: 9,
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-malformed-"));
+  try {
+    await assert.rejects(async () => {
+      await writeGateFindingsLog(await seedFaninProvenance({
+        repo: "a/b",
+        pr: 1,
         gate: "draft_gate",
-        headSha: "abc1234567890abcdef000000000000000000000",
+        headSha: "abc1234500000000000000000000000000000000",
         verdict: "clean",
-        findings: JSON.stringify({
-          findings: [],
-          provenance: {
-            distinctReviewers: 3,
-            perAngle: [
-              { angle: "scope", reviewer: "wrapper-a" },
-              { angle: "coverage", reviewer: "wrapper-b" },
-              { angle: "pr-description", reviewer: "wrapper-c" },
-            ],
-          },
-        }),
-        provenance: JSON.stringify({
-          distinctReviewers: 3,
-          perAngle: [
-            { angle: "scope", reviewer: "explicit-a" },
-            { angle: "coverage", reviewer: "explicit-b" },
-            { angle: "pr-description", reviewer: "explicit-c" },
-          ],
-        }),
+        findings: "[]",
+        provenance: JSON.stringify({ distinctReviewers: -1, perAngle: [] }),
         tmpRoot: tmpDir,
+        contextTmpRoot: tmpDir,
+      }, { repoRoot: tmpDir }));
+    }, /Error: provenance\.distinctReviewers must be a non-negative integer/);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// --- A provenance field in the findings input never reaches the log (issue 2526) ---
+
+const FINDINGS_WITH_PROVENANCE = JSON.stringify({
+  findings: [],
+  provenance: { distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "hand-built" }] },
+});
+
+test("a provenance field in the findings input never reaches the log, inline or fan-out without mandatory angles (issue 2526)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-input-provenance-"));
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    for (const [index, executionMode] of ["inline_single_agent", "fanout_fanin"].entries()) {
+      const result = await writeGateFindingsLog({
+        repo: "owner/repo", pr: 20 + index, gate: "draft_gate", headSha: "abc1234567890abcdef000000000000000000003",
+        verdict: "clean", findings: FINDINGS_WITH_PROVENANCE, executionMode, tmpRoot: path.join(repoRoot, "tmp"),
       }, { repoRoot });
       const parsed = JSON.parse(await readFile(result.path, "utf8"));
-      assert.deepEqual(parsed.provenance.perAngle.map((a) => a.reviewer), ["explicit-a", "explicit-b", "explicit-c"]);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
+      assert.equal(parsed.executionMode, executionMode);
+      assert.equal("provenance" in parsed, false, executionMode);
     }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a fanout_fanin write whose findings input holds a hand-built provenance and no keyed fan-in ledger is refused on a gate with mandatory angles (issue 2526)", async () => {
+  await withAngleContractRepo(async (repoRoot) => {
+    const headSha = "abc1234567890abcdef000000000000000000004";
+    const tmpRoot = path.join(repoRoot, "tmp");
+    await assert.rejects(
+      () => writeGateFindingsLog({
+        repo: "owner/repo", pr: 12, gate: "draft_gate", headSha, verdict: "clean",
+        findings: JSON.stringify({ findings: [], provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "hand-built" }] } }),
+        executionMode: "fanout_fanin", tmpRoot,
+      }, { repoRoot }),
+      (err) => /no provenance was supplied by the keyed fan-in ledger/.test(err.message)
+        && /rerun this command with --context-tmp-root <that root>/.test(err.message)
+        && /rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out/.test(err.message),
+    );
+    assert.equal(existsSync(path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 12, gate: "draft_gate", headSha, tmpRoot }))), false);
   });
 });
 
@@ -2132,7 +2136,7 @@ test("a keyed emit plan with no provenance.perAngle fails through parseError and
     await writeFile(path.join(contextDir, `draft_gate-${headSha}.fanin-ledger.json`), JSON.stringify({ overallVerdict: "clean", findings: [] }), "utf8");
     await assert.rejects(
       () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, findings: "[]" }, { repoRoot }),
-      (err) => !(err instanceof TypeError) && /consolidate-fanin/.test(err.message) && /--provenance/.test(err.message) && typeof err.usage === "string",
+      (err) => !(err instanceof TypeError) && /^cannot verify the emit plan ".*": the findings log carries no provenance\.perAngle\. Recovery: rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then rerun this command\.$/.test(err.message) && typeof err.usage === "string",
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -2158,10 +2162,11 @@ test("an inline write beside a fan-out emit plan is refused and names --executio
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     await assert.rejects(
-      () => writeGateFindingsLog({
+      async () => writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b", pr: 1, gate: "draft_gate", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "r1" }] }),
-      }, { repoRoot }),
+        tmpRoot: path.join(repoRoot, "tmp"),
+      }, { repoRoot }), { repoRoot }),
       /missing mandatory angle\(s\) for draft_gate: pr-description/,
     );
   });
@@ -2209,11 +2214,11 @@ test("writeGateFindingsLog surfaces the foreign-angle warning on the result when
   await withAngleContractRepo(async (repoRoot) => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-warn-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "r1" }, { angle: "pr-checklist", reviewer: "r2" }, { angle: "made-up-angle", reviewer: "r3" }] }),
         tmpRoot,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
       assert.match(result.warning, /made-up-angle/);
     } finally {
@@ -4511,7 +4516,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) test(`3297: a ${gate} fa
     assert.equal((await writeGateFindingsLog(base)).ok, true, "no judge plan");
     const angles = gate === "draft_gate" ? ["pr-description", "holistic", "kiss", "yagni"] : ["pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria"];
     const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: angles.map((angle, i) => ({ angle, reviewer: `r${i}` })) });
-    assert.equal((await writeGateFindingsLog({ ...base, pr: 29, executionMode: "fanout_fanin", provenance })).ok, true, "no judge plan, fanout_fanin");
+    assert.equal((await writeGateFindingsLog(await seedFaninProvenance({ ...base, pr: 29, contextTmpRoot: tmpDir, provenance }, { repoRoot: tmpDir }))).ok, true, "no judge plan, fanout_fanin");
     const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate, headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
     await mkdir(judgeDir, { recursive: true });
     await writeFile(path.join(judgeDir, "judge-emit-plan.json"), JSON.stringify({ roundId: "j5000-ab" }), "utf8");
@@ -4570,10 +4575,13 @@ test("3297: a --ledger-out act to reject tampering keeps the judge's act, and th
 test("writeGateFindingsLog records a review follow-up's carried angles, priorItems and followed head, and reads them back", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-"));
   const from = "b".repeat(40);
-  const run = (gate, wrapper) => writeGateFindingsLog({
-    repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(wrapper), tmpRoot: dir,
-    executionMode: "inline_single_agent", inlineReason: "test",
-  });
+  // A round with provenance is a fan-out round whose keyed fan-in ledger carries it; one without stays inline.
+  const run = async (gate, { provenance, ...rest }) => {
+    const options = { repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(rest), tmpRoot: dir, contextTmpRoot: dir };
+    return writeGateFindingsLog(provenance
+      ? await seedFaninProvenance({ ...options, provenance }, { repoRoot: dir })
+      : { ...options, executionMode: "inline_single_agent", inlineReason: "test" });
+  };
   const wrapper = {
     overallVerdict: "clean", findings: [],
     provenance: { distinctReviewers: 1, perAngle: [{ angle: "docs", reviewer: "review-d" }, { angle: "coverage", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }, { angle: "scope", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }] },
