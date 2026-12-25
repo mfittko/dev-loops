@@ -56,7 +56,7 @@ import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktre
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -439,24 +439,6 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
   }
 }
 
-/**
- * Parse `git worktree list --porcelain` into [{ path, branch }]. Branch is the
- * short ref (refs/heads/foo → foo) or null for a detached/bare entry.
- */
-function parseWorktreeList(porcelain) {
-  const entries = [];
-  let cur = null;
-  for (const line of porcelain.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      cur = { path: line.slice("worktree ".length).trim(), branch: null };
-      entries.push(cur);
-    } else if (cur && line.startsWith("branch ")) {
-      cur.branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
-    }
-  }
-  return entries;
-}
-
 /** Branch name from a base ref like "origin/develop" → "develop". */
 function branchFromBase(base) {
   const slash = base.indexOf("/");
@@ -668,19 +650,20 @@ export async function ensureWorktree(
   const remoteCandidates = branchRemoteCandidates(baseRemote);
 
   // Idempotency / conflict check BEFORE any mutation.
-  const list = parseWorktreeList(runGit(gitCommand, ["worktree", "list", "--porcelain"], root));
+  const list = listWorktreeEntries(root, { gitCommand });
   const canonicalTarget = realpathNearestExisting(target);
   const existing = list.find((e) => realpathNearestExisting(e.path) === canonicalTarget);
   if (existing) {
-    if (existing.branch && existing.branch !== wantBranch) {
+    const existingBranch = existing.branch?.replace(/^refs\/heads\//, "");
+    if (existingBranch && existingBranch !== wantBranch) {
       // Hard conflict — never clobber an unrelated worktree at our path.
       throw new Error(
-        `worktree conflict: ${target} already checked out on branch "${existing.branch}", not "${wantBranch}"`,
+        `worktree conflict: ${target} already checked out on branch "${existingBranch}", not "${wantBranch}"`,
       );
     }
     // Reuse: still (re-)provision — provisioning is idempotent, on BOTH the
     // detached and local-branch reuse outcomes below.
-    if (!existing.branch) {
+    if (!existingBranch) {
       const deps = refreshDepsIfChanged(target, installDeps);
       const summary = await provision({ worktreePath: target, repoRoot: root });
       const dirty = dirtyAfterProvision(gitCommand, target);

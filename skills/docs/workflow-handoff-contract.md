@@ -149,19 +149,8 @@ A coordinator brief ends at `await_final_human_approval` with the merge-ready ev
 
 `acceptance.criteria`, `acceptance.evidence`, `acceptance.maxFinalizationTurns`,
 and `control.*` are derived from a static strategy+gate mapping table:
-
-| Strategy | Gate | criteria | evidence | maxFinalizationTurns | needsAttentionAfterMs |
-|---|---|---|---|---|---|
-| `copilot_pr_followup` | `draft` | AC check, scope, coverage, DoD alignment | commands-run, validation-output, review-findings | 4 | 300000 |
-| `copilot_pr_followup` | `watch` | Copilot activity detection, no stuck watch | commands-run | 2 | 1800000 |
-| `copilot_pr_followup` | `pre-approval` | Full pre-approval gate chain, clean verdict, unresolved threads, CI green | commands-run, validation-output, review-findings, residual-risks | 6 | 300000 |
-| `final_approval` | `default` | Gate evidence, human confirmation, CI green | validation-output, manual-notes | 2 | 300000 |
-| `local_implementation` | `default` | Phase-acceptance criteria, targeted validation green | commands-run, validation-output, changed-files | 6 | 300000 |
-| `issue_intake` | `default` | Contract compliance | commands-run, validation-output | 4 | 300000 |
-| `external_pr_followup` | `default` | Contract compliance | commands-run, validation-output | 4 | 300000 |
-| `reviewer_fixer` | `default` | Contract compliance | commands-run, validation-output | 4 | 300000 |
-| `wait_watch` | `default` | Contract compliance | commands-run, validation-output | 4 | 1800000 |
-| `null` | `fail_closed_reconcile` | Reconcile authoritative state before routing | commands-run, validation-output | 1 | 300000 |
+`ACCEPTANCE_TEMPLATES` in `packages/core/src/loop/handoff-envelope.mjs` is the source.
+The terminal reconciliation tuple uses `RECONCILIATION_ACCEPTANCE_TEMPLATE` in the same file.
 
 Unknown strategy and gate combinations throw an explicit error listing known combos. A resolver result with `routeKind: "needs_reconcile"`, `selectedGate: "fail_closed_reconcile"`, and `selectedStrategy: null` is intentionally accepted as a terminal, actionable envelope; null remains invalid for routed work.
 
@@ -173,16 +162,7 @@ The terminal reconciliation tuple always uses `["reconcile"]`, plus `"merge"` on
 
 Otherwise stop rules are derived from `settings.autonomy.stopAt` when present.
 When absent, strategy defaults apply:
-
-| Strategy | Default stop rules |
-|---|---|
-| `copilot_pr_followup` | `["draft-pr", "merge"]` |
-| `issue_intake` | `["merge"]` |
-| `external_pr_followup` | `["merge"]` |
-| `reviewer_fixer` | `["merge"]` |
-| `wait_watch` | `["merge"]` |
-| `final_approval` | `["merge"]` |
-| `local_implementation` | `[]` (auto-continue) |
+`STRATEGY_DEFAULT_STOP_RULES` in `packages/core/src/loop/handoff-envelope.mjs` is the source.
 
 ## Envelope schema
 

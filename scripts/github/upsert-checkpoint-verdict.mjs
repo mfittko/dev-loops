@@ -3818,7 +3818,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         const consistencyErr = provenanceConsistencyError(preloadedFindingsLedger?.provenance ?? null);
         if (consistencyErr && mandatoryAngles.length > 0) {
           throw new Error(
-            `Cannot post a fanout_fanin verdict for ${options.gate} without --findings-json: mandatory angle coverage (${mandatoryAngles.join(", ")}) must be proven from --findings-ledger's recorded provenance instead, and it is invalid (${consistencyErr}). Write the ledger with --provenance covering the mandatory angles (write-gate-findings-log.mjs --provenance), or supply --findings-json.`,
+            `Cannot post a fanout_fanin verdict for ${options.gate} without --findings-json: mandatory angle coverage (${mandatoryAngles.join(", ")}) must be proven from --findings-ledger's recorded provenance instead, and it is invalid (${consistencyErr}). Rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then its gate write-findings-log command, or supply --findings-json. If the emit plan is gone, run the gate round again.`,
           );
         }
         // A gate with no mandatory angle carries no coverage-proof
@@ -3844,7 +3844,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
           const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(preloadedFindingsLedger.provenance.perAngle, { mandatoryAngles, pool });
           if (missingMandatory.length > 0) {
             throw new Error(
-              `Cannot post a fanout_fanin verdict for ${options.gate} without --findings-json: --findings-ledger's provenance is missing mandatory angle(s): ${missingMandatory.join(", ")} (derived from gates.${gateKey}.angles entries with mandatory: true; the ledger's --provenance must record a per-angle entry for each).`,
+              `Cannot post a fanout_fanin verdict for ${options.gate} without --findings-json: --findings-ledger's provenance is missing mandatory angle(s): ${missingMandatory.join(", ")} (derived from gates.${gateKey}.angles entries with mandatory: true; the ledger's provenance must record a per-angle entry for each; run the gate round again with each missing angle in it).`,
             );
           }
           enforceForeignAngles(foreignAngles, { sourceLabel: "--findings-ledger's provenance", gate: options.gate, gateKey, config, silent: options.silent });
