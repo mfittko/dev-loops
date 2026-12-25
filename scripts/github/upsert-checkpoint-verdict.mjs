@@ -2735,12 +2735,10 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
   // A non-act repeat that the judge bound to a posted fingerprint through `resurfaces` opens no new thread.
   const isSuppressed = (f) => suppressed.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && suppressed.has(f.resurfaces));
   const candidates = ledger.findings.filter((f) => !isSuppressed(f));
-  // The judge's verdict decides BODY visibility only (GATE-COMMENT-INLINE-SEVERITY-FLOOR):
-  // a non-locatable finding that fails isVisibleFinding folds into the verdict body's
-  // Details block (see renderVerdictDetailsBlock). Inline threads keep today's rules: on a
-  // create, a locatable finding at or above the inline floor, or visible (e.g. an act
-  // below the floor), takes the inline track whatever its judge disposition, except on
-  // --gate review, where only an act or unjudged finding goes inline (see inlineAllowed).
+  // The judge's verdict decides body visibility and inline threads (GATE-COMMENT-INLINE-SEVERITY-FLOOR).
+  // On a create, a locatable finding at or above the inline floor, or visible, takes the inline track when
+  // inlineAllowed admits it. A finding that takes no thread and fails isVisibleFinding folds into the
+  // verdict body's Details block (see renderVerdictDetailsBlock).
   const visibility = { floor: inlineSeverityFloor, blockingSeverities };
   const visible = (f) => isVisibleFinding(f, visibility);
   const inlineEligible = (f) => visible(f) || !isBelowInlineFloor(f.severity, inlineSeverityFloor);
@@ -2751,8 +2749,6 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
   const surface = {
     round,
     suppressedCount: ledger.findings.length - candidates.length,
-    // Suppressed (earlier-round) findings that are still actionable by the same classification.
-    suppressedActionable: ledger.findings.some((f) => isSuppressed(f) && visible(f)),
     locatable: [],
     nonLocatable: nonFolded,
     folded,
@@ -2770,8 +2766,9 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
   const commentableSet = buildCommentableLineSet(await fetchPrFiles({ repo: options.repo, pr: options.pr }, gh));
   surface.locatable = [];
   surface.nonLocatable = [];
-  // On the review gate only an act or unjudged finding takes the inline track; a defer or reject finding is listed in the body.
-  const inlineAllowed = (f) => options.gate !== "review" || !f.judgeDisposition || f.judgeDisposition === "act";
+  // Only an act or unjudged finding takes a thread. A rejected high keeps one in the two lifecycle gates, because only the operator may clear it.
+  const inlineAllowed = (f) => !f.judgeDisposition || f.judgeDisposition === "act"
+    || (options.gate !== "review" && f.judgeDisposition === "reject" && normalizeSeverity(f.severity) === "high");
   for (const finding of nonFolded) {
     if (inlineAllowed(finding) && isLocatableFinding(finding, commentableSet)) surface.locatable.push(finding);
     else if (visible(finding)) surface.nonLocatable.push(finding);
@@ -4502,12 +4499,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     },
     gh,
   );
-  // Next action follows the visible set: a non-clean round with no visible finding and no gate
-  // blocker has nothing to fix, so the fix-oriented action would point at nothing. A round whose
-  // findings were all suppressed by an earlier round keeps its action only when a suppressed finding is still actionable.
+  // A non-clean round with nothing to fix and no gate blocker must not say "fix". Something to fix is a visible finding
+  // that is act, unjudged or high, among all ledger findings, also those an earlier round posted.
   if (findingSurface && options.nextAction === "stay draft and fix"
-    && findingSurface.locatable.filter((f) => isVisibleFinding(f, { floor: activeGateConfig.inlineSeverityFloor, blockingSeverities: activeGateConfig.blockCleanOnFindingSeverities ?? [] })).length + findingSurface.nonLocatable.length === 0
-    && !findingSurface.suppressedActionable
+    && !roundLedger.findings.some((f) => (!f.judgeDisposition || f.judgeDisposition === "act" || normalizeSeverity(f.severity) === "high")
+      && isVisibleFinding(f, { floor: activeGateConfig.inlineSeverityFloor, blockingSeverities: activeGateConfig.blockCleanOnFindingSeverities ?? [] }))
     // A judge act item (ledger, or --findings-json over an unjudged ledger) keeps the verdict non-clean.
     && listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...enrichedActItems]).length === 0
     && !(checkpointComposition?.blockers?.length > 0)) {

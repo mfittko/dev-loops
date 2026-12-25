@@ -69,12 +69,14 @@ table. The third, folded, track is disposition-gated (`GATE-COMMENT-INLINE-SEVER
 `GATE-COMMENT-INLINE-SEVERITY-FLOOR` (#2263, #2722): the judge's verdict decides what the verdict
 body shows. A finding is VISIBLE (it takes the inline or body-only track) when the judge disposed
 it `act`, whatever its severity, or when its severity is in `gates.<gate>.blockCleanOnFindingSeverities`,
-whatever its disposition, because it blocks `clean`. A finding with no judge disposition (a round
+whatever its disposition, because it blocks `clean`. A deferred `medium` is visible, and so is a
+rejected finding of the angles `threat-model`, `renderer-security` and `input-validation` at every
+severity (ADR 2903; a review for a human author keeps the rules of ADR 3911). A finding with no judge disposition (a round
 without a judge) keeps the severity rule: it is visible when it ranks at or above
 `gates.<gate>.inlineSeverityFloor`. The floor's valid values are `medium` (default), `low`, `nit`.
 The severity rank order is high, question, medium, low, nit. A `question` NEVER folds at any
 floor, so the operator sees it; a judge-deferred question closes through a `close-gate-findings` rerun
-(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
+(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, opens an inline thread on a create only when the judge disposed it `act` or did not judge it. One exception applies to `draft_gate` and `pre_approval_gate`: a rejected `high` opens a thread, which stays open until the operator decides. An update cannot add inline comments. A visible finding without a thread is listed in the body. Every other finding without a thread FOLDS into the
 verdict body's one `Details` block, grouped by disposition: `Deferred (N)`, `Rejected (N)` and
 `Not judged (N)`. Each folded entry renders as a `file:line`-prefixed (when known)
 severity/angle/summary bullet plus its own INVISIBLE fingerprint marker (`disposition=deferred` only on a folded entry the judge disposed `defer`; Rejected and Not judged markers carry no `disposition` field, and neither does a folded `high`, possible only when `blockCleanOnFindingSeverities` excludes `high`, like a body-filed `high` marker) at
@@ -86,7 +88,7 @@ track (an inline thread when locatable, a visible body entry otherwise). A folde
 NO gate-authored review thread and never enters `unresolvedGateThreadCount`
 (`GATE-EXEC-FINDING-THREADS`,
 [Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
-Lowering `inlineSeverityFloor` changes the no-disposition visibility rule and which locatable findings keep an inline thread on a create. The config schema rejects an
+Lowering `inlineSeverityFloor` changes the no-disposition visibility rule and which locatable `act` or unjudged findings open an inline thread on a create. The config schema rejects an
 out-of-vocabulary value, including `"high"`. An unrecognized severity fails OPEN (visible), whatever the judge disposition.
 `blockCleanOnFindingSeverities` semantics are unaffected: the verdict is computed upstream from the
 ledger, never from which track a finding renders on.
@@ -96,9 +98,8 @@ visible findings and before the gate-evidence note. It holds the folded groups a
 `**Clean (N):**` angle roster, and renders only when it has content. No other collapsed block
 renders in the verdict body (remaining gate blocker items render as a visible list). The visible
 part holds the gate name, `Reviewed head SHA`, the verdict, the findings summary line, the visible
-findings and `Next action`. `Next action` derives from the visible set: with no `act` finding, no
-blocking-severity finding, no other visible finding (a `question`, an unrecognized severity, or an unjudged finding at or above the floor) and no gate blocker, it never reads `stay draft and fix`; it reads
-`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
+findings and `Next action`. `Next action` derives from the findings that somebody still has to fix: a visible finding that the judge accepted or did not judge, or a visible `high`. All findings of the round count, also those an earlier round posted. Without such a finding, without an open act item and without a gate blocker, `Next action` never reads `stay draft and fix`; it reads
+`rerun gate`. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
 inside one HTML comment (`<!--` and `-->` on their own lines, one field per line) so the posted body
 carries both values and the reader does not see them.
 
