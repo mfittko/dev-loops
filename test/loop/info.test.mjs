@@ -563,7 +563,7 @@ test("formatPrSummary keeps the observed CI state beside a missing required chec
 
 test("info.mjs --pr names a missing ruleset-required check and the operator approval instead of CI success", async () => {
   const { stdout } = await runPrInfoWithRollup("BLOCKED", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, MAIN_RULESET);
-  // The handoff subprocess fails under the gh stub, so no snapshot CI line renders.
+  // The injected readback throws (runPrInfoWithRollup), so no snapshot CI line renders.
   assert.match(stdout, /Required checks: not reported at head: gate-evidence/);
   assert.doesNotMatch(stdout, /CI success/);
   assert.doesNotMatch(stdout, /✅ MERGEABLE/);
@@ -589,8 +589,8 @@ test("info.mjs --pr keeps a real failure visible beside a missing ruleset-requir
   const { stdout } = await runPrInfoWithRollup("UNSTABLE", [
     { name: "verify", status: "COMPLETED", conclusion: "FAILURE" },
   ], MAIN_RULESET);
-  // Only the Mergeable line carries the failure here: the handoff subprocess
-  // fails under the gh stub, so no snapshot CI line renders.
+  // Only the Mergeable line carries the failure here: the injected readback
+  // throws (runPrInfoWithRollup), so no snapshot CI line renders.
   assert.match(stdout, /Mergeable: ⏳ BLOCKED \(UNSTABLE\) — ruleset-required check\(s\) not reported: gate-evidence; .*investigate before merge/);
 });
 
