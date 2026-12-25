@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -160,6 +160,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     findings: extractSection(markdownText, "Findings"),
     recommendation: extractSection(markdownText, SPIKE_FILE_EXIT_MARKER_SECTION),
   });
+  await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, planBody, "utf8");
 
   const summary = {

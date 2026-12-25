@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted — 2026-11-21 ([PR 3382](https://github.com/mfittko/dev-loops/pull/3382))
 
 Amended by [ADR 4177](./4177-second-model-review-wrapper.md): a completed second-model result with a finding also prevents the skip.
 
