@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -285,6 +285,28 @@ test("validateCliArgs rejects empty-string path flags and pairwise collisions", 
     () => parseJudgePassCliArgs([...base, "--findings-file", "a", "--judge-verdict", "a"]),
     /--findings-file and --judge-verdict must be different paths/,
   );
+});
+
+test("parseJudgePassCliArgs refuses two spellings of one output file", async () => {
+  const base = ["--repo", "mfittko/dev-loops", "--pr", "1", "--gate", "draft_gate", "--head-sha", HEAD, "--findings-file", "a", "--judge-verdict", "b"];
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "judge-pass-spellings-")));
+  try {
+    await mkdir(path.join(root, "real"));
+    await symlink(path.join(root, "real"), path.join(root, "link"));
+    for (const [out, ledgerOut, extra = []] of [
+      ["./x.json", "x.json"],
+      ["x.json", path.join(root, "x.json"), ["--repo-root", root]],
+      [path.join(root, "link", "x.json"), path.join(root, "real", "x.json")],
+    ]) {
+      assert.throws(
+        () => parseJudgePassCliArgs([...base, ...extra, "--out", out, "--ledger-out", ledgerOut]),
+        /--out and --ledger-out must be different paths/,
+        `${out} vs ${ledgerOut}`,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("judgePassCli resolves a relative findings-file against repo-root (#1658)", async () => {
