@@ -394,8 +394,8 @@ const MUTATION_WRAPPERS = [
   ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
-  // #4496 (issue 4418 K351, confirmed by issue 4488): 26 more mutation wrappers were missing
-  // the before-write --jq/--fields preflight (emitResult only caught it AFTER the gh write).
+  // Each of these mutation wrappers must also refuse a bad --jq or --fields
+  // before its first gh call, not only after the gh write completes.
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
   ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
@@ -462,16 +462,12 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
           severityHint: "critical",
           timestamp: "2024-06-03T12:00:00Z",
         }]));
-        // The throttle refuses a paced call outside a git checkout, and the write guard
-        // refuses an unstubbed gh call in test mode; the stub attestation skips both so
-        // most unfixed commands reach the stub and set the marker. For
-        // verify-fixer-disposition.mjs, judge-pass.mjs and ui-review-submit.mjs, main's
-        // entry function fails at its --fixer-plan file read, its --judge-plan requirement
-        // (verifyJudgeDelivery), or its --summary-file read, each exiting 1, before either
-        // the fix or the stub is reached, so the marker assertion passes on an unfixed main
-        // for a different reason: the exit-2 assertion still detects the gap. (On main,
-        // verify-fixer-disposition.mjs --fields already exits 2, reaching its own existing
-        // check before the --fixer-plan read.)
+        // The stub attestation lets a gh call reach the marker; every row must exit 2
+        // before the stub is reached. For verify-fixer-disposition.mjs, judge-pass.mjs and
+        // ui-review-submit.mjs, main's entry function fails at its --fixer-plan file read,
+        // its --judge-plan requirement (verifyJudgeDelivery), or its --summary-file read,
+        // each exiting 1 before the stub, so the exit-2 assertion still detects a missing
+        // preflight for a different reason.
         const env = {
           ...process.env,
           PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`,
