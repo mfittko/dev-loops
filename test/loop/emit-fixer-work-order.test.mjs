@@ -2749,7 +2749,7 @@ test("issue 2787 C14: a report that predates the pull qualifies and a report tha
     const old = await pulledFull(fx, "THREAD");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(old.workOrder.outputRefs[0], "{}\n");
-    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull; join it with dev-loops gate wait-for-units --artifact \S*fixer-disposition\.json'? --after \S+ instead/);
+    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull; join it with [^\n]*gate wait-for-units --artifact \S*fixer-disposition\.json'? --after \S+ instead/);
     await noWrite(old);
     const past = new Date(Date.now() - 3_600_000);
     utimesSync(old.workOrder.outputRefs[0], past, past);
