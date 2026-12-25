@@ -449,30 +449,23 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   if (records) {
     for (const record of records.values()) {
       if (record.state !== "accepted") continue;
-      const text = await readTextOrNull(path.join(root, "docs", "decisions", record.file));
-      if (text == null) continue;
-      if (touchedPaths.some((relPath) => namesTouchedPath(text, relPath, resolved.get(relPath) ?? null))) adrNumbers.add(record.id);
+      if (touchedPaths.some((relPath) => namesTouchedPath(record.text, relPath, resolved.get(relPath) ?? null))) adrNumbers.add(record.id);
     }
   } else {
     // No record index resolves no citation at all, so the empty ADR list is
     // reported instead of looking like a spec that cites no decision.
     findings.push({ kind: "missing_decision_records", reason: "no docs/decisions directory under --repo-root" });
   }
-  const titles = new Map();
-  const recordRef = async (id) => {
+  const recordRef = (id) => {
     const record = records?.get(id);
     if (!record) return null;
-    if (!titles.has(id)) {
-      const text = await readTextOrNull(path.join(root, "docs", "decisions", record.file));
-      titles.set(id, text == null ? null : (RECORD_TITLE_RE.exec(text)?.[1] ?? null));
-    }
-    return { number: id, title: titles.get(id), path: `docs/decisions/${record.file}` };
+    return { number: id, title: RECORD_TITLE_RE.exec(record.text)?.[1] ?? null, path: `docs/decisions/${record.file}` };
   };
   const byNumber = (a, b) => Number(a) - Number(b);
   const adrs = [];
   for (const id of [...adrNumbers].sort(byNumber)) {
     const record = records?.get(id);
-    const ref = await recordRef(id);
+    const ref = recordRef(id);
     if (!ref) {
       // A cited ADR with no record would otherwise vanish with exit 0: the
       // developer sees no decision context and no sign that the citation failed
@@ -482,10 +475,10 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     }
     const amendedBy = [];
     for (const amender of inForceAmenders(id, record, records).sort(byNumber)) {
-      const amendment = await recordRef(amender);
+      const amendment = recordRef(amender);
       if (amendment) amendedBy.push(amendment);
     }
-    adrs.push({ ...ref, amendedBy, supersededBy: record.supersededBy ? await recordRef(record.supersededBy) : null });
+    adrs.push({ ...ref, amendedBy, supersededBy: record.supersededBy ? recordRef(record.supersededBy) : null });
   }
 
   const adrNeed = extractSection(stripFencedCode(body), "ADR need") ?? "";

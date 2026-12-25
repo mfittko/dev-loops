@@ -1,7 +1,10 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
-import { main } from "../../scripts/projects/reorder-queue-item.mjs";
+import { main, runCli } from "../../scripts/projects/reorder-queue-item.mjs";
 import {
   userPayload,
   existingProject,
@@ -521,5 +524,370 @@ describe("reorder — cross-project error", () => {
       (err) => err.code === "ITEM_NOT_FOUND" && /belongs to project "PVT_other"/.test(err.message),
     );
     assert.strictEqual(countMutations(runChild.calls), 0);
+  });
+});
+
+// ── by-priority subcommand (QUEUE-NEXT-UP-PRIORITY-ORDER) ─────────────────
+// `queue reorder by-priority` sorts the Next Up column of --repo by priority
+// rank, ties keep their current order, writes only when the column is out
+// of order.
+
+const BY_PRIORITY_ISOLATED_CWD = mkdtempSync(nodePath.join(tmpdir(), "reorder-by-priority-isolated-"));
+
+async function withTempDevloops(contents, fn) {
+  const dir = mkdtempSync(nodePath.join(tmpdir(), "reorder-by-priority-tmpcwd-"));
+  try {
+    if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), contents, "utf-8");
+    return await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// A board item fixture: { itemId, issueNumber|prNumber, status, labels: [...], repo }.
+// `executeByPriority` re-resolves every desired item by issue/PR NUMBER (never
+// node ID) before writing, so this mock answers both
+// the whole-board listing query (fieldValues shape) and the per-item
+// `issueOrPullRequest(number:...)` ref-resolution query (fieldValueByName
+// shape) from the same fixtures.
+function byPriorityRunChild({ items = [], mutationFailOn = null, refStatusOverrides = {} } = {}) {
+  let mutationCount = 0;
+  const nodes = items.map((it) => ({
+    id: it.itemId,
+    fieldValues: { nodes: [{ field: { name: "Status" }, name: it.status ?? "Next Up" }] },
+    content: {
+      __typename: it.prNumber != null ? "PullRequest" : "Issue",
+      number: it.prNumber ?? it.issueNumber,
+      repository: { nameWithOwner: it.repo ?? "o/r" },
+      labels: { nodes: (it.labels ?? []).map((name) => ({ name })) },
+    },
+  }));
+  const extractVars = (argv) => {
+    const vars = {};
+    for (const arg of argv) {
+      if (typeof arg !== "string" || arg.startsWith("query=")) continue;
+      const eq = arg.indexOf("=");
+      if (eq > 0) vars[arg.slice(0, eq)] = arg.slice(eq + 1);
+    }
+    return vars;
+  };
+  return async (_cmd, argv) => {
+    const query = argv.find((a) => a.startsWith("query=")) ?? "";
+    const json = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
+    if (query.includes("projectsV2(first")) {
+      return json({ user: { projectsV2: { nodes: [{ id: "P_1", number: 7, title: "Board" }], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
+    if (query.includes("user(login")) return json({ user: { id: "U_1" } });
+    if (query.includes("updateProjectV2ItemPosition")) {
+      mutationCount += 1;
+      if (mutationFailOn != null && mutationCount === mutationFailOn) {
+        return { code: 1, stdout: "", stderr: "boom: API unreachable" };
+      }
+      return json({ updateProjectV2ItemPosition: { clientMutationId: null } });
+    }
+    if (query.includes("issueOrPullRequest(number")) {
+      const num = Number(extractVars(argv).number);
+      const match = items.find((it) => (it.prNumber ?? it.issueNumber) === num);
+      const refNodes = match
+        ? [{
+            id: match.itemId,
+            isArchived: false,
+            project: { id: "P_1" },
+            fieldValueByName: { name: refStatusOverrides[match.itemId] ?? match.status ?? "Next Up" },
+            content: {
+              __typename: match.prNumber != null ? "PullRequest" : "Issue",
+              number: match.prNumber ?? match.issueNumber,
+              repository: { nameWithOwner: match.repo ?? "o/r" },
+              labels: { nodes: (match.labels ?? []).map((name) => ({ name })) },
+            },
+          }]
+        : [];
+      return json({ repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: refNodes } } } });
+    }
+    return json({ node: { items: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+  };
+}
+
+function runByPriority(child, extra = {}, cwd = BY_PRIORITY_ISOLATED_CWD) {
+  return main({ _subcommand: "by-priority", _positional: [], repo: "o/r", project: "7", ...extra }, { runChild: child, cwd });
+}
+
+async function runReorderCliCaptured(argv, child, cwd = BY_PRIORITY_ISOLATED_CWD) {
+  let out = "";
+  let err = "";
+  process.exitCode = 0;
+  await runCli(argv, {
+    stdout: { write: (s) => { out += s; } },
+    stderr: { write: (s) => { err += s; } },
+    runChild: child,
+    cwd,
+  });
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return { code, out, err };
+}
+
+describe("queue reorder by-priority — sort (#4484)", () => {
+  it("a card relabeled to a higher priority moves up", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] }, // relabeled up, was below I1
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+  });
+
+  it("a card relabeled to a lower priority moves down", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:3"] }, // relabeled down
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+  });
+
+  it("two cards of equal rank keep their current relative order", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+      { itemId: "I3", issueNumber: 3, labels: ["prio:0"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I3", "I1", "I2"]);
+  });
+
+  it("a card with no priority label sorts last", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: [] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+  });
+
+  it("custom priority labels from .devloops `priorities` are honored", async () => {
+    await withTempDevloops("priorities:\n  P0: urgent\n  P1: soon\n", async (cwd) => {
+      const items = [
+        { itemId: "I1", issueNumber: 1, labels: ["soon"] },
+        { itemId: "I2", issueNumber: 2, labels: ["urgent"] },
+      ];
+      const r = await runByPriority(byPriorityRunChild({ items }), {}, cwd);
+      assert.ok(r.ok);
+      assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+    });
+  });
+
+  it("ignores cards of another Status column and another repository", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+      { itemId: "I3", issueNumber: 3, labels: ["prio:0"], status: "Backlog" },
+      { itemId: "I4", issueNumber: 4, labels: ["prio:0"], repo: "other/repo" },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+  });
+
+  it("matches --repo case-insensitively in before/after/dry-run-before", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"], repo: "O/R" },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"], repo: "O/R" },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.before.map((it) => it.itemId), ["I1", "I2"]);
+    assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+
+    const dry = await runByPriority(byPriorityRunChild({ items }), { dryRun: true });
+    assert.ok(dry.ok);
+    assert.deepEqual(dry.before.map((it) => it.itemId), ["I1", "I2"]);
+  });
+
+  it("an empty Next Up column succeeds with no write", async () => {
+    const r = await runByPriority(byPriorityRunChild({ items: [] }));
+    assert.deepEqual(r, { ok: true, moves: [], before: [], after: [] });
+  });
+
+  it("a column already in order succeeds with no write", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:0"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }));
+    assert.ok(r.ok);
+    assert.deepEqual(r.moves, []);
+  });
+
+  it("a column already in order with --dry-run reports the no-op explicitly", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:0"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }), { dryRun: true });
+    assert.deepEqual(r, { ok: true, dryRun: true, mutations: [], before: r.before });
+    assert.deepEqual(r.before.map((it) => it.itemId), ["I1", "I2"]);
+  });
+
+  it("a card that leaves Next Up before the per-item lookup trips the mixed-column guard: exit 1, zero mutations", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    // The board scan still sees I1 in Next Up, but by the time by-priority
+    // re-resolves it by number it has moved to another column — the shared
+    // mixed-Status-column guard in executeReorder must still fire before any
+    // write.
+    let mutationCalls = 0;
+    const child = byPriorityRunChild({ items, refStatusOverrides: { I1: "In Progress" } });
+    const counting = async (...a) => {
+      const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+      if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+      return child(...a);
+    };
+    const { code, err } = await runReorderCliCaptured(
+      ["by-priority", "--repo", "o/r", "--project", "7"],
+      counting,
+    );
+    assert.equal(code, 1);
+    const parsed = JSON.parse(err);
+    assert.equal(parsed.code, "INVALID_MIXED_STATUS");
+    assert.equal(mutationCalls, 0);
+  });
+
+  it("a second run after a completed sort records zero position mutations", async () => {
+    const outOfOrder = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    const first = await runByPriority(byPriorityRunChild({ items: outOfOrder }));
+    assert.ok(first.ok);
+    assert.equal(first.moves.length, 2);
+    // Re-run against the board already in the sorted order.
+    const sorted = [
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+    ];
+    const second = await runByPriority(byPriorityRunChild({ items: sorted }));
+    assert.deepEqual(second.moves, []);
+  });
+
+  it("--dry-run writes nothing", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    let mutationCalls = 0;
+    const child = byPriorityRunChild({ items });
+    const counting = async (...a) => {
+      const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+      if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+      return child(...a);
+    };
+    const r = await runByPriority(counting, { dryRun: true });
+    assert.ok(r.ok);
+    assert.equal(r.dryRun, true);
+    assert.equal(mutationCalls, 0);
+    assert.equal(r.mutations.length, 2);
+  });
+
+  it("an extra positional argument exits 1", async () => {
+    const { code, err } = await runReorderCliCaptured(["by-priority", "123", "--repo", "o/r", "--project", "7"], byPriorityRunChild({ items: [] }));
+    assert.equal(code, 1);
+    assert.match(err, /takes no <ref> arguments/);
+  });
+
+  it("--help describes by-priority", async () => {
+    const { code, out } = await runReorderCliCaptured(["--help"], byPriorityRunChild());
+    assert.ok(!code);
+    assert.match(out, /by-priority/);
+  });
+});
+
+describe("queue reorder by-priority — fail-closed config (#4484)", () => {
+  for (const withProject of [true, false]) {
+    it(`a malformed .devloops stops with exit 2 and no write${withProject ? " (--project set)" : " (no --project)"}`, async () => {
+      await withTempDevloops("queue: renamed\n- broken\n", async (cwd) => {
+        let mutationCalls = 0;
+        const child = byPriorityRunChild({ items: [{ itemId: "I1", issueNumber: 1, labels: [] }] });
+        const counting = async (...a) => {
+          const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+          if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+          return child(...a);
+        };
+        const argv = withProject ? ["by-priority", "--repo", "o/r", "--project", "7"] : ["by-priority", "--repo", "o/r"];
+        const { code, err } = await runReorderCliCaptured(argv, counting, cwd);
+        assert.equal(code, 2);
+        const parsed = JSON.parse(err);
+        assert.equal(parsed.code, "CONFIG_ERROR");
+        assert.equal(mutationCalls, 0);
+      });
+    });
+
+    it(`a malformed priorities key stops with exit 2 and no write${withProject ? " (--project set)" : " (no --project)"}`, async () => {
+      await withTempDevloops("priorities:\n  P0: 123\n", async (cwd) => {
+        let mutationCalls = 0;
+        const child = byPriorityRunChild({ items: [{ itemId: "I1", issueNumber: 1, labels: [] }] });
+        const counting = async (...a) => {
+          const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+          if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+          return child(...a);
+        };
+        const argv = withProject ? ["by-priority", "--repo", "o/r", "--project", "7"] : ["by-priority", "--repo", "o/r"];
+        const { code, err } = await runReorderCliCaptured(argv, counting, cwd);
+        assert.equal(code, 2);
+        const parsed = JSON.parse(err);
+        assert.equal(parsed.code, "CONFIG_ERROR");
+        assert.equal(mutationCalls, 0);
+      });
+    });
+
+    it(`a nested/array priorities value stops with exit 2 and no write${withProject ? " (--project set)" : " (no --project)"}`, async () => {
+      await withTempDevloops("priorities:\n  P0:\n    - urgent\n    - now\n", async (cwd) => {
+        let mutationCalls = 0;
+        const child = byPriorityRunChild({ items: [{ itemId: "I1", issueNumber: 1, labels: [] }] });
+        const counting = async (...a) => {
+          const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+          if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+          return child(...a);
+        };
+        const argv = withProject ? ["by-priority", "--repo", "o/r", "--project", "7"] : ["by-priority", "--repo", "o/r"];
+        const { code, err } = await runReorderCliCaptured(argv, counting, cwd);
+        assert.equal(code, 2);
+        const parsed = JSON.parse(err);
+        assert.equal(parsed.code, "CONFIG_ERROR");
+        assert.equal(mutationCalls, 0);
+      });
+    });
+  }
+
+  it("a failed position write exits 2, names the recovery, and a re-run from the partial order completes it", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:2"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+      { itemId: "I3", issueNumber: 3, labels: ["prio:0"] },
+    ];
+    // Desired order: I3, I2, I1. Fail the SECOND mutation (I1 after I2).
+    const { code, err } = await runReorderCliCaptured(
+      ["by-priority", "--repo", "o/r", "--project", "7"],
+      byPriorityRunChild({ items, mutationFailOn: 2 }),
+    );
+    assert.equal(code, 2);
+    const parsed = JSON.parse(err);
+    assert.match(parsed.error, /run `queue reorder by-priority` again/);
+
+    // Re-run from the partial order: I3 moved to top already, I2 and I1 unchanged.
+    const partial = [
+      { itemId: "I3", issueNumber: 3, labels: ["prio:0"] },
+      { itemId: "I1", issueNumber: 1, labels: ["prio:2"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+    ];
+    const recovered = await runByPriority(byPriorityRunChild({ items: partial }));
+    assert.ok(recovered.ok);
+    assert.deepEqual(recovered.moves.map((m) => m.itemId), ["I3", "I2", "I1"]);
   });
 });

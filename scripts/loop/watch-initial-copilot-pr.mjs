@@ -93,32 +93,49 @@ export async function watchCopilotRunUntilComplete(
   };
   return ghCommand === "gh" ? withSecondaryLimitBackoff(attempt, { sleep }) : attempt();
 }
-function spawnWatch({ repo, runId, timeoutMs }, { env, ghCommand }) {
+// The one bounded `gh run watch` child. A spawn error rejects after `close`; the spawn is synchronous with the call.
+export function spawnWatch(
+  { repo, runId, timeoutMs },
+  {
+    env,
+    ghCommand,
+    spawnImpl = spawnRecorded,
+    setTimeoutImpl = setTimeout,
+    clearTimeoutImpl = clearTimeout,
+  },
+) {
   return new Promise((resolve, reject) => {
-    const child = spawnRecorded(
+    const child = spawnImpl(
       ghCommand,
       ["run", "watch", String(runId), "--repo", repo],
       { env, stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";
     let timedOut = false;
+    let spawnError = null;
     let timeoutId = null;
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
     });
     if (Number.isInteger(timeoutMs) && timeoutMs >= 0) {
-      timeoutId = setTimeout(() => {
+      timeoutId = setTimeoutImpl(() => {
         timedOut = true;
         child.kill("SIGTERM");
       }, timeoutMs);
     }
-    child.on("error", reject);
+    child.on("error", (error) => {
+      spawnError = error;
+    });
     child.on("close", (code) => {
       if (timeoutId !== null) {
-        clearTimeout(timeoutId);
+        clearTimeoutImpl(timeoutId);
       }
       if (timedOut) {
         resolve({ status: "timed_out" });
+        return;
+      }
+      if (spawnError !== null) {
+        reject(spawnError);
         return;
       }
       if (code !== 0) {

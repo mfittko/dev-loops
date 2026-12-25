@@ -6,6 +6,8 @@ Accepted — 2026-09-29 ([issue 2551](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0106](./0106-workers-pull-deterministic-work-orders.md): that record puts `workOrderRef`, `workOrderDigest` and `executionIdentity` into the dispatch envelope. This record moves the envelope to the execution identity alone, in two steps. The pull resolves the ref and the digest from the emitter's execution index. The binding keys of [ADR 0107](./0107-fixer-mutation-authority-bound-to-pulled-work-order.md), which amends ADR 0106, stay unchanged.
 
+Amended by [0136](./0136-judge-bash-boundary-allows-decision-check.md): the judge Bash boundary also accepts `check-judge-decision.mjs --file <path>` for a path under `tmp/gate-judge/`.
+
 Amended by [3887](./3887-pull-line-launcher-root.md): the pointer may also carry a launcher root, `--repo-root <root>`, ahead of the script path.
 
 Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the sanctioned pull line has two more forms, `--role <role> <executionIdentity>` and `--role <role>`, and the execution identity has five more prefixes.

@@ -5,7 +5,7 @@ import { requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 export const SMOKE_JOB_NAMES = Object.freeze(["viewer-smoke", "deck-smoke", "article-smoke"]);
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -220,6 +220,8 @@ export async function rerunFailedCi(options, runtime = {}) {
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseRerunFailedCiCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) return outputError;
   return emitResult(await rerunFailedCi(options, runtime), { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 

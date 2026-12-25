@@ -453,7 +453,7 @@ by its run when the process exits.
 `copilot-pr-handoff` uses `supersedeStale: true` to take over only confirmed-dead
 (recorded exit signal) or max-age-expired claims. A genuinely live owner still blocks.
 Before standing down or deciding dispatch, verify actual execution with the harness's
-`subagent status`: LIVE means an actively updating `EXECUTING` workflow child.
+status command (on Pi the `subagent_status` tool): LIVE means an actively updating `EXECUTING` workflow child.
 A fresh claim heartbeat alone is insufficient; a completed/control run may have left it.
 
 An async owner that will not reach a terminal stop runs the owner-only `loop runner-coordination handoff` before it returns its handback (`RUNNER-HANDOFF-TEARDOWN` in [Copilot loop operations](../docs/copilot-loop-operations.md#runner-handoff-teardown)).

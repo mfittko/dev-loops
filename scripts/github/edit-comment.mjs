@@ -6,7 +6,7 @@ import { parsePositiveInteger, parseAllowedRefsCsv, requireTokenValue, resolveBo
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { LOOP_COMMENT_MARKER, firstLine, isAlreadyMarked } from "./comment-issue.mjs";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
 Update an existing issue or PR comment's body by comment id. Thin wrapper over
@@ -191,6 +191,8 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) return outputError;
   let result;
   try {
     result = await editComment(options, { env, ghCommand, run });

@@ -11,7 +11,6 @@ import {
   RAW_GH_WRAPPERS,
   withHookMarker,
   decideBashGateDeny,
-  decideMergePrOwnerDeny,
 } from "../src/loop/bash-gate-decisions.mjs";
 
 const TARGET = "mfittko/dev-loops";
@@ -850,10 +849,23 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
-test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+test("a redirection, a -- word or a trailing slash beside the literal recorder words keeps the recorder deny", () => {
   for (const command of [
     "dev-loops-run cli/index.mjs 2>&1 decision record",
+    "dev-loops-run cli/index.mjs 2> err.log decision record",
+    "dev-loops >out 2>&1 decision record",
     "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+    "node cli/index.mjs/ decision record",
+    "node cli/index.mjs/. decision record",
+    "node cli/index.mjs>out decision record",
+    "node cli/index.mjs<in decision record",
+    "node cli/index.mjs>> out decision record",
+    "node cli/index.mjs&>out decision record",
+    "dev-loops>out decision record",
+    "npm exec dev-loops -- decision record",
+    "node cli/index.mjs > -- decision record",
+    "dev-loops decision record>out",
+    "node scripts/github/record-operator-decision.mjs>out",
   ]) {
     for (const role of [null, "developer"]) {
       const decision = decideBashGateDeny({ ...BASE, role, command });
@@ -861,319 +873,6 @@ test("a redirection beside the literal recorder words keeps the recorder deny", 
       assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
     }
   }
-});
-
-// Issue 2500: a subagent Bash command that names the merge script is denied, `--check` included (the plain name check, issue 3744).
-const MERGE_DENY_FORMS = [
-  "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
-  "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --check",
-  "bun scripts/github/merge-pr.mjs --check --pr 5",
-  'node "scripts/github/merge-pr.mjs" --pr 5',
-  "node 'scripts/github/'merge-pr.mjs --pr 5",
-  "bun --check scripts/github/merge-pr.mjs",
-  "rg merge-pr scripts && node scripts/github/merge-pr.mjs --check",
-  "node scripts/github/merge-pr.mjs --pr 5 {fd}>&2",
-  "cat <<EOF\n$(node scripts/github/merge-pr.mjs --repo a/b --pr 5)\nEOF",
-  "bash <<EOF\nnode scripts/github/merge-pr.mjs --pr 5\nEOF",
-  'bash -c "node scripts/github/merge-pr.mjs --pr 5"',
-  'node scripts/github/merge-""pr.mjs --pr 5',
-  "node scripts/github/merge-''pr.mjs --pr 5",
-  "node scripts/github/merge\\-pr.mjs --pr 5",
-  "node scripts/github/merge-$''pr.mjs --pr 5",
-  'node scripts/github/merge-$""pr.mjs --pr 5',
-];
-
-test("any subagent role is denied a command that runs the merge script, --check included (issue 2500)", () => {
-  for (const role of ["dev-loop", "dev-loops:dev-loop", "gate-coordinator", "fixer", "review"]) {
-    for (const command of MERGE_DENY_FORMS) {
-      const d = decideBashGateDeny({ ...BASE, role, command });
-      assert.ok(d, `${role}: ${command}`);
-      assert.equal(d.ruleId, null);
-      assert.equal(d.reason, decideMergePrOwnerDeny({ command, role }).reason);
-      assert.match(d.reason, /orchestrator/);
-    }
-  }
-});
-
-// Issue 3605: every run form; issue 3744: every form whose text names the script, reads and data heredocs included.
-const MERGE_SCRIPT = ["merge", "pr.mjs"].join("-");
-const MERGE_PATH = `scripts/github/${MERGE_SCRIPT}`;
-const MERGE_RUN_FORMS = [
-  `node ${MERGE_PATH} --pr 5`,
-  `bun ${MERGE_PATH} --pr 5`,
-  `dev-loops-run ${MERGE_PATH} --pr 5`,
-  `dev-loops-run --repo-root /w ${MERGE_PATH} --pr 5`,
-  `${MERGE_PATH} --pr 5`,
-  `./${MERGE_PATH} --pr 5`,
-  ...[";", "&&", "||", "|", "(", "`"].map((sep) => `echo x ${sep} node ${MERGE_PATH} --pr 5`),
-  ...[";", "&&", "||", "|", "(", "`"].map((sep) => `echo x ${sep} ${MERGE_PATH} --pr 5`),
-  `node ${MERGE_PATH} --check --pr 5`,
-  `dev-loops-run ${MERGE_PATH} --pr 5 --check`,
-  `${MERGE_PATH} --check`,
-  `echo x && dev-loops-run --repo-root /w ${MERGE_PATH} --check`,
-  `bun ${MERGE_PATH.replace(".mjs", "")} --pr 5`,
-  `dev-loops-run ${MERGE_PATH.replace(".mjs", "")} --pr 5`,
-  `${MERGE_PATH.replace(".mjs", "")} --pr 5`,
-  `bun "${MERGE_PATH}" --pr 5`,
-  `bun ${MERGE_SCRIPT.replace("-", `-""`)} --pr 5`,
-  `bun ${MERGE_SCRIPT.replace("-", "\\-")} --pr 5`,
-  // A backslash-newline and a `$'...'` ANSI-C escape inside the name (draft_gate round 6).
-  `node ${MERGE_PATH.replace("-", "-\\\n")} --check`,
-  `node ${MERGE_PATH.replace("-p", () => "-$'\\x70'")} --check`,
-  `node ${MERGE_PATH.replace("-", () => "$'\\x2d'")} --pr 5`,
-  `node ${MERGE_PATH.replace("r.mjs", () => "$'\\162'.mjs")}`,
-  // A literal `$'` opens no span in the shell, so an unquoted escaped letter in the name stays denied (draft_gate round 7).
-  `echo '$'; node ${MERGE_PATH.replace("-pr", "-p\\r")}; echo ''`,
-  `echo '$'; node ${MERGE_PATH.replace("e-", "\\e-")} #'`,
-  `echo "$'"; node ${MERGE_PATH.replace("e-", "\\e-")}; echo "'"`,
-  `# $'\nnode ${MERGE_PATH.replace("e-", "\\e-")} # '`,
-  // A launcher word after a separator inside quotes stays denied.
-  `echo "$(node ${MERGE_PATH} --pr 5)"`,
-  `bash -c "echo x; node ${MERGE_PATH}"`,
-  // Every quote and backslash is stripped, so no escaped-quote shape can flip quote pairing.
-  `echo "a\\"b"; ${MERGE_PATH} --check; echo "c"`,
-  `echo it\\'s; ${MERGE_PATH} --check; echo x\\'`,
-  `echo "a\\\\"; ${MERGE_PATH} --check; echo "b"`,
-  `echo 'a\\'; ${MERGE_PATH} --check; echo 'b'`,
-  `echo $'a\\'b'; ${MERGE_PATH} --check; echo 'c'`,
-  `'node' ${MERGE_PATH} --check`,
-  `bun test ${MERGE_SCRIPT.replace(".mjs", "")}`,
-  // Run forms across a newline (ADR 0331).
-  `node\n${MERGE_PATH}`,
-  `node \\\n  ${MERGE_PATH}`,
-  // Backtick, subshell, process-substitution, keyword, locale-quote and wrapper forms (issue 3727).
-  `echo \`node ${MERGE_PATH}\``,
-  `echo "\`node ${MERGE_PATH}\`"`,
-  `echo \`${MERGE_PATH}\``,
-  `(node ${MERGE_PATH})`,
-  `(${MERGE_PATH})`,
-  `(cd /w && node ${MERGE_PATH} --check)`,
-  `cat <(node ${MERGE_PATH})`,
-  `if true; then node ${MERGE_PATH}; fi`,
-  `for i in 1; do node ${MERGE_PATH}; done`,
-  `! node ${MERGE_PATH}`,
-  `node $"${MERGE_PATH}"`,
-  `timeout 600 node ${MERGE_PATH} --check`,
-  `timeout 60 node ${MERGE_PATH} --pr 5`,
-  `nohup node ${MERGE_PATH}`,
-  `sudo node ${MERGE_PATH}`,
-  `xargs node ${MERGE_PATH}`,
-  `time node ${MERGE_PATH}`,
-  `nice node ${MERGE_PATH}`,
-  // A wrapper value flag: its value is not the command word.
-  `env -u X node ${MERGE_PATH}`,
-  `sudo -u root node ${MERGE_PATH}`,
-  `timeout -s KILL 5 node ${MERGE_PATH}`,
-  `timeout -k 5s 10 node ${MERGE_PATH}`,
-  `stdbuf -o L node ${MERGE_PATH}`,
-  `exec -a foo node ${MERGE_PATH}`,
-  `bash -c "timeout 5 node ${MERGE_PATH}"`,
-  // Long value flags, positional durations and env -S payloads.
-  `timeout --signal KILL 5 node ${MERGE_PATH}`,
-  `timeout 5s node ${MERGE_PATH}`,
-  `timeout 1m ${MERGE_PATH}`,
-  `gtimeout 5s node ${MERGE_PATH}`,
-  `sudo --user root node ${MERGE_PATH}`,
-  `stdbuf --output L node ${MERGE_PATH}`,
-  `time -o out node ${MERGE_PATH}`,
-  `env -S "node ${MERGE_PATH}"`,
-  `env -S 'node ${MERGE_PATH}'`,
-  `env --split-string "node ${MERGE_PATH}"`,
-  `env --split-string="node ${MERGE_PATH}"`,
-  `echo ${MERGE_PATH}`,
-  // Every `sed` form that names the script is denied (issue 3812): the Read tool is the compliant form.
-  `sed -n 1,20p ${MERGE_PATH}`,
-  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
-  `sed -n 1,20p "${MERGE_PATH}"`,
-  `sed -n 187,230p ${MERGE_PATH}`,
-  `sed -n 5p ${MERGE_PATH}`,
-  `sed -n '1,20p' ${MERGE_PATH}`,
-  `sed -n 1,20p ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs`,
-  `sed -n 1p ${MERGE_PATH} (x|-i)`,
-  `sed -n 1p ${MERGE_PATH} A=$(printf ' -i')`,
-  `sed -i s/a/b/ ${MERGE_PATH}`,
-  `sed -n 1,20p ${MERGE_PATH} -i`,
-  `sed -n 1,20p -i ${MERGE_PATH}`,
-  `sed -e 1p ${MERGE_PATH}`,
-  `sed -n 1e ${MERGE_PATH}`,
-  `sed -n 0p ${MERGE_PATH}`,
-  `sed -n "1,20p;w /tmp/x" ${MERGE_PATH}`,
-  `sed 1,20p ${MERGE_PATH}`,
-  `sed --in-place -n 1p ${MERGE_PATH}`,
-  // An operand that expands at run time can supply `-i` (GNU sed permutes it).
-  `sed -n 1p ${MERGE_PATH} $X`,
-  `sed -n 1p ${MERGE_PATH} \${X}`,
-  `sed -n 1p ${MERGE_PATH} $(printf -- -i)`,
-  `sed -n 1p ${MERGE_PATH} \`printf -- -i\``,
-  `sed -n 1p ${MERGE_PATH} {-i,}`,
-  `sed -n 1p ${MERGE_PATH} [-]i`,
-  `sed -n 1p ${MERGE_PATH} ?i`,
-  `sed -n 1p ${MERGE_PATH} *i`,
-  `sed -n 1p ${MERGE_PATH} ${MERGE_PATH}(e:'reply=-i':)`,
-  `sed -n 1p ${MERGE_PATH} @(-i)`,
-  `sed -n 1p ${MERGE_PATH} ~/x`,
-  // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
-  `git -C /w add ${MERGE_PATH}`,
-  `git add ${MERGE_PATH}`,
-  `git -c core.pager=node show HEAD:${MERGE_PATH}`,
-  // A name inside an env-assignment word or after an attached flag `=` never hides a run.
-  `NODE_OPTIONS=--import=${MERGE_PATH} node x.mjs`,
-  `node --import=${MERGE_SCRIPT} x.mjs`,
-  `FOO=${MERGE_SCRIPT} node x.mjs`,
-  `NODE_OPTIONS="--import=${MERGE_PATH} --no-warnings" node x.mjs`,
-  `NODE_OPTIONS="--require ${MERGE_PATH} --enable-source-maps" node x.mjs`,
-  // Issue 3744 bypass forms: an exec flag, a path-qualified tool or an env-assignment word can run the script.
-  `rg --pre node . ${MERGE_PATH}`,
-  `rg --pre=node . ${MERGE_PATH}`,
-  `git grep -Onode x -- ${MERGE_PATH}`,
-  `git grep --open-files-in-pager=node x -- ${MERGE_PATH}`,
-  `git diff --ext-diff -- ${MERGE_PATH}`,
-  `git show --textconv HEAD:${MERGE_PATH}`,
-  `./cat ${MERGE_PATH}`,
-  `tmp/x/rg ${MERGE_PATH}`,
-  `GIT_PAGER="node ${MERGE_PATH}" git log`,
-  `GIT_EXTERNAL_DIFF=node git diff --no-index ${MERGE_PATH} /dev/null`,
-  `PAGER=node git log -- ${MERGE_PATH}`,
-  `PATH=./tmp cat ${MERGE_PATH}`,
-  `RIPGREP_CONFIG_PATH=tmp/rc rg x ${MERGE_PATH}`,
-  `cat -A ${MERGE_PATH}`,
-  // A word the shell expands can supply an exec flag or a command (issue 3744).
-  `rg {--pre,node} . ${MERGE_PATH}`,
-  `rg $(printf %s --pre) node . ${MERGE_PATH}`,
-  `cat x<(node ${MERGE_PATH})`,
-  `cat x\\>|node ${MERGE_PATH}`,
-  // A read piped into an interpreter runs the script (issue 3744).
-  `cat ${MERGE_PATH} | node`,
-  `cat ${MERGE_PATH} | node --input-type=module`,
-  `cat ${MERGE_PATH} | bun -`,
-  `cat ${MERGE_PATH} | bash`,
-  `ls ${MERGE_PATH} | xargs node`,
-  `cd scripts/github && cat ${MERGE_SCRIPT} | node`,
-  // A function, alias, hash or enable can rebind a read tool to an interpreter (issue 3744).
-  `cat() { node "$@"; }; cat ${MERGE_PATH}`,
-  `function cat { node "$@"; }; cat ${MERGE_PATH}`,
-  `hash -p /usr/bin/node cat; cat ${MERGE_PATH}`,
-  `alias cat=node; cat ${MERGE_PATH}`,
-  // A heredoc body that can run stays denied.
-  `eval "$(cat <<'EOF'\nnode ${MERGE_PATH}\nEOF\n)"`,
-  `git commit -F - <<'EOF'\nfix ${MERGE_PATH}\nEOF`,
-  // A script named only as an input redirect target stays denied.
-  `node <${MERGE_PATH}`,
-  `node < ${MERGE_PATH}`,
-  // A trailing redirect on a data heredoc host keeps the deny.
-  `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)" > tmp/x`,
-  // A quoted prefix before `<(` does not hide the process substitution.
-  `cat ''<(node ${MERGE_PATH})`,
-  `cat "x"<(node ${MERGE_PATH})`,
-  // Every rebinding form fails closed, also one inside a recursion.
-  `cat(){ node "$@";}; cat ${MERGE_PATH}`,
-  `cat ( ) { node "$@"; }; cat ${MERGE_PATH}`,
-  `eval 'cat() { node "$@"; }'; cat ${MERGE_PATH}`,
-  `. <(echo 'cat(){ node "$@";}'); cat ${MERGE_PATH}`,
-  `cat() { node "$@"; }; echo \`cat ${MERGE_PATH}\``,
-  `cat() { node "$@"; }; eval 'cat ${MERGE_PATH}; true'`,
-  `functions[cat]='node "$@"'\ncat ${MERGE_PATH}`,
-  // A later pipe stage that opens a `(` command, and a script named inside a substitution that feeds a pipe.
-  `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node --input-type=module)`,
-  `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node)`,
-  `cd scripts/github && echo "$(cat ${MERGE_SCRIPT})" | node --input-type=module`,
-  // An exempt read whose output feeds a `>(cmd)` process substitution in the same segment.
-  `cat ${MERGE_PATH} > >(node)`,
-  `cat ${MERGE_PATH} >(node)`,
-  `rg -n x ${MERGE_PATH} > >(bash)`,
-  `head -20 ${MERGE_PATH} 1> >(node)`,
-  // A group or compound command piped as a whole into a stage outside the allowlist pipes every segment inside it.
-  `{ cat ${MERGE_PATH}; } | node`,
-  `{ cat ${MERGE_PATH}; } |& node`,
-  `(cat ${MERGE_PATH}; true) | node`,
-  `if true; then cat ${MERGE_PATH}; fi | node`,
-  `for f in x; do cat ${MERGE_PATH}; done | node`,
-  `while read; do cat ${MERGE_PATH}; done < x | node`,
-  // A subscripted assignment can rebind a read tool.
-  `BASH_CMDS[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
-  `commands[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
-  `galiases[cat]=node; cat ${MERGE_PATH}`,
-  `x[1]=y; cat ${MERGE_PATH}`,
-  // A builtin that assigns a subscripted name through an argument rebinds a read tool too.
-  `printf -v BASH_CMDS[cat] /usr/bin/node; cat ${MERGE_PATH}`,
-  `printf -v 'BASH_CMDS[cat]' /usr/bin/node; cat ${MERGE_PATH}`,
-  `declare -n r=BASH_CMDS[cat]; r=/usr/bin/node; cat ${MERGE_PATH}`,
-  `read -a BASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
-  // A subscripted name attached to a short option or built from a parameter rebinds a read tool too.
-  `printf -vBASH_CMDS[cat] /usr/bin/node; cat ${MERGE_PATH}`,
-  `n=BASH_CMDS; printf -v "$n[cat]" /usr/bin/node; cat ${MERGE_PATH}`,
-  `read -raBASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
-  `grep -n 'a[0-9]' ${MERGE_PATH}`,
-  // Groups, subshells, functions, substitutions, compound commands and payload words.
-  `{ cat ${MERGE_PATH}; }`,
-  `(cat ${MERGE_PATH})`,
-  `f() { :; }; cat ${MERGE_PATH}`,
-  `cat $(echo ${MERGE_PATH})`,
-  `cat <(cat ${MERGE_PATH})`,
-  `if true; then cat ${MERGE_PATH}; fi`,
-  `cat ${MERGE_PATH} | tee /dev/null`,
-  `bash -c 'cat ${MERGE_PATH}'`,
-  // A segment that names the script only in an env word or a redirect target.
-  `X=${MERGE_PATH}`,
-  `<${MERGE_PATH}`,
-  // Issue 3744: every shell read and data heredoc that names the script is denied; a subagent reads it with the Read tool.
-  `rg "foo|${MERGE_SCRIPT}" cli/`,
-  `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
-  `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
-  `node scripts/x.mjs\ngrep -n ${MERGE_SCRIPT} cli/`,
-  `bun test foo.test.mjs\nrg ${MERGE_SCRIPT.replace(".mjs", "")} cli/`,
-  `cat \\\n  ${MERGE_PATH}`,
-  `grep -n foo \\\n  ${MERGE_PATH}`,
-  `git grep -n ${MERGE_SCRIPT} cli/`,
-  `git grep ${MERGE_SCRIPT.replace(".mjs", "")} -- cli/`,
-  `git show origin/main:docs/decisions/0249-subagent-${MERGE_SCRIPT.replace(".mjs", "")}-deny.md`,
-  `git show origin/main:${MERGE_PATH}`,
-  `git diff origin/main -- ${MERGE_PATH}`,
-  // Git global options before the subcommand (`-C dir` is the reviewer form).
-  `git -C /w show HEAD:${MERGE_PATH}`,
-  `git -C /w diff origin/main -- ${MERGE_PATH}`,
-  `git --no-pager log -- ${MERGE_PATH}`,
-  `git -P log -- ${MERGE_PATH}`,
-  `wc -l ${MERGE_PATH}`,
-  `grep -n x ${MERGE_PATH}`,
-  `rg ${MERGE_SCRIPT} cli/`,
-  `grep -n node ${MERGE_PATH}`,
-  `grep -n "node" ${MERGE_PATH}`,
-  `rg -n bun ${MERGE_PATH}`,
-  `git log --author node -- ${MERGE_PATH}`,
-  `grep -n dev-loops-run ${MERGE_PATH}`,
-  `echo '\`${MERGE_SCRIPT}\`'`,
-  `echo \\\`${MERGE_SCRIPT}\\\``,
-  `grep -nE "(${MERGE_SCRIPT})" cli/`,
-  `cat ${MERGE_PATH}`,
-  `head -20 ${MERGE_PATH}`,
-  // A data heredoc and a commit message that name the script: a subagent writes the text with the Write tool and passes the file.
-  `cat > tmp/notes.md <<'EOF'\nsee ${MERGE_PATH}\nEOF`,
-  `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)"`,
-  `rg -n x ${MERGE_PATH} | wc -l`,
-  `cat ${MERGE_PATH} | head -20`,
-];
-
-test("every run form of the merge script is denied for a subagent (issue 3605)", () => {
-  for (const command of MERGE_RUN_FORMS) {
-    const d = decideMergePrOwnerDeny({ command, role: "developer" });
-    assert.ok(d, command);
-    assert.match(d.reason, /MERGE_PR_OWNER/);
-  }
-});
-
-test("a merge-pr test file and a command that names no merge script are allowed for a subagent (issue 3744)", () => {
-  for (const command of [
-    `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
-    `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
-    "git show origin/main:docs/decisions/0297-subagent-may-run-merge-test-files.md",
-  ]) {
-    assert.equal(decideMergePrOwnerDeny({ command, role: "developer" }), null, command);
-  }
-});
-
-test("the main agent keeps every run form of the merge script (issue 3605)", () => {
-  for (const command of MERGE_RUN_FORMS) assert.equal(decideMergePrOwnerDeny({ command, role: null }), null, command);
 });
 
 test("the canonical spelling passes for the main agent and is denied for a subagent", () => {
@@ -1321,6 +1020,21 @@ test("a read-only grep that quotes launcher words passes for every actor", () =>
   for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, role ?? "main");
 });
 
+test("`decision record` that does not directly follow a launcher or entrypoint word is no recorder spelling", () => {
+  for (const command of [
+    `dev-loops-run cli/index.mjs issue create --title "ADR: decision record for X"`,
+    `dev-loops issue create --title "decision record"`,
+    "node /w/cli/index.mjs pr create --body-file b.md decision record",
+    "dev-loops-run scripts/x.mjs --note decision record",
+    `dev-loops-run cli/index.mjs issue create --body "run decision record later"`,
+  ]) {
+    assert.equal(classifyDecisionRecorderCommand(command), null, command);
+    for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, command);
+  }
+  // Adjacency is judged at every position, so an earlier mention does not hide a later call in the same segment.
+  assert.ok(classifyDecisionRecorderCommand("echo decision record dev-loops decision record"));
+});
+
 test("an inline-code runner command is not classified as the recorder", () => {
   for (const command of [`node -e "console.log(1)"`, `bun -e 'console.log(1)'`, `node -p "1+1"`, `node --eval "x"`]) {
     assert.equal(classifyDecisionRecorderCommand(command), null, command);
@@ -1348,16 +1062,6 @@ test("the canonical recorder inside a multi-segment command is denied", () => {
 test("the recorder deny tells a quoting command to rephrase", () => {
   const { reason } = decideBashGateDeny({ ...BASE, role: null, command: `node scripts/github/record-operator-decision.mjs --repo o/n` });
   assert.match(reason, /If the command only quotes the recorder as data, rephrase it or move the text into a file\./);
-});
-
-test("a subagent command naming merge-preconditions.md is allowed (issue 2500)", () => {
-  for (const command of [
-    "git add skills/docs/merge-preconditions.md",
-    "grep -n approve skills/docs/merge-preconditions.md",
-    "rg -n approve .claude/skills/docs/merge-preconditions.md",
-  ]) {
-    assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command }), null, command);
-  }
 });
 
 const API_MERGE_DENIED = [
@@ -1488,13 +1192,6 @@ test("the subagent push deny reason names MAIN-AGENT-ORCHESTRATOR-PUSH", () => {
   assert.match(decideBashGateDeny({ ...BASE, role: "developer", command: "git push --force origin b" }).reason, /MAIN-AGENT-ORCHESTRATOR-PUSH/);
 });
 
-test("merge-pr stays open to the top-level session and an unrelated command stays allowed (issue 2500)", () => {
-  for (const command of MERGE_DENY_FORMS) {
-    assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
-  }
-  assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 5" }), null);
-});
-
 const WAIT_UNTIL_COMMAND = "dev-loops-run --repo-root /repo cli/index.mjs loop wait-until --timeout 60 -- dev-loops-run --repo-root /repo scripts/loop/path-exists.mjs --path x";
 
 test("the probe argv of loop wait-until is classified as its own command", () => {
@@ -1548,7 +1245,7 @@ test("a subagent command whose command word is claude or pi is denied, and the m
     "caffeinate -i bash -c 'claude -p x'", "find . -exec sh -c 'claude -p x' \\;", "Bash -c 'claude -p x'", "ionice -c 3 claude",
   ]) {
     const deny = decideBashGateDeny({ ...BASE, role: "developer", command });
-    assert.match(deny?.reason ?? "", /stop: escalate; SUBAGENT_HARNESS_CLI;/, command);
+    assert.match(deny?.reason ?? "", /policy-hook: SUBAGENT_HARNESS_CLI;/, command);
     assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
   }
   for (const command of ["grep -n claude README.md", "ls .claude", "echo pi", "command -v claude", "git log --grep pi", "cat docs/pi",

@@ -108,6 +108,27 @@ test("the packet list cites the hand-back rule and no hand-back goes out with a 
   assert.match(await readRepo(GATE), /on Pi a hand-back, on Claude Code a plain-text pause under `COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
 
+test("COORDINATOR-HANDBACK-ONE-REPORT limits pauses during a join", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(developer, quality, docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
+  assert.match(text, /does not end a join: the coordinator answers and continues the join in the same turn/);
+  assert.match(text, /or after the third consecutive `timeout` of a `--judge-plan` join that the dev-loop coordinator runs itself \(the `--review` route and thread mode; the pause names the judge by agent id and `joinRef`\)/);
+  assert.match(await readRepo(GATE), /When the judge still runs after the third consecutive `timeout`, the dev-loop coordinator makes no hand-back\. It pauses in plain text under `COORDINATOR-HANDBACK-ONE-REPORT` and names the judge by agent id and `joinRef`\./);
+  for (const file of ["skills/docs/anti-patterns.md", "skills/dev-loop/SKILL.md"]) {
+    assert.match(await readRepo(file), /`--judge-plan` join that the dev-loop coordinator runs itself \(`GATE-EXEC-HARNESS-JOIN`\)/, file);
+  }
+});
+
+test("no replacement coordinator starts while a worker of the lane runs, and a hung worker is stopped", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /Before the orchestrator dispatches a replacement coordinator, it reads `ListAgents` and compares it with the workers that the earlier coordinator dispatched\./);
+  assert.match(text, /While one of them is `running`, the orchestrator dispatches no replacement and waits for the completion notification of that worker, which arrives in the main session\./);
+  assert.match(text, /agent-level stall paragraph.*`--session <worker transcript> --threshold-min 30`.*On `stalled` the orchestrator stops the worker, applies the same check for the earlier coordinator and then dispatches the replacement\./s);
+  assert.match(await readRepo(MAIN), /When the orchestrator dispatches a replacement for one of those\nreasons, it first runs the worker check of `COORDINATOR-HANDBACK-ONE-REPORT`/);
+  assert.match(await readRepo("skills/dev-loop/SKILL.md"), /On Claude Code, a coordinator whose worker still runs is not stalled; probe the worker under `COORDINATOR-HANDBACK-ONE-REPORT`/);
+  assert.match(await readRepo("skills/docs/agent-stall-detection.md"), /## What is NOT a stall\n[^#]*- Claude Code: a \*\*coordinator whose worker still runs\*\* is not stalled\. The\s+orchestrator neither bails nor replaces it, and it probes the worker under\s+`COORDINATOR-HANDBACK-ONE-REPORT`/);
+});
+
 test("required-rules lists both rules", async () => {
   const { requiredRules: rules } = JSON.parse(await readRepo("skills/docs/required-rules.json"));
   for (const id of [ONE, READ]) assert.ok(rules.some((r) => r.id === id), `${id} listed`);
@@ -116,6 +137,14 @@ test("required-rules lists both rules", async () => {
 test("the Claude mirror of the main-agent contract carries both rules", async () => {
   const mirror = await readRepo(".claude/skills/docs/main-agent-contract.md");
   for (const id of [ONE, READ]) assert.ok(mirror.includes(`<!-- rule: ${id} -->`), `${id} in .claude mirror`);
+});
+
+test("typed answers are no pause during a join, and the replacement waits for the worker or a stalled probe", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /\(no dispatch, push, gate result or new stop\), except during a `gate wait-for-units` join, where the next bullet applies\./);
+  assert.match(text, /After that notification the orchestrator reads `ListAgents` again\. While the earlier coordinator is `running`, it dispatches no replacement and waits for that coordinator's next report\. Otherwise it dispatches the replacement\./);
+  assert.match(text, /When the wait begins, the orchestrator tells the operator which worker is awaited\. At each wake that comes 30 minutes or more after the wait began, it runs that probe/);
+  assert.match(text, /On `not_stalled` it keeps waiting\. On `no_evidence` it corrects the transcript path and runs the probe again, or tells the operator\. When stall detection is disabled \(`reason: disabled`\), it tells the operator\./);
 });
 
 test("the gate coordinator role template cites the forced hand-back exception", async () => {

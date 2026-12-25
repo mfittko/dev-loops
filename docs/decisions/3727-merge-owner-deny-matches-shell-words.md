@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-30 ([issue 3727](https://github.com/mfittko/dev-loops/issues/3727)). Amends [ADR 0331](0331-merge-owner-deny-matches-run-position.md).
+Superseded by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md) — 2026-12-25 ([issue 4533](https://github.com/mfittko/dev-loops/issues/4533))
 
 Amended by [3812](3812-merge-owner-deny-names-read-tool.md): the denial names the Read tool as its compliant form.
 

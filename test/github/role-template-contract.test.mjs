@@ -1098,6 +1098,7 @@ test("Codex-only rule text reaches only a Codex pull and the staged secret scan 
     const codexKeys = [...keys.filter((key) => !key.startsWith("harness:")), "harness:codex"];
     assert.equal(pulledRule(role, keys, "OPS-CODEX-RUNTIME-SETUP"), "", `${role}: a Claude or Pi pull holds no Codex setup body`);
     assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /Codex coordinators and workers MUST apply this setup/, `${role}: a Codex pull holds it`);
+    for (const hint of [/npm_config_cache=/, /browserType\.launch/, /pgrep/]) assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), hint, `${role}: a Codex pull holds ${hint}`);
     assert.doesNotMatch(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /staged secret scan and commit as three separate tool invocations/, `${role}: the secret scan is its own rule`);
   }
   for (const role of ["fixer", "developer", "docs", "quality"]) {

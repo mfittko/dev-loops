@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-07 ([PR 2691](https://github.com/mfittko/dev-loops/pull/2691))
 
+Amended by [ADR 0138](./0138-gate-verdict-body-visibility-by-judge-disposition.md): the collapsed `<details>` block of an inline comment holds only the remainder of a cut field, labeled as a continuation, plus the failing case. It no longer holds the full text of the field.
+
 ## Context
 
 Related: [0008](./0008-fail-closed-gate-comment-evidence.md) and [0075](./0075-fold-sub-floor-findings-out-of-inline-threads.md). This record amends neither.

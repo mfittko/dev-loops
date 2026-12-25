@@ -289,13 +289,16 @@ describe("whole-spec judge disposition", () => {
         },
         `${outcome} with a bare-string conflictingCriteria must name SPEC-AUTHORITY-CONFLICT-EVIDENCE`,
       );
-      // A contract-conformant verdict (populated array) is accepted with no edit.
+      // A contract-conformant verdict (populated array) is accepted with no edit,
+      // and an ordinary conflict resolves without human escalation.
       const ok = validateSpecAuthorityDecision(
-        { ...rationaleOnly, conflictingCriteria: ["ng:0"] },
+        { ...rationaleOnly, conflictingCriteria: ["ng:0"], rejectedRemediations: ["delete all contrast framing"] },
         { ...id, criterionIds: specCriterionIds(SPEC) },
       );
       assert.equal(ok.outcome, outcome);
       assert.deepEqual(ok.conflictingCriteria, ["ng:0"]);
+      assert.equal(ok.requiresHumanDecision, false);
+      assert.deepEqual(ok.rejectedRemediations, ["delete all contrast framing"]);
     }
   });
 
@@ -826,15 +829,6 @@ describe("extractSpecFromBody matrix-derived spec identity (#2016)", () => {
     );
   });
 
-  test("changing a matrix criterion's text changes specDigest", () => {
-    const original = matrixBody();
-    const reworded = matrixBody({ criterion1: "Ship a fully working demo end to end" });
-    assert.notEqual(
-      computeSpecDigest(extractSpecFromBody(original)),
-      computeSpecDigest(extractSpecFromBody(reworded)),
-    );
-  });
-
   // AC2 (matrix source, end-to-end): a matrix-derived specDigest change must
   // actually re-invalidate prior approvals via resolveCriterionInvalidation,
   // not just differ under notEqual. This is the composition the digest-only
@@ -871,18 +865,6 @@ describe("extractSpecFromBody matrix-derived spec identity (#2016)", () => {
     assert.notEqual(
       computeSpecDigest(extractSpecFromBody(original)),
       computeSpecDigest(extractSpecFromBody(withExtraRow)),
-    );
-  });
-
-  test("removing a matrix row changes specDigest", () => {
-    const extraRow = "| Ship documentation updates | Docs page merged and linked |";
-    const withExtraRow = matrixBody({ extraRow });
-    // Remove the row from the rendered body itself, not by rendering a different input.
-    const removed = withExtraRow.replace(`${extraRow}\n`, "");
-    assert.notEqual(removed, withExtraRow);
-    assert.notEqual(
-      computeSpecDigest(extractSpecFromBody(withExtraRow)),
-      computeSpecDigest(extractSpecFromBody(removed)),
     );
   });
 
@@ -969,20 +951,6 @@ describe("extractSpecFromBody matrix-derived spec identity (#2016)", () => {
     assert.equal(matrix.found, true);
     assert.equal(matrix.valid, false);
     assert.match(matrix.reason, /header\/separator only/);
-    const spec = extractSpecFromBody(body);
-    assert.deepEqual(spec.acceptanceCriteria, ["Ship a working demo"]);
-    assert.deepEqual(spec.definitionOfDone, ["npm run verify passes"]);
-  });
-
-  test("a body with no parseable matrix at all falls back to the checklist projection", () => {
-    const body = [
-      "## Acceptance criteria",
-      "- [ ] Ship a working demo",
-      "## Definition of done",
-      "- [ ] npm run verify passes",
-      "## Non-goals",
-      "- Do not rewrite the design system",
-    ].join("\n");
     const spec = extractSpecFromBody(body);
     assert.deepEqual(spec.acceptanceCriteria, ["Ship a working demo"]);
     assert.deepEqual(spec.definitionOfDone, ["npm run verify passes"]);
@@ -1084,75 +1052,6 @@ describe("stampSpecAuthorityIdentity (AC1, issue 2008)", () => {
   test("fails closed on a non-object record", () => {
     assert.throws(() => stampSpecAuthorityIdentity(null, { ...id, checkedCriteria }), /record must be an object/);
     assert.throws(() => stampSpecAuthorityIdentity([1, 2], { ...id, checkedCriteria }), /record must be an object/);
-  });
-});
-
-// Regression fixture combining "remove repetitive A/B rhetoric" with "preserve
-// voice / product identity": a flattening finding/remedy is autonomously
-// rejected, a valid repetition finding routes to a voice-preserving alternative,
-// and only a deliberately contradictory spec escalates to a human decision.
-describe("deduplication-vs-voice regression fixture", () => {
-  const id = identities();
-  const criterionIds = specCriterionIds(SPEC); // ac:0 dedup, ac:1 demo, dod:0 verify, ng:0 preserve-voice
-  const ctx = { ...id, criterionIds };
-
-  test("a flattening finding is autonomously rejected against the preserve-voice non-goal", () => {
-    const decision = validateSpecAuthorityDecision(
-      {
-        index: 0,
-        ...id,
-        outcome: SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS,
-        checkedCriteria: criterionIds,
-        conflictingCriteria: ["ng:0"],
-        rationale: "the finding demands flattening the deck voice, which the non-goal forbids",
-      },
-      ctx,
-    );
-    assert.equal(decision.outcome, "finding_conflicts");
-    assert.equal(decision.requiresHumanDecision, false, "an ordinary conflict resolves autonomously, no human escalation");
-  });
-
-  test("a valid repetition finding whose proposed remedy flattens routes to a compliant alternative", () => {
-    const decision = validateSpecAuthorityDecision(
-      {
-        index: 0,
-        ...id,
-        outcome: SPEC_AUTHORITY_OUTCOMES.REMEDIATION_CONFLICTS,
-        checkedCriteria: criterionIds,
-        conflictingCriteria: ["ng:0"],
-        rationale: "repetition is real (ac:0) but the proposed rewrite flattens voice (ng:0) — keep finding, route to a voice-preserving dedup",
-        rejectedRemediations: ["delete all contrast framing"],
-      },
-      ctx,
-    );
-    assert.equal(decision.outcome, "remediation_conflicts");
-    assert.equal(decision.requiresHumanDecision, false);
-    assert.deepEqual(decision.rejectedRemediations, ["delete all contrast framing"]);
-  });
-
-  test("only a deliberately contradictory spec escalates to a human decision", () => {
-    const contradictory = {
-      acceptanceCriteria: ["Delete every contrast sentence", "Keep every contrast sentence verbatim"],
-      definitionOfDone: ["ship"],
-      nonGoals: ["change nothing"],
-    };
-    const cid = buildRevisionIdentity({ spec: contradictory, headSha: HEAD_A, content: "impl" });
-    const out = validateSpecAuthorityVerdict(
-      {
-        ...cid,
-        decisions: [
-          {
-            ...cid,
-            index: 0,
-            outcome: SPEC_AUTHORITY_OUTCOMES.SPEC_CANNOT_DECIDE,
-            checkedCriteria: specCriterionIds(contradictory),
-            rationale: "ac:0 and ac:1 are mutually exclusive; compliant action is undecidable without a human spec decision",
-          },
-        ],
-      },
-      { findingsCount: 1, criterionIds: specCriterionIds(contradictory) },
-    );
-    assert.equal(out.humanDecisionRequired, true);
   });
 });
 

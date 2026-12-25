@@ -1043,7 +1043,7 @@ test("conductor-monitor --auto-resume includes a non-zero child index in the res
 
     const payload = await runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo: "owner/repo", runChild });
     assert.equal(payload.resumePlanCount, 1);
-    assert.match(payload.resumePlans[0].resumeCommandPreview, /index: 1/);
+    assert.match(payload.resumePlans[0].resumeCommandPreview, /^subagent_resume\(\{ id: "[^"]+", index: 1, message: /);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1111,7 +1111,7 @@ test("conductor-monitor --auto-resume emits a feedback-fix resume plan for an or
     assert.match(plan.resumeMessage, /Do not merge\./);
     assert.equal(
       plan.resumeCommandPreview,
-      `subagent({ action: "resume", id: "run-fix-17", message: ${JSON.stringify(plan.resumeMessage)} })`,
+      `subagent_resume({ id: "run-fix-17", message: ${JSON.stringify(plan.resumeMessage)} })`,
     );
     assert.equal(plan.staleWorktree, false);
   } finally {

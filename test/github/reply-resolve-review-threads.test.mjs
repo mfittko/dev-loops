@@ -409,6 +409,15 @@ test("reply-resolve-review-threads returns deterministic success when nothing ma
       skippedThreadCount: 0,
       results: [],
     });
+
+    await writeFile(gh.ghLogPath, "");
+    const resolving = await runNode(
+      ["--repo", "owner/repo", "--pr", "17", "--disposition", "deferred", "--message", "Fixed in 93cd7f8 with enough detail to satisfy the resolution contract.", "--resolve"],
+      { env: gh.env },
+    );
+    assert.equal(resolving.code, 0);
+    assert.equal(JSON.parse(resolving.stdout).resolve, true);
+    assert.equal((await readFile(gh.ghLogPath, "utf8")).trim().split("\n").length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

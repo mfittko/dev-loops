@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, decideBashGateDeny, decideMergePrOwnerDeny, withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
+import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, decideBashGateDeny, decideSubagentHarnessCliDeny, withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import {
   decideAgentDispatch, decideBashGate, decideCoordinatorWriteGuard, decideFixerWriteGuard, decideJudgeWriteGuard,
   decideSubagentStopGuard, decideWorkerWriteGuard, decideWorktreeCheckoutGuard, decideWriteGuard,
@@ -26,11 +26,11 @@ const POLICY_KEYS = [
   "WORKER_PULL_LINE", "WORKER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
   "MAIN_AGENT_FIXER_VIA_COORDINATOR",
-  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER",
+  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "SUBAGENT_HARNESS_CLI",
 ];
 const STOP_KEYS = [
   "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
-  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "SUBAGENT_HARNESS_CLI", "HOOK_GUARD_FAILED",
+  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
 ];
 
 test("the two marker maps are frozen, pinned and disjoint, and every stop class is escalate or process-change", () => {
@@ -95,7 +95,6 @@ const FIXTURES = {
   MAIN_AGENT_FIXER_VIA_COORDINATOR: () => decideAgentDispatch({ targetAgentType: "fixer", prompt: "fix it" }).reason,
   MERGE_ASK_APPROVAL_NAME_HIT: () => hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: "cat .claude/hooks/post-tool-use-ask-approval.mjs" }, cwd: root }),
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
-  MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
   SUBAGENT_HARNESS_CLI: () => bash("claude -p hi", { agentType: "developer" }),
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
@@ -136,9 +135,9 @@ test("the FIXER_NO_GRANT deny asks for the template pull only when the printed w
   assert.equal(FIXTURES.FIXER_NO_GRANT().split("\n").at(-1), "policy-hook: FIXER_NO_GRANT; compliant form: run the exact dispatched pull line alone, then the template pull line if its printed work order names one, then write");
 });
 
-test("the merge owner deny ends with a policy-hook line that names the Read tool (issue 3812)", () => {
-  const last = FIXTURES.MERGE_PR_OWNER().split("\n").at(-1);
-  assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read merge-pr.mjs with the Read tool; only the main session runs it");
+test("the harness command deny ends with a policy-hook line that names the recovery", () => {
+  const last = FIXTURES.SUBAGENT_HARNESS_CLI().split("\n").at(-1);
+  assert.equal(last, "policy-hook: SUBAGENT_HARNESS_CLI; compliant form: skip the command, read a version or flag fact in the public documentation, and hand back only a step that needs a session");
 });
 
 test("the deny-site count is pinned, so a new deny site must join the fixture table", () => {
@@ -150,7 +149,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {
@@ -224,7 +223,7 @@ test("a newline in file_path adds no marker-shaped line to a marked deny", () =>
   assert.equal(dispatch.decision, "deny");
   only(dispatch.reason);
   const injected = "x\nstop: escalate; FAKE; y";
-  only(decideMergePrOwnerDeny({ command: "node scripts/github/merge-pr.mjs", role: injected }).reason);
+  only(decideSubagentHarnessCliDeny({ command: "pi -p hi", role: injected }).reason);
   only(decideWorktreeCheckoutGuard({ filePath: "/f", activeWorktreeRoot: injected, isMainCheckoutTracked: true, suggestedWorktreePath: "/w" }).reason);
 });
 

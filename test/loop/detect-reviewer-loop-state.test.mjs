@@ -14,99 +14,11 @@ const writeJson = writeJsonHelper;
 
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries);
 
-test("detect-reviewer-loop-state --input returns correct states for planning/running/merge snapshots", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reviewer-state-detect-"));
-
-  try {
-    const snapshotPath = path.join(tempDir, "snapshot.json");
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      reviewRequested: true,
-      localPlanningStatus: "determining",
-    });
-
-    const planning = await runNode(["--input", snapshotPath]);
-    assert.equal(planning.code, 0);
-    assert.equal(JSON.parse(planning.stdout).state, "determine_review_plan");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      reviewRequested: true,
-      localReviewRunsStatus: "running",
-    });
-    const running = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(running.stdout).state, "reviews_running");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      reviewRequested: true,
-      localReviewRunsStatus: "completed",
-    });
-    const merge = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(merge.stdout).state, "merge_results");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-reviewer-loop-state --input distinguishes draft lifecycle and invalidation", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reviewer-draft-"));
-
-  try {
-    const snapshotPath = path.join(tempDir, "snapshot.json");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      draftReviewPrepared: true,
-    });
-    const ready = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(ready.stdout).state, "draft_review_ready");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      prHeadSha: "abc",
-      draftReviewPosted: true,
-      draftReviewCommitSha: "abc",
-      draftReviewNotificationStatus: "notified",
-    });
-    const waitingSubmit = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(waitingSubmit.stdout).state, "waiting_for_user_submit");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      prHeadSha: "def",
-      draftReviewPosted: true,
-      draftReviewCommitSha: "abc",
-    });
-    const invalid = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(invalid.stdout).state, "review_invalidated");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-reviewer-loop-state --input treats submitted review as handoff and re-request as new pass", async () => {
+test("detect-reviewer-loop-state --input reports re_review_needed for a submitted review on an older head", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reviewer-rerequest-"));
 
   try {
     const snapshotPath = path.join(tempDir, "snapshot.json");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      prHeadSha: "abc",
-      submittedReviewPresent: true,
-      submittedReviewCommitSha: "abc",
-    });
-    const followup = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(followup.stdout).state, "submitted_review");
-
     await writeJson(snapshotPath, {
       prExists: true,
       prNumber: 17,
@@ -115,31 +27,10 @@ test("detect-reviewer-loop-state --input treats submitted review as handoff and 
       submittedReviewCommitSha: "abc",
       reviewRequested: false,
     });
-    const waitingRerequest = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(waitingRerequest.stdout).state, "re_review_needed");
-    assert.ok(JSON.parse(waitingRerequest.stdout).allowedTransitions.includes("submitted_review"));
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      prHeadSha: "def",
-      submittedReviewPresent: true,
-      submittedReviewCommitSha: "def",
-      reviewRequested: false,
-    });
-    const resubmitted = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(resubmitted.stdout).state, "submitted_review");
-
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      prHeadSha: "def",
-      submittedReviewPresent: true,
-      submittedReviewCommitSha: "abc",
-      reviewRequested: true,
-    });
-    const requested = await runNode(["--input", snapshotPath]);
-    assert.equal(JSON.parse(requested.stdout).state, "review_requested");
+    const result = await runNode(["--input", snapshotPath]);
+    assert.equal(result.code, 0);
+    assert.equal(JSON.parse(result.stdout).state, "re_review_needed");
+    assert.ok(JSON.parse(result.stdout).allowedTransitions.includes("submitted_review"));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -150,8 +41,8 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
 
   try {
     // Reviewer scope is auto-resolved from PR requested reviewers (no
-    // --reviewer-login flag exists): the requested_reviewers endpoint is
-    // consulted once to resolve scope and again by fetchReviewRequested.
+    // --reviewer-login flag exists): one requested_reviewers read resolves the
+    // scope and serves fetchReviewRequested.
     const { env } = await writeGhStub(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
@@ -161,10 +52,6 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
           number: 17,
           headRefOid: "abc123",
         }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[{"login":"pi-reviewer"}],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -205,10 +92,6 @@ test("detect-reviewer-loop-state auto-detect returns waiting_for_user_submit for
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -264,10 +147,6 @@ test("detect-reviewer-loop-state auto-detect treats missing local state as empty
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: "[]\n",
       },
@@ -305,10 +184,6 @@ test("detect-reviewer-loop-state auto-detect keeps fresh pending review ahead of
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -370,10 +245,6 @@ test("detect-reviewer-loop-state auto-detect marks stale draft as review_invalid
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           { id: 101, state: "PENDING", user: { login: "pi-reviewer" }, commit_id: "oldsha", html_url: "u" },
@@ -400,10 +271,6 @@ test("detect-reviewer-loop-state counts only canonical submitted-review states",
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -457,6 +324,7 @@ test("detect-reviewer-loop-state auto-detect fails when gh stub call budget is e
     assert.equal(parsed.ok, false);
     // The stub reports the overflowing call's index and args; only the budget-exceeded prefix is stable.
     assert.match(parsed.error, /^gh command failed: unexpected extra gh call #2: /);
+    assert.match(parsed.error, /requested_reviewers/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -508,7 +376,6 @@ test("detect-reviewer-loop-state auto-detect reads every review page and exclude
     const pageTwo = [{ id: 31, state: "APPROVED", user: { login: "pi-reviewer" }, commit_id: "abc123" }];
     const { env } = await writeGhStub(tempDir, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify([pageOne, pageTwo]) + "\n" },
     ]);

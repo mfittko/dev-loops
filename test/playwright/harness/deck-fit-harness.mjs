@@ -51,49 +51,12 @@ export async function settleMobile(page, url) {
 }
 
 // Returns viewport overflow and clipping facts measured after layout settles.
-export async function measureFit(page) {
-  return page.evaluate(() => {
-    const iw = window.innerWidth;
-    const hOffenders = [];
-    for (const el of document.querySelectorAll("body *")) {
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      // Diagrams must now FIT, not scroll: no overflow-x:auto exemption.
-      if (r.right > iw + 1) {
-        hOffenders.push(`<${el.tagName.toLowerCase()} class="${el.className}"> right=${Math.round(r.right)} "${(el.textContent || "").trim().slice(0, 32)}"`);
-      }
-    }
-    // Vertical clip: a section whose content is taller than its box while its
-    // own overflow-y is hidden has cut-off content.
-    const clipped = [];
-    const oversizedSections = [];
-    for (const el of document.querySelectorAll("section")) {
-      const oy = getComputedStyle(el).overflowY;
-      if ((oy === "hidden" || oy === "clip") && el.clientHeight + 1 < el.scrollHeight) {
-        clipped.push(`<${el.tagName.toLowerCase()} id="${el.id}"> client=${el.clientHeight} scroll=${el.scrollHeight}`);
-      }
-      const height = el.getBoundingClientRect().height;
-      if (height > window.innerHeight + 1) {
-        oversizedSections.push(`<${el.tagName.toLowerCase()} id="${el.id}"> height=${Math.round(height)} viewport=${window.innerHeight}`);
-      }
-    }
-    return {
-      hOffenders,
-      clipped,
-      oversizedSections,
-      pageScrollWidth: document.scrollingElement.scrollWidth,
-      innerWidth: iw,
-    };
-  });
-}
-
-// Article variant of measureFit: long-form prose intentionally puts wide
-// content (code samples) inside a horizontally-scrollable <pre>. Unlike a deck
-// slide, that internal scroll is correct UX, so an element is only an offender
-// when it overflows the viewport AND has no overflow-x:auto/scroll ancestor
-// clipping it. The document itself must still not scroll sideways.
-export async function measureArticleFit(page) {
-  return page.evaluate(() => {
+// `article` exempts content inside a horizontal scroll container and also
+// measures <article> boxes. Long-form prose puts wide content (code samples)
+// inside a scrollable <pre>, which is correct UX there; the document itself
+// must still not scroll sideways.
+export async function measureFit(page, { article = false } = {}) {
+  return page.evaluate((article) => {
     const iw = window.innerWidth;
     const inScrollContainer = (el) => {
       for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
@@ -109,13 +72,16 @@ export async function measureArticleFit(page) {
     for (const el of document.querySelectorAll("body *")) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
-      if (r.right > iw + 1 && !inScrollContainer(el)) {
+      // Deck diagrams must FIT, not scroll: no overflow-x:auto exemption there.
+      if (r.right > iw + 1 && !(article && inScrollContainer(el))) {
         hOffenders.push(`<${el.tagName.toLowerCase()} class="${el.className}"> right=${Math.round(r.right)} "${(el.textContent || "").trim().slice(0, 32)}"`);
       }
     }
+    // Vertical clip: a section whose content is taller than its box while its
+    // own overflow-y is hidden has cut-off content.
     const clipped = [];
     const oversizedSections = [];
-    for (const el of document.querySelectorAll("article, section")) {
+    for (const el of document.querySelectorAll(article ? "article, section" : "section")) {
       const oy = getComputedStyle(el).overflowY;
       if ((oy === "hidden" || oy === "clip") && el.clientHeight + 1 < el.scrollHeight) {
         clipped.push(`<${el.tagName.toLowerCase()} id="${el.id}"> client=${el.clientHeight} scroll=${el.scrollHeight}`);
@@ -126,15 +92,16 @@ export async function measureArticleFit(page) {
       }
     }
     return {
-      layoutMode: "continuous-document",
       hOffenders,
       clipped,
       oversizedSections,
       pageScrollWidth: document.scrollingElement.scrollWidth,
       innerWidth: iw,
     };
-  });
+  }, article);
 }
+
+export const measureArticleFit = (page) => measureFit(page, { article: true });
 
 // Assert every registered section id is present exactly once and no sideways
 // scroll on the document. Shared by decks (and reusable by other artifacts).
@@ -176,8 +143,6 @@ export function assertMobileFit(m) {
 }
 
 export function assertArticleFit(m) {
-  expect(m.layoutMode, "article measurements must identify continuous-document flow").toBe("continuous-document");
-  expect(m.oversizedSections, "article measurements must report tall sections explicitly").toEqual(expect.any(Array));
   assertDeckFit(m, `${MOBILE.width}px viewport`);
 }
 
