@@ -14,7 +14,7 @@ CI on slow runners takes 30 to 50 minutes. The fixer spent its 540 s wait and ha
 
 1. When the fixer's step 3 wait ends in `ci_pending`, a gate-fix, `ci-failure` or completion-only order writes the step 4 handoff with `"ciState": "pending"` and then hands back `ci_pending`. A green handoff has no `ciState`. `ci_failed` and `ci_unknown` write no file.
 2. A review-body order writes no pending file. Its join report is published once by the verifier.
-3. The coordinator then runs the fixer step 3 command once with `--timeout 1800` and follows each `reissue`. This wait has its own authorization. It does not extend the fixer's 540 s budget. Green ends the fix pass, red is handled as `ci_failed`, and any other end hands back `ci_pending` with no further wait in that run.
+3. The coordinator then runs the fixer step 3 command once with `--timeout 1800` and follows each `reissue`. This wait has its own authorization. It does not extend the fixer's 540 s budget. Green ends the fix pass, red is handled as `ci_failed`, and any other end hands back `ci_pending` with no further wait in that run. After a review-body order, green ends only this wait: fixer steps 4 to 6 did not run, so no disposition comment exists. The coordinator reports the review id, the confirmed SHA and the missing disposition comment.
 
 `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` holds the coordinator rule.
 

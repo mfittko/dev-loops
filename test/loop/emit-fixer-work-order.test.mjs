@@ -2657,6 +2657,7 @@ test("a step 3 ci_pending writes the pending handoff in the gate-fix, ci-failure
       if (route === "completion-only") unit = await reenter(fx, "THREAD");
       const template = await templateOf(unit.workOrder);
       assert.match(template, pending, route);
+      assert.match(/^3\. Run `[^`]*wait-pr-checks[^\n]*/m.exec(template)[0], /when the checks cannot be read\)\. When step 4 of your order defines a pending handoff, write that handoff before you hand back `ci_pending`\./, route);
       assert.doesNotMatch(template, /without a success artifact|only when CI is green|write that head only on green|The CI artifact contains only/i, route);
       const reviewBody = filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), ["mode:review-body"]);
       assert.match(reviewBody, /4\. Only when CI is green, write `\{ headSha/);
