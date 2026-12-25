@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-22 ([issue 2903](https://github.com/mfittko/dev-loops/issues/2903))
 
+Amended by [ADR 2903](./2903-rejected-and-deferred-findings-open-no-thread.md): the shared message layout and its consistency check are withdrawn and will not be built.
+
 Amends [ADR 0089](./0089-judge-act-list-drives-review-verdict.md): the review verdict depends only on the judge's dispositions. A non-empty act list gives `findings_present` and an empty act list gives `clean`. The `blockCleanOnFindingSeverities` floor no longer overrides the judge on a judged round.
 
 Amends [ADR 0075](./0075-fold-sub-floor-findings-out-of-inline-threads.md), implemented by the later slices of issue 2903 (the rendering code still folds by severity at this head): severity no longer decides which findings are visible or inline. A finding's judged disposition decides, and severity stays an input to the judge. The safety floor (a rejected `high`, a rejected `question`, or a rejected `threat-model`, `renderer-security` or `input-validation` finding) controls visibility only.

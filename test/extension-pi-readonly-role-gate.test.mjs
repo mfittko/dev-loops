@@ -346,6 +346,19 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
 });
 
+for (const toolName of ["subagent_resume", "subagent_workflow"]) {
+  test(`a tagged role cannot name the approval directory as an output or session path of ${toolName}`, async () => {
+    const handler = toolCallHandler();
+    const call = (input) => handler({ toolName, input }, { getSystemPrompt: () => tag("developer"), cwd: os.tmpdir() });
+    const owner = path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner");
+    for (const input of [
+      { options: { output: path.join(owner, "a".repeat(32)) } },
+      { options: { sessionDir: owner } },
+    ]) assert.equal((await call(input)).block, true, JSON.stringify(input));
+    assert.deepEqual(await call({ options: { output: "notes.md" } }), { block: false });
+  });
+}
+
 test("a tagged role cannot run a shell command from inside the approval directory", async () => {
   const handler = toolCallHandler();
   const call = (prompt, toolName, cwd) => handler({ toolName, input: { command: "echo x > merge-owner/x" } }, { getSystemPrompt: () => prompt, cwd });
