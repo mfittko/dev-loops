@@ -1410,9 +1410,9 @@ function buildResumeMessage({ pr, runId, resumeAction, livePrState }) {
 }
 function buildResumeCommandPreview({ runId, childIndex, childCount, resumeMessage }) {
   if (childCount > 1 || childIndex !== 0) {
-    return `subagent({ action: "resume", id: "${runId}", index: ${childIndex}, message: ${JSON.stringify(resumeMessage)} })`;
+    return `subagent_resume({ id: "${runId}", index: ${childIndex}, message: ${JSON.stringify(resumeMessage)} })`;
   }
-  return `subagent({ action: "resume", id: "${runId}", message: ${JSON.stringify(resumeMessage)} })`;
+  return `subagent_resume({ id: "${runId}", message: ${JSON.stringify(resumeMessage)} })`;
 }
 function buildManualAttentionEntry({
   pr = null,

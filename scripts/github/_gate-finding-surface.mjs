@@ -1057,7 +1057,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   ));
   // `provenance` is passed through UNVALIDATED (write-gate-findings-log.mjs
   // validates it at write time via provenanceConsistencyError, only when
-  // written with --provenance); a reader that needs to trust it (e.g.
+  // the keyed fan-in ledger supplies it); a reader that needs to trust it (e.g.
   // upsert-checkpoint-verdict.mjs's withheld-tier mandatory-angle check)
   // re-validates with the same function rather than assuming a hand-edited
   // or shadow ledger is honest.

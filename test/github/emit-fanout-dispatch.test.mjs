@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { initGitFixture, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { initGitFixture, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
 import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
-import { verifyEmitPlanProvenance, writeGateFindingsLog as writeGateFindingsLogRaw } from "../../scripts/github/write-gate-findings-log.mjs";
+import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
 import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
@@ -31,16 +31,10 @@ const unitAngleText = async (unit) => filterTemplateSections(await readFile(unit
 
 const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
 
-// The writer takes provenance from the keyed fan-in ledger, so these guard tests
-// place their hand-built provenance there and write without --provenance.
-async function writeGateFindingsLog(options, ctx) {
-  if (options.provenance === undefined) return writeGateFindingsLogRaw(options, ctx);
-  const { provenance, emitPlan, ...rest } = options;
-  const ledgerPath = path.resolve(ctx.repoRoot, buildGateFaninLedgerPath({ repo: rest.repo, pr: rest.pr, gate: rest.gate, headSha: rest.headSha, tmpRoot: "tmp" }));
-  const ledger = JSON.parse(await readFile(ledgerPath, "utf8").catch(() => "{}"));
-  await mkdir(path.dirname(ledgerPath), { recursive: true });
-  await writeSealed(ledgerPath, JSON.stringify({ ...ledger, overallVerdict: rest.verdict, provenance: JSON.parse(provenance) }));
-  return writeGateFindingsLogRaw(rest, ctx);
+// The writer takes provenance only from the keyed fan-in ledger, so these guard
+// tests place their hand-built provenance there before the write.
+async function writeWithFaninProvenance(options, ctx) {
+  return writeGateFindingsLog(options.provenance === undefined ? options : await seedFaninProvenance(options, ctx), ctx);
 }
 
 // A draft_gate fan-out needs the settled-green wait-pr-checks result (issue 3414), so a test that is not about the CI step passes one for its head.
@@ -524,13 +518,13 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       ({ angle, reviewer, model, carriedFromHead, carriedVerdict: "clean" })) };
     const writeOptions = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA,
       verdict: fanin.overallVerdict, findings: "[]", executionMode: "fanout_fanin",
-      provenance: JSON.stringify(provenance), emitPlan, tmpRoot: path.join(repoRoot, "tmp") };
-    const written = await writeGateFindingsLog(writeOptions, { repoRoot });
+      provenance: JSON.stringify(provenance), tmpRoot: path.join(repoRoot, "tmp") };
+    const written = await writeWithFaninProvenance(writeOptions, { repoRoot });
     assert.deepEqual(written.log.findings, []);
     assert.deepEqual(written.log.provenance.perAngle, provenance.perAngle);
     // An all-carried round carries clean angles only, so a finding with no fresh review is refused.
     const newFinding = { angle: "coverage", severity: "high", summary: "New High without a fresh review", disposition: "unjudged" };
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, findings: JSON.stringify([newFinding]) }, { repoRoot }), /unproven findings/);
+    await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, findings: JSON.stringify([newFinding]) }, { repoRoot }), /unproven findings/);
     for (const identity of [{ repo: "foreign/repo" }, { pr: Number(PR) + 1 }, { repo: undefined }, { pr: undefined }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
@@ -550,7 +544,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
         carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, headSha: "d".repeat(40) }), /stamped for head/);
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
+    await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions,
       provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness-input" contains angle "correctness" that is not a member of any re-derived base unit/);
     const cleanPlan = buildCarryForwardPlan({
       log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
@@ -567,9 +561,9 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     assert.deepEqual(cleanFanin.findings, []);
     const cleanWriteOptions = { ...writeOptions, verdict: "clean", findings: "[]",
       provenance: JSON.stringify({ ...provenance, perAngle: provenance.perAngle.map((entry) => ({ ...entry, carriedVerdict: "clean" })) }) };
-    const cleanWritten = await writeGateFindingsLog(cleanWriteOptions, { repoRoot });
+    const cleanWritten = await writeWithFaninProvenance(cleanWriteOptions, { repoRoot });
     assert.deepEqual(cleanWritten.log.findings, []);
-    await assert.rejects(() => writeGateFindingsLog({ ...cleanWriteOptions,
+    await assert.rejects(() => writeWithFaninProvenance({ ...cleanWriteOptions,
       verdict: "findings_present", findings: JSON.stringify([newFinding]) }, { repoRoot }), /unproven findings/);
     assert.deepEqual(JSON.parse(await readFile(cleanWritten.path, "utf8")), cleanWritten.log,
       "rejected findings must not overwrite the proven ledger");
@@ -953,8 +947,8 @@ for (const configured of [true, false]) {
       const provenance = { distinctReviewers: 3, perAngle: payload.units.flatMap((unit, index) =>
         unit.angles.map((angle) => ({ angle, reviewer: `review-${index}`, ...(unit.group === null ? {} : { group: unit.group }) }))) };
       const writeOptions = { repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean",
-        findings: "[]", provenance: JSON.stringify(provenance), emitPlan, tmpRoot };
-      const written = await writeGateFindingsLog(writeOptions, { repoRoot });
+        findings: "[]", provenance: JSON.stringify(provenance), tmpRoot };
+      const written = await writeWithFaninProvenance(writeOptions, { repoRoot });
       // The ledger records the context's dispatch membership next to the
       // caller-supplied provenance.
       const { dispatchUnits, ...recorded } = written.log.provenance;
@@ -963,23 +957,23 @@ for (const configured of [true, false]) {
       for (const replacement of [undefined, "wrong-group"]) {
         const changed = structuredClone(provenance);
         changed.perAngle[5].group = replacement;
-        await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(changed) }, { repoRoot }), /records group/);
+        await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(changed) }, { repoRoot }), /records group/);
       }
       const mixedIdentity = structuredClone(provenance);
       mixedIdentity.perAngle[0].reviewer = "different-reviewer";
       mixedIdentity.distinctReviewers = 4;
-      await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(mixedIdentity) }, { repoRoot }), /multiple reviewer identities/);
+      await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(mixedIdentity) }, { repoRoot }), /multiple reviewer identities/);
       const reusedIdentity = structuredClone(provenance);
       reusedIdentity.perAngle[5].reviewer = "review-0";
       reusedIdentity.distinctReviewers = 2;
       // One reviewer across the full-cap split sibling and its tail spans two
       // recorded dispatch units, so the pairing guard refuses before the
       // emit-plan reviewer-count check.
-      await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(reusedIdentity) }, { repoRoot }), /recorded dispatch units does not place all of them in one group/);
+      await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(reusedIdentity) }, { repoRoot }), /recorded dispatch units does not place all of them in one group/);
       const nullTail = structuredClone(payload);
       nullTail.units[1].group = null;
       await writeFile(emitPlan, JSON.stringify(nullTail));
-      await assert.rejects(() => writeGateFindingsLog(writeOptions, { repoRoot }), /records group/);
+      await assert.rejects(() => writeWithFaninProvenance(writeOptions, { repoRoot }), /records group/);
       for (const invalidUnits of [
         // A matching plan/provenance claim cannot manufacture a split tail.
         [{ ...payload.units[1], group: "arbitrary-group" }],
@@ -996,7 +990,7 @@ for (const configured of [true, false]) {
       const malformed = structuredClone(payload);
       malformed.units[0].group = null;
       await writeFile(emitPlan, JSON.stringify(malformed));
-      await assert.rejects(() => writeGateFindingsLog(writeOptions, { repoRoot }), /non-empty for a multi-angle unit/);
+      await assert.rejects(() => writeWithFaninProvenance(writeOptions, { repoRoot }), /non-empty for a multi-angle unit/);
     });
   });
 }
@@ -1025,13 +1019,12 @@ test("issue 2511: a carried angle in an over-cap configured group strips per cap
     assert.deepEqual(payload.units.map((unit) => unit.angles), [["soc", "ocp", "lsp", "isp"], ["dip"], ["pr-checklist"]]);
     assert.deepEqual(payload.units.map((unit) => unit.group), ["design-solid", null, null]);
     const tmpRoot = path.join(repoRoot, "tmp");
-    const emitPlan = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
     const provenance = { distinctReviewers: 3, perAngle: [
       ...payload.units.flatMap((unit, index) => unit.angles.map((angle) => ({ angle, reviewer: `review-${index}`, ...(unit.group === null ? {} : { group: unit.group }) }))),
       { angle: "srp", reviewer: "prior-reviewer", carriedFromHead: "b".repeat(40), carriedVerdict: "clean" },
     ] };
-    const written = await writeGateFindingsLog({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean",
-      findings: "[]", executionMode: "fanout_fanin", provenance: JSON.stringify(provenance), emitPlan, tmpRoot }, { repoRoot });
+    const written = await writeWithFaninProvenance({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean",
+      findings: "[]", executionMode: "fanout_fanin", provenance: JSON.stringify(provenance), tmpRoot }, { repoRoot });
     assert.deepEqual(written.log.provenance.dispatchUnits.map((unit) => unit.angles), [["srp", "soc", "ocp", "lsp", "isp"], ["dip"], ["pr-checklist"]]);
   });
 });
@@ -1056,10 +1049,9 @@ test("issue 2511: --pending without carry keeps group on the over-cap tail unit 
     const tail = payload.units.find((unit) => unit.angles.length === 1 && unit.angles[0] === "dip");
     assert.equal(tail?.group, "design-solid");
     const tmpRoot = path.join(repoRoot, "tmp");
-    const emitPlan = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
     const provenance = { distinctReviewers: payload.units.length, perAngle: payload.units.flatMap((unit, index) => unit.angles.map((angle) => ({ angle, reviewer: `review-${index}`, ...(unit.group === null ? {} : { group: unit.group }) }))) };
-    await writeGateFindingsLog({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean",
-      findings: "[]", executionMode: "fanout_fanin", provenance: JSON.stringify(provenance), emitPlan, tmpRoot }, { repoRoot });
+    await writeWithFaninProvenance({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean",
+      findings: "[]", executionMode: "fanout_fanin", provenance: JSON.stringify(provenance), tmpRoot }, { repoRoot });
   });
 });
 
@@ -2150,53 +2142,45 @@ test("a pre-valid --jq filter does not affect a successful run", async () => {
   });
 });
 
-test("an invalid --jq filter exits 2 and leaves the keyed plan ABSENT after a prior successful run", async () => {
-  await withTmpDir(async (tmpDir) => {
-    // 1. A successful run persists the keyed plan (seeds the stale plan).
-    await seedBundle(tmpDir);
-    const okRun = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
-      { cwd: tmpDir },
-    );
-    assert.equal(okRun.status, 0, okRun.stderr);
-    const tmpRoot = path.join(tmpDir, "tmp");
-    const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
-    assert.equal(JSON.parse(await readFile(planPath, "utf8")).ok, true);
+// AC2: the --jq syntax preflight now runs BEFORE the keyed-plan removal, so a
+// re-run that fails only on its --jq argument has read no context, retired
+// nothing and written nothing — the live round's keyed plan and its .prior
+// sidecar survive byte-identical and no retirement directory is created, with
+// and without --pending. The caller needs no recovery step.
+for (const [label, jqValue] of [["an invalid --jq filter", "[unclosed"], ["an empty --jq value", ""]]) {
+  test(`${label} exits 2 and leaves the keyed plan and its .prior sidecar byte-identical and retires nothing, with and without --pending`, async () => {
+    await withTmpDir(async (tmpDir) => {
+      // 1. A successful run persists the keyed plan and its .prior sidecar (seeds the live round).
+      await seedBundle(tmpDir);
+      const okRun = runEmitCli(
+        ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
+        { cwd: tmpDir },
+      );
+      assert.equal(okRun.status, 0, okRun.stderr);
+      const tmpRoot = path.join(tmpDir, "tmp");
+      const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
+      const planBefore = await readFile(planPath, "utf8");
+      const priorBefore = await readFile(`${planPath}.prior`, "utf8");
+      const retiredRoot = path.join(tmpRoot, "retired-gate-rounds", HEAD_SHA);
 
-    // 2. Re-run at the SAME key with a syntactically INVALID --jq filter —
-    //    the preflight exits 2 after the start-of-flow plan removal.
-    const refused = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", "[unclosed"],
-      { cwd: tmpDir },
-    );
-    assert.equal(refused.status, 2, refused.stderr);
-    assert.match(JSON.parse(refused.stderr).error, /--jq/);
+      for (const extra of [[], ["--pending"]]) {
+        // 2. Re-run at the SAME key with the failing --jq value — the preflight
+        //    exits 2 BEFORE the keyed-plan removal, so the live round is untouched.
+        const refused = runEmitCli(
+          ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", jqValue, ...extra],
+          { cwd: tmpDir },
+        );
+        assert.equal(refused.status, 2, refused.stderr);
+        assert.match(JSON.parse(refused.stderr).error, /--jq/);
 
-    // 3. The keyed plan is ABSENT — no plan from a failed emitter invocation.
-    await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
+        // 3. The keyed plan and its .prior sidecar are byte-identical, and no round was retired.
+        assert.equal(await readFile(planPath, "utf8"), planBefore, "the keyed plan is unchanged by the failed re-run");
+        assert.equal(await readFile(`${planPath}.prior`, "utf8"), priorBefore, "the .prior sidecar is unchanged by the failed re-run");
+        assert.equal(existsSync(retiredRoot), false, "the failed re-run retires nothing");
+      }
+    });
   });
-});
-
-test("an empty --jq value removes a prior same-key emit plan before refusing", async () => {
-  await withTmpDir(async (tmpDir) => {
-    await seedBundle(tmpDir);
-    const okRun = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
-      { cwd: tmpDir },
-    );
-    assert.equal(okRun.status, 0, okRun.stderr);
-    const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") });
-    assert.equal(JSON.parse(await readFile(planPath, "utf8")).ok, true);
-
-    const refused = runEmitCli(
-      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", ""],
-      { cwd: tmpDir },
-    );
-    assert.equal(refused.status, 2, refused.stderr);
-    assert.match(JSON.parse(refused.stderr).error, /--jq/);
-    await assert.rejects(() => readFile(planPath, "utf8"), { code: "ENOENT" });
-  });
-});
+}
 
 // Data-invalid --jq regression (Copilot review round 5,
 // emit-fanout-dispatch.mjs final-emission path): a filter that is
@@ -2732,7 +2716,7 @@ test("a PR-body-only edit re-runs only the body-reading unit and the round-1 led
     const closeRound = async () => {
       const fanin = await consolidateGateFanin({ findingsDir, repoRoot, tmpRoot, gate, headSha: HEAD_SHA, emitPlan, expectedDispatchUnits: JSON.parse(await readFile(emitPlan, "utf8")).units.length, resolvedAngles: angles });
       assert.equal(fanin.overallVerdict, "clean", JSON.stringify(fanin));
-      return writeGateFindingsLog({ ...id, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", emitPlan, tmpRoot }, { repoRoot });
+      return writeGateFindingsLog({ ...id, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", tmpRoot }, { repoRoot });
     };
 
     const first = await build("Original");
@@ -3026,18 +3010,18 @@ test("main(): a recorded bound of 10 emits a 6-angle packed unit whole with the 
     const perAngle = payload.units.flatMap((unit, index) => unit.angles.map((angle) => ({ angle, reviewer: `review-${index}`, ...(unit.group === null ? {} : { group: unit.group }) })));
     const provenance = { distinctReviewers: 2, perAngle };
     assert.equal(countFreshDispatchUnits(perAngle), 2, "six angles under one shared reviewer count as one unit");
-    const writeOptions = { repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean", findings: "[]", provenance: JSON.stringify(provenance), emitPlan, tmpRoot };
-    const written = await writeGateFindingsLog(writeOptions, { repoRoot });
+    const writeOptions = { repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean", findings: "[]", provenance: JSON.stringify(provenance), tmpRoot };
+    const written = await writeWithFaninProvenance(writeOptions, { repoRoot });
     assert.equal(written.log.provenance.unitBound, 10);
     assert.deepEqual(written.log.provenance.dispatchUnits.map((unit) => unit.angles.length), [6, 1]);
 
     // AC3: a missing, duplicated, foreign or unreported angle fails the write and names the angle.
     const without = (angle) => ({ ...provenance, perAngle: perAngle.filter((entry) => entry.angle !== angle) });
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(without("dip")) }, { repoRoot }), /angle "dip"/);
+    await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(without("dip")) }, { repoRoot }), /angle "dip"/);
     const foreign = { ...provenance, perAngle: [...perAngle, { angle: "zzz-foreign", reviewer: "review-0", group: "design-solid" }] };
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(foreign) }, { repoRoot }), /zzz-foreign/);
+    await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(foreign) }, { repoRoot }), /zzz-foreign/);
     const duplicated = { ...provenance, perAngle: [...perAngle, perAngle[0]] };
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, provenance: JSON.stringify(duplicated) }, { repoRoot }), /srp/);
+    await assert.rejects(() => writeWithFaninProvenance({ ...writeOptions, provenance: JSON.stringify(duplicated) }, { repoRoot }), /srp/);
   });
 });
 

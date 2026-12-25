@@ -310,6 +310,12 @@ test("the runbook keeps the carry set on a stopped round and resumes a round wit
   assert.doesNotMatch(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
+test("AC1: the runbook states the emit-once rule and how to read the saved emitter output without jq", () => {
+  assert.match(runbook, /else use your file-read tool/);
+  const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
+  assert.match(step, /Never re-run it to view output, `--jq` or not: that breaks the round\./);
+});
+
 test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {
   // The source (the runbook with its dispatch, result and boundary sections) carries no checkout path, so its length is the budget.
   const length = readFileSync(TEMPLATE_SOURCE, "utf8").length;
@@ -406,7 +412,8 @@ test("AC6: Pi, Claude Code and Codex read the same round brief through the agent
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
   assert.equal(runbook.split("\n").filter((line) => line.includes("Models (MAIN-CLAUDE-DISPATCH-MODEL)")).length, 1, "one model rule");
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
-  assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
+  assert.match(runbook, /On Pi: ONE `subagent_workflow\(\{ file, cwd, async: false, options: \{ timeoutMs \} \}\)` call, one `runs\.all`, a unique key per unit/);
+  assert.match(runbook, /On Pi the blocking `subagent_workflow` call is the join\./);
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
 });
 
