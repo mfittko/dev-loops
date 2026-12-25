@@ -36,6 +36,7 @@
     "./github/issue-ops": "./src/github/issue-ops.mjs",
     "./github/ownership-helpers": "./src/github/ownership-helpers.mjs",
     "./github/pr-reads": "./src/github/pr-reads.mjs",
+    "./github/pr-writes": "./src/github/pr-writes.mjs",
     "./github/repo-slug": "./src/github/repo-slug.mjs",
     "./github/review-threads": "./src/github/review-threads.mjs",
     "./github/test-mode-write-guard": "./src/github/test-mode-write-guard.mjs",

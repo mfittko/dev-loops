@@ -42,6 +42,7 @@ const GH_WIRE_MODULES = [
   "github/pr-reads.mjs",
   "github/issue-reads.mjs",
   "github/ci-reads.mjs",
+  "github/pr-writes.mjs",
   "github/issue-writes.mjs",
 ].map((file) => path.join(CORE, "src", file));
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");

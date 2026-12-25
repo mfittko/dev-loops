@@ -86,12 +86,21 @@ test("a draft flip deletes the pull-request coordination snapshot", async () => 
 
 test("is idempotent when the PR is already draft (no mutation call)", async () => {
   const { runChild, calls } = makeGhMock([readyPrGraphqlStub({ isDraft: true })]);
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-convert-idempotent-"));
+  try {
+    const snapshotFile = path.join(root, "gate-coordination", "owner-repo", "pr-17", "context-snapshot.json");
+    await mkdir(path.dirname(snapshotFile), { recursive: true });
+    await writeFile(snapshotFile, "{}");
 
-  const result = await convertToDraft({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild });
+    const result = await convertToDraft({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild, coordinationSnapshotRoot: root });
 
-  assert.deepEqual(result, { ok: true, action: "already_draft", alreadyDraft: true, repo: "owner/repo", pr: 17, isDraft: true });
-  const ghCalls = calls.filter((c) => c.command === "gh");
-  assert.equal(ghCalls.length, 1, `expected only the resolve call, got ${JSON.stringify(ghCalls)}`);
+    assert.deepEqual(result, { ok: true, action: "already_draft", alreadyDraft: true, repo: "owner/repo", pr: 17, isDraft: true });
+    const ghCalls = calls.filter((c) => c.command === "gh");
+    assert.equal(ghCalls.length, 1, `expected only the resolve call, got ${JSON.stringify(ghCalls)}`);
+    assert.equal(await readFile(snapshotFile, "utf8"), "{}");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 // --- Real-CLI-subprocess failure modes (stderr JSON, exit 1) ---

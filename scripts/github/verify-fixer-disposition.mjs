@@ -14,7 +14,8 @@ import { listRestPrReviews } from "./_gate-finding-surface.mjs";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { captureParsedReviewThreads, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
+import { captureParsedReviewThreads, replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
+import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
 import { buildContainmentMap, isCommitContainedByHead } from "./_commit-containment.mjs";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
@@ -687,7 +688,7 @@ async function verifyFixerDispositionCore(
           }
           // Ordering: containment already verified above; post the one
           // evidenced reply and, on an open thread, resolve in the same call
-          // (replyAndMaybeResolve asserts isResolved before returning).
+          // (resolveThread asserts isResolved before returning).
           const resolve = !initialSnapshot.threads.find((thread) => thread.id === entry.threadId).isResolved;
           await replyAndMaybeResolve(
             {
@@ -707,10 +708,7 @@ async function verifyFixerDispositionCore(
           // after a reply-succeeded/resolve-failed partial run) — resolve only,
           // never post a second reply. resolveThread needs only threadId, so a
           // missing/filtered commentId must never block this path.
-          const resolvedThread = await resolveThread(entry.threadId, runtime);
-          if (!resolvedThread?.isResolved) {
-            throw new Error(`Review thread did not resolve successfully: ${entry.threadId}`);
-          }
+          await resolveThread(entry.threadId, runtime);
           actions.push({ threadId: entry.threadId, ok: true, step: "resolved" });
         }
       } catch (error) {
