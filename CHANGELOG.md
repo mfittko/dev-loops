@@ -41,6 +41,13 @@ All notable changes to this project will be documented in this file.
 - The grill runs a persona study on UI issues, and `refinement.personas` sets the personas; three personas ship by default (#4225)
 - The grill runs a UX design stage for UI issues and `refine decision-page --run-dir <dir>` renders the static decision page from `options.json` (#4225)
 - `loop startup --issue <n> --ux-refine` routes an issue to the read-only UX persona study of the grill, and `emit-coordinator-work-order.mjs --entry fresh` carries it as `--ux-refine` (#4225)
+- `gate write-findings-log --gate review --amend-text` changes finding text in a sealed review ledger and keeps the original (#3157)
+- The review preview returns the inline comments as `previewComments` (#3157)
+- Under Claude Code, a `Yes` to the Copilot disposition question posts the `operator` marker, so a Copilot body finding needs no hand-posted comment (#3300)
+- `copilotBodyDispositionRequired` carries the filled ask-dialog `question` (#3300)
+- Gate comments wrap a bare `release v<version>` mention, so review text no longer stalls a gate post (#3300)
+- An issue line `Base branch:` followed by a branch in backticks makes `loop startup` print the worktree command with that base (#4466)
+- `dev-loops gate resolve-validation --base <branch>` checks the head and the changed paths against the PR base (#4466)
 
 ### Changed
 
@@ -78,6 +85,11 @@ All notable changes to this project will be documented in this file.
 - The hook commit proposal writes its diff to a file under `tmp/hook-commit-proposals/` and the Yes description names the file, so the retyped description no longer goes stale (#4221)
 - Round-cap and light-track refusals tell Pi and Codex operators to answer the grant question in a Claude Code session on the same host and account (#4223)
 - The coordinator dispatch refusal names `--ux-refine` in the `--issue` form of the emitter command (#4238)
+- With a linked issue, the `scope` reviewer takes the issue as the contract and reports added behavior, also when the PR description lists it (#3128)
+- The judge remedy for added scope removes the addition, after a search of its callers, and a PR description edit is no remedy (#3128)
+- The `holistic` reviewer reads each spec row literally and reports missing, unapplied or weakened phrases (#3128)
+- Pi needs pi-subagents 0.91.0 or later and Pi 1.2.0 or later. Install pi-subagents with `pi install npm:pi-subagents@0.91.0` and restart Pi (#4503)
+- `gate write-findings-log` drops `--provenance` and `--emit-plan` and takes fan-out provenance only from the keyed fan-in ledger (#2526)
 
 ### Fixed
 
@@ -173,6 +185,18 @@ All notable changes to this project will be documented in this file.
 - The fixer disposition check no longer refuses a conforming gate-fix act-list handoff that lists no thread dispositions or site coverage (#4292)
 - `dev-loops loop handoff` no longer stops on the tool's own carried-heads record comment as a new human comment (#4309)
 - Pi checks the selected packaged agent on covered child launches and refuses before the child starts if its required tools or effective model are unavailable (#2854)
+- The merge check refuses a findings log in the main checkout that was edited after its writer sealed it, and names the recovery (#2892)
+- A base fetch denied by the Codex sandbox in a linked worktree now names the `writable_roots` setting the operator must change (#3569)
+- `emit-fanout-dispatch.mjs --jq` syntax check now runs before the keyed emit plan is removed, so a re-run with an invalid or empty `--jq` value no longer breaks a live gate round (#4437)
+- A PR that brings hook changes from the default branch into another base branch is no longer refused with `operator_path_commit` (#4474)
+- A local git replace ref or graft can no longer bypass the operator path check of a merge (#4474)
+- The type check baseline test now reads the complete `tsc` output, so CI no longer fails at random on a cut-off error list (#4483)
+- The stop guard and 12 scripts, such as `init-phase.mjs`, do their work when started through a symlinked path, where they exited 0 and did nothing (#4487)
+- The Copilot review withdraw tool checks every review thread page, not only the first 100 threads (#4488)
+- The Copilot watch sees new activity on a PR with more than 100 reviews, comments or review threads (#4488)
+- The execution record of a watch cycle counts the `gh` calls of the Copilot watch (#4488)
+- The execution record of a Codex watch cycle names `codex`, not `pi` (#4488)
+- Commands that skip fenced code, such as `dev-loops loop spec-lint` and loop startup, keep a fence open on a line that mixes backticks and tildes (#4490)
 
 ## 1.2.0
 
