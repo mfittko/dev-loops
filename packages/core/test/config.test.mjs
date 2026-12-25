@@ -8318,7 +8318,7 @@ test("refinement.secondModel accepts pi only, and this repository's .devloops se
   assert.equal(repo.config.refinement.secondModel, "pi");
 });
 
-describe("refinement.personas", () => {
+describe("refinement.personas and usabilityRules", () => {
   const load = async (devloops) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-personas-"));
     try {
@@ -8361,7 +8361,7 @@ describe("refinement.personas", () => {
     });
   }
 
-  test("an unknown key next to usabilityRules fails the load", async () => {
+  test("a misspelled usabilityRule key fails the load", async () => {
     const result = await load("version: 1\nusabilityRule: []\n");
     assert.ok(JSON.stringify(result.errors).includes("usabilityRule"), `errors: ${JSON.stringify(result.errors)}`);
   });
