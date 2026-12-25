@@ -4,6 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { withTempDir, writeGhStub } from "../_helpers.mjs";
 
 // #774 (rescoped): the public `npx dev-loops` CLI must be harness-agnostic — it must run with
 // no `@earendil-works/pi-*` present, and must not show Pi-only install strings unconditionally.
@@ -38,10 +39,11 @@ test("the CLI/lib source imports no @earendil-works/pi-* (Pi SDK not required)",
   assert.deepEqual(offenders, [], `CLI/lib must not import the Pi SDK: ${offenders.join(", ")}`);
 });
 
-function runCli(args) {
+function runCli(args, env = process.env) {
   return spawnSync("node", [path.join(repoRoot, "cli", "index.mjs"), ...args], {
     encoding: "utf8",
     cwd: repoRoot,
+    env,
   });
 }
 
@@ -57,10 +59,13 @@ test("`dev-loops --help` runs standalone and is harness-agnostic", () => {
   assert.doesNotMatch(out, /pi update git:/);
 });
 
-test("`dev-loops status` runs standalone and exits 0", () => {
-  const res = runCli(["status"]);
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /dev-loops status:/);
+test("`dev-loops status` runs standalone and exits 0", async () => {
+  await withTempDir(async (dir) => {
+    const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
+    const res = runCli(["status"], { ...process.env, ...ghEnv });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /dev-loops status:/);
+  });
 });
 
 test("Pi packaging is preserved in package.json (dual-harness)", async () => {

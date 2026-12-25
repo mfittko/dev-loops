@@ -71,7 +71,7 @@ test("stale request (request predates latest submitted review) -> none", async (
       },
       copilotRequested: true,
     },
-    { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN), timelineLines: [timelineEvent(COPILOT_LOGIN, OLDER_REQ_TS)] }) },
+    { runChild: makeRunChild({ timelineLines: [timelineEvent(COPILOT_LOGIN, OLDER_REQ_TS)] }) },
   );
   assert.equal(status, "none");
 });
@@ -86,7 +86,7 @@ test("newer request (request after latest submitted review) -> requested", async
       },
       copilotRequested: true,
     },
-    { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN), timelineLines: [timelineEvent(COPILOT_LOGIN, NEWER_REQ_TS)] }) },
+    { runChild: makeRunChild({ timelineLines: [timelineEvent(COPILOT_LOGIN, NEWER_REQ_TS)] }) },
   );
   assert.equal(status, "requested");
 });
@@ -124,7 +124,7 @@ test("fail-closed: submitted review present but review timestamp missing -> requ
       },
       copilotRequested: true,
     },
-    { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN), timelineLines: [timelineEvent(COPILOT_LOGIN, NEWER_REQ_TS)] }) },
+    { runChild: makeRunChild({ timelineLines: [timelineEvent(COPILOT_LOGIN, NEWER_REQ_TS)] }) },
   );
   assert.equal(status, "requested");
 });
@@ -157,7 +157,7 @@ test("a newer copilot-x timeline request does not make a lingering Copilot reque
       },
       copilotRequested: true,
     },
-    { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN), timelineLines: [timelineEvent(COPILOT_LOGIN, OLDER_REQ_TS), timelineEvent("copilot-x", NEWER_REQ_TS)] }) },
+    { runChild: makeRunChild({ timelineLines: [timelineEvent(COPILOT_LOGIN, OLDER_REQ_TS), timelineEvent("copilot-x", NEWER_REQ_TS)] }) },
   );
   assert.equal(status, "none");
 });

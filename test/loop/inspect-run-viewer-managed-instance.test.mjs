@@ -361,6 +361,28 @@ test('stop keeps a stale managed record when the recorded pid stays alive on the
   assert.equal(record.pid, currentPid());
 });
 
+for (const action of ['open', 'restart']) {
+  test(`${action} returns the full failed-stop result when a stale recorded pid stays on the viewer port`, async () => {
+    const repoRoot = await mkdtemp(path.join(os.tmpdir(), `inspect-run-viewer-${action}-stale-stubborn-`));
+    const { manager, markUnhealthy, currentPid } = createStubbornManagedProcessManager();
+
+    await manager.open({ repoRoot });
+    markUnhealthy(currentPid());
+    const recordPath = path.join(repoRoot, INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH);
+    const record = JSON.parse(await readFile(recordPath, 'utf8'));
+
+    assert.deepEqual(await manager[action]({ repoRoot }), {
+      state: 'stale_record',
+      url: 'http://127.0.0.1:4311',
+      detail: 'Managed inspect-run viewer stayed bound to the port after SIGTERM; keeping the stale record for manual cleanup.',
+      warning: null,
+      recordPath,
+      record,
+      ...(action === 'open' && { startedFresh: false, reusedExisting: false, resumedExisting: false }),
+    });
+  });
+}
+
 test('status treats an unreadable managed record as stale_record with delete guidance', async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), 'inspect-run-viewer-corrupt-record-'));
   await mkdir(path.join(repoRoot, '.pi', 'ui-servers'), { recursive: true });
@@ -735,6 +757,12 @@ test('isInspectRunViewerRelevantPath matches the bounded inspect-run viewer smok
   assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/webkit-smoke-harness.mjs'), true);
   assert.equal(isInspectRunViewerRelevantPath('test/playwright/inspect-run-viewer.spec.mjs'), true);
   assert.equal(isInspectRunViewerRelevantPath('test/playwright/fixtures/inspect-run-viewer-fixture.mjs'), true);
+  assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/inspect-run-viewer-harness.mjs'), true);
+  assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/deck-fit-harness.mjs'), true);
+  assert.equal(isInspectRunViewerRelevantPath('.github/actions/playwright-webkit/action.yml'), true);
+  assert.equal(isInspectRunViewerRelevantPath('test/playwright/ui-review-drive.spec.mjs'), true);
+  assert.equal(isInspectRunViewerRelevantPath('scripts/loop/ui-review-drive.mjs'), true);
+  assert.equal(isInspectRunViewerRelevantPath('packages/core/src/loop/ui-review-drive.mjs'), true);
   assert.equal(isInspectRunViewerRelevantPath('test/playwright/some-other-ui.spec.mjs'), false);
 
   assert.equal(isInspectRunViewerRelevantPath('README.md'), false);

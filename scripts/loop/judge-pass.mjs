@@ -44,6 +44,7 @@ import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDig
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
@@ -122,6 +123,7 @@ Inputs:
                                spec issue target only; a PR target posts no comment and
                                followUpIssueNumber records the PR number (a folded defer
                                is recorded by its Details marker in the Deferred group, a
+                               finding without a thread by its visible body entry and marker, a
                                stamped thread by its thread marker plus resolving reply). This tool never
                                creates an issue. A re-run does not append a fingerprint
                                the target already lists. A target that came from the
@@ -346,9 +348,8 @@ export function validateCliArgs(options) {
   options.judgeVerdict = requireValue(options.judgeVerdict, "--judge-verdict", parseError);
   // --judge-plan is enforced by judgePassCli (verifyJudgeDelivery), so an omitted flag still fails closed.
   if (options.judgePlan !== undefined) options.judgePlan = requireValue(options.judgePlan, "--judge-plan", parseError);
-  // Every configured path flag must be pairwise distinct: inputs must never be
-  // clobbered by an output, and --out must never be silently deduped against
-  // --ledger-out (which would yield no act list with no warning).
+  // Every configured path flag must be pairwise distinct: no output may overwrite
+  // an input or another output (--out would replace the sealed --ledger-out file).
   // Spec-authority enforcement is opt-in via --spec-file, but once opted in the
   // content-digest identity and the whole-spec verdict are BOTH mandatory — a
   // half-configured authority gate must fail closed, not silently skip.
@@ -399,9 +400,10 @@ export function validateCliArgs(options) {
   const pathFlags = ["findingsFile", "judgeVerdict", "judgePlan", "out", "ledgerOut", "specFile", "specAuthorityVerdict", "priorApprovals", "approvalsOut", "carryForwardProof", "changedPaths", "coverageMap"].filter(
     (k) => options[k] !== undefined,
   );
+  const resolved = (k) => realpathNearestExisting(path.resolve(options.repoRoot ?? "", options[k]));
   for (let i = 0; i < pathFlags.length; i += 1) {
     for (let j = i + 1; j < pathFlags.length; j += 1) {
-      if (options[pathFlags[i]] === options[pathFlags[j]]) {
+      if (resolved(pathFlags[i]) === resolved(pathFlags[j])) {
         const flag = (k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
         throw parseError(`${flag(pathFlags[i])} and ${flag(pathFlags[j])} must be different paths`);
       }
@@ -529,7 +531,8 @@ function validateFindingsArray(parsed, flagLabel) {
  * (act/defer/reject — the one-line reject audit entry keys on it too), then
  * post every `defer` disposition as ONE batched comment on the linked spec
  * issue target. A PR target posts no comment (a folded defer is recorded by
- * its Details marker, a stamped thread by its thread marker plus resolving reply).
+ * its Details marker, a finding without a thread by its visible body entry and
+ * marker, a stamped thread by its thread marker plus resolving reply).
  * Never creates an issue. Mutates `enriched` in place (each element
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
@@ -1003,9 +1006,9 @@ export async function judgePassCli(
 
   // A `defer` disposition is recorded as one batched comment on a linked spec
   // issue target, never only the ephemeral tmp ledger, and never a new issue.
-  // A PR target posts no comment: a folded defer's Details marker, a stamped
-  // thread's marker plus reply
-  // is the record. Idempotent across re-runs via the target's listed fingerprints.
+  // A PR target posts no comment: a folded defer's Details marker, the visible
+  // body entry and marker of a finding without a thread, or a stamped thread's
+  // marker plus reply is the record. Idempotent across re-runs via the target's listed fingerprints.
   // The review gate keeps one visible surface (the review body), so its defers post no comment.
   let closingRelationship;
   if (options.gate === "review") {
@@ -1040,7 +1043,6 @@ export async function judgePassCli(
   // finding, one per reviewer report.
   const dedupedAct = dedupeActListByCluster(result.act, result.clusters, result.enriched);
 
-  const written = new Set();
   if (options.ledgerOut) {
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
@@ -1055,20 +1057,17 @@ export async function judgePassCli(
         2,
       ) + "\n",
     );
-    written.add(ledgerPath);
   }
   if (options.out) {
     const outPath = path.resolve(resolvedRoot, options.out);
-    if (!written.has(outPath)) {
-      await mkdir(path.dirname(outPath), { recursive: true });
-      // ALWAYS a bare act-list array (byte-identical to before spec-authority
-      // was introduced), spec-authority engaged or not: the fix pass consumes
-      // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
-      // -contract.md). AC1's durable fixer-facing record of the pinned
-      // revision identity is carried by the STAMPED --ledger-out above, never
-      // by --out.
-      await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
-    }
+    await mkdir(path.dirname(outPath), { recursive: true });
+    // ALWAYS a bare act-list array (byte-identical to before spec-authority
+    // was introduced), spec-authority engaged or not: the fix pass consumes
+    // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
+    // -contract.md). AC1's durable fixer-facing record of the pinned
+    // revision identity is carried by the STAMPED --ledger-out above, never
+    // by --out.
+    await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
   }
 
   // GATE-EXEC-LOW-ROUND-FLOOR: name each judge `act` or `defer` cluster a later step changed (derived, no state).

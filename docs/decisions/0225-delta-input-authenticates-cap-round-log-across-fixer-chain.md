@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+Superseded by [ADR 0324](./0324-draft-cap-two-and-scoped-draft-exit.md) — 2026-11-30 ([PR 3698](https://github.com/mfittko/dev-loops/pull/3698)), slice 2 of issue 3461: the code of this record is deleted.
 
 Accepted — 2026-11-02 ([issue 2462](https://github.com/mfittko/dev-loops/issues/2462), follow-up slice B [item 2](https://github.com/mfittko/dev-loops/issues/2462#issuecomment-6558567144), deferred from [PR 2998](https://github.com/mfittko/dev-loops/pull/2998); it extends the 2462 ac:63 chain-end base-only rule to the delta input, the third consumer of the chain).
 

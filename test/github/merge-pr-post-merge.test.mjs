@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
-import { captureStream, initGitFixture } from "../_helpers.mjs";
+import { captureStream, initGitFixture, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -80,7 +80,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
   };
   const runtime = {
     // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
-    env: { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
+    env: { ...process.env, ...repo.ghEnv, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
     cwd,
     ghJson: async (args) => {
       if (args[0] === "run" && args[1] === "list") return [];
@@ -110,6 +110,9 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
 function withRepo(opts, fn) {
   return async () => {
     const repo = makeRepo(opts);
+    if (opts.actions) {
+      repo.ghEnv = (await writeGhStub(repo.base, [{ assertArgs: ["pr", "diff", "--name-only"], stdout: "README.md\n" }])).env;
+    }
     try {
       await fn(repo);
     } finally {

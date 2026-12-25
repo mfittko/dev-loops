@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted — 2026-11-21 ([PR 3394](https://github.com/mfittko/dev-loops/pull/3394))
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md). Record 0156 stays unedited.
 

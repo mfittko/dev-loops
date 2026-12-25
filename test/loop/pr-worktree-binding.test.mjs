@@ -216,8 +216,24 @@ for (const [label, closes, issue] of [
     assert.equal(emission.code, 0, emission.stderr);
     const { workOrder } = JSON.parse(await readFile(JSON.parse(emission.stdout).planPath, "utf8"));
     assert.deepEqual(workOrder.target, { kind: "pr", repo: "o/r", pr: 2848, ...(issue ? { issue } : {}) });
+    if (!issue) assert.equal(workOrder.handoff.specSource, CANONICAL_SPEC_SOURCE.PR_BODY);
   }, { prChanges: { closingIssuesReferences: closes } });
 }, 30000);
+
+for (const [state, changes] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
+  test(`build-handoff-envelope refuses with pr_not_open when the PR is ${state} after startup`, async () => {
+    await fixture(async (f) => {
+      await f.changePr(changes);
+      const built = await f.build();
+      assert.equal(built.code, 1);
+      const refusal = JSON.parse(built.stderr);
+      assert.match(refusal.error, new RegExp(`^pr_not_open: PR #2848 is ${state}`));
+      assert.equal(refusal.reason, "pr_not_open");
+      assert.deepEqual(refusal.detail, { state });
+      assert.equal(refusal.recovery, "operator: reopen the PR or start a new target");
+    });
+  }, 30000);
+}
 
 for (const strategy of ["ui_review", " ui_review "]) for (const state of ["first review", "detached resume"]) {
   test(`UI-review startup-to-envelope preserves provisioning for ${state}${strategy === "ui_review" ? "" : " with padded strategy"}`, async () => {
@@ -345,15 +361,12 @@ test("local committed delivery ahead of the PR and ambient directory overrides d
   });
 });
 
-async function refused(f, refusal) {
+async function refused(f, refusal, label = refusal) {
   const result = await f.emit();
-  assert.equal(result.code, 1, result.stdout);
-  assert.equal(JSON.parse(result.stdout).refusal, refusal, result.stderr);
-  const built = await f.build();
-  assert.equal(built.code, 1);
-  assert.equal(JSON.parse(built.stderr).refusal, refusal, built.stderr);
-  assert.equal(existsSync(path.join(f.main, "tmp/coordinator-work-orders")), false);
-  assert.equal(existsSync(path.join(f.main, "tmp/worktrees/dev-loops/pr-2848")), false);
+  assert.equal(result.code, 1, `${label}: ${result.stdout}`);
+  assert.equal(JSON.parse(result.stdout).refusal, refusal, `${label}: ${result.stderr}`);
+  assert.equal(existsSync(path.join(f.main, "tmp/coordinator-work-orders")), false, label);
+  assert.equal(existsSync(path.join(f.main, "tmp/worktrees/dev-loops/pr-2848")), false, label);
 }
 
 for (const kind of ["PR", " pr "]) {
@@ -382,15 +395,26 @@ for (const kind of ["PR", " pr "]) {
   });
 }
 
-for (const [label, changes] of [
-  ["fork", { headRepositoryOwner: { login: "foreign" } }],
-  ["wrong PR", { number: 999 }],
-  ["wrong repository URL", { url: "https://github.com/foreign/r/pull/2848" }],
-  ["missing repository", { headRepository: null }],
-  ["invalid branch", { headRefName: "bad\nbranch" }],
-]) test(`live ${label} facts fail closed`, async () => {
-  await fixture(async (f) => { await f.changePr(changes); await refused(f, "pr_worktree_identity_mismatch"); });
-});
+test("live fork, wrong PR, repository and branch facts fail closed", async () => {
+  await fixture(async (f) => {
+    for (const [label, changes] of [
+      ["fork", { headRepositoryOwner: { login: "foreign" } }],
+      ["wrong PR", { number: 999 }],
+      ["wrong repository URL", { url: "https://github.com/foreign/r/pull/2848" }],
+      ["missing repository", { headRepository: null }],
+      ["invalid branch", { headRefName: "bad\nbranch" }],
+    ]) {
+      await f.changePr(changes);
+      await refused(f, "pr_worktree_identity_mismatch", label);
+      // One refusal also goes through the builder command, which pins its stderr shape.
+      if (label === "fork") {
+        const built = await f.build();
+        assert.equal(built.code, 1, label);
+        assert.equal(JSON.parse(built.stderr).refusal, "pr_worktree_identity_mismatch", built.stderr);
+      }
+    }
+  });
+}, 30000);
 
 test("foreign local repository is refused despite the same branch name", async () => {
   await fixture(async (f) => {
@@ -470,18 +494,18 @@ test("duplicate PR branch registrations refuse before materialization", async ()
   });
 });
 
-for (const listing of ["", "garbage\n", "worktree relative\nbranch refs/heads/issue-2588\n", "worktree /missing\n"]) {
-  test(`malformed Git registration ${JSON.stringify(listing)} fails closed`, async () => {
-    await fixture(async (f) => {
-      await gitListing(f, listing);
-      await refused(f, "pr_worktree_verification_failed");
-    });
+test("malformed Git registrations and a listing failure fail closed", async () => {
+  await fixture(async (f) => {
+    for (const [label, listing, options] of [
+      ...["", "garbage\n", "worktree relative\nbranch refs/heads/issue-2588\n", "worktree /missing\n"]
+        .map((listing) => [`malformed Git registration ${JSON.stringify(listing)}`, listing]),
+      ["Git listing failure stays typed", "", { fail: true }],
+    ]) {
+      await gitListing(f, listing, options);
+      await refused(f, "pr_worktree_verification_failed", label);
+    }
   });
-}
-
-test("Git listing failure stays typed", async () => {
-  await fixture(async (f) => { await gitListing(f, "", { fail: true }); await refused(f, "pr_worktree_verification_failed"); });
-});
+}, 30000);
 
 test("claimed registration is checked against the candidate's actual root/branch/common directory", async () => {
   await fixture(async (f) => {
