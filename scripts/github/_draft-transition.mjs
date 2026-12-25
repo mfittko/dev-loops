@@ -1,6 +1,6 @@
 // The draft<->ready flips plus the coordination snapshot delete, used by reconcile-draft-gate.mjs
 // (the manual/CI recovery CLI), upsert-checkpoint-verdict.mjs's in-process self-heal transition
-// (postDraftGateViaDraftTransition, #891), convert-to-draft.mjs and ready-for-review.mjs.
+// (postDraftGateViaDraftTransition), convert-to-draft.mjs and ready-for-review.mjs.
 //
 // Deliberately its own module with NO dependency on any caller: previously
 // upsert-checkpoint-verdict.mjs reached these via a dynamic `import("./reconcile-
@@ -11,7 +11,7 @@
 // circularly re-imports the still-evaluating entry module deadlocks Node's ESM
 // module linker: the import() promise never settles, main() never returns, and
 // the process eventually exits 13 with "Detected unsettled top-level await"
-// (issue #1455) — silently, without posting the gate verdict. Breaking the cycle
+// — silently, without posting the gate verdict. Breaking the cycle
 // by extracting the shared mutations here (every caller imports the shared flips
 // statically, with no back-reference) removes the deadlock at its source instead
 // of working around it with retries or a load timeout.
