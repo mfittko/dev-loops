@@ -48,6 +48,11 @@ async function withTempDir(fn) {
 
 const writeJson = writeJsonHelper;
 
+function assertNoReasonCode({ acknowledgement, result }) {
+  assert.equal("reasonCode" in acknowledgement, false);
+  assert.equal("reasonCode" in result, false);
+}
+
 // inspectRun reads the outer-loop checkpoint from process.cwd(), not from runSubmit's cwd option.
 async function inDir(dir, fn) {
   const previous = process.cwd();
@@ -534,6 +539,11 @@ test("runSubmit operator mode rejects malformed steering state files with a dete
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.match(output.acknowledgement.reason, /existing steering state is invalid/i);
+    const defaultStatePath = JSON.stringify(defaultStateFilePathForTarget({ repo: "owner/repo", pr: 55 }, dir));
+    assert.deepEqual(output.acknowledgement.readbackPath, {
+      inspection: `node scripts/loop/inspect-run.mjs --repo "owner/repo" --pr "55" --steering-state-file ${defaultStatePath}`,
+      steeringStatus: `node scripts/loop/steer-loop.mjs status --repo "owner/repo" --pr "55" --state-file ${defaultStatePath}`,
+    });
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
     assert.deepEqual(output.steeringState.events, []);
   });
@@ -570,6 +580,7 @@ test("runSubmit operator mode rejects mismatched steering state files with a det
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.match(output.acknowledgement.reason, /state file does not match the requested target/i);
+    assertNoReasonCode(output);
     assert.match(output.acknowledgement.readbackPath.steeringStatus, /node scripts\/loop\/steer-loop\.mjs status --repo "owner\/repo" --pr "55" --state-file/);
     assert.equal(output.steeringState.runId, "pr-55");
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
@@ -637,46 +648,6 @@ test("runSubmit operator mode rejects --apply-mode overrides in the first extern
   await withTempDir(async (dir) => {
     const stateFile = path.join(dir, "state.json");
     const { stream, read } = makeStdout();
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
-    const { env } = await writeGhStub(dir, [
-      {
-        assertArgs: ["pr", "view", "55", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 55,
-          reviews: [],
-          statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-        stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: emptyThreads + "\n",
-      },
-      {
-        assertArgs: ["pr", "view", "55", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 55,
-          headRefOid: "abc123",
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],
-        stdout: `${JSON.stringify([{ id: 1, state: "COMMENTED", commit_id: "abc123" }])}\n`,
-      },
-    ]);
 
     await runSubmit([
       "--repo", "owner/repo",
@@ -686,13 +657,14 @@ test("runSubmit operator mode rejects --apply-mode overrides in the first extern
       "--seq", "1",
       "--apply-mode", "next_safe_point",
       "--state-file", stateFile,
-    ], { stdout: stream, cwd: dir, env });
+    ], { stdout: stream, cwd: dir, env: { ...process.env, PATH: dir } });
 
     const output = read();
     assert.equal(output.ok, true);
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING);
     assert.match(output.acknowledgement.reason, /does not accept --apply-mode overrides/i);
+    assertNoReasonCode(output);
     assert.deepEqual(output.steeringState.events, []);
   });
 });
@@ -806,6 +778,7 @@ test("runSubmit operator mode rejects non-stop directives with the same top-leve
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING);
     assert.match(output.acknowledgement.reason, /only stop_at_next_safe_gate/i);
+    assertNoReasonCode(output);
     assert.equal(output.result.result, STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING);
     assert.deepEqual(output.steeringState.events, []);
   });

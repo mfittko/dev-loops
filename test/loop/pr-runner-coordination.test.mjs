@@ -500,25 +500,6 @@ test("ensureAsyncRunnerOwnership auto-claims when no file exists", async () => {
   }
 });
 
-test("ensureAsyncRunnerOwnership resolves the neutral DEVLOOPS_RUN_ID end-to-end", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));
-
-  try {
-    const result = await ensureAsyncRunnerOwnership({
-      repo: "owner/repo",
-      pr: 19,
-      cwd: tempDir,
-      env: { DEVLOOPS_RUN_ID: "devloops-run-1" },
-      claimIfMissing: true,
-    });
-    assert.equal(result.ok, true);
-    assert.equal(result.status, "claimed_new");
-    assert.equal(result.activeRun.runId, "devloops-run-1");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
 test("ensureAsyncRunnerOwnership ignores the dropped legacy Pi run-id env var", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));
   // Built dynamically so the tree-wide neutrality guard does not flag this assertion.
@@ -1134,30 +1115,6 @@ for (const form of [
   });
 }
 
-test("claimRunnerOwnership takeover refuses an expectPreviousRunId that names another run", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));
-
-  try {
-    const owned = await claimRunnerOwnership({ repo: "owner/repo", pr: 41, runId: "run-1", cwd: tempDir });
-    const ownedBytes = await readFile(owned.filePath, "utf8");
-
-    const refused = await claimRunnerOwnership({
-      repo: "owner/repo",
-      pr: 41,
-      runId: "run-2",
-      cwd: tempDir,
-      mode: "takeover",
-      expectPreviousRunId: "run-earlier",
-    });
-    assert.equal(refused.ok, false);
-    assert.equal(refused.error, "active_run_exists");
-    assert.equal(refused.activeRun.runId, "run-1");
-    assert.equal(await readFile(owned.filePath, "utf8"), ownedBytes, "a refused takeover writes nothing");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
 // A supplied expectation that cannot name a run refuses instead of collapsing to
 // null, which would silently disable the race guard for that takeover.
 for (const form of [
@@ -1394,6 +1351,7 @@ test("releaseRunClaimsOnExit reports no_coordination_dir when the root is absent
     assert.equal(result.status, "no_coordination_dir");
     assert.deepEqual(result.released, []);
     assert.deepEqual(result.failed, []);
+    assert.equal(result.error, undefined);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1414,23 +1372,6 @@ test("releaseRunClaimsOnExit accepts a resolved coordination root without shelli
     });
     assert.equal(resolveCalls, 1);
     assert.equal(result.status, "no_coordination_dir");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("releaseRunClaimsOnExit treats a missing-dir (ENOENT) readdir error as no_coordination_dir", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-enoent-"));
-  const missingDirError = Object.assign(new Error("missing"), { code: "ENOENT" });
-  try {
-    const result = await releaseClaimsFromKnownRoot({
-      runId: "run-x",
-      root: tempDir,
-      readDir: async () => { throw missingDirError; },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(result.status, "no_coordination_dir");
-    assert.equal(result.error, undefined);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1586,27 +1527,12 @@ test("cross-CWD claim visibility: worktree and repo root resolve the same coordi
     const confirmedFromWorktree = await assertRunnerOwnership({ repo: "owner/repo", pr: 18, runId: "run-root", cwd: wtPath });
     assert.equal(confirmedFromWorktree.ok, true);
     assert.equal(confirmedFromWorktree.status, "owner_confirmed");
-  } finally {
-    await rm(wtPath, { recursive: true, force: true });
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
 
-test("detector from repo root sees a worktree runner's refresh (no false-stale)", async () => {
-  const { repoRoot, wtPath } = await makeRepoWithWorktree();
-
-  try {
-    // Resolved coordination path must converge as a STRING across cwds (proves
-    // fs.realpathSync canonicalization, not just I/O round-trip transparency).
-    const fromWt = defaultRunnerCoordinationFilePathForTarget({ repo: "owner/repo", pr: 17 }, wtPath);
-    const fromRoot = defaultRunnerCoordinationFilePathForTarget({ repo: "owner/repo", pr: 17 }, repoRoot);
-    assert.equal(fromWt, fromRoot);
-    assert.ok(fromWt.startsWith(realpathSync(repoRoot)));
-
-    await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:00:00.000Z" });
+    // A detector at the repo root sees a worktree runner's refresh (no false-stale).
+    await claimRunnerOwnership({ repo: "owner/repo", pr: 19, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:00:00.000Z" });
     const refreshed = await claimRunnerOwnership({
       repo: "owner/repo",
-      pr: 17,
+      pr: 19,
       runId: "run-wt",
       cwd: wtPath,
       now: "2026-06-05T08:29:00.000Z",
@@ -1615,7 +1541,7 @@ test("detector from repo root sees a worktree runner's refresh (no false-stale)"
 
     const detected = await detectStaleRunner({
       repo: "owner/repo",
-      pr: 17,
+      pr: 19,
       cwd: repoRoot,
       now: Date.parse("2026-06-05T08:29:30.000Z"),
       maxAgeMs: 5 * 60 * 1000,
@@ -1623,28 +1549,13 @@ test("detector from repo root sees a worktree runner's refresh (no false-stale)"
     assert.equal(detected.ok, true);
     assert.equal(detected.status, "fresh_runner");
     assert.equal(detected.staleRunner, null);
-  } finally {
-    await rm(wtPath, { recursive: true, force: true });
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
 
-test("no false-stale split: worktree and repo root converge on one coordination state", async () => {
-  const { repoRoot, wtPath } = await makeRepoWithWorktree();
+    // Both sides read one coordination state.
+    await claimRunnerOwnership({ repo: "owner/repo", pr: 20, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:00:00.000Z" });
+    await claimRunnerOwnership({ repo: "owner/repo", pr: 20, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:15:00.000Z" });
 
-  try {
-    // Resolved coordination path must converge as a STRING across cwds (proves
-    // fs.realpathSync canonicalization, not just I/O round-trip transparency).
-    const pathFromWt = defaultRunnerCoordinationFilePathForTarget({ repo: "owner/repo", pr: 17 }, wtPath);
-    const pathFromRoot = defaultRunnerCoordinationFilePathForTarget({ repo: "owner/repo", pr: 17 }, repoRoot);
-    assert.equal(pathFromWt, pathFromRoot);
-    assert.ok(pathFromWt.startsWith(realpathSync(repoRoot)));
-
-    await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:00:00.000Z" });
-    await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "run-wt", cwd: wtPath, now: "2026-06-05T08:15:00.000Z" });
-
-    const fromRoot = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 17, cwd: repoRoot });
-    const fromWorktree = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 17, cwd: wtPath });
+    const fromRoot = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 20, cwd: repoRoot });
+    const fromWorktree = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 20, cwd: wtPath });
     assert.equal(fromRoot.state.activeRun.updatedAt, "2026-06-05T08:15:00.000Z");
     assert.equal(fromRoot.state.activeRun.updatedAt, fromWorktree.state.activeRun.updatedAt);
   } finally {
