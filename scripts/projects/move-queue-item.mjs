@@ -2,7 +2,7 @@
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { main } from "@dev-loops/core/projects/move-queue-item";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
@@ -107,6 +107,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   }
   if (args.help) {
     stdout.write(USAGE);
+    return;
+  }
+  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
 

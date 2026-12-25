@@ -394,6 +394,34 @@ const MUTATION_WRAPPERS = [
   ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
+  // #4496 (issue 4418 K351, confirmed by issue 4488): 26 more mutation wrappers were missing
+  // the before-write --jq/--fields preflight (emitResult only caught it AFTER the gh write).
+  ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
+  ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
+  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
+  ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
+  ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
+  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
+  ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
+  ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
+  ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
+  ["projects/ensure-queue-board.mjs", () => ["--repo", "o/n"]],
+  ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
+  ["projects/reconcile-queue.mjs", () => ["--repo", "o/n"]],
+  ["projects/remove-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
+  ["projects/reorder-queue-item.mjs", () => ["by-priority", "--repo", "o/n"]],
+  ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
+  ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
+  ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
+  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json")]],
+  ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
+  ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
+  ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
 
 for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
@@ -404,7 +432,20 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
         await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
-        const env = { ...process.env, PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`, DEVLOOPS_GH_CALL_MARKER: marker };
+        // A board command resolves --project from .devloops tracker.board.number when
+        // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
+        await writeFile(path.join(fixtureDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 3\n");
+        await writeFile(path.join(fixtureDir, "review.json"), JSON.stringify({ event: "COMMENT", body: "b", headSha: "a".repeat(40) }));
+        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{ severity: "critical", file: "a.js" }]));
+        // The throttle refuses a paced call outside a git checkout, and the write guard
+        // refuses an unstubbed gh call in test mode; the stub attestation skips both so a
+        // command that is NOT fixed yet actually reaches the stub and sets the marker.
+        const env = {
+          ...process.env,
+          PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`,
+          DEVLOOPS_GH_CALL_MARKER: marker,
+          DEV_LOOPS_GH_STUB: "1",
+        };
         const { code, stderr } = await runNode(path.join(scriptsRoot, relPath), [...buildArgs(fixtureDir), ...extra], { cwd: fixtureDir, env });
         assert.equal(code, 2, stderr);
         assert.equal(existsSync(marker), false, "the preflight must run before the first gh call");

@@ -17,6 +17,7 @@ import {
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
@@ -345,6 +346,8 @@ export async function runCli(
   // that already succeeded -> a caller retry double-edits).
   const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsSyntaxError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsSyntaxError !== undefined) return fieldsSyntaxError;
   let result;
   try {
     result = await editIssue(options, { env, ghCommand, run, loadAllowlist });
