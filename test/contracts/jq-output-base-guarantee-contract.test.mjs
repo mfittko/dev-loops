@@ -403,7 +403,9 @@ const MUTATION_WRAPPERS = [
   ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
   ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
-  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  // Needs the confirmed --assign action flag to reach the gh pr edit call
+  // (without --assign/--request-review the command stays in no-op offer mode).
+  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
@@ -421,7 +423,11 @@ const MUTATION_WRAPPERS = [
   ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
   ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
-  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json")]],
+  // Needs --repo (the fixture cwd is not a git checkout, so repo detection
+  // fails before the signal reaches createRemediationIssue/gh) and a
+  // DebtSignalSchema-valid signal shaped into a remediation_item (score >=
+  // ITEM_THRESHOLD with a file path) so the pipeline reaches gh issue create.
+  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json"), "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
@@ -444,10 +450,26 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
         await writeFile(path.join(fixtureDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 3\n");
         await writeFile(path.join(fixtureDir, "review.json"), JSON.stringify({ event: "COMMENT", body: "b", headSha: "a".repeat(40) }));
-        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{ severity: "critical", file: "a.js" }]));
+        // DebtSignalSchema-valid, single critical signal with a file path:
+        // score (20*0.35 + 100*0.40 + 75*0.25 = 65.75 -> 66) >= ITEM_THRESHOLD
+        // and signalCount (1) <= EPIC_SIGNAL_COUNT_THRESHOLD, so it shapes to a
+        // remediation_item and debt-remediate.mjs reaches gh issue create.
+        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{
+          id: "550e8400-e29b-41d4-a716-446655440000",
+          sourceType: "repo_audit",
+          signalKind: "complexity",
+          location: { filePath: "a.js" },
+          severityHint: "critical",
+          timestamp: "2024-06-03T12:00:00Z",
+        }]));
         // The throttle refuses a paced call outside a git checkout, and the write guard
-        // refuses an unstubbed gh call in test mode; the stub attestation skips both so a
-        // command that is NOT fixed yet actually reaches the stub and sets the marker.
+        // refuses an unstubbed gh call in test mode; the stub attestation skips both so
+        // most unfixed commands reach the stub and set the marker. For
+        // verify-fixer-disposition.mjs, judge-pass.mjs and ui-review-submit.mjs, main's
+        // own argument parsing fails on the missing --fixer-plan/--judge-plan/--summary-file
+        // fixture before either the fix or the stub is reached, so the marker assertion
+        // passes on an unfixed main for a different reason: the exit-2 assertion still
+        // detects the gap (a file-read or argument error exits 1, not 2).
         const env = {
           ...process.env,
           PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`,
