@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
-import { resolveProjectSelector, applyDevloopsBoard, parseItemRef } from "./_resolve-project.mjs";
+import { resolveProjectSelector, applyDevloopsBoard, parseItemRef, readDevloopsSettings } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { ghGraphql } from "@dev-loops/core/github/gh";
-import { fetchAllItems, positionMutation } from "@dev-loops/core/projects/next-up-placement";
+import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
+import { resolvePriorities } from "@dev-loops/core/config";
+import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage:
@@ -13,6 +15,7 @@ const USAGE = `Usage:
   dev-loops queue reorder move-to-top <ref> --repo <owner/name> --project <number|id|board-uri>
   dev-loops queue reorder move-after <ref> <after-ref> --repo <owner/name> --project <number|id|board-uri>
   dev-loops queue reorder order <ref1> <ref2> ... --repo <owner/name> --project <number|id|board-uri>
+  dev-loops queue reorder by-priority --repo <owner/name> [--project <number|id|board-uri>] [--dry-run]
   (dev-loops project reorder … is a back-compat alias)
 
 Reorder GitHub Projects V2 items by board position via updateProjectV2ItemPosition.
@@ -23,6 +26,11 @@ Forms:
   move-after <ref> <after-ref>
                     Move <ref> immediately after <after-ref>.
   order <ref1> ...  Set explicit ordering: ref1 first, ref2 after ref1, and so on.
+  by-priority       Sort every Next Up card of --repo by QUEUE-NEXT-UP-PRIORITY-ORDER
+                    (the .devloops \`priorities\` labels and the configured Next Up
+                    column): highest priority first, ties keep their current
+                    order. Writes only when the column is out of order. Takes
+                    no <ref> arguments.
 
 A <ref> is an issue/PR number OR a project item node ID. Works for both issues and PRs.
 
@@ -39,7 +47,7 @@ Options:
 
 Output (stdout):
   JSON. Move/move-to-top: { ok, item, after_ref|null, before, after }.
-        order: { ok, moves: [...], before, after }.
+        order / by-priority: { ok, moves: [...], before, after }.
         dry-run: { ok, dryRun: true, mutations: [{ query, variables }], before }.
 
 ${JQ_OUTPUT_USAGE}
@@ -47,11 +55,11 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error, a malformed .devloops / priorities key (by-priority), or invalid --jq filter
   3 — project, item, or after-item not found
 `.trim();
 
-const SUBCOMMANDS = new Set(["move-to-top", "move-after", "order"]);
+const SUBCOMMANDS = new Set(["move-to-top", "move-after", "order", "by-priority"]);
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
@@ -133,7 +141,7 @@ function describeItem(node) {
 // column), in board position order, from a pre-fetched item list.
 function snapshotFromItems(items, repo, statusFilter) {
   return items
-    .filter((it) => it.content && it.content.repository?.nameWithOwner === repo)
+    .filter((it) => it.content && it.content.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
     .filter((it) => (statusFilter == null ? true : extractStatus(it) === statusFilter))
     .map(describeItem);
 }
@@ -174,6 +182,10 @@ function requirePositionals(subcommand, positional) {
     if (positional.length < 2) {
       throw Object.assign(new Error("order requires at least two <ref> values"), { code: "INVALID_ARGS", usage: USAGE });
     }
+  } else if (subcommand === "by-priority") {
+    if (positional.length > 0) {
+      throw Object.assign(new Error(`by-priority takes no <ref> arguments, got: ${positional[0]}`), { code: "INVALID_ARGS", usage: USAGE });
+    }
   }
 }
 
@@ -184,12 +196,16 @@ function mainSubcommand(args, ctx) {
   return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
 }
 
-async function executeReorder(subcommand, refs, args, { env, child, repo, project }) {
+async function executeReorder(subcommand, refs, args, { env, child, repo, project }, { preResolved, describeRecovery } = {}) {
   // Resolve all referenced items up-front (fail closed before any mutation).
-  // The board listing is read only for the before/after snapshot.
+  // The board listing is read only for the before/after snapshot. A caller
+  // that already resolved its items (e.g. by-priority, from its own board
+  // scan) passes `preResolved` and skips the per-item GraphQL lookup.
   const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
-  const resolved = [];
-  for (const ref of refs) resolved.push(await resolveRef(ref, scope));
+  const resolved = preResolved ?? [];
+  if (!preResolved) {
+    for (const ref of refs) resolved.push(await resolveRef(ref, scope));
+  }
 
   // Reordering positions within a single Status column. The before/after snapshot is scoped
   // to one column, and a cross-column move plan is misleading/invalid — so fail closed unless
@@ -238,28 +254,30 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
 
   // NOTE: `order` applies N sequential position mutations and is NOT atomic. A
   // mid-sequence failure leaves the board partially reordered; re-running the
-  // same `order` command is idempotent and is the supported recovery path. The
+  // same command is idempotent and is the supported recovery path. The
   // thrown error reports how many moves were applied before failing.
+  const recoveryFor = describeRecovery
+    ?? (subcommand === "order"
+      ? (i, total) => `order partially applied: ${i} of ${total} moves completed; re-run the same order command to recover`
+      : null);
   for (let i = 0; i < mutations.length; i++) {
     const mutation = mutations[i];
     let payload;
     try {
       payload = await ghGraphql(mutation.query, mutation.variables, env, child);
     } catch (err) {
-      if (subcommand === "order") {
-        err.message = `${err.message} (order partially applied: ${i} of ${mutations.length} moves completed; re-run the same order command to recover)`;
+      if (recoveryFor) {
+        err.message = `${err.message} (${recoveryFor(i, mutations.length)})`;
         err.appliedMoves = i;
         err.totalMoves = mutations.length;
       }
       throw err;
     }
     if (!payload?.data?.updateProjectV2ItemPosition) {
-      const detail = subcommand === "order"
-        ? ` (order partially applied: ${i} of ${mutations.length} moves completed; re-run the same order command to recover)`
-        : "";
+      const detail = recoveryFor ? ` (${recoveryFor(i, mutations.length)})` : "";
       throw Object.assign(new Error(`Failed to reorder item${detail}`), {
         code: "MUTATION_FAILED",
-        ...(subcommand === "order" ? { appliedMoves: i, totalMoves: mutations.length } : {}),
+        ...(recoveryFor ? { appliedMoves: i, totalMoves: mutations.length } : {}),
       });
     }
   }
@@ -298,13 +316,76 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
   };
 }
 
+// ── by-priority subcommand (QUEUE-NEXT-UP-PRIORITY-ORDER sort) ────────────
+
+// Sort every Next Up card of `repo` by priority rank (stable: equal-rank cards
+// keep their current relative order). Writes the whole column's position
+// order only when it is actually out of order — no stored state, no partial
+// min-mutation diffing (Next Up holds a handful of cards; see spec's rejected
+// alternatives), so a crash or a failed write is always safely recoverable by
+// re-running the same command from scratch.
+// Read .devloops (priorities + the configured Next Up column name) BEFORE any
+// board resolution: read first so a malformed file or `priorities` key fails
+// CLOSED with CONFIG_ERROR (exit 2), rather than surfacing as a plain
+// "--project is required" (exit 1) once the project lookup is reached.
+function resolveByPriorityConfig(cwd) {
+  const settings = readDevloopsSettings(cwd);
+  if (settings.error) {
+    throw Object.assign(
+      new Error(`could not resolve .devloops (config read/parse error: ${settings.error})`),
+      { code: "CONFIG_ERROR" },
+    );
+  }
+  const priorities = resolvePriorities(settings.priorities);
+  const { columnNames, error: configError } = loadStateColumnMap(cwd);
+  if (configError) {
+    throw Object.assign(
+      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
+      { code: "CONFIG_ERROR" },
+    );
+  }
+  return { priorities, nextUpColumn: columnNames[LOGICAL_COLUMN.NEXT_UP] };
+}
+
+async function executeByPriority(args, ctx) {
+  const { env, child, repo, project, priorities, nextUpColumn } = ctx;
+  const rawItems = await fetchAllItems(project.id, env, child);
+  const candidates = rawItems
+    .filter((it) => it.content?.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
+    .filter((it) => extractStatus(it) === nextUpColumn)
+    .map((it) => ({ ...describeItem(it), rank: priorityRank(contentLabelNames(it), priorities) }));
+
+  // Stable sort by rank only: Array#sort is a stable sort (ES2019+), so two
+  // equal-rank items keep their current relative order.
+  const desired = candidates
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.rank - b.item.rank || a.index - b.index)
+    .map(({ item }) => item);
+
+  const snapshot = (list) => list.map(({ itemId, issueNumber, prNumber, status }) => ({ itemId, issueNumber, prNumber, status }));
+  const before = snapshot(candidates);
+
+  // No-write short-circuit: when the column is already in the desired order,
+  // skip the board write entirely (no mutation call, no second snapshot).
+  const inOrder = candidates.every((c, i) => c.itemId === desired[i].itemId);
+  if (inOrder) {
+    return { ok: true, moves: [], before, after: before };
+  }
+
+  // Reuse the shared `order` plan/mutation/error path with the items already
+  // resolved from the board scan above (no extra per-item GraphQL lookup).
+  return executeReorder("order", desired, args, { env, child, repo, project }, {
+    preResolved: desired,
+    describeRecovery: (i, total) => `by-priority partially applied: ${i} of ${total} moves completed; run \`queue reorder by-priority\` again to recover`,
+  });
+}
+
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild } = {}) {
+async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
-  const selector = resolveProjectSelector(args);
 
   // Fail closed: the legacy flag form takes no positional arguments. A stray
   // token (e.g. `reorder 630 --item ...`) must not be silently ignored.
@@ -315,6 +396,16 @@ async function main(args, { env = process.env, runChild } = {}) {
     );
   }
 
+  if (args._subcommand === "by-priority") {
+    requirePositionals("by-priority", args._positional ?? []);
+    // Read .devloops before resolving the board (see resolveByPriorityConfig).
+    const { priorities, nextUpColumn } = resolveByPriorityConfig(cwd);
+    const selector = resolveProjectSelector(args);
+    const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+    return executeByPriority(args, { env, child, repo, project, priorities, nextUpColumn });
+  }
+
+  const selector = resolveProjectSelector(args);
   const project = await resolveBoardProject({ owner, selector, env, runChild: child });
 
   if (args._subcommand) {
@@ -325,7 +416,7 @@ async function main(args, { env = process.env, runChild } = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
+async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
   let args;
   try {
     args = parseCliArgs(argv);
@@ -343,7 +434,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   applyDevloopsBoard(args, cwd);
 
   try {
-    const result = await main(args, { env });
+    const result = await main(args, { env, cwd, runChild });
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
@@ -358,4 +449,4 @@ if (isDirectCliRun(import.meta.url)) {
   });
 }
 
-export { main };
+export { main, runCli };
