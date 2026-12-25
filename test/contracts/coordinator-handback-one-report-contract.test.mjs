@@ -133,6 +133,14 @@ test("the Claude mirror of the main-agent contract carries both rules", async ()
   for (const id of [ONE, READ]) assert.ok(mirror.includes(`<!-- rule: ${id} -->`), `${id} in .claude mirror`);
 });
 
+test("typed answers are no pause during a join, and the replacement waits for the worker or a stalled probe", async () => {
+  const text = await rule(ONE);
+  assert.match(text, /\(no dispatch, push, gate result or new stop\), except during an `--artifact` join, where the next bullet applies\./);
+  assert.match(text, /After that notification the orchestrator dispatches the replacement\./);
+  assert.match(text, /After 30 minutes without the notification, and at each later wake, the orchestrator runs that probe/);
+  assert.match(text, /While the probe does not report `stalled`, the orchestrator keeps waiting\. When stall detection is disabled, it tells the operator\./);
+});
+
 test("the gate coordinator role template cites the forced hand-back exception", async () => {
   const f = "agents/templates/gate-coordinator.md";
   assert.match(await readRepo(f), /except the forced hand-back that `GATE-EXEC-WAVE-JOIN` allows/, f);

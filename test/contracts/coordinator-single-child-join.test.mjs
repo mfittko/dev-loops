@@ -42,6 +42,10 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(fallback, /After each call, `pending` or `timeout`, it reads the queued notifications first\. When the final completion notification of the child is there, it treats that notification as the join, runs the same `--artifact` command once with `--timeout 0` /);
   assert.match(fallback, /The bound is three consecutive `timeout` outcomes of the original command \(27 minutes at the default 540 seconds\)\. After the third, the coordinator ends the turn with the plain-text pause of `COORDINATOR-HANDBACK-ONE-REPORT`, which names the child by agent id and `joinRef`\. This is the only turn end during the join\./);
   assert.doesNotMatch(fallback, /ends its turn once/);
+  assert.match(fallback, /On a wake after that pause, the coordinator reads the queued notifications first\. When the final completion notification of the child is there, it runs the join with `--timeout 0` \(`--timeout 30` for the `ui_review` vision reviewer\)\. Otherwise it runs the original command again with the count at zero\./);
+  assert.match(fallback, /A `timeout` outcome of the original command, or of its `reissue` chain, counts once\. A `pending` outcome and an interim notification neither count nor reset the count\. A new work order restarts the count\./);
+  assert.match(contract, /On `pending` \(exit 2\)[^\n]*the coordinator first reads the queued notifications as `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` states, and without the final completion notification of the child it runs the returned `reissue` command unchanged\./);
+  assert.match(contract, /The exceptions are the Claude Code\nturn ends that `END-TURN-AND-AWAIT-WAKE` lists\./);
   assert.match(contract, /Only when no report exists does it act on the hand-back text or typed code the notification carries \(for example `ci_failed`, `ci_pending`, `ci_unknown`\)\. It does not repeat the join after that/);
   assert.match(contract, /runs the same `--artifact` command once with `--timeout 0` and acts on the published report when it returns `all_done`\. Only when no report exists does it act on the hand-back text or typed code/);
   assert.match(contract, /A ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`, because red or unsettled CI writes no handoff\./);
@@ -119,6 +123,6 @@ test("the harness-join bullet and the dev-loop agent no longer join the fixer th
 test("no instruction for a join tells a coordinator to end its turn after one timeout", () => {
   const files = ["skills/docs/gate-coordinator-fanout-contract.md", "skills/docs/main-agent-contract.md", "skills/docs/anti-patterns.md", "skills/dev-loop/SKILL.md"];
   for (const file of [...files, ...files.map((name) => `.claude/${name}`), "agents/templates/coordinator.md", "scripts/loop/wait-for-gate-units.mjs"]) {
-    assert.doesNotMatch(read(file), /single turn end|end (the|its|your) turn once|ends (the|its) turn once/i, file);
+    assert.doesNotMatch(read(file), /single turn end|end (the|its|your) turn once|ends (the|its) turn once|ends its turn again|ends its turn after one `?timeout/i, file);
   }
 });
