@@ -477,8 +477,8 @@ Every form, the flag form included, emits JSON with the resolved `item`, `after_
 > `updateProjectV2ItemPosition` mutations with no rollback. A partial failure
 > leaves the board partially reordered; the error reports completed moves (for
 > example `order partially applied: 1 of 3 moves completed` or `by-priority
-> partially applied: i of N ...`). Re-running the same command recovers it; a
-> column already in order returns `moves: []` with no write.
+> partially applied: i of N ...`). Re-running the same command recovers it;
+> by-priority returns `moves: []` with no write when the column is in order.
 
 Add `--dry-run` to any form to print the intended GraphQL mutation(s), including the chained
 mutations for `order`, without executing them. The output is `{ ok, dryRun: true, mutations,
