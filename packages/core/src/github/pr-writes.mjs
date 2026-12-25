@@ -11,8 +11,8 @@ import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs"
 
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
-// changing what a caller/terminal sees. Only enabled for the issue-less lightweight
-// path; every other caller keeps the plain "inherit" byte-identical behavior.
+// changing what a caller/terminal sees. When captureStdout is false, stdout is
+// inherited unchanged.
 export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = {}, { captureStdout = false } = {}) {
   // Spawn-based helper: no in-process `run` seam, so pass undefined (treated as
   // the live executor). In test mode this fails closed unless gh is stubbed at
@@ -35,7 +35,7 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
         process.stdout.write(chunk);
       });
     }
-    // Tee stderr: the caller still sees it unchanged, and main keeps a copy to spot the GraphQL error.
+    // Tee stderr: the caller still sees it unchanged, and the returned copy lets the caller spot the GraphQL error.
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
       process.stderr.write(chunk);
