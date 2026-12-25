@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-11 ([PR 2737](https://github.com/mfittko/dev-loops/pull/2737))
 
+Amended by [ADR 0142](./0142-pr-target-deferral-posts-no-comment.md): when the deferral target is the PR, the folded Deferred-group marker is the deferral record.
+
 Amended by [ADR 3905](./3905-human-review-pending-opener.md): on the `review` gate, a `gate-evidence` finding is not part of the visible set.
 
 Amended by [ADR 2903](./2903-rejected-and-deferred-findings-open-no-thread.md): a rejected or deferred finding opens no thread (a rejected `high` still does in the lifecycle gates), and a deferred `medium` and a rejected safety-angle finding are visible.

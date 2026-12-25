@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted — 2026-11-21 ([PR 3433](https://github.com/mfittko/dev-loops/pull/3433))
 
 Amended by [3436](./3436-one-carry-forward-input.md): the inline `--carry-forward-plan` form is deleted, and `--carry-forward-plan-file` is the one carry-forward input.
 
