@@ -131,6 +131,8 @@ describe("gate coordination for a converged draft_gate", () => {
     assert.equal(state.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
     assert.equal(state.agentRemedy.command, `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${A}>'`);
     assert.ok(state.allowedNextActions.includes(PR_CHECKPOINT_ACTION.REPORT_BLOCKED));
+    const focused = stateAt([commentBody()], { repo: "owner/repo", unresolvedGateThreadCount: 1, operatorFocus: true });
+    assert.ok(focused.agentRemedy.command.endsWith(" --operator-focus-file '<operator focus file>'"), focused.agentRemedy.command);
   });
 
   test("a missing or malformed converged marker keeps the full draft_gate round", () => {

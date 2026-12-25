@@ -36,6 +36,10 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mjs";
 import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mjs";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
 import { isFullyJudged } from "@dev-loops/core/loop/gate-fanin";
+import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { ledgerTmpRoot, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { refuseOpenHumanDecision } from "./write-gate-findings-log.mjs";
+import { readReleasedBodyDigest } from "./close-gate-findings.mjs";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mjs";
 import { scriptCommand } from "../lib/timeout-flag.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
@@ -421,6 +425,10 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   }
   return {
     handoff,
+    order,
+    actList,
+    // The handoff normalizer drops `declined`: the fingerprints or thread ids the fixer declined.
+    declined: (Array.isArray(raw.declined) ? raw.declined : []).map((item) => item?.id),
     orderHeadSha: order.headSha,
     operatorFocus: order.operatorFocus,
     operatorFocusDigest: order.operatorFocusDigest,
@@ -825,37 +833,63 @@ async function main() {
 export { loadDeliveredHandoff };
 
 /**
- * GATE-EXEC-NO-DEAD-END: the one decision of the low-only draft exit, read by the detector and the converged poster.
- * `findings` is the judged ledger of the reviewed head, `actItems` its accepted findings. A delivered fix is the handoff of the act-list draft_gate
- * fixer order of that head, at a commit other than that head and contained in `fixedHeadSha`. Returns `{ ok: true }` or `{ ok: false, refusal, reason }`.
+ * The delivered fix of the act-list draft_gate fixer order of head `reviewedHeadSha`: a handoff at a commit other than that head and contained in
+ * `fixedHeadSha`. Returns the fingerprints its act list `covered` and the ids the fixer `declined`; throws when no delivered fix exists.
  */
-export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems }, { repoRoot, runtime = {} }) {
-  const no = (refusal, reason) => ({ ok: false, refusal, reason });
-  if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
-  if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
-  if (findings.some((f) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
-  const above = actItems.find((item) => !isLowOnlyActItem(item));
-  if (above) return no("above_low", `accepted finding ${JSON.stringify(above.summary)} is not low or nit`);
+export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime = {} }) {
   const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
   const fixerPlan = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`, "fixer-emit-plan.json");
   const lower = (sha) => String(sha ?? "").trim().toLowerCase();
+  const { handoff, order, actList, declined } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
+  // A completion order re-enters at a later head: its root heads name the head the act list was emitted for.
+  if (order.source !== "act-list" || order.gate !== "draft_gate" || lower(order.completesExecution?.heads?.[0] ?? order.headSha) !== lower(reviewedHeadSha)) {
+    throw new Error("the active fixer plan is not the act-list draft_gate order of the reviewed head");
+  }
+  const fixed = lower(handoff.headSha);
+  if (fixed === lower(reviewedHeadSha)) throw new Error("the handoff names the reviewed head, so no fix was pushed");
+  if (fixed !== lower(fixedHeadSha)) {
+    const relation = await isCommitContainedByHead({ repo, commitSha: fixed, headSha: fixedHeadSha }, runtime);
+    if (!relation.contained) throw new Error(relation.reason);
+  }
+  return { covered: new Set((actList ?? []).flatMap((item) => [item.fingerprint, ...(item.clusterFingerprints ?? [])])), declined: new Set(declined) };
+}
+
+/**
+ * GATE-EXEC-NO-DEAD-END: the one decision of the low-only draft exit, read by the detector and the converged poster.
+ * `findings` is the judged ledger of the reviewed head (`specDigest` its spec identity), `actItems` its accepted findings. `bodyRead` locates the
+ * reviewed PR-body read. Returns `{ ok: true }`, with `unchangedBodyShas` when a PR-body item is accepted, or `{ ok: false, refusal, reason }`.
+ */
+export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }, { repoRoot, runtime = {}, bodyRead = {} }) {
+  const no = (refusal, reason) => ({ ok: false, refusal, reason });
+  const message = (error) => (error instanceof Error ? error.message : String(error));
+  if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
+  if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
+  if (findings.some((f) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
+  const round = { repo, pr, gate: "draft_gate", headSha: reviewedHeadSha };
   try {
-    const order = JSON.parse(await readFile(fixerPlan, "utf8")).workOrder;
-    // A completion order re-enters at a later head: its root heads name the head the act list was emitted for.
-    if (order?.source !== "act-list" || order.gate !== "draft_gate" || lower(order.completesExecution?.heads?.[0] ?? order.headSha) !== lower(reviewedHeadSha)) {
-      throw new Error("the active fixer plan is not the act-list draft_gate order of the reviewed head");
-    }
-    const { handoff } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
-    const fixed = lower(handoff.headSha);
-    if (fixed === lower(reviewedHeadSha)) throw new Error("the handoff names the reviewed head, so no fix was pushed");
-    if (fixed !== lower(fixedHeadSha)) {
-      const relation = await isCommitContainedByHead({ repo, commitSha: fixed, headSha: fixedHeadSha }, runtime);
-      if (!relation.contained) throw new Error(relation.reason);
+    for (const tmpRoot of new Set([undefined, ledgerTmpRoot(bodyRead.findingsLedger)])) {
+      await refuseOpenHumanDecision({ ...round, tmpRoot }, repoRoot, specDigest, "no converged verdict is posted");
     }
   } catch (error) {
-    return no("no_delivered_fix", error instanceof Error ? error.message : String(error));
+    return no("pending_human_decision", message(error));
   }
-  return { ok: true };
+  const above = actItems.find((item) => !isLowOnlyActItem(item));
+  if (above) return no("above_low", `accepted finding ${JSON.stringify(above.summary)} is not low or nit`);
+  try {
+    const { covered } = await loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime });
+    const missed = actItems.find((item) => !isDeltaBodyItem(item) && !covered.has(fingerprintFinding(item)));
+    if (missed) throw new Error(`the fixer's act list does not cover accepted finding ${JSON.stringify(missed.summary)}`);
+  } catch (error) {
+    return no("no_delivered_fix", message(error));
+  }
+  if (!actItems.some(isDeltaBodyItem)) return { ok: true };
+  try {
+    const digest = await readReviewedBodySha256({ ...round, ...bodyRead }, reviewedHeadSha, repoRoot);
+    if (!digest) throw new Error(`no round context records a pr-body read at ${reviewedHeadSha}, so the PR-body edit cannot be shown`);
+    return { ok: true, unchangedBodyShas: await readReleasedBodyDigest({ ...round, tmpRoot: bodyRead.contextTmpRoot }, reviewedHeadSha, digest, repoRoot) };
+  } catch (error) {
+    return no("body_read_unrecorded", message(error).replace(/^body_read_unrecorded: /, ""));
+  }
 }
 
 if (isDirectCliRun(import.meta.url)) {

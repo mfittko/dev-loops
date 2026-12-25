@@ -1992,8 +1992,8 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
 // ---------------------------------------------------------------------------
 
 const lowAct = (extra = {}) => ({ severity: "low", summary: "s", judgeDisposition: "act", ...extra });
-async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA } = {}) {
-  if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order });
+async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA } = {}) {
+  if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList });
   const runChild = async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" });
   return checkLowOnlyDraftExit({ repo: REPO, pr: PR, reviewedHeadSha: HEAD_SHA, fixedHeadSha: fixedHead, findings, actItems }, { repoRoot, runtime: { env: {}, ghCommand: "gh", runChild } });
 }
@@ -2015,6 +2015,22 @@ test("low-only exit: no accepted finding, an unjudged ledger and a pending human
     assert.equal((await lowOnly(root, { actItems: [] })).refusal, "no_accepted_finding");
     assert.equal((await lowOnly(root, { findings: [lowAct(), { severity: "low", summary: "u" }] })).refusal, "unjudged_round");
     assert.equal((await lowOnly(root, { findings: [lowAct(), lowAct({ pendingHumanDecision: true })] })).refusal, "pending_human_decision");
+  });
+});
+
+test("low-only exit: an accepted code finding the fixer's act list does not cover is no delivered fix; a cluster member or a PR-body item counts as covered", async () => {
+  const [one, two] = [lowAct({ summary: "one" }), lowAct({ summary: "two" })];
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, two], actList: [one] })).refusal, "no_delivered_fix"));
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, two], actList: [{ ...one, clusterFingerprints: [fingerprintFinding(one), fingerprintFinding(two)] }] })).ok, true));
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, lowAct({ summary: "body", remedyKind: "pr_body" })], actList: [one] })).refusal, "body_read_unrecorded"));
+});
+
+test("low-only exit: an open human decision record of the PR is a pending human decision", async () => {
+  await withRepoRoot(async (root) => {
+    const record = path.join(root, "tmp", "gate-human-decisions", "owner-repo", `pr-${PR}`, `pre_approval_gate-${"9".repeat(40)}.json`);
+    await mkdir(path.dirname(record), { recursive: true });
+    await writeFile(record, JSON.stringify({ gate: "pre_approval_gate", headSha: "9".repeat(40), findings: [{ fingerprint: "f".repeat(16), rationale: "r" }] }));
+    assert.equal((await lowOnly(root)).refusal, "pending_human_decision");
   });
 });
 

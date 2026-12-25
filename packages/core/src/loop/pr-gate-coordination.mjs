@@ -1502,7 +1502,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
           command: `dev-loops-run --repo-root <checkout> cli/index.mjs gate verify-pre-approval-acts --repo ${r} --pr ${n} --head-sha ${currentHeadSha}`,
           summary: "Plan the scoped pre-approval act verification at this draft head, then follow Verify prior pre-approval acts on a draft PR in skills/docs/gate-fixer-contract.md.",
         } : closeConverged ? {
-          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>'`,
+          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>'${input.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""}`,
           summary: "Close the remaining gate threads of the converged draft_gate round with the findings log of its reviewed head. When a thread stays open, report blocked.",
         } : sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
         reason: verifyPreApproval

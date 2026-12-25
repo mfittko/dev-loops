@@ -38,7 +38,9 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
 import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpers";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { loadDraftFixDelivery } from "./verify-fixer-disposition.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
+import { prBodySha256,readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
@@ -46,7 +48,7 @@ import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact"
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
-const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
+const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] [--operator-focus-file <path>]
        close-gate-findings.mjs --verify-pre-approval --repo <owner/name> --pr <number> --head-sha <full sha> [--ledger <review findings-log path>] [--tmp-root <dir>]
 
 Draft verification records a plan and lists the angles of outstanding prior
@@ -68,7 +70,7 @@ that disagree, also skips) is never
 selected, at any severity and round (ADR 0089): it gets no
 stamp, no reply, no resolve, and no deferral entry, and stays open until an act
 close resolves it. Five exceptions: (0) a thread
-the fixed-act close resolves (fixedActClosed); (0b) once the draft_gate comment at the ledger head is converged to a fixed head, a thread whose markers are all accepted low or nit code findings of this ledger is closed with a reply naming that head (convergedActClosed, present only when above 0; pre_approval_gate reviews the fixed head); (1) a thread whose markers are all judge \`act\`
+the fixed-act close resolves (fixedActClosed); (0b) once the draft_gate comment at the ledger head is converged to a fixed head, a thread whose markers are all accepted low or nit code findings of this ledger, covered by the delivered fixer act list and neither declined in its handoff nor deferred or rejected in --operator-focus-file, is closed with a reply naming that head (convergedActClosed, present only when above 0; pre_approval_gate reviews the fixed head); (1) a thread whose markers are all judge \`act\`
 with remedyKind evidence_only is closed with an evidence-only reply (evidenceOnlyClosed); (2) a thread whose markers are all judge \`act\` with remedyKind pr_body is closed with a reply citing the PR-body change by its two digest prefixes (no commit) once the live PR body differs from the pr-body read whose digest the disposing ledger recorded (else the gate context's digest at each marker's verdict head), ignoring checkbox state (prBodyActClosed; an unchanged body, or a checkbox tick or untick alone, leaves it open; for a ledger with no recorded digest, a missing, unreadable or ambiguous context digest, a context rebuilt at the same head, a digest found only in a non-reviewed checkout or an unknown verdict head records body_read_unrecorded, as does a retained pr-body file that is missing, unreadable or does not match the recorded digest in any checkout; a failed live body read records body_read_failed, both in dispositionFailures); (3) a nit member
 of a judge-deferred mixed cluster closes with the cluster rationale ("Closed at gate close"),
 with no stamp and no filing. Otherwise only a thread whose every marker the judge
@@ -133,6 +135,9 @@ Optional:
                                 governing issue quoted in a deferred finding's
                                 summary). Without it, un-whitelisted bare refs stay
                                 fail-closed.
+  --operator-focus-file <path> The GATE-EXEC-OPERATOR-FOCUS file of the round: the
+                                converged close keeps the threads of the findings
+                                it defers or rejects.
 
 Output (stdout, JSON):
   { "ok": true, "repo": "...", "pr": 42, "gate": "...", "headSha": "...", "round": N,
@@ -714,22 +719,27 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
 
 // Low-only draft exit close (GATE-EXEC-THREAD-DISPOSITION, GATE-EXEC-NO-DEAD-END): once the draft_gate comment at the ledger head is converged to a
 // fixed head, a gate thread whose every marker is an accepted low or nit code finding of this ledger closes; any other thread keeps its own close rule.
-async function runConvergedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, allowedRefs = [] }, gh) {
+// `closed` holds the operator-deferred and rejected fingerprints. The delivered handoff names the declined ones; a round without a fixer delivery
+// (a body-only post) closes no code thread.
+async function runConvergedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs = [] }, gh) {
   if (gate !== "draft_gate") return { convergedActClosed: 0, dispositionFailures: [] };
   const fixed = records.map((record) => parseGateReviewCommentBody(record.body))
     .find((parsed) => parsed?.gate === gate && parsed.headSha === headSha && parsed.verdict === "clean" && parsed.converged?.fixerCommit)?.converged.fixerCommit;
   if (!fixed || fixed === headSha) return { convergedActClosed: 0, dispositionFailures: [] };
   const accepted = (fp) => {
     const matches = findings.filter((f) => f && findingFingerprintMatches(f, fp));
-    return matches.length > 0 && matches.every((f) => isOpenActItem(f) && !isDeltaBodyItem(f) && isLowOnlyActItem(f));
+    return !operatorClosed.has(fp) && matches.length > 0 && matches.every((f) => isOpenActItem(f) && !isDeltaBodyItem(f) && isLowOnlyActItem(f));
   };
+  let delivery = null;
   const { closed, dispositionFailures } = await runActClosePass(
     { label: "converged act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
-    (thread, marker) => {
-      const fps = new Set([marker.fp]);
-      collectFingerprints(thread.body, fps);
-      return [...fps].every(accepted);
+    async (thread, marker) => {
+      const members = fixedActThreadMembers(thread.body, marker);
+      if (!members.every((m) => !m.malformed && accepted(m.fp))) return false;
+      delivery ??= loadDraftFixDelivery({ repo, pr, reviewedHeadSha: headSha, fixedHeadSha: fixed }, { repoRoot, runtime: gh });
+      const { covered, declined } = await delivery;
+      return members.every((m) => covered.has(m.fp) && !declined.has(m.fp));
     },
     (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${fixed}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`,
   );
@@ -1141,6 +1151,7 @@ export function parseCloseGateFindingsCliArgs(argv) {
       "head-sha": { type: "string" },
       "tmp-root": { type: "string" },
       "allowed-refs": { type: "string" },
+      "operator-focus-file": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -1192,6 +1203,11 @@ export function parseCloseGateFindingsCliArgs(argv) {
       options.tmpRoot = t;
       continue;
     }
+    if (token.name === "operator-focus-file") {
+      options.operatorFocusFile = requireTokenValue(token, parseError).trim();
+      if (options.operatorFocusFile.length === 0) throw parseError("--operator-focus-file requires a non-empty path");
+      continue;
+    }
     if (token.name === "allowed-refs") {
       options.allowedRefs = parseAllowedRefsCsv(requireTokenValue(token, parseError), "--allowed-refs", parseError);
       continue;
@@ -1202,6 +1218,7 @@ export function parseCloseGateFindingsCliArgs(argv) {
   if (options.verifyPreApproval) {
     if (!options.repo || !options.pr || !options.headSha) throw parseError("--verify-pre-approval requires --repo, --pr and --head-sha");
     if (options.allowedRefs.length > 0) throw parseError("--allowed-refs only applies to the normal disposition pass");
+    if (options.operatorFocusFile !== undefined) throw parseError("--operator-focus-file only applies to the normal disposition pass");
   } else if (options.repo || options.pr || options.headSha) {
     throw parseError("--repo, --pr and --head-sha require --verify-pre-approval");
   } else if (options.ledgerPath === undefined) {
@@ -1306,7 +1323,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   );
   const records = filterTrustedRoundInputs([...reviews.filter((r) => r.state !== "PENDING"), ...issueComments], login);
   const { convergedActClosed, dispositionFailures: convergedFailures } = await runConvergedActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, allowedRefs: options.allowedRefs ?? [] },
+    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile)), repoRoot, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
   const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;

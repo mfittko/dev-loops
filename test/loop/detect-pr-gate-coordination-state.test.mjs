@@ -6827,7 +6827,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6840,13 +6840,23 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       await writeSealed(path.join(findingsDir, `draft_gate-${sha}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-1${n}T00:00:00.000Z`, findings: n === earlierRounds ? findings : [] }));
     }
     // Without a delivery the plan is absent: an unrelated commit moved the head and no fixer handoff names it.
-    if (fixed) await writeFixerDelivery(tempDir, { repo: "owner/repo", pr: 10, reviewed, fixed: head });
-    const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: reviewed, verdict: postedVerdict, findingsSummary: "1 low", nextAction: "fix" });
-    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: head, draftGateBody: body, ...(ci ? { ci } : {}) });
+    if (fixed) await writeFixerDelivery(tempDir, { repo: "owner/repo", pr: 10, reviewed, fixed: head, actList: findings });
+    // A human decision record of another round of this PR.
+    if (openRecord) {
+      const record = path.join(tempDir, "tmp", "gate-human-decisions", "owner-repo", "pr-10", `pre_approval_gate-${"9".repeat(40)}.json`);
+      await mkdir(path.dirname(record), { recursive: true });
+      await writeFile(record, JSON.stringify({ gate: "pre_approval_gate", headSha: "9".repeat(40), specDigest: "x", findings: [{ fingerprint: "f".repeat(16), rationale: "r" }] }));
+    }
+    const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: reviewed, verdict: postedVerdict, findingsSummary: "1 low", nextAction: "fix", ...(converged ? { converged: { fixerCommit: head, deltaDigest: `sha256:${"c".repeat(64)}` } } : {}) });
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: laterHead ? "e7".repeat(20) : head, draftGateBody: body, resolvedThreads, ...(ci ? { ci } : {}) });
     const runtime = buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) });
     const inner = runtime.runChild;
-    runtime.runChild = async (cmd, args, ...rest) => (cmd === "gh" && args.join(" ").includes("/compare/")
-      ? { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" } : inner(cmd, args, ...rest));
+    runtime.runChild = async (cmd, args, ...rest) => {
+      if (cmd === "gh" && args.join(" ").includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
+      // The login lookup is order-independent here: its position moves with the resolved threads.
+      if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
+      return inner(cmd, args, ...rest);
+    };
     return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -6874,6 +6884,28 @@ for (const [label, opts] of [
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
   });
 }
+
+test("a low-only round with a declined medium names the converged post", async () => {
+  const medium = { ...LOW_ACT, summary: "declined medium", severity: "medium" };
+  const { result } = await detectLowOnly({ findings: [LOW_ACT, medium], resolvedThreads: [declinedThread(medium)] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+  assert.match(result.agentRemedy.command, /--converged-json/);
+});
+
+for (const [label, opts] of [
+  ["an open human decision record of the PR", { openRecord: true }],
+  ["a PR-body item whose reviewed body is unrecorded", { findings: [LOW_ACT, { ...LOW_ACT, summary: "body", remedyKind: "pr_body" }] }],
+]) {
+  test(`low-only draft exit keeps run_draft_gate for ${label}`, async () => {
+    const { result } = await detectLowOnly(opts);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
+  });
+}
+
+test("a later commit after a converged verdict at A with the delivered fix F returns to the draft round", async () => {
+  const { result } = await detectLowOnly({ postedVerdict: "clean", converged: true, laterHead: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
+});
 
 test("low-only draft exit waits for CI at F and routes red CI to the CI fix", async () => {
   const pending = await detectLowOnly({ ci: { status: "IN_PROGRESS", conclusion: null } });

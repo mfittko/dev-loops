@@ -11,6 +11,7 @@ import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items
 // updates the comment at A to clean with the Converged field while the PR head is the fixer commit. Everything
@@ -59,7 +60,7 @@ const existingBody = () => [
 ].join("\n");
 
 // Answers every gh call; the PR head is the fixer commit and the draft_gate review lives at A.
-function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "" }) {
+function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
   const prJson = JSON.stringify({
     number: 17, state: prState, isDraft: true, headRefOid: currentHead, baseRefName: "main", body: liveBody,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -80,7 +81,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
     if (a.includes("pulls/17/reviews") && a.includes("-X POST")) throw new Error("a converged post must update the review at A, never create one");
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threadNodes } } } } })}\n`, stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: `${JSON.stringify(reviews)}\n`, stderr: "" };
@@ -712,13 +713,13 @@ test("carry: a changed PR blob, a hand-resolved merge, a non-ancestor F, a criss
 });
 
 // The low-only post { fixerCommit }: the poster reads the act items from the ledger of A and the fixer handoff itself.
-async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {} }) {
+async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {}, reviewedRead = true, ledgerPath }) {
   const planDir = path.join(repoRoot, "tmp", "gate-fixer");
   await rm(planDir, { recursive: true, force: true });
-  await writeFixerDelivery(repoRoot, { repo: "owner/repo", pr: 17, reviewed: A, fixed });
-  const cleanup = await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY);
+  await writeFixerDelivery(repoRoot, { repo: "owner/repo", pr: 17, reviewed: A, fixed, actList: findings });
+  const cleanup = reviewedRead ? await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY) : async () => {};
   try {
-    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions });
+    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions, ledgerPath });
   } finally {
     await cleanup();
     await rm(planDir, { recursive: true, force: true });
@@ -735,11 +736,32 @@ test("low-only: the post updates the comment at A to clean with the Converged li
   }, { prefix: "dev-loops-lowonly-post-" });
 });
 
+test("low-only: a medium the coordinator declined on its thread is not accepted", async () => {
+  await withTempDir(async (tempDir) => {
+    const medium = finding("medium", 2);
+    const threadNodes = [{ id: "PRRT_d", isResolved: true, isOutdated: false, path: "f2.mjs", line: 2, comments: { nodes: [
+      { id: "PRRC_d1", databaseId: 8001, authorAssociation: "OWNER", body:buildFindingMarker({ fp: fingerprintFinding(medium), severity: "medium", angle: "correctness", round: 1 }), author: { login: "gate-bot", __typename: "Bot" } },
+      { id: "PRRC_d2", databaseId: 8002, authorAssociation: "OWNER",body: "Not changed: does not reproduce.", createdAt: "2026-10-21T00:00:00.000Z", author: { login: "gate-bot", __typename: "Bot" } },
+    ] } }];
+    // The canonical ledger: its loggedAt dates the round the decline reply must follow.
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-17");
+    await mkdir(dir, { recursive: true });
+    try {
+      const { body, error } = await lowOnlyPost(tempDir, { findings: [finding("low", 1), medium], runChildOptions: { threadNodes }, ledgerPath: path.join(dir, `draft_gate-${A}.json`) });
+      assert.equal(error, undefined);
+      assert.match(body, /\*\*Verdict:\*\* clean/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, { prefix: "dev-loops-lowonly-declined-" });
+});
+
 for (const [label, opts, refusal, recovery] of [
   ["an accepted finding above low", { findings: [finding("low", 1), finding("medium", 2)] }, /^above_low:/, /next draft_gate round/],
   ["no delivered fix", { findings: [finding("low", 1)], fixed: null }, /^no_delivered_fix:/, /next draft_gate round/],
   ["an accepted PR-body finding with an unchanged body", { findings: [finding("low", 1), bodyFinding("low", 2)] }, /^body_unchanged:/, /edit the PR body/],
   ["a posted blocked verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "blocked") } }, /needs a posted findings_present/, /next draft_gate round/],
+  ["an accepted PR-body finding with an unrecorded reviewed body", { findings: [finding("low", 1), bodyFinding("low", 2)], reviewedRead: false }, /^body_read_unrecorded:/, /next draft_gate round/],
 ]) {
   test(`low-only: ${label} refuses with a recovery and posts nothing`, async () => {
     await withTempDir(async (tempDir) => {

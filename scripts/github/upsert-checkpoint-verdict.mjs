@@ -8,7 +8,7 @@ import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateAngleContract, resolveGateConfig, resolveLightMode, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, QUESTION_DEFER_REASON, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
-import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
+import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -3224,7 +3224,7 @@ export async function closeGateThreadsOfCleanPost(result, options, { env = proce
   // The draft-transition path re-enters upsertCheckpointVerdict, so the inner call may already have closed. The already-satisfied noop never read the ledger identity.
   if (result.gateClose !== undefined || result.closeError !== undefined || result.draftGateAlreadySatisfied) return result;
   try {
-    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, findings: options.enrichedLedgerFindings, allowedRefs: options.allowedRefs, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { env, ghCommand, runChild, repoRoot }) };
+    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, operatorFocusFile: options.operatorFocusFile,findings: options.enrichedLedgerFindings, allowedRefs: options.allowedRefs, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { env, ghCommand, runChild, repoRoot }) };
   } catch (error) {
     return { ...result, closeError: error instanceof Error ? error.message : String(error) };
   }
@@ -3396,7 +3396,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
   const declinedActFps = async (findings) => (coordinationContext?.resolvedGateThreads?.length
-    ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
+    // A converged post runs while the PR head is the fixer commit: the declined round is the one of the posted head.
+    ? declineClosedActFps({ ...coordinationContext, currentHeadSha: canonicalHeadSha }, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
     : new Set());
   // The low-only post: the accepted findings come from the ledger of A, and the delivered fix is read here, never taken from the input.
   const refuseLowOnlyExit = async (actItems, ledgerFindings) => {
@@ -3405,22 +3406,18 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const posted = evidence.draftGate?.verdict;
     if (posted !== "findings_present") throw refuse(`--converged-json: the low-only post needs a posted findings_present draft_gate verdict at ${canonicalHeadSha} (got ${JSON.stringify(posted ?? null)})`, nextRound);
     const exit = await checkLowOnlyDraftExit(
-      { repo: options.repo, pr: options.pr, reviewedHeadSha: canonicalHeadSha, fixedHeadSha: evidence.currentHeadSha, findings: ledgerFindings, actItems },
-      { repoRoot, runtime: { env, ghCommand, runChild } },
+      { repo: options.repo, pr: options.pr, reviewedHeadSha: canonicalHeadSha, fixedHeadSha: evidence.currentHeadSha, findings: ledgerFindings, actItems, specDigest: preloadedFindingsLedger.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest },
+      { repoRoot, runtime: { env, ghCommand, runChild }, bodyRead: { contextTmpRoot: options.contextTmpRoot, findingsLedger: options.findingsLedger } },
     );
     if (!exit.ok) throw refuse(`${exit.refusal}: ${exit.reason}`, nextRound);
-    if (!actItems.some(isDeltaBodyItem)) return;
-    const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
-    if (!reviewedBodySha) throw refuse(`body_read_unrecorded: no round context records a pr-body read at ${canonicalHeadSha}, so the PR-body edit cannot be shown`, nextRound);
-    const unchanged = await readReleasedBodyDigest({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: options.contextTmpRoot }, canonicalHeadSha, reviewedBodySha, repoRoot);
+    if (!exit.unchangedBodyShas) return;
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], { env, ghCommand, runChild });
-    if (unchanged.includes(checkboxNeutralSha256(live.body))) {
+    if (exit.unchangedBodyShas.includes(checkboxNeutralSha256(live.body))) {
       throw refuse("body_unchanged: an accepted PR-body finding is open and the live PR body equals the reviewed pr-body read", `edit the PR body with scripts/github/edit-pr.mjs, then rerun this post`);
     }
   };
   const guardedActItems = async (findings) => {
-    const declined = await declinedActFps(findings);
-    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
+    const declined = await declinedActFps(findings);    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {

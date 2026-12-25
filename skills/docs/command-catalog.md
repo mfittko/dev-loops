@@ -35,7 +35,7 @@ Output filtering:
 - `scripts/github/audit-review-marker-presence.mjs`: ` Usage: audit-review-marker-presence.mjs --repo <owner/name> --pr <number> [--head-sha <sha>] [--findings-ledger <path>] `
 - `scripts/github/capture-review-threads.mjs` (`gate capture-threads`: Capture review threads): ` Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>] `
 - `scripts/github/classify-base-merge-carry.mjs`: ` Usage: classify-base-merge-carry.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <full sha> --head-sha <full sha> --base-ref <ref, e.g. origin/main> [--tmp-root <path>] `
-- `scripts/github/close-gate-findings.mjs` (`gate verify-pre-approval-acts`: Plan or close prior pre-approval code-act threads using fresh draft-head review evidence): ` Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] `
+- `scripts/github/close-gate-findings.mjs` (`gate verify-pre-approval-acts`: Plan or close prior pre-approval code-act threads using fresh draft-head review evidence): ` Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] [--operator-focus-file <path>] `
 - `scripts/github/close-pr.mjs`: ` Usage: close-pr.mjs --repo <owner/name> --pr <n> --reason superseded|replaced|abandoned [--comment-file <path>] [--delete-branch] `
 - `scripts/github/comment-issue.mjs`: ` Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>) `
 - `scripts/github/compose-reviewer-prompt.mjs`: ` Usage: compose-reviewer-prompt.mjs [--help] `

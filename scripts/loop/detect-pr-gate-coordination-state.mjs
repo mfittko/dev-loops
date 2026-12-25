@@ -1637,7 +1637,7 @@ export async function resolveLowOnlyDraftExit(context, { repoRoot, deferred = ne
   // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
   const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, logs, open)]);
   const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
-  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems }, { repoRoot, runtime });
+  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, specDigest: last.specAuthority?.specDigest }, { repoRoot, runtime });
   return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : null;
 }
 
@@ -1729,6 +1729,7 @@ export function buildGateCoordinationEvaluatorInput({
   draftOpenActList = null,
   bodyOnlyRetire = false,
   lowOnlyExit = null,
+  operatorFocus = false,
   capBrakes = null,
 }) {
   return {
@@ -1807,6 +1808,7 @@ export function buildGateCoordinationEvaluatorInput({
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(lowOnlyExit ? { lowOnlyExit } : {}),
+    ...(operatorFocus ? { operatorFocus } : {}),
     ...(capBrakes ? { capBrakes } : {}),
     ...(earlySurface ?? {}),
   };
@@ -1940,6 +1942,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     draftOpenActList,
     bodyOnlyRetire,
     lowOnlyExit,
+    operatorFocus: deferred.size > 0,
     ...(capBrakes ? { capBrakes } : {}),
   }));
   // Copilot review request guard: when Copilot has reviewed the PR but no
