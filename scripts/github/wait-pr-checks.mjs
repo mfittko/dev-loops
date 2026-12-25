@@ -44,7 +44,8 @@ Optional:
                           resume that worker to run pr-runner-coordination.mjs handoff.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP). A longer --timeout
 returns status "timeout" with outcome "pending" (exit 2) and a "reissue" command
-carrying the remaining --timeout; run it.
+carrying the internal --baseline-sha and --stall-started-at-ms plus the remaining
+--timeout; run it.
 Not-yet-registered-check race guard:
   A freshly pushed head with zero registered checks does NOT settle green on
   the first poll — a provider may post its first check a beat after the push.

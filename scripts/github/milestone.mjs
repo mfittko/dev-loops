@@ -19,8 +19,9 @@ const USAGE = `Usage: milestone.mjs create --repo <owner/name> --title <t> [--du
        milestone.mjs edit   --repo <owner/name> --milestone <number> [--title <t>] [--due-on YYYY-MM-DD] [--description <d>] [--state open|closed]
 Create or edit a GitHub milestone. Main agent only: a spawned dev-loop subagent never runs it.
 Raw \`gh api\` milestone writes are not the sanctioned path.
-  edit takes the milestone number. Read it with \`view-issue.mjs --json milestone\` on any issue in
-  the milestone, or from the milestone.number field of an earlier result.
+  edit takes the milestone number. Read it with
+  \`view-issue.mjs --repo <owner/name> --issue <number> --json milestone\` on any issue in the
+  milestone, or from the milestone.number field of an earlier result.
   edit needs at least one change. --due-on is a real calendar day, sent as <day>T00:00:00Z.
   A title that is already in use (open or closed) is refused with reason title_exists.
 Output (stdout, JSON):

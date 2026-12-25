@@ -76,7 +76,7 @@ gates:
       - name: contract-surface
         developer-checklist:
           - "CS1: When behavior changes but names stay, grep the rule ID and function name in skills/docs, docs/decisions, exit-code tables and JSDoc; fix each sentence describing the old behavior."
-          - "CS2: When a flag, exit code, output key or refusal changes, update USAGE and the rule list; run each documented command and remedy."
+          - "CS2: When a flag, exit code, output key or refusal changes, update USAGE and the rule list; run each documented command and remedy. scripts/docs/lint-command-usage.mjs checks flags."
           - "A4: Trace each remedy and documented command through the target CLI parser; replay each generated command with hostile values and rebuild its argv; flag a mismatch, a repeat refusal or a bad flag."
         persona: review
         prompt: Review this change for public contract-surface drift. Check whether documented schema fields, state/sentinel names, runtime values, tests, and CLI output agree. Verify CLI --help usage matches accepted flags. Compare stdout JSON success shape and stderr JSON error shape against documented examples. Flag optional fields documented as always emitted but conditionally omitted, or fields emitted but undocumented. Stay repo-agnostic; cite concrete changed files and give minimal fixes.
