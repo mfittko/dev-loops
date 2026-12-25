@@ -56,6 +56,8 @@ import {
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
+  preflightJqFilter,
 } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 
@@ -1111,6 +1113,11 @@ function main() {
   }
   if (opts.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(opts.fields, { jq: opts.jq, silent: opts.silent }) ?? preflightJqFilter(opts.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   const mismatch = opts.repoRoot && toolchainRootMismatch(path.resolve(opts.repoRoot), "scripts/loop/judge-pass.mjs");
