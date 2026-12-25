@@ -6827,7 +6827,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6838,6 +6838,9 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
     for (let n = 0; n <= earlierRounds; n += 1) {
       const sha = n === earlierRounds ? reviewed : String(n + 1).repeat(40);
       await writeSealed(path.join(findingsDir, `draft_gate-${sha}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-1${n}T00:00:00.000Z`, findings: n === earlierRounds ? findings : [] }));
+    }
+    if (retainedAtReviewed) {
+      await writeSealed(path.join(findingsDir, `draft_gate-${reviewed}.round-1.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: reviewed, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings }));
     }
     // Without a delivery the plan is absent: an unrelated commit moved the head and no fixer handoff names it.
     if (fixed) await writeFixerDelivery(tempDir, { repo: "owner/repo", pr: 10, reviewed, fixed: head, actList: findings });
@@ -6901,6 +6904,13 @@ for (const [label, opts] of [
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
   });
 }
+
+test("a decline reply older than the live ledger of A stays open beside a retained round ledger of A", async () => {
+  const medium = { ...LOW_ACT, summary: "declined earlier", severity: "medium" };
+  // The reply follows the retained round (11-01) and precedes the live ledger (11-10).
+  const { result } = await detectLowOnly({ findings: [LOW_ACT, medium], retainedAtReviewed: true, resolvedThreads: [declinedThread(medium, { repliedAt: "2026-11-05T00:00:00.000Z" })] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
+});
 
 test("a later commit after a converged verdict at A with the delivered fix F returns to the draft round", async () => {
   const { result } = await detectLowOnly({ postedVerdict: "clean", converged: true, laterHead: true });

@@ -1635,7 +1635,7 @@ export async function resolveLowOnlyDraftExit(context, { repoRoot, deferred = ne
   if (!last || reviewed === head || !posted.headSha || !reviewed.startsWith(String(posted.headSha).toLowerCase())) return null;
   const open = listOpenActItems(last.findings);
   // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
-  const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, logs, open)]);
+  const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, [last], open)]);
   const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
   const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, specDigest: last.specAuthority?.specDigest }, { repoRoot, runtime });
   return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : null;
