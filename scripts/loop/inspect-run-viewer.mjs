@@ -5,14 +5,13 @@ import { parseInspectRunViewerCliArgs, parseInspectRunViewerCliError, USAGE } fr
 import {
   createInspectRunViewerServer,
   formatInspectRunViewerUrl,
+  isMissingLsofError,
   listListeningPidsForPort,
   restartExistingPortListener,
 } from "./inspect-run-viewer/server.mjs";
 import { renderInspectRunViewerHtml } from "./inspect-run-viewer/rendering.mjs";
 function normalizeRestartCapabilityError(error) {
-  const missingLsof = error?.code === "ENOENT"
-    && (error?.path === "lsof" || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? "")));
-  if (!missingLsof) {
+  if (!isMissingLsofError(error)) {
     return error;
   }
   const parseFriendlyError = parseInspectRunViewerCliError(

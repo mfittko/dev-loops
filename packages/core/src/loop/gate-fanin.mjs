@@ -1417,7 +1417,7 @@ export const hasSeverityText = (f) => typeof f?.severity === "string" && f.sever
 
 /**
  * The `capClosed` record of a past-cap judge defer or reject, or null for any other finding. A locatable question
- * keeps its thread and is never cap-closed.
+ * is never cap-closed.
  */
 export function capClosedFor(finding, { round, cap }) {
   const judgeDisposition = finding?.judgeDisposition;

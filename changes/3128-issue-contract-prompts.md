@@ -1,3 +1,0 @@
-- With a linked issue, the `scope` reviewer takes the issue as the contract and reports added behavior, also when the PR description lists it (#3128)
-- The judge remedy for added scope removes the addition, after a search of its callers, and a PR description edit is no remedy (#3128)
-- The `holistic` reviewer reads each spec row literally and reports missing, unapplied or weakened phrases (#3128)

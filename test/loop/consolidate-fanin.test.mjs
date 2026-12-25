@@ -4905,7 +4905,7 @@ async function assertWriterAccepts({ root, base, ledgerOut }, expectedReviewers)
   assert.equal(JSON.stringify(ledger.provenance).includes('"group":null'), false);
   const written = await writeGateFindingsLog({
     repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-    findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
+    findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
   }, { repoRoot: root });
   assert.equal(written.ok, true);
   assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
@@ -5025,9 +5025,10 @@ test("#2526: zero-unit carried-only derived provenance (full identity) is accept
     assert.deepEqual(ledger.provenance.perAngle.map((e) => [e.angle, e.reviewer, e.model, e.dispatchId]), planEntries.map((e) => [e.angle, "rev-x", "m1", "d1"]));
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, emitPlan: planPath, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 
@@ -5125,9 +5126,10 @@ test("#2526: a declared carried angle with a prior-head clean artifact derives c
     assert.deepEqual(ledger.provenance.perAngle, [{ angle: "coverage", reviewer: "rev-x", carriedFromHead: PRIOR_HEAD, carriedVerdict: "clean" }]);
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, emitPlan: planPath, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 
@@ -5193,7 +5195,7 @@ test("write-gate-findings-log refuses a changed or missing angle artifact, names
       await mutate(path.join(base.findingsDir, "coverage.json"));
       const tmpRoot = path.join(root, "ledgers");
       await assert.rejects(
-        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot, contextTmpRoot: root }, { repoRoot: root }),
+        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, tmpRoot, contextTmpRoot: root }, { repoRoot: root }),
         (err) => new RegExp(`coverage \\(${state}`).test(err.message) && /GATE-EXEC-ROUND-RETIREMENT/.test(err.message) && /emit-fanout-dispatch\.mjs --repo owner\/repo --pr 42 --gate draft_gate/.test(err.recovery),
       );
       assert.equal(existsSync(path.resolve(root, buildLogPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, tmpRoot }))), false);
@@ -5202,7 +5204,7 @@ test("write-gate-findings-log refuses a changed or missing angle artifact, names
 });
 
 const writeLogFrom = (root, base, findingsFile) => writeGateFindingsLog(
-  { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root }, { repoRoot: root });
+  { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root }, { repoRoot: root });
 
 test("the written findings log carries the artifact digests fan-in recorded", async () => {
   await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base, ledgerOut }) => {

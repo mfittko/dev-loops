@@ -35,9 +35,9 @@ const FORBIDDEN_UNDER_PI = ["search", "execute", "agent", "todo"];
 // against the map's own output, so a mapped value that is not a real Pi builtin
 // (e.g. a bad `review_loop` mapping) is caught rather than passing tautologically.
 // These are the Pi-accepted tool names reachable from the canonical agent
-// `tools:` vocabulary (builtins + the extension-registered `subagent`, `subagent_supervisor`, `bg_wait` and the
+// `tools:` vocabulary (builtins + the extension-registered `subagent`, `subagent_reply` and the
 // `review_loop` tool declared in this repo's skill `allowed-tools`).
-const VALID_PI_TOOLS = new Set(["read", "bash", "grep", "find", "ls", "edit", "write", "subagent", "subagent_supervisor", "bg_wait", "review_loop"]);
+const VALID_PI_TOOLS = new Set(["read", "bash", "grep", "find", "ls", "edit", "write", "subagent", "subagent_reply", "review_loop"]);
 
 test("TOOL_NAME_MAP_PI mirrors the Claude map's vocabulary to Pi builtins", () => {
   assert.equal(TOOL_NAME_MAP_PI.read, "read");
@@ -47,7 +47,7 @@ test("TOOL_NAME_MAP_PI mirrors the Claude map's vocabulary to Pi builtins", () =
   assert.equal(TOOL_NAME_MAP_PI.edit, "edit");
   assert.equal(TOOL_NAME_MAP_PI.write, "write");
   assert.equal(TOOL_NAME_MAP_PI.agent, "subagent");
-  assert.deepEqual(TOOL_NAME_MAP_PI.subagent, ["subagent", "subagent_supervisor", "bg_wait"]);
+  assert.deepEqual(TOOL_NAME_MAP_PI.subagent, ["subagent", "subagent_reply"]);
   assert.equal(TOOL_NAME_MAP_PI.todo, null); // dropped — no Pi todo builtin
   assert.equal(TOOL_NAME_MAP_PI.review_loop, "review_loop");
 });
@@ -68,7 +68,7 @@ test("mapAgentToolsForPi dedupes and drops todo, preserving first-seen order", (
   // dev-loop agent vocabulary: read, search, execute, bash, agent, todo, subagent
   assert.deepEqual(
     mapAgentToolsForPi(["read", "search", "execute", "bash", "agent", "todo", "subagent"]),
-    ["read", "grep", "find", "ls", "bash", "subagent", "subagent_supervisor", "bg_wait"],
+    ["read", "grep", "find", "ls", "bash", "subagent", "subagent_reply"],
   );
   // developer/docs/fixer/quality/refiner vocabulary: read, search, execute, bash, edit, write
   assert.deepEqual(
@@ -103,7 +103,7 @@ pi-only prose stays in the body
 
   // tools line is remapped (deduped, todo dropped)
   const toolsLine = rendered.match(/^tools:\s*(.*)$/m)[1];
-  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "subagent", "subagent_supervisor", "bg_wait"]);
+  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "subagent", "subagent_reply"]);
   // forbidden names are absent from the whole rendered doc
   for (const forbidden of FORBIDDEN_UNDER_PI) {
     assert.equal(new RegExp(`\\b${forbidden}\\b`).test(rendered), false, `rendered doc must not leak forbidden tool name: ${forbidden}`);
@@ -311,7 +311,7 @@ test("#2854 dev-loop source keeps bash, drops execute and retains #1604 agent/to
   assert.ok(tools.includes("subagent"), "dev-loop source keeps `subagent`");
 });
 
-test("#1604 dev-loop source renders to a Pi-valid conductor toolset (read, bash, edit, write, subagent, subagent_supervisor, bg_wait)", () => {
+test("#1604 dev-loop source renders to a Pi-valid conductor toolset (read, bash, edit, write, subagent, subagent_reply)", () => {
   const raw = `---
 name: "dev-loop"
 tools: read, search, execute, bash, edit, write, subagent
@@ -321,7 +321,7 @@ body
 `;
   const rendered = renderPiAgent(raw);
   const toolsLine = rendered.match(/^tools:\s*(.*)$/m)[1];
-  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent", "subagent_supervisor", "bg_wait"]);
+  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent", "subagent_reply"]);
   for (const forbidden of FORBIDDEN_UNDER_PI) {
     assert.equal(new RegExp(`\\b${forbidden}\\b`).test(rendered), false, `rendered dev-loop must not leak ${forbidden}`);
   }
@@ -530,11 +530,11 @@ test("only dev-loop and gate-coordinator render the supervisor reply and wait to
   await syncPackagedAgents({ sourceRoot, targetRoot });
   const files = (await readdir(targetRoot)).filter((f) => f.endsWith(".agent.md"));
   assert.equal(files.length, 10);
-  // Only a role whose source lists the `subagent` token gets `subagent_supervisor` and `bg_wait`.
+  // Only a role whose source lists the `subagent` token gets `subagent_reply`.
   const leaf = ["read", "grep", "find", "ls", "bash", "edit", "write"];
   const expected = {
-    "dev-loop.agent.md": [...leaf, "subagent", "subagent_supervisor", "bg_wait"],
-    "gate-coordinator.agent.md": ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_supervisor", "bg_wait"],
+    "dev-loop.agent.md": [...leaf, "subagent", "subagent_reply"],
+    "gate-coordinator.agent.md": ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_reply"],
     "judge.agent.md": ["read", "grep", "find", "ls", "bash", "write"],
     "developer.agent.md": leaf,
     "docs.agent.md": leaf,

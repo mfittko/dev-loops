@@ -417,15 +417,6 @@ export function createInspectionViewerAdapter({
           signal: entry.signal ?? DEFAULT_INBOX_SIGNAL,
         }));
       }
-      const baseQueryArgs = buildPrSearchArgs({
-        repoSlug,
-        mode: normalizedMode,
-        state: normalizedState,
-        updatedWithinDays: normalizedUpdatedWithinDays === null ? null : normalizedUpdatedWithinDays,
-        limit: normalizedLimit,
-        jsonFields: ["number", "title", "repository", "updatedAt", "state", "isDraft"],
-        nowMs,
-      });
       const queryArgsFor = (overrides = {}) => buildPrSearchArgs({
         repoSlug,
         mode: normalizedMode,
@@ -436,6 +427,7 @@ export function createInspectionViewerAdapter({
         nowMs,
         ...overrides,
       });
+      const baseQueryArgs = queryArgsFor({ jsonFields: ["number", "title", "repository", "updatedAt", "state", "isDraft"] });
       // The 4 signal queries only tint the inbox dots and change far more slowly
       // than the list itself, so they get their own long TTL: a list refresh
       // costs 1 search call, not 5. Every `gh search` spends GraphQL points.

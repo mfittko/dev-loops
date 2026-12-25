@@ -91,6 +91,7 @@ round's FILEABLE deferrals (judge-deferred thread targets plus judge-deferred fo
 as ONE batched comment on the linked spec issue (tracker.provider is github and
 the PR has exactly one closing issue reference; with no closing reference, a lone \`Refs #N [slice: <id>]\` line names issue N). A PR target posts no comment:
 a folded entry is recorded by its Details marker in the verdict-body group it renders under (Deferred, Rejected or Not judged; only thread and Deferred-group markers carry issue=<pr>),
+a finding without a thread by its visible body entry and marker,
 a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This tool never creates an issue. A fingerprint the
 target already lists is not appended again. A target that came from the closing
 relationship is released after its comment when a Non-goals reopen line in the PR body names it

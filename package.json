@@ -33,6 +33,7 @@
     "test:core": "bun scripts/run-bun-test.mjs packages/core/test/*.test.mjs",
     "test:dev-loop": "bun scripts/run-bun-test.mjs skills/dev-loop/scripts/dev-mode-context.test.mjs skills/dev-loop/scripts/render-template.test.mjs skills/dev-loop/scripts/post-gate-verdict-fallback.test.mjs",
     "test:playwright:viewer": "PW_UI_SLICE=inspect-run-viewer playwright test --project=inspect-run-viewer --workers=2",
+    "test:playwright:ui-review-drive": "PW_UI_SLICE=ui-review-drive playwright test --project=ui-review-drive",
     "test:playwright:deep-dive": "PW_UI_SLICE=deep-dive-deck playwright test --project=deep-dive-deck",
     "test:playwright:how-decided-deck": "PW_UI_SLICE=how-decided-deck playwright test --project=how-decided-deck",
     "test:playwright:state-graph-surface-deck": "PW_UI_SLICE=state-graph-surface-deck playwright test --project=state-graph-surface-deck",

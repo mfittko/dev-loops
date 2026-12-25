@@ -27,7 +27,7 @@ export async function loadCopilotEvidence({ repo, pr, copilotInputPath }, { env 
   // gate decision, so a config load error fails closed (config_load_failed).
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   const refinementConfig = resolveRefinement(config);
-  return { snapshot, interpretation: interpretLoopState(snapshot, refinementConfig) };
+  return { snapshot, interpretation: interpretLoopState(snapshot, refinementConfig), refinementConfig };
 }
 export async function loadReviewerEvidence({ repo, pr, reviewerLogin, reviewerInputPath }, { env = process.env, ghCommand = "gh" } = {}) {
   let snapshot;

@@ -9,6 +9,8 @@ import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext 
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
+import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
+import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
 
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
 export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
@@ -546,6 +548,31 @@ export function runNode(scriptPath, args = [], options = {}) {
 export async function writeJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+}
+
+// The findings log writer takes provenance only from the keyed fan-in ledger (issue 2526).
+// Seeds that ledger from writer options that carry `provenance` (a JSON string or an object):
+// existing ledger fields are kept, the findings wrapper's verifiedItems, priorItems and
+// followUpFromHead are copied, and `verdict` becomes overallVerdict. Returns the options to
+// pass to writeGateFindingsLog, without `provenance` and `emitPlan`.
+export async function seedFaninProvenance(options, { repoRoot }) {
+  const { provenance, emitPlan: _emitPlan, ...rest } = options;
+  const ledgerPath = path.resolve(repoRoot, buildGateFaninLedgerPath({ repo: rest.repo, pr: rest.pr, gate: rest.gate, headSha: rest.headSha, tmpRoot: rest.contextTmpRoot || "tmp" }));
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8").catch(() => "{}"));
+  const rawFindings = rest.findingsFile !== undefined ? await readFile(path.resolve(repoRoot, rest.findingsFile), "utf8") : rest.findings;
+  const wrapper = typeof rawFindings === "string" ? JSON.parse(rawFindings) : null;
+  const copied = {};
+  if (wrapper && !Array.isArray(wrapper)) {
+    for (const key of ["verifiedItems", "priorItems", "followUpFromHead"]) if (wrapper[key] !== undefined) copied[key] = wrapper[key];
+  }
+  await mkdir(path.dirname(ledgerPath), { recursive: true });
+  await writeSealed(ledgerPath, JSON.stringify({
+    ...ledger,
+    ...copied,
+    ...(rest.verdict !== undefined ? { overallVerdict: rest.verdict } : {}),
+    provenance: typeof provenance === "string" ? JSON.parse(provenance) : provenance,
+  }));
+  return { ...rest, executionMode: rest.executionMode ?? "fanout_fanin" };
 }
 
 // Standard env for tests that spawn or in-process-call the dev-loop startup

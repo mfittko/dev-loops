@@ -9,6 +9,7 @@ import {
   validatePrBodySpecFromOptions,
   runCli,
 } from "../../scripts/loop/validate-pr-body-spec.mjs";
+import { captureStream, withTempDir } from "../_helpers.mjs";
 
 const COMPLETE_BODY = `Closes #123
 
@@ -30,6 +31,15 @@ Because reasons.
 ## Risks
 - none
 `;
+
+// Runs the CLI on `body` through --input and returns the exit code and parsed stdout.
+const runInput = (body, ...args) => withTempDir(async (dir) => {
+  const input = path.join(dir, "body.json");
+  await writeFile(input, JSON.stringify({ body }), "utf8");
+  const stdout = captureStream();
+  const code = await runCli(["--input", input, ...args], { stdout, stderr: captureStream() });
+  return { code, parsed: JSON.parse(stdout.get()) };
+});
 
 test("parseValidatePrBodySpecCliArgs parses --input", () => {
   const opts = parseValidatePrBodySpecCliArgs(["--input", "/tmp/x.json"]);
@@ -94,82 +104,31 @@ test("validatePrBodySpecFromOptions --input: complete body is ok", async () => {
 });
 
 test("runCli --input fails closed (exit 1) when the body is missing the DoD", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const body = COMPLETE_BODY.replace(/## Definition of done[\s\S]*?(?=## Risks)/u, "");
-    const p = path.join(dir, "nodod.json");
-    await writeFile(p, JSON.stringify({ body }), "utf8");
-    let out = "";
-    let err = "";
-    const code = await runCli(["--input", p], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: (s) => { err += s; } },
-    });
-    assert.equal(code, 1);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, false);
-    assert.ok(parsed.errors.some((e) => e.code === "missing_definition_of_done"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY.replace(/## Definition of done[\s\S]*?(?=## Risks)/u, ""));
+  assert.equal(code, 1);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.errors.some((e) => e.code === "missing_definition_of_done"));
 });
 
 test("runCli --input fails closed (exit 1) when the body has no Closes/Fixes/Resolves reference", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const body = COMPLETE_BODY.replace("Closes #123\n\n", "");
-    const p = path.join(dir, "noclosing.json");
-    await writeFile(p, JSON.stringify({ body }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 1);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, false);
-    assert.ok(parsed.errors.some((e) => e.code === "missing_closing_issue_reference"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY.replace("Closes #123\n\n", ""));
+  assert.equal(code, 1);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.errors.some((e) => e.code === "missing_closing_issue_reference"));
 });
 
 test("runCli --input --expected-issue matching the Closes reference exits 0", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const p = path.join(dir, "complete.json");
-    await writeFile(p, JSON.stringify({ body: COMPLETE_BODY }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p, "--expected-issue", "123"], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 0);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, true);
-    assert.deepEqual(parsed.closesIssues, [123]);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY, "--expected-issue", "123");
+  assert.equal(code, 0);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.closesIssues, [123]);
 });
 
 test("runCli --input --expected-issue mismatched with the Closes reference fails closed with closes_wrong_issue", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const p = path.join(dir, "complete.json");
-    await writeFile(p, JSON.stringify({ body: COMPLETE_BODY }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p, "--expected-issue", "456"], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 1);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, false);
-    assert.ok(parsed.errors.some((e) => e.code === "closes_wrong_issue"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY, "--expected-issue", "456");
+  assert.equal(code, 1);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.errors.some((e) => e.code === "closes_wrong_issue"));
 });
 
 test("parseValidatePrBodySpecCliArgs parses --no-issue", () => {
@@ -185,56 +144,20 @@ test("parseValidatePrBodySpecCliArgs rejects --no-issue combined with --expected
 });
 
 test("runCli --input --no-issue: a spec-complete body with NO Closes reference exits 0 (AC1)", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const body = COMPLETE_BODY.replace("Closes #123\n\n", "");
-    const p = path.join(dir, "issueless.json");
-    await writeFile(p, JSON.stringify({ body }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p, "--no-issue"], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 0);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY.replace("Closes #123\n\n", ""), "--no-issue");
+  assert.equal(code, 0);
+  assert.equal(parsed.ok, true);
 });
 
 test("runCli --input --no-issue: a Closes reference present fails closed with unexpected_closing_issue_reference", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const p = path.join(dir, "issueless-with-closes.json");
-    await writeFile(p, JSON.stringify({ body: COMPLETE_BODY }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p, "--no-issue"], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 1);
-    const parsed = JSON.parse(out);
-    assert.equal(parsed.ok, false);
-    assert.ok(parsed.errors.some((e) => e.code === "unexpected_closing_issue_reference"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY, "--no-issue");
+  assert.equal(code, 1);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.errors.some((e) => e.code === "unexpected_closing_issue_reference"));
 });
 
 test("runCli --input exits 0 for a complete body", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-body-spec-"));
-  try {
-    const p = path.join(dir, "complete.json");
-    await writeFile(p, JSON.stringify({ body: COMPLETE_BODY }), "utf8");
-    let out = "";
-    const code = await runCli(["--input", p], {
-      stdout: { write: (s) => { out += s; } },
-      stderr: { write: () => {} },
-    });
-    assert.equal(code, 0);
-    assert.equal(JSON.parse(out).ok, true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { code, parsed } = await runInput(COMPLETE_BODY);
+  assert.equal(code, 0);
+  assert.equal(parsed.ok, true);
 });
