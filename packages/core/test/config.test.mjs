@@ -8331,12 +8331,38 @@ describe("refinement.personas", () => {
   };
   const persona = (id, extra = "") => `    - id: ${id}\n      device: desktop\n      brief: Uses it.${extra}\n`;
 
-  test("a config without the key resolves to the three shipped personas", async () => {
+  test("a config without the key resolves to the four shipped personas, first-time-user last", async () => {
     const result = await load("version: 1\n");
     assert.deepEqual(result.errors, []);
     const personas = result.config.refinement.personas;
-    assert.deepEqual(personas.map((p) => p.id), ["desktop-user", "phone-user", "screen-reader-user"]);
+    assert.deepEqual(personas.map((p) => p.id), ["desktop-user", "phone-user", "screen-reader-user", "first-time-user"]);
     assert.match(personas[2].brief, /screen reader or keyboard only/);
+    assert.deepEqual(personas[3], { id: "first-time-user", device: "phone", brief: "A first-time user who has never seen the product and knows only the goal." });
+  });
+
+  test("usabilityRules loads as a repository extension of the rule catalog", async () => {
+    const result = await load("version: 1\nusabilityRules:\n  - id: shop-one-cart\n    title: One cart.\n");
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.usabilityRules, [{ id: "shop-one-cart", title: "One cart." }]);
+  });
+
+  const invalidRules = {
+    "an unknown field": ["  - id: a-b\n    title: x\n    consumerApp: true\n", "usabilityRules.0"],
+    "a missing title": ["  - id: a-b\n", "usabilityRules.0.title"],
+    "an uppercase id": ["  - id: A-B\n    title: x\n", "usabilityRules.0.id"],
+    "a duplicate id": ["  - id: a-b\n    title: x\n  - id: a-b\n    title: y\n", "usabilityRules.1.id"],
+    "a shipped rule id": ["  - id: ux-simplicity\n    title: x\n", "usabilityRules.0.id"],
+  };
+  for (const [name, [body, keyPath]] of Object.entries(invalidRules)) {
+    test(`usabilityRules with ${name} fails the load with the key path`, async () => {
+      const result = await load(`version: 1\nusabilityRules:\n${body}`);
+      assert.ok(JSON.stringify(result.errors).includes(keyPath), `errors: ${JSON.stringify(result.errors)}`);
+    });
+  }
+
+  test("an unknown key next to usabilityRules fails the load", async () => {
+    const result = await load("version: 1\nusabilityRule: []\n");
+    assert.ok(JSON.stringify(result.errors).includes("usabilityRule"), `errors: ${JSON.stringify(result.errors)}`);
   });
 
   test("a repository layer replaces the whole default list", async () => {
