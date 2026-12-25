@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted — 2026-11-22 ([PR 3255](https://github.com/mfittko/dev-loops/pull/3255))
 
 Amended by [3826](3826-gh-run-rerun-wrapper-and-named-job-rerun.md): the script also re-runs named non-smoke jobs for a fixer that found no defect.
 

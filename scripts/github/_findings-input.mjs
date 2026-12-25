@@ -15,20 +15,19 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 // defect shape (#1616) a caller-passed `--verdict` reproduces. A bare array
 // (the legacy shape, and any hand-authored `--findings` input) is still
 // accepted: `overallVerdict` is simply absent, and the consumer keeps today's
-// behavior. Returns `{ findings, overallVerdict, provenance }` — `findings` is
+// behavior. Returns `{ findings, overallVerdict }` — `findings` is
 // the value the caller's `validate` callback receives (always the array,
-// unwrapped); `overallVerdict`/`provenance` are passed through UNVALIDATED
-// (the consumer that records either one validates it; a consumer that ignores
-// one drops it). `provenance` is whatever the wrapper object itself carries
-// under that key (a caller-supplied field, not derived here) — absent on a
-// bare-array/legacy input, same as `overallVerdict`.
+// unwrapped); `overallVerdict` is passed through UNVALIDATED (the consumer
+// that records it validates it) and is absent on a bare-array/legacy input.
+// A wrapper `provenance` field is never returned: the findings log writer
+// takes provenance from the keyed fan-in ledger only.
 // `verifiedItems` (the reviewer-verified AC/DoD labels), `artifactDigests` and
 // judge-pass's `judgeExecution` stamp pass through the same way, unvalidated here.
 function unwrapFindingsPayload(parsed) {
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.findings)) {
-    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, provenance: parsed.provenance, verifiedItems: parsed.verifiedItems, artifactDigests: parsed.artifactDigests, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead, judgeExecution: parsed.judgeExecution };
+    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, verifiedItems: parsed.verifiedItems, artifactDigests: parsed.artifactDigests, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead, judgeExecution: parsed.judgeExecution };
   }
-  return { findings: parsed, overallVerdict: undefined, provenance: undefined, verifiedItems: undefined, artifactDigests: undefined, priorItems: undefined, followUpFromHead: undefined, judgeExecution: undefined };
+  return { findings: parsed, overallVerdict: undefined, verifiedItems: undefined, artifactDigests: undefined, priorItems: undefined, followUpFromHead: undefined, judgeExecution: undefined };
 }
 
 /**
@@ -36,16 +35,15 @@ function unwrapFindingsPayload(parsed) {
  * `--findings-file` (a path to the same JSON) — mutually exclusive, identical
  * read/parse handling either way. The parsed value is validated/normalized by
  * the caller-supplied `validate` callback. Returns
- * `{ findings, overallVerdict, provenance }` so a consolidator-produced
- * wrapper object (`{ overallVerdict, findings, provenance? }`, written by
- * consolidate-fanin.mjs's `--ledger-out`, or hand-authored by any other
- * caller) threads its computed verdict and its own `provenance` field
- * through to the consumer alongside the findings array; a bare array input
- * leaves both undefined.
+ * `{ findings, overallVerdict }` so a consolidator-produced wrapper object
+ * (`{ overallVerdict, findings }`, written by consolidate-fanin.mjs's
+ * `--ledger-out`, or hand-authored by any other caller) threads its computed
+ * verdict through to the consumer alongside the findings array; a bare array
+ * input leaves it undefined.
  *
  * @param {{ findings?: string, findingsFile?: string }} options
  * @param {{ parseError: (message: string) => Error, validate: (parsed: unknown, flagLabel: string) => unknown[] }} deps
- * @returns {Promise<{ findings: unknown[], overallVerdict?: unknown, provenance?: unknown }>}
+ * @returns {Promise<{ findings: unknown[], overallVerdict?: unknown }>}
  */
 export async function resolveFindingsInput(options, { parseError, validate }) {
   if (options.findings !== undefined && options.findingsFile !== undefined) {

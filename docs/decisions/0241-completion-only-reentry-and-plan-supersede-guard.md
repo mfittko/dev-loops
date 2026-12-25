@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-03 ([PR 3044](https://github.com/mfittko/dev-loops/pull/3044)). Amends [ADR 0155](0155-advisory-fixer-disposition-boundary.md) (the incomplete-delivery warning stays advisory until slice 6 re-arms it). Builds on [ADR 0166](0166-liveness-first-fixer-lifecycle-requirements.md) and [ADR 0233](0233-fixer-work-order-from-review-body.md); their bodies stay unedited.
 
+Amended by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md): the `commit_only` supersede guard and the clauses on the gate sequence and the delta record. Their code is deleted. The re-entry through `--completion-only` stays in force (operator decision of 2026-12-24, [issue 4495](https://github.com/mfittko/dev-loops/issues/4495)).
+
 ## Context
 
 Issue [2787](https://github.com/mfittko/dev-loops/issues/2787) registers the fix-loop transitions in `docs/fix-loop-state-graph.md`. Before slice 5, the `delivery_incomplete` to `disposition_complete` edge was a `known_gap`. A full plan whose fixer pushed the candidate but wrote no report had no sanctioned way back to delivery. A coordinator could only emit a new `--phase commit_only` order at the same head, which superseded the incomplete plan and dropped its delivery evidence. A judge pass that rewrote the act list with `--out` also broke the fixer byte checks, because the emitter compared paths and read the shared act-list file. PR [3044](https://github.com/mfittko/dev-loops/pull/3044) carries slice 5 and changes `skills/docs/gate-review-sub-loop-contract.md`.

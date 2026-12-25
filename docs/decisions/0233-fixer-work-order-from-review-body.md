@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-02. Amends [ADR 0107](0107-fixer-mutation-authority-bound-to-pulled-work-order.md) (the decision there names two fixer sources; this record adds a third).
+Accepted — 2026-11-02 ([PR 3022](https://github.com/mfittko/dev-loops/pull/3022)). Amends [ADR 0107](0107-fixer-mutation-authority-bound-to-pulled-work-order.md) (the decision there names two fixer sources; this record adds a third).
 
 Amended by [4335](4335-verifier-replies-on-resolved-short-sha-and-noted-threads.md): the Full-SHA rule.
 

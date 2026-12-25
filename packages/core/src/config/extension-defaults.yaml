@@ -183,7 +183,7 @@ gates:
         developer-checklist:
           - "A8: Check each new instruction against agents/*.agent.md and other contracts governing the same actor or step, and against stated numeric budgets."
         persona: review
-        prompt: "Apply STYLE-CONTRADICTION-LENS when the repo defines it (dev-loops: skills/docs/contract-style-guide.md): check every added or changed normative rule (MUST/SHOULD/MAY) against the repo's rule registry for opposing modality or a weaker restatement. Also flag statements in the diff, the PR body, touched contracts, or accepted decision records (for example docs/decisions/) that contradict each other. Cite both sides of each contradiction with file:line."
+        prompt: &contradiction-lens-prompt "Apply STYLE-CONTRADICTION-LENS when the repo defines it (dev-loops: skills/docs/contract-style-guide.md): check every added or changed normative rule (MUST/SHOULD/MAY) against the repo's rule registry for opposing modality or a weaker restatement. Also flag statements in the diff, the PR body, touched contracts, or accepted decision records (for example docs/decisions/) that contradict each other. Cite both sides of each contradiction with file:line."
       - name: code-conformance
         persona: review
         prompt: Review this change for conformance to existing repo code conventions and patterns. Compare naming, module layout, and helper reuse against neighboring code in the same package. Flag ad hoc patterns that diverge from an established convention without a stated reason.
@@ -209,7 +209,7 @@ gates:
           - "K2: For each new output field, state or route, find a reader beyond `importers` (validator, router, CI step) and add a test feeding it; confirm it accepts exactly what the producer now emits."
         mandatory: true
         persona: review
-        prompt: >-
+        prompt: &holistic-prompt >-
           Review the WHOLE change holistically, on its merits, as a senior
           engineer doing a final read of the entire diff. You are independent and
           un-briefed: you receive only the spec (acceptance criteria, definition
@@ -426,7 +426,7 @@ gates:
         prompt: "Dependency Inversion Principle: flag high-level modules depending on low-level implementation details. Check that abstractions are owned by the consumer, not the implementation. Flag concrete imports where an interface/contract should exist."
       - name: docs
         persona: docs
-        prompt: "Review documentation correctness for the current change. Check that relative markdown links resolve, symlink-backed doc pointers resolve, navigable doc references are actual markdown links rather than bare backtick path mentions, command/script references still exist and use current names, and index/surface references match the current file tree. Also flag stale command references: removed or renamed npm scripts, CLI commands, or tool invocations that no longer match the current codebase. When the repo provides `scripts/docs/validate-links.mjs`, use it for the mechanical link pass; otherwise keep the review scoped to the touched doc surface and current change only."
+        prompt: &docs-prompt "Review documentation correctness for the current change. Check that relative markdown links resolve, symlink-backed doc pointers resolve, navigable doc references are actual markdown links rather than bare backtick path mentions, command/script references still exist and use current names, and index/surface references match the current file tree. Also flag stale command references: removed or renamed npm scripts, CLI commands, or tool invocations that no longer match the current codebase. When the repo provides `scripts/docs/validate-links.mjs`, use it for the mechanical link pass; otherwise keep the review scoped to the touched doc surface and current change only."
       - name: pr-checklist
         mandatory: true
         persona: review
@@ -456,42 +456,10 @@ gates:
       - name: holistic
         mandatory: true
         persona: review
-        prompt: >-
-          Review the WHOLE change holistically, on its merits, as a senior
-          engineer doing a final read of the entire diff. You are independent and
-          un-briefed: you receive only the spec (acceptance criteria, definition
-          of done, non-goals) and the diff — no author or developer brief and no
-          steering from the reviewed party. Your mandate is broad, not a single
-          named lens. Read the whole change end to end and judge whether, taken
-          together, it correctly and completely does what the spec asks, is
-          internally coherent, and is safe to ship. Concentrate on CROSS-CUTTING
-          problems that no narrow angle owns: mismatches between parts of the
-          change, gaps between the diff and the acceptance criteria, unintended
-          interactions across modules, missing pieces the spec implies, and
-          defects that would otherwise surface later in Copilot review or a
-          consumer repo. Cite concrete file:line evidence for each finding and
-          give a minimal fix. Respect declared non-goals — do not manufacture
-          scope. Ask what state from before this change the new code reads, and
-          which test covers it; report a read of pre-change state that no test
-          covers as a finding. For each guard that the change adds, changes or
-          newly routes a path through, look for one input that passes it
-          wrongly: a swallowed error, fallback or early exit that skips the
-          check; partial or unnamed evidence; a value that the change under
-          review can set to relax it; a sibling reader or revoke path without
-          it; an input that only the old form refused. Report such a gap also
-          when it predates the change, if the changed or newly routed path can
-          reach it. A gap that the spec or the guard's registered rule names as
-          a limit is no finding. Read each acceptance criterion and each
-          definition-of-done row of the spec literally and find the code or the
-          test that delivers each phrase. Report a phrase with no counterpart,
-          an input or setting that the change reads and never applies, and a
-          literal requirement that the change narrows or makes optional. A row
-          of another slice, and a row that only a gate or merge outcome can
-          meet, is no finding. If the change is coherent and complete against
-          the spec, return clean.
+        prompt: *holistic-prompt
       - name: contradiction-lens
         persona: review
-        prompt: "Apply STYLE-CONTRADICTION-LENS when the repo defines it (dev-loops: skills/docs/contract-style-guide.md): check every added or changed normative rule (MUST/SHOULD/MAY) against the repo's rule registry for opposing modality or a weaker restatement. Also flag statements in the diff, the PR body, touched contracts, or accepted decision records (for example docs/decisions/) that contradict each other. Cite both sides of each contradiction with file:line."
+        prompt: *contradiction-lens-prompt
       - name: correctness-final
         persona: review
         prompt: Perform a final correctness pass on the current head. Flag residual logic errors, contract violations, and behavior mismatches introduced or left unfixed since the draft gate.
@@ -515,7 +483,7 @@ gates:
         prompt: Check whether every changed file belongs in this PR. Flag unrelated or out-of-scope changes. The PR description's scope section is the contract.
       - name: docs
         persona: docs
-        prompt: "Review documentation correctness for the current change. Check that relative markdown links resolve, symlink-backed doc pointers resolve, navigable doc references are actual markdown links rather than bare backtick path mentions, command/script references still exist and use current names, and index/surface references match the current file tree. Also flag stale command references: removed or renamed npm scripts, CLI commands, or tool invocations that no longer match the current codebase. When the repo provides `scripts/docs/validate-links.mjs`, use it for the mechanical link pass; otherwise keep the review scoped to the touched doc surface and current change only."
+        prompt: *docs-prompt
     required: false
     requireCi: false
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -19,6 +19,10 @@ import { makeGhMock } from "../_helpers.mjs";
 import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mjs";
 
 const HEAD_SHA = "a".repeat(40);
+
+const tmpRoot = mkdtempSync(path.join(tmpdir(), "ui-review-report-"));
+afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
+const tempDir = (prefix) => mkdtempSync(path.join(tmpRoot, prefix));
 
 // A ranked findings list shaped exactly like Stage 3 (ui-review-diagnose) emits:
 // two anchorable (a server-log exception + a 500 error response) and one
@@ -371,7 +375,7 @@ test("CLI: --submit-authorized=false and --dry-run=false read as false", () => {
 });
 
 test("runCli refuses when the live head is unknown and names the recovery", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-nohead-"));
+  const dir = tempDir("ui-review-nohead-");
   const diagPath = writeDiagnose(dir);
   const sink = { write: () => true };
   await assert.rejects(
@@ -390,7 +394,7 @@ test("CLI: --out takes a value and rejects a missing one", () => {
 });
 
 test("named states: 0-finding HTML has one labeled img per state; unreadable and oversize states get a stated cap (#2855)", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-states-"));
+  const dir = tempDir("ui-review-states-");
   const prefixLen = "data:image/png;base64,".length;
   const maxRawBytes = 3 * Math.floor((ARTIFACT_MAX_SCREENSHOT_BYTES - prefixLen) / 4);
   const mk = (name, bytes) => {
@@ -439,7 +443,7 @@ test("loadScreenshot/loadStateScreenshots: cap messages name evidence vs state",
 });
 
 test("runCli: a 0-finding diagnose with two states writes two <img under Named states", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-states-"));
+  const dir = tempDir("ui-review-runcli-states-");
   const png = (n) => { const p = path.join(dir, n); writeFileSync(p, Buffer.alloc(10)); return p; };
   const diagPath = path.join(dir, "diagnose.json");
   writeFileSync(diagPath, JSON.stringify({
@@ -473,7 +477,7 @@ test("buildReviewInput: an incomplete drive leads with the incomplete line and n
 });
 
 test("runCli --dry-run: a driveIncomplete diagnose writes a COMMENT review input with the incomplete line first", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-incomplete-"));
+  const dir = tempDir("ui-review-runcli-incomplete-");
   const diagPath = path.join(dir, "diagnose.json");
   writeFileSync(diagPath, JSON.stringify({
     pr: { headSha: HEAD_SHA },
@@ -512,7 +516,7 @@ test("buildReviewInput: a light-profile missing-cell reason writes UI drive inco
 });
 
 test("loadScreenshot: raw-file cap agrees with the data-URI budget (no read-then-drop)", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-shot-"));
+  const dir = tempDir("ui-review-shot-");
   const prefixLen = "data:image/png;base64,".length;
   // Largest raw size whose base64 data URI still fits the budget (mirrors the
   // omission boundary buildArtifactHtml applies to the inlined data-URI length).
@@ -600,7 +604,7 @@ function writeDiagnose(dir) {
 }
 
 test("runCli off-Claude: publishes a gist and the review body links the gist + raw URL (no live API)", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-"));
+  const dir = tempDir("ui-review-runcli-");
   const diagPath = writeDiagnose(dir);
   const htmlPath = path.join(dir, "report.html");
   const gistUrl = "https://gist.github.com/octocat/abc123def456";
@@ -620,7 +624,7 @@ test("runCli off-Claude: publishes a gist and the review body links the gist + r
 });
 
 test("runCli off-Claude: a failed gist publish fails closed — unhosted body, stated reason, no fabricated link", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-fail-"));
+  const dir = tempDir("ui-review-runcli-fail-");
   const diagPath = writeDiagnose(dir);
   const htmlPath = path.join(dir, "report.html");
   const { runChild } = makeGhMock([{ exitCode: 1, stderr: "HTTP 401: missing gist scope\n" }]);
@@ -642,7 +646,7 @@ test("runCli off-Claude: a failed gist publish fails closed — unhosted body, s
 });
 
 test("runCli: a refused staging keeps the artifacts and returns a recovery result (no live API)", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-refused-"));
+  const dir = tempDir("ui-review-runcli-refused-");
   const diagPath = writeDiagnose(dir);
   const htmlPath = path.join(dir, "report.html");
   const out = path.join(dir, "it's out.json");

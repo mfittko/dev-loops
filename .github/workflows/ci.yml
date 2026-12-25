@@ -18,9 +18,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      inspect_run_viewer: ${{ steps.inspect-run-viewer-scope.outputs.inspect_run_viewer }}
-      presentations: ${{ steps.rendered-artifact-scope.outputs.presentations }}
-      articles: ${{ steps.rendered-artifact-scope.outputs.articles }}
+      inspect_run_viewer: ${{ steps.smoke-scope.outputs.inspect_run_viewer }}
+      presentations: ${{ steps.smoke-scope.outputs.presentations }}
+      articles: ${{ steps.smoke-scope.outputs.articles }}
       timing_input: ${{ steps.timings.outputs.timing_input }}
 
     steps:
@@ -48,38 +48,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/ci-test-timings.mjs prepare
 
-      - name: Determine whether inspect-run viewer smoke is required
-        id: inspect-run-viewer-scope
+      # Browser smoke triggers. A change to a rendered HTML artifact must run its
+      # fit/render smoke so the UI-e2e gate has a satisfiable CI signal.
+      # No usable diff base → force all three (fail-safe).
+      - name: Determine which browser smokes are required
+        id: smoke-scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            echo 'inspect_run_viewer=true' >> "$GITHUB_OUTPUT"
-            echo "No usable diff base detected; forcing inspect-run viewer smoke."
+            {
+              echo 'inspect_run_viewer=true'
+              echo 'presentations=true'
+              echo 'articles=true'
+            } >> "$GITHUB_OUTPUT"
+            echo "No usable diff base detected; forcing viewer, deck and article smoke."
             exit 0
           fi
-
           git diff --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
           GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/inspect-run-viewer-ci-changes.mjs .inspect-run-viewer-changed-files.txt
-
-      # Deck/article fit smoke triggers (issue #976): a change to a rendered HTML
-      # artifact must run its fit/render smoke so the UI-e2e gate has a satisfiable
-      # CI signal. No usable diff base → force both (fail-safe).
-      - name: Determine whether deck/article smoke is required
-        id: rendered-artifact-scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            echo 'presentations=true' >> "$GITHUB_OUTPUT"
-            echo 'articles=true' >> "$GITHUB_OUTPUT"
-            echo "No usable diff base detected; forcing deck and article smoke."
-            exit 0
-          fi
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > .rendered-artifact-changed-files.txt
-          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mjs .rendered-artifact-changed-files.txt
+          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mjs .inspect-run-viewer-changed-files.txt
 
   verify-suite:
     needs: changes
@@ -273,7 +262,8 @@ jobs:
     # Revisit when Playwright supports WebKit on Ubuntu 26.04.
     runs-on: ubuntu-24.04
     # Passing runs (2026-11-15..18): setup up to 26 min on a slow WebKit install, run step up to 2.3 min (issue 3251).
-    timeout-minutes: 45
+    # The job limit is the sum of the step limits: 35 min setup and two 10 min run steps.
+    timeout-minutes: 55
 
     steps:
       - name: Check out repository
@@ -286,6 +276,10 @@ jobs:
       - name: Run inspect-run viewer WebKit smoke
         timeout-minutes: 10
         run: bun run test:playwright:viewer
+
+      - name: Run UI review drive WebKit smoke
+        timeout-minutes: 10
+        run: bun run test:playwright:ui-review-drive
 
   deck-smoke:
     needs:

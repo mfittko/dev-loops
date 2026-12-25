@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, test } from "bun:test";
-import { initGitFixture, runNode, runIdFreeEnv } from "../_helpers.mjs";
+import { describe, it } from "bun:test";
+import { initGitFixture, runNode } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-agent-stall.mjs");
 const REPO = "mfittko/dev-loops";

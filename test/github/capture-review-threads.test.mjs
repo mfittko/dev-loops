@@ -12,7 +12,7 @@ const { REVIEW_THREADS_QUERY } = await import(pathToFileURL(scriptPath).href);
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
-const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true, defaultStdout: "null\n" });
+const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
 
 test("capture-review-threads GraphQL query avoids unsupported Bot fields", () => {
   assert.equal(REVIEW_THREADS_QUERY.includes("isBot"), false);

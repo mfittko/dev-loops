@@ -217,8 +217,7 @@ async function main() {
     }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    const payload = formatCliError(error, { usage: USAGE });
-    console.error(JSON.stringify(payload));
+    console.error(formatCliError(error, { usage: USAGE }));
     process.exitCode = 1;
   }
 }
