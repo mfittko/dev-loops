@@ -7,19 +7,7 @@ import { ghGraphql } from "../github/gh.mjs";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mjs";
 import { OWNERSHIP_STATE } from "../github/ownership-helpers.mjs";
 import { placeInNextUp, contentLabelNames } from "./next-up-placement.mjs";
-import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./projects-access.mjs";
-
-// ── GraphQL fragments ────────────────────────────────────────────────────
-
-const UPDATE_ITEM_FIELD = [
-  "mutation($projectId:ID!, $itemId:ID!, $fieldId:ID!, $optionId:String!) {",
-  "  updateProjectV2ItemFieldValue(input:{projectId:$projectId, itemId:$itemId, fieldId:$fieldId, value:{singleSelectOptionId:$optionId}}) {",
-  "    projectV2Item {",
-  "      id",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn, fieldOptionMutation } from "./queue-board-access.mjs";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
@@ -107,12 +95,8 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   }
 
   // 6. Update Status via mutation
-  const updatePayload = await ghGraphql(UPDATE_ITEM_FIELD, {
-    projectId: project.id,
-    itemId,
-    fieldId: statusField.id,
-    optionId: targetOption.id,
-  }, env, child, { rawFields: ["optionId"] });
+  const { query, variables } = fieldOptionMutation(project.id, itemId, statusField.id, targetOption.id);
+  const updatePayload = await ghGraphql(query, variables, env, child, { rawFields: ["optionId"] });
 
   const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
   if (!updated) {

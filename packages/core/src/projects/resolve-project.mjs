@@ -156,37 +156,6 @@ function resolveProjectSelector(args) {
   return { projectRef, projectTitle };
 }
 
-// Find the project in `projects` matching the resolved selector; throws
-// PROJECT_NOT_FOUND (desc: "<id>" / number N / title "T" / URI number N under "<owner>").
-function findProject(projects, { projectRef, projectTitle }, owner) {
-  let project;
-  if (projectRef) {
-    if (projectRef.kind === "id") {
-      project = projects.find((p) => p.id === projectRef.value);
-    } else if (projectRef.kind === "uri") {
-      project = projects.find((p) => p.number === projectRef.number);
-    } else {
-      project = projects.find((p) => p.number === projectRef.value);
-    }
-  } else {
-    project = projects.find((p) => p.title === projectTitle);
-  }
-  if (!project) {
-    const desc = projectRef
-      ? (projectRef.kind === "id"
-          ? `"${projectRef.value}"`
-          : projectRef.kind === "uri"
-            ? `URI number ${projectRef.number} under "${projectRef.owner}"`
-            : `number ${projectRef.value}`)
-      : `title "${projectTitle}"`;
-    throw Object.assign(
-      new Error(`Project ${desc} not found under owner "${owner}"`),
-      { code: "PROJECT_NOT_FOUND" },
-    );
-  }
-  return project;
-}
-
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
 function applyDevloopsBoard(args, cwd, config) {
@@ -197,4 +166,5 @@ function applyDevloopsBoard(args, cwd, config) {
   }
 }
 
-export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, findProject, applyDevloopsBoard };
+export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, applyDevloopsBoard };
+export { findProject } from "./queue-board-access.mjs";

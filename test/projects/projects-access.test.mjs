@@ -8,6 +8,7 @@ import {
   extractStatus,
   classifyQueueExitCode,
 } from "@dev-loops/core/projects/projects-access";
+import { readFieldValue, resolveFieldOption, resolveProjectItem } from "../../packages/core/src/projects/board-access.mjs";
 
 // Mock runChild: returns queued gh-graphql payloads in order, and records the
 // `--field after=<cursor>` value seen on each call so cursor forwarding is
@@ -160,6 +161,56 @@ describe("extractStatus", () => {
   it("skips malformed field-value entries without a field", () => {
     const node = { fieldValues: { nodes: [null, { name: "orphan" }, { field: { name: "Status" }, name: "Next Up" }] } };
     assert.equal(extractStatus(node), "Next Up");
+  });
+});
+
+describe("board-access with a field other than Status", () => {
+  const respond = (payload, queries = []) => async (_cmd, args) => {
+    queries.push(args.find((arg) => arg.startsWith("query=")));
+    return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
+  };
+  const item = (value) => ({ id: "I_1", project: { id: "P_1" }, fieldValueByName: value, content: { repository: { nameWithOwner: "a/b" } } });
+  const onItem = (value) => ({ data: { repository: { issueOrPullRequest: { projectItems: conn([item(value)]) } } } });
+  const lookup = (itemRef, payload, queries, fieldName = "Stage") =>
+    resolveProjectItem({ projectId: "P_1", repo: "a/b", itemRef, fieldName, env: {}, runChild: respond(payload, queries) });
+
+  it("asks the item queries for Stage and reads its value from both item shapes", async () => {
+    for (const [itemRef, payload] of [
+      [{ kind: "number", value: 1 }, onItem({ name: "Review" })],
+      [{ kind: "id", value: "I_1" }, { data: { node: item({ name: "Review" }) } }],
+    ]) {
+      const queries = [];
+      const node = await lookup(itemRef, payload, queries);
+      assert.ok(queries[0].includes('fieldValueByName(name: "Stage")'), queries[0]);
+      assert.equal(readFieldValue(node, "Stage"), "Review");
+    }
+    const listed = { fieldValues: { nodes: [{ field: { name: "Status" }, name: "Done" }, { field: { name: "Stage" }, name: "Review" }] } };
+    assert.equal(readFieldValue(listed, "Stage"), "Review");
+  });
+
+  it("escapes a field name with a double quote in the query", async () => {
+    const queries = [];
+    await lookup({ kind: "number", value: 1 }, onItem({ name: "Review" }), queries, 'My "Stage"');
+    assert.ok(queries[0].includes('fieldValueByName(name: "My \\"Stage\\"")'), queries[0]);
+  });
+
+  it("names Stage in the error of a failed lookup", async () => {
+    await assert.rejects(lookup({ kind: "number", value: 1 }, onItem({})), { code: "GH_API_ERROR", message: "Stage lookup failed for project item I_1" });
+  });
+
+  it("resolves a Stage option and names Stage when the field or the option is missing", async () => {
+    const stage = { id: "F_1", name: "Stage", options: [{ id: "o1", name: "Review" }] };
+    const resolve = (fields, optionName) => resolveFieldOption({
+      project: { id: "P_1", title: "Board", number: 3 },
+      fieldName: "Stage",
+      optionName,
+      env: {},
+      runChild: respond({ data: { node: { fields: conn(fields) } } }),
+    });
+    assert.deepEqual(await resolve([stage], "Review"), { field: stage, option: stage.options[0] });
+    assert.deepEqual(await resolve([stage]), { field: stage, option: null });
+    await assert.rejects(resolve([], "Review"), { code: "FIELD_NOT_FOUND", message: 'Stage field not found in project "Board" (number 3)' });
+    await assert.rejects(resolve([stage], "Nope"), { code: "COLUMN_NOT_FOUND", message: 'Column "Nope" not found in Stage field. Available: Review' });
   });
 });
 
