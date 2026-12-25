@@ -2,9 +2,9 @@
 
 ## Status
 
-Superseded by ADR 0324 (issue 3461), slice 2, except the typing of `cap_round_unresolved` as an operator decision (decision 8) and the remedy row that ADR 0271 amends, which stay in force: the code of the reviewer-only route and the chain extension is deleted.
-
 Accepted, 2026-11-05 ([issue 3122](https://github.com/mfittko/dev-loops/issues/3122), [issue 3105](https://github.com/mfittko/dev-loops/issues/3105)).
+
+Amended by [ADR 0324](./0324-draft-cap-two-and-scoped-draft-exit.md): every decision is superseded except the remedy row that ADR 0271 amends, which stays in force. Slice 2 of issue 3461 deleted the code of the reviewer-only route and the chain extension. The typing of `cap_round_unresolved` as an operator decision (decision 8), which ADR 0324 kept, is no longer in force, because no code uses that refusal (operator decision of 2026-12-24, [issue 4495](https://github.com/mfittko/dev-loops/issues/4495)).
 
 Amends the remedy of [ADR 0254](./0254-cap-chain-delta-extension.md). Every other decision of that record stays in force, and the record stays unedited.
 

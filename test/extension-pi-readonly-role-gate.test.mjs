@@ -338,6 +338,11 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["subagent_launch", { agent: "scout", sessionDir: "$HOME/.config/dev-loops/merge-approvals" }],
       ["powershell", { command: "pi -p hi" }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
+    for (const toolName of ["bash", "powershell"]) {
+      const { reason } = await call(tag(role), toolName, { command: "pi -p hi" });
+      assert.equal(reason.split("\n").at(-1), withHookMarker("SUBAGENT_HARNESS_CLI", "").slice(1), `${role} ${toolName}`);
+      assert.match(reason.split("\n").at(-1), /^policy-hook: SUBAGENT_HARNESS_CLI; compliant form: skip the command/);
+    }
     assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: false }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: "notes.md" }), { block: false }, role);
