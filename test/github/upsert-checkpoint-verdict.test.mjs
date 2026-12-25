@@ -495,6 +495,10 @@ test("parseUpsertCheckpointVerdictCliArgs requires --next-action except on --gat
   assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "draft_gate"]), /--next-action/);
 });
 
+test("parseUpsertCheckpointVerdictCliArgs lists every gate name in the --gate refusal", () => {
+  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--gate", "bogus"]), /--gate must be one of: draft_gate, pre_approval_gate, review/);
+});
+
 test("parseUpsertCheckpointVerdictCliArgs rejects malformed arguments deterministically", () => {
   assert.throws(
     () => parseUpsertCheckpointVerdictCliArgs([]),

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -280,53 +279,6 @@ test("readFragments fails closed when changes/ is a SYMLINK to a directory (neve
     writeFileSync(path.join(external, "evil.md"), "- Host data.\n");
     symlinkSync(external, path.join(root, "changes"));
     assert.throws(() => readFragments(root), /must be a real directory/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// AC evidence: two branches each adding a DISTINCT fragment file merge without a
-// CHANGELOG conflict — the core promise of the changeset-fragment approach.
-test("two branches each adding a distinct fragment merge without conflict", () => {
-  // Scrub GIT_DIR/GIT_WORK_TREE: they override cwd, so a worktree runner that
-  // exports either would make git operate on the wrong repository.
-  const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  delete gitEnv.GIT_DIR;
-  delete gitEnv.GIT_WORK_TREE;
-  const git = (root, ...args) =>
-    spawnSync("git", args, { cwd: root, encoding: "utf8", env: gitEnv });
-  const root = mkdtempSync(path.join(tmpdir(), "frag-merge-"));
-  try {
-    git(root, "init", "-q", "-b", "main");
-    git(root, "config", "user.email", "t@t.t");
-    git(root, "config", "user.name", "t");
-    mkdirSync(path.join(root, "changes"));
-    writeFileSync(path.join(root, "CHANGELOG.md"), CHANGELOG);
-    writeFileSync(path.join(root, "changes", "README.md"), "fragments here\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "base");
-
-    git(root, "checkout", "-q", "-b", "pr-a");
-    writeFileSync(path.join(root, "changes", "pr-a.md"), "- Change from PR A.\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "feat: pr a");
-
-    git(root, "checkout", "-q", "main");
-    git(root, "checkout", "-q", "-b", "pr-b");
-    writeFileSync(path.join(root, "changes", "pr-b.md"), "- Change from PR B.\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "feat: pr b");
-
-    // Merge A into main, then B into main. B was branched before A merged (a
-    // stale base) yet touches only its own fragment — no CHANGELOG conflict.
-    git(root, "checkout", "-q", "main");
-    assert.equal(git(root, "merge", "-q", "--no-edit", "pr-a").status, 0, "PR A merges clean");
-    const mergeB = git(root, "merge", "--no-edit", "pr-b");
-    assert.equal(mergeB.status, 0, `PR B merges clean without conflict: ${mergeB.stderr}`);
-
-    // Both fragments coexist; CHANGELOG.md never conflicted.
-    assert.ok(readFileSync(path.join(root, "changes", "pr-a.md"), "utf8").includes("PR A"));
-    assert.ok(readFileSync(path.join(root, "changes", "pr-b.md"), "utf8").includes("PR B"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

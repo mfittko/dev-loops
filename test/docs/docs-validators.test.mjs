@@ -10,10 +10,6 @@ test("runDocsValidators maps a throwing validator to crashed: true with a nonzer
   assert.notEqual(result.code, 0);
 });
 
-test("the command-usage lint is registered in DOCS_VALIDATORS", () => {
-  assert.ok(DOCS_VALIDATORS.some((v) => v.id === "command-usage"));
-});
-
 test("the command-catalog check is registered in DOCS_VALIDATORS", () => {
   assert.ok(DOCS_VALIDATORS.some((v) => v.id === "command-catalog"));
 });

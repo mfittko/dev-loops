@@ -87,7 +87,7 @@ import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
-import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
+import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { SECOND_MODEL_LABEL, findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
@@ -407,6 +407,9 @@ Optional:
                                             and refuses with a recovery.
                                             Body-only shape
                                             { fixerCommit, actList, bodyOnly: true }.
+                                            actList is the inlined array of the
+                                            round's act items; a path to an
+                                            act-list file is refused.
                                             A round whose open act items are
                                             all PR-body items (remedyKind pr_body,
                                             excluding review-thread and
@@ -1153,7 +1156,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     if (token.name === "gate") {
       const gate = normalizeGateName(requireTokenValue(token, parseError));
       if (!gate) {
-        throw parseError("--gate must be one of: draft_gate, pre_approval_gate");
+        throw parseError(`--gate must be one of: ${GATE_NAMES.join(", ")}`);
       }
       options.gate = gate;
       continue;

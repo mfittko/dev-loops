@@ -36,7 +36,7 @@ import {
   parseRunIdFromTargetUrl,
   resolveGateEvidenceStatusReconcile,
 } from "@dev-loops/core/loop/gate-evidence-reconcile";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const DETECT_EVIDENCE_SCRIPT = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
 
@@ -256,6 +256,8 @@ async function main() {
     console.log(USAGE);
     process.exit(0);
   }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) return outputError;
   try {
     const result = await reconcileGateEvidenceStatus(options);
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });

@@ -4,7 +4,7 @@ import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const LOGICAL_COLUMNS = Object.values(LOGICAL_COLUMN);
 
@@ -209,6 +209,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     // Help is a success path: clear any pre-existing non-zero process.exitCode
     // so help output can't inherit a leaked failure code.
     process.exitCode = 0;
+    return;
+  }
+  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
 
