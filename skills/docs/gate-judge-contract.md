@@ -252,10 +252,8 @@ wired the judge phase), the findings stay `unjudged`, and the fixer never derive
 `GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH` (parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`): When a stable release tag or an npm publish is due, the operator owns the decision and records it per the release runbook (the `approve release v<version>` record), and no agent pushes a stable tag or publishes without that record. The judge cannot decide this because a release is an irreversible external act that the release runbook assigns to a human, and the judge reviews a PR head, not a registry state. ADR 0188 records this rule.
 
 <!-- rule: GATE-EXEC-JUDGE-NOT-FRESH -->
-`GATE-EXEC-JUDGE-NOT-FRESH`: The judge is the one actor that must NOT be fresh-context per
-round. Reviewer fresh-context isolation (`GATE-EXEC-BUILD-ONCE-SEED`) is unchanged — the
-judge is a separate agent dispatched after fan-in, not a reviewer. The judge is the
-designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
+`GATE-EXEC-JUDGE-NOT-FRESH`: The judge starts in a fresh context by default on every harness. The ID names its memory, which is not fresh.
+The judge is the designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
 than implicit: `emit-judge-work-order.mjs` derives the prior-round judge verdict artifacts from the closed prior-round ledgers (or takes them as `--prior-verdict`) and pins them as hash-bound required
 reads of the work order. A prior `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it when that file exists. A prior-round ledger that is passed as `--prior-verdict` is a pinned required read; every other prior-round ledger is reachable only through the work order's
 widening rule.
