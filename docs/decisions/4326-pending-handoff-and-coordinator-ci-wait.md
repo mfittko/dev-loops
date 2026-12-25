@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-25 ([issue 4326](https://github.com/mfittko/dev-loops/issues/4326)).
 
-Amends [ADR 4025](./4025-fixer-ci-wait-one-budget.md): the coordinator's `--timeout 0` read becomes one wait. Amends [ADR 0235](./0235-ci-failure-source-and-delta-findings-intake.md): a `ci-failure` handoff may be pending. The rest of both records stays in force. [0334](./0334-fixer-verifier-ci-pending-publishes-no-report.md) stays in force.
+Amends [ADR 4025](./4025-fixer-ci-wait-one-budget.md): the coordinator's `--timeout 0` read becomes one wait. Amends [ADR 0235](./0235-ci-failure-source-and-delta-findings-intake.md): a `ci-failure` handoff may be pending. Amends [ADR 0223](./0223-single-child-join-final-on-write-and-notification-fallback.md): a step 3 `ci_pending` exit of a gate-fix or `ci-failure` order writes a pending handoff. The rest of these records stays in force. [0334](./0334-fixer-verifier-ci-pending-publishes-no-report.md) stays in force.
 
 ## Context
 
