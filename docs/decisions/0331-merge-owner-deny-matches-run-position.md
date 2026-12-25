@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-26 ([issue 3605](https://github.com/mfittko/dev-loops/issues/3605)).
+Superseded by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md) — 2026-12-25 ([issue 4533](https://github.com/mfittko/dev-loops/issues/4533))
 
 Amends [0297](./0297-subagent-may-run-merge-test-files.md) for the match. ADR 0297 stays unedited.
 
