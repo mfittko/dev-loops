@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -15,7 +15,8 @@ import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, r
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { main as emitFanoutDispatchMain } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 
@@ -2501,8 +2502,9 @@ test("draft verification plans both member angles and closes only after fresh co
     "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
     "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
   };
-  const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
-  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
+  // A dispatch plan of another PR, repository, head or round still refuses — "older-emission" above already covers the round case.
+  const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions", "wrong-repo-plan", "wrong-pr-plan", "wrong-head-plan"];
+  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", "string-pr", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const original = root.comments.nodes[0].body;
     const plannedRoot = mode === "lost-marker" ? threadNode({
       id: "THREAD_D", commentId: 6004, body: buildFindingMarker({ fp: markers[1].fp, severity: "medium", angle: "pr-checklist", round: 1 }),
@@ -2542,7 +2544,7 @@ test("draft verification plans both member angles and closes only after fresh co
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings,
     });
-    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply", "duplicate"].includes(mode);
+    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply", "duplicate", "string-pr"].includes(mode);
     const closeSeparate = closeBoth || mode.startsWith("lost-") || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
     const edited = structuredClone(root);
     edited.comments.nodes[0].body += "\nchanged";
@@ -2558,7 +2560,7 @@ test("draft verification plans both member angles and closes only after fresh co
       ...(mode === "edited-before-reply" ? [stateEntry(), threadsEntry([edited, separate, unrelated])] : []),
       ...(mode === "resolved-before-reply" ? [stateEntry(), threadsEntry([{ ...root, isResolved: true }, separate, unrelated])] : []),
       ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([replied, separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
-      ...(["close", "other-file", "edited-after-reply", "duplicate"].includes(mode) ? [
+      ...(["close", "other-file", "edited-after-reply", "duplicate", "string-pr"].includes(mode) ? [
         stateEntry(), threadsEntry(listing),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
         stateEntry(),
@@ -2597,7 +2599,14 @@ test("draft verification plans both member angles and closes only after fresh co
       const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(scope));
       const receipt = JSON.parse(await readSealed(receiptPath));
       await writeFile(path.resolve(repoRoot, buildGateEmitPlanPath({ ...scope, gate: "review" })), JSON.stringify({
-        ...scope, gate: "review", roundId: mode === "older-emission" ? "newer-round" : evidence.roundIdentity.roundId,
+        ...scope,
+        // The plan's own repo/pr/headSha fields (not its file path, which stays at the real scope so the
+        // reader finds it) carry another identity; a string pr at the same identity ("string-pr") still accepts.
+        ...(mode === "wrong-repo-plan" ? { repo: "other/repo" } : {}),
+        ...(mode === "wrong-pr-plan" ? { pr: PR + 1 } : {}),
+        ...(mode === "string-pr" ? { pr: "042" } : {}),
+        ...(mode === "wrong-head-plan" ? { headSha: "f".repeat(40) } : {}),
+        gate: "review", roundId: mode === "older-emission" ? "newer-round" : evidence.roundIdentity.roundId,
         ...(mode === "standalone-review" ? {} : { preApprovalVerificationId: receipt.id }),
         units: freshAngles.map(({ angle, dispatchId }) => ({
           angles: [angle], executionIdentity: dispatchId, workOrder: { requiredReads: [
@@ -2632,6 +2641,89 @@ test("draft verification plans both member angles and closes only after fresh co
       }
     }));
   }
+});
+
+// verify-pre-approval-acts must accept the "review" gate dispatch plan the real
+// emit-fanout-dispatch.mjs writes, not only a hand-written fixture.
+test("verify-pre-approval-acts closes a fixed thread using the plan emit-fanout-dispatch.mjs itself wrote", async () => {
+  const angle = "threat-model";
+  const olderHead = "a".repeat(40);
+  const finding = { severity: "worth-fixing-now", angle, summary: "stale cache not invalidated" };
+  const fp = fingerprintFinding(finding);
+  const review = { id: "REVIEW_A", body: `<!-- dev-loops:gate-findings-review pre_approval_gate ${olderHead} round=1 -->` };
+  const root = threadNode({ id: "THREAD_D", commentId: 6004, body: wfnBody(fp, 1, "act", angle) });
+  root.comments.nodes[0].pullRequestReview = review;
+  const stateEntry = () => ({
+    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"],
+    stdout: JSON.stringify({ headRefOid: HEAD_SHA, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
+  });
+  await withGhStub([
+    stateEntry(), userEntry(), threadsEntry([root]), threadsEntry([root]),
+    stateEntry(), userEntry(), threadsEntry([root]), threadsEntry([root]),
+    stateEntry(), threadsEntry([root]),
+    { ...postReplyEntry(6004), assertStdinIncludes: [HEAD_SHA, olderHead, angle, fp] },
+    stateEntry(),
+    threadsEntry([root]), resolveThreadEntry("THREAD_D"),
+  ], async ({ env, ghCommand, runChild, repoRoot }) => {
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const findingsDir = path.join(tmpRoot, "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
+    await mkdir(findingsDir, { recursive: true });
+    await writeSealed(path.join(findingsDir, `pre_approval_gate-${olderHead}.json`), JSON.stringify(makeLedger({
+      gate: "pre_approval_gate", headSha: olderHead,
+      findings: [{ ...finding, fp, judgeDisposition: "act" }],
+    })));
+    const runtime = { env, ghCommand, runChild, repoRoot };
+    const planArgs = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot];
+    const planResult = await closeGateFindings(parseCloseGateFindingsCliArgs(planArgs), runtime);
+    assert.deepEqual(planResult.angles, [angle]);
+    const scope = { repo: REPO, pr: PR, headSha: HEAD_SHA };
+    const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(scope));
+    const receipt = JSON.parse(await readSealed(receiptPath));
+    // The real writer (not a hand-written fixture): seed a minimal gate-context
+    // input and let emit-fanout-dispatch.mjs itself produce the "review" round's
+    // dispatch plan, including its own `pr` field, exactly as a real
+    // verification round would.
+    const contextPath = path.resolve(repoRoot, buildGateContextPath({ ...scope, gate: "review", tmpRoot }));
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(buildGateBriefingPrefixPath({ ...scope, gate: "review", tmpRoot }), "## Invariant prefix\n", "utf8");
+    await writeFile(buildGateBriefingVolatilePath({ ...scope, gate: "review", tmpRoot }), "# volatile tail\n", "utf8");
+    await writeFile(contextPath, JSON.stringify({
+      fanout: { groups: [{ name: angle, angles: [angle] }] },
+      requiredReads: [{ kind: "pr-body", sha256: receipt.prBodySha256 }],
+      preApprovalVerificationId: receipt.id,
+    }), "utf8");
+    const previousCwd = process.cwd();
+    process.chdir(repoRoot);
+    let emitStatus;
+    try {
+      emitStatus = await emitFanoutDispatchMain(
+        ["--repo", REPO, "--pr", String(PR), "--gate", "review", "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot],
+        { roundId: "r1-deadbeef" },
+      );
+    } finally {
+      process.chdir(previousCwd);
+    }
+    assert.equal(emitStatus, 0);
+    const planPath = buildGateEmitPlanPath({ ...scope, gate: "review", tmpRoot });
+    const dispatchPlan = JSON.parse(await readFile(planPath, "utf8"));
+    // The real emitter's own plan carries a numeric pr, in the written file.
+    assert.equal(typeof dispatchPlan.pr, "number", "the real emitter writes a numeric pr");
+    const unit = dispatchPlan.units.find((u) => u.angles.includes(angle));
+    assert.ok(unit, "the emitted plan carries a unit for the verified angle");
+    const ledgerDoc = makeLedger({
+      gate: "review", headSha: HEAD_SHA, verdict: "clean", executionMode: "fanout_fanin",
+      roundIdentity: { completed: true, roundId: dispatchPlan.roundId },
+      prBodySha256: receipt.prBodySha256,
+      provenance: { perAngle: [{ angle, dispatchId: unit.executionIdentity }], distinctReviewers: 1 },
+      findings: [],
+    });
+    const ledgerPath = path.join(tmpRoot, "verify-ledger.json");
+    await writeSealed(ledgerPath, JSON.stringify(ledgerDoc));
+    const closeArgs = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot, "--ledger", ledgerPath];
+    const result = await closeGateFindings(parseCloseGateFindingsCliArgs(closeArgs), runtime);
+    assert.equal(result.fixedActClosed, 1);
+    assert.equal(result.unresolvedGateThreadCount, 0);
+  });
 });
 
 test("a prior-ledger code act at an ancestor head that the current ledger does not raise again is replied to and resolved", async () => {

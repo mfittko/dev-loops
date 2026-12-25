@@ -270,6 +270,8 @@ queue:
   maxParallel: 3
   reDispatchMaxRetries: 1
   archiveOlderThanDays: 7
+  statusColumns:
+    on_hold: "On hold"
 
 # Operator override (mfittko, 2026-08-18, ADR 0050): lifts the repo-level bar on
 # agent-executed merges so the per-run authorization signal is honored again. The

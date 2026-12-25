@@ -5,7 +5,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readyForReview } from "./ready-for-review.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: restore-ready.mjs --repo <owner/name> --pr <number>
 Restores a transient draft PR to ready when CI is still blocking (the
@@ -60,6 +60,8 @@ export async function restoreReady(options, runtime = {}) {
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseRestoreReadyCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) return outputError;
   const result = await restoreReady(options, runtime);
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }

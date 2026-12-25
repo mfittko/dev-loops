@@ -46,8 +46,10 @@ to build a per-status digest — the summary mode is the sanctioned one-call pat
 
 Known limit: GitHub's whole-board item listing can lag behind GitHub and leave
 out newly added items for hours. This command reads that listing and cannot
-work around the lag. \`queue move\` and \`queue reorder\` do not depend on it:
-they look items up from the issue side or by item node ID.
+work around the lag. \`queue move\` and \`queue reorder\` (except
+\`by-priority\`) do not depend on it: they look items up from the issue side
+or by item node ID. \`queue reorder by-priority\` takes no item ref and reads
+this same listing to scan every Next Up card by position.
 
 Output (stdout):
   flat:    { ok: true, items: [{ issueNumber, prNumber, title, url, itemId, contentId, contentState, status }, ...] }
