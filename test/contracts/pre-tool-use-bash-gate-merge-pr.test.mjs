@@ -6,8 +6,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// Acceptance test: the real PreToolUse Bash hook denies a subagent merge-pr run, --check included
-// (issue 2500). All cases run unconditionally.
+// Acceptance test: the real PreToolUse Bash hook lets a subagent name the merge wrapper and writes a
+// merge-owner grant for a main-session call only. All cases run unconditionally.
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const hook = path.join(repoRoot, ".claude", "hooks", "pre-tool-use-bash-gate.mjs");
 
@@ -31,40 +31,12 @@ function decide(command, agent_type, { fields = {}, dir = approvals } = {}) {
   return json?.hookSpecificOutput?.permissionDecision ?? "allow";
 }
 
-test("a dev-loop subagent running merge-pr.mjs without --check is denied (issue 2500)", () => {
-  assert.equal(decide(MERGE, "dev-loop"), "deny");
-});
-
-test("a dev-loop subagent running merge-pr.mjs --check is denied too (issue 2500)", () => {
-  assert.equal(decide(`${MERGE} --check`, "dev-loop"), "deny");
-});
-
-const TEST_FILES = [
-  "test/github/merge-pr.test.mjs",
-  "test/github/merge-pr-act-list.test.mjs",
-  "test/contracts/pre-tool-use-bash-gate-merge-pr.test.mjs",
-  "test/github/merge-pr-other.test.mjs",
-];
-
-for (const file of TEST_FILES) {
-  test(`a developer subagent running ${file} through the test runner is allowed (issue 3345)`, () => {
-    assert.equal(decide(`dev-loops-run scripts/run-bun-test.mjs ${file}`, "developer"), "allow");
-    assert.equal(decide(`bun test ${file}`, "developer"), "allow");
-  });
-}
-
-test("a test path does not shield a merge script run in the same command (issue 3345)", () => {
-  assert.equal(decide(`bun test ${TEST_FILES[0]}; ${MERGE}`, "developer"), "deny");
-});
-
-test("a developer subagent running the merge script with a bare node command is denied (issue 3345)", () => {
-  assert.equal(decide("node scripts/github/merge-pr.mjs", "developer"), "deny");
-  assert.equal(decide("node scripts/github/merge-pr.mjs --check", "developer"), "deny");
-  assert.equal(decide('node scripts/github/merge-""pr.mjs', "developer"), "deny");
-});
-
-test("the top-level session (no agent_type) running merge-pr.mjs is allowed (issue 2500)", () => {
-  assert.equal(decide(MERGE), "allow");
+test("a developer subagent may read, stage and test a file that names the merge wrapper", () => {
+  for (const command of [
+    "grep -n merge_owner_required scripts/github/merge-pr.mjs",
+    "git add scripts/github/merge-pr.mjs",
+    "dev-loops-run scripts/run-bun-test.mjs test/github/merge-pr.test.mjs",
+  ]) assert.equal(decide(command, "developer"), "allow", command);
 });
 
 const STANDING = "dev-loops-run --repo-root /tmp/x scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --human-approved-by u --standing-authorization";
@@ -75,10 +47,17 @@ test("a main-session standing-authorization merge command writes one grant holdi
   assert.deepEqual(grants(dir), [STANDING]);
 });
 
-test("a subagent payload, a command without the script and a denied command write no grant", () => {
+test("a payload with agent_type, and one with only agent_id, writes no grant for a merge or its --check form", () => {
+  const dir = fs.mkdtempSync(path.join(approvals, "sub-"));
+  for (const command of [MERGE, `${MERGE} --check`]) {
+    assert.equal(decide(command, "developer", { dir }), "allow", command);
+    assert.equal(decide(command, undefined, { dir, fields: { agent_id: "a1" } }), "allow", command);
+  }
+  assert.deepEqual(grants(dir), []);
+});
+
+test("a command without the script and a denied command write no grant", () => {
   const dir = fs.mkdtempSync(path.join(approvals, "none-"));
-  decide(MERGE, "developer", { dir });
-  decide(MERGE, undefined, { dir, fields: { agent_id: "a1" } });
   decide("ls", "developer", { dir });
   decide("ls", undefined, { dir });
   assert.equal(decide(`git stash; ${MERGE}`, undefined, { dir }), "deny");

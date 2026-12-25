@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-06 ([issue 3786](https://github.com/mfittko/dev-loops/issues/3786)). Amends [ADR 3727](3727-merge-owner-deny-matches-shell-words.md).
+Superseded by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md) — 2026-12-25 ([issue 4533](https://github.com/mfittko/dev-loops/issues/4533))
 
 Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): the data-heredoc exemption ends for the merge check. A data heredoc or a commit message that names the script is denied.
 

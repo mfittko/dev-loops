@@ -8,6 +8,8 @@ Amends [0106](./0106-workers-pull-deterministic-work-orders.md) for the judge sh
 
 Amends [0227](./0227-judge-work-order-output-schema-and-pull-owned-digest-check.md) decision 4: the judge refusal text names `Read` and the allowed search commands, not `Grep` or `Glob`.
 
+Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): `grep` and `rg` pass with any flag that is not on the denied list, and the list gains `--filter` and `--save-config`.
+
 ## Context
 
 Source: [issue 3092](https://github.com/mfittko/dev-loops/issues/3092).

@@ -2314,7 +2314,15 @@ test("commandNamesMergeScript is true for every command that names the script, d
     `bash <<'EOF'\n${body}\nEOF`,
     `cat <<EOF\n$(node scripts/github/merge-pr.mjs)\nEOF`,
     `cat <<'EOF'\n${body}\nEOF\nbash tmp/x.md`,
+    'node scripts/github/merge-""pr.mjs',
+    "node scripts/github/merge\\-pr.mjs",
+    "node scripts/github/merge$'\\x2d'pr.mjs",
+    "node scripts/github/merge-\\\npr.mjs",
   ]) assert.equal(commandNamesMergeScript(c), true, c);
+  for (const c of [
+    "bun test test/github/merge-pr.test.mjs",
+    "grep -n approve skills/docs/merge-preconditions.md",
+  ]) assert.equal(commandNamesMergeScript(c), false, c);
 });
 
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
