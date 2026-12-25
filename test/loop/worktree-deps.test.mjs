@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -60,20 +60,99 @@ test("ensureDeps: a { ran: false, ok: true } installer leaves no stamp, so the n
   }
 });
 
-test("refreshDepsIfChanged: a failed install followed by the original lockfile still reinstalls", () => {
-  const dir = setup();
-  const realWrite = process.stderr.write;
-  process.stderr.write = () => true;
+for (const lockfile of ["bun.lock", "pnpm-lock.yaml"]) {
+  test(`refreshDepsIfChanged (${lockfile}): a failed install followed by the original lockfile still reinstalls`, () => {
+    const dir = setup();
+    const realWrite = process.stderr.write;
+    process.stderr.write = () => true;
+    try {
+      if (lockfile !== "bun.lock") rmSync(path.join(dir, "bun.lock"));
+      writeFileSync(path.join(dir, lockfile), "lock-1");
+      refreshDepsIfChanged(dir, () => ({ ok: true }));
+      assert.equal(refreshDepsIfChanged(dir, () => assert.fail("unchanged fingerprint must not install")).ran, false);
+      writeFileSync(path.join(dir, lockfile), "lock-2");
+      assert.equal(refreshDepsIfChanged(dir, () => ({ ok: false, reason: "killed" })).ok, false);
+      writeFileSync(path.join(dir, lockfile), "lock-1");
+      let installs = 0;
+      assert.equal(refreshDepsIfChanged(dir, () => { installs += 1; return { ok: true }; }).ran, true);
+      assert.equal(installs, 1);
+    } finally {
+      process.stderr.write = realWrite;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+// Puts an executable `pnpm` first on PATH for the duration of `run`.
+function withStubPnpm(script, run) {
+  const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-pnpm-"));
+  writeFileSync(path.join(dir, "pnpm"), `#!/bin/sh\n${script}\n`);
+  chmodSync(path.join(dir, "pnpm"), 0o755);
+  const realPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${realPath}`;
   try {
-    refreshDepsIfChanged(dir, () => ({ ok: true }));
-    writeFileSync(path.join(dir, "bun.lock"), "lock-2");
-    assert.equal(refreshDepsIfChanged(dir, () => ({ ok: false, reason: "killed" })).ok, false);
-    writeFileSync(path.join(dir, "bun.lock"), "lock-1");
-    let installs = 0;
-    assert.equal(refreshDepsIfChanged(dir, () => { installs += 1; return { ok: true }; }).ran, true);
-    assert.equal(installs, 1);
+    run(dir);
   } finally {
-    process.stderr.write = realWrite;
+    process.env.PATH = realPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, adds --ignore-workspace without an own workspace file and drops a node_modules link", () => {
+  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; } > "$(dirname "$0")/record"`, (stubDir) => {
+    const worktree = path.join(stubDir, "worktree");
+    const other = path.join(stubDir, "other");
+    mkdirSync(worktree);
+    mkdirSync(other);
+    writeFileSync(path.join(other, "marker"), "");
+    writeFileSync(path.join(worktree, "pnpm-lock.yaml"), "lock-1");
+    symlinkSync(other, path.join(worktree, "node_modules"));
+    const record = () => readFileSync(path.join(stubDir, "record"), "utf8").trim().split("\n");
+    const args = "install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile";
+
+    assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
+    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true"]);
+    assert.equal(existsSync(path.join(worktree, "node_modules")), false);
+    assert.equal(existsSync(path.join(other, "marker")), true);
+
+    writeFileSync(path.join(worktree, "pnpm-workspace.yaml"), "packages: []\n");
+    assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
+    assert.equal(record()[0], args);
+  });
+});
+
+test("ensureDeps: a failed pnpm install reports the stdout tail when stderr is empty and warns naming pnpm", () => {
+  withStubPnpm("echo 'ERR_PNPM_OUTDATED_LOCKFILE  Cannot install'; exit 1", (stubDir) => {
+    writeFileSync(path.join(stubDir, "pnpm-lock.yaml"), "lock-1");
+    const realWrite = process.stderr.write;
+    let stderr = "";
+    process.stderr.write = (chunk) => { stderr += chunk; return true; };
+    try {
+      assert.deepEqual(ensureDeps(stubDir), { ran: true, ok: false, exitCode: 1, reason: "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install" });
+    } finally {
+      process.stderr.write = realWrite;
+    }
+    assert.match(stderr, /pnpm install .*failed \(continuing\)/);
+  });
+});
+
+test("both lockfiles: bun wins and a changed pnpm-lock.yaml triggers no install", () => {
+  const dir = setup();
+  const record = path.join(dir, "args.txt");
+  const stub = path.join(dir, "stub-bun.sh");
+  writeFileSync(stub, `#!/bin/sh\nprintf '%s ' "$@" > "${record}"\n`);
+  chmodSync(stub, 0o755);
+  writeFileSync(path.join(dir, "pnpm-lock.yaml"), "lock-1");
+  const realBin = process.env.BUN_BIN;
+  process.env.BUN_BIN = stub;
+  try {
+    assert.equal(ensureDeps(dir).ok, true);
+    assert.equal(readFileSync(record, "utf8").trim(), "install --frozen-lockfile --ignore-scripts");
+    writeFileSync(path.join(dir, "pnpm-lock.yaml"), "lock-2");
+    assert.equal(refreshDepsIfChanged(dir, () => assert.fail("pnpm-lock.yaml is not in the bun fingerprint")).ran, false);
+  } finally {
+    if (realBin === undefined) delete process.env.BUN_BIN;
+    else process.env.BUN_BIN = realBin;
     rmSync(dir, { recursive: true, force: true });
   }
 });
