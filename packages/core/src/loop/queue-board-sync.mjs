@@ -1,6 +1,6 @@
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mjs";
 import { resolveOwner } from "../github/gh.mjs";
-import { discoverProjects } from "../projects/projects-access.mjs";
+import { discoverProjects } from "../projects/queue-board-access.mjs";
 import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mjs";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";

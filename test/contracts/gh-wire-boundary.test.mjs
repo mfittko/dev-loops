@@ -38,6 +38,7 @@ const GH_WIRE_MODULES = [
   "github/gh-throttle-slot.mjs",
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
+  "projects/board-access.mjs",
   "github/pr-reads.mjs",
   "github/issue-reads.mjs",
   "github/ci-reads.mjs",
