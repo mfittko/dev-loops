@@ -98,6 +98,13 @@ test("a routed script without a description renders its name with no trailing co
   assert.match(text, /\(`x y`\): ` Usage: b\.mjs/);
 });
 
+test("a script routed under queue and then project keeps the queue name", () => {
+  const root = fixture(FILES);
+  generate(root, { routes: { queue: { add: "scripts/loop/b.mjs" }, project: { add: "scripts/loop/b.mjs" } }, descriptions: {} });
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /^- `scripts\/loop\/b\.mjs` \(`queue add`\): /m);
+});
+
 test("a routed description escapes an angle-bracket placeholder", () => {
   const root = fixture(FILES);
   generate(root, { descriptions: { gate: { go: "requires --after <file>" } } });

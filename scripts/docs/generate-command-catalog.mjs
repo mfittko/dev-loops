@@ -22,7 +22,8 @@ function routedNames(routes, descriptions) {
   const names = new Map();
   for (const [ns, subs] of Object.entries(routes)) {
     for (const [sub, script] of Object.entries(subs)) {
-      names.set(script, { name: `${ns} ${sub}`, description: descriptions[ns]?.[sub] });
+      // The first route wins: later alias namespaces (`project` for `queue`) repeat its scripts.
+      if (!names.has(script)) names.set(script, { name: `${ns} ${sub}`, description: descriptions[ns]?.[sub] });
     }
   }
   return names;
