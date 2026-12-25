@@ -1,0 +1,1 @@
+- The shipped configuration defaults hold each shared gate prompt once, and resolved settings are unchanged (#4492)

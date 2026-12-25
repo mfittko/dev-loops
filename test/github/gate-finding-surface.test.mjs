@@ -474,7 +474,8 @@ test("isVisibleFinding: act and blocking severities are visible whatever the flo
   const v = { floor: "medium", blockingSeverities: ["high"] };
   assert.equal(isVisibleFinding({ severity: "low", judgeDisposition: "act" }, v), true);
   assert.equal(isVisibleFinding({ severity: "high", judgeDisposition: "reject" }, v), true);
-  assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "defer" }, v), false);
+  assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "defer" }, v), true);
+  assert.equal(isVisibleFinding({ severity: "low", judgeDisposition: "defer" }, v), false);
   assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "reject" }, v), false);
   assert.equal(isVisibleFinding({ severity: "low" }, v), false);
   assert.equal(isVisibleFinding({ severity: "medium" }, v), true);
@@ -483,6 +484,17 @@ test("isVisibleFinding: act and blocking severities are visible whatever the flo
     assert.equal(isVisibleFinding({ severity: "question", judgeDisposition }, v), true);
     assert.equal(isVisibleFinding({ severity: "bogus", judgeDisposition }, v), true);
   }
+});
+
+test("isVisibleFinding: a rejected finding of threat-model, renderer-security or input-validation is visible at every severity, also in a delta chunk", () => {
+  const v = { floor: "medium", blockingSeverities: ["high"] };
+  for (const angle of ["threat-model", "renderer-security", "input-validation", "threat-model-delta-at-abc1234", "Threat-Model"]) {
+    for (const severity of ["low", "nit", "medium"]) {
+      assert.equal(isVisibleFinding({ severity, angle, judgeDisposition: "reject" }, v), true, `${angle} ${severity}`);
+    }
+  }
+  assert.equal(isVisibleFinding({ severity: "low", angle: "correctness", judgeDisposition: "reject" }, v), false);
+  assert.equal(isVisibleFinding({ severity: "low", angle: "threat-model", judgeDisposition: "defer" }, v), false);
 });
 
 test("renderVerdictDetailsBlock: a Deferred marker stamps followUpIssueNumber, else the PR", () => {

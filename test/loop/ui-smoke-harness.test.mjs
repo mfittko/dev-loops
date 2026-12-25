@@ -15,6 +15,14 @@ import {
   WEBKIT_MISSING_MESSAGE,
 } from '../playwright/harness/webkit-smoke-harness.mjs';
 import { STOP_REASON_MAX_CHARS, defaultRunAxe, toStopReason } from '../../scripts/loop/ui-review-capture.mjs';
+import { withTempDir } from '../_helpers.mjs';
+
+const captureIn = (dir, overrides) => captureNamedUiState({
+  page: { async screenshot() {} },
+  outputDir: dir,
+  sliceId: 'inspect-run-viewer',
+  ...overrides,
+});
 
 test('normalizeUiStateSegment collapses UI state names into stable path segments', () => {
   assert.equal(normalizeUiStateSegment(' Current PR / Dashboard '), 'current-pr-dashboard');
@@ -74,13 +82,12 @@ test('buildNamedUiStateArtifactPaths gives distinct dirs for viewport- or intera
 });
 
 test('captureNamedUiState writes the deterministic screenshot and state artifact bundle', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-'));
-  const screenshots = [];
-  const accessibilityTree = { role: 'WebArea', name: 'Current PR dashboard', children: [{ role: 'heading', name: 'Runs' }] };
-  const axeResults = { violations: [{ id: 'color-contrast', impact: 'serious' }], passes: [], incomplete: [], inapplicable: [] };
-  const consoleReport = { consoleErrors: [{ message: 'TypeError: boom', stack: 'TypeError: boom\n    at app.js:1' }], failedRequests: [{ kind: 'error-response', url: 'http://app/save', status: 500 }] };
+  await withTempDir(async (tempDir) => {
+    const screenshots = [];
+    const accessibilityTree = { role: 'WebArea', name: 'Current PR dashboard', children: [{ role: 'heading', name: 'Runs' }] };
+    const axeResults = { violations: [{ id: 'color-contrast', impact: 'serious' }], passes: [], incomplete: [], inapplicable: [] };
+    const consoleReport = { consoleErrors: [{ message: 'TypeError: boom', stack: 'TypeError: boom\n    at app.js:1' }], failedRequests: [{ kind: 'error-response', url: 'http://app/save', status: 500 }] };
 
-  try {
     const artifact = await captureNamedUiState({
       page: {
         async screenshot(options) {
@@ -152,31 +159,17 @@ test('captureNamedUiState writes the deterministic screenshot and state artifact
     assert.equal(artifact.consolePath, path.join(artifact.artifactDir, 'console.json'));
     const consoleJson = JSON.parse(await readFile(artifact.consolePath, 'utf8'));
     assert.deepEqual(consoleJson, consoleReport);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState fails closed on a within-run duplicate slug instead of overwriting', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-dup-'));
-
-  try {
-    const first = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'Current PR dashboard',
-    });
+  await withTempDir(async (tempDir) => {
+    const first = await captureIn(tempDir, { stateName: 'Current PR dashboard' });
 
     // A second, logically distinct state that normalizes to the same slug must
     // fail closed at capture time — before it can overwrite the first on disk.
     await assert.rejects(
-      captureNamedUiState({
-        page: { async screenshot() {} },
-        outputDir: tempDir,
-        sliceId: 'inspect-run-viewer',
-        stateName: 'Current PR / Dashboard',
-      }),
+      captureIn(tempDir, { stateName: 'Current PR / Dashboard' }),
       /duplicate named ui state slug/i,
     );
 
@@ -184,52 +177,28 @@ test('captureNamedUiState fails closed on a within-run duplicate slug instead of
     const stateJson = JSON.parse(await readFile(first.statePath, 'utf8'));
     assert.equal(stateJson.stateName, 'Current PR dashboard');
     assert.equal(stateJson.stateSlug, 'current-pr-dashboard-default-none');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState allows the SAME state name to re-capture the same statePath (Playwright retry)', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-retry-'));
-
-  try {
+  await withTempDir(async (tempDir) => {
     // A Playwright retry re-runs the test in the same reused worker process and,
     // because resolvedOutputDir prefers the retry-STABLE testInfo.project.outputDir,
     // re-captures the SAME stateName to the SAME statePath. That is a legitimate
     // overwrite and must NOT trip the duplicate-slug guard.
-    const first = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'Current PR dashboard',
-    });
-
-    const retried = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'Current PR dashboard',
-    });
+    const first = await captureIn(tempDir, { stateName: 'Current PR dashboard' });
+    const retried = await captureIn(tempDir, { stateName: 'Current PR dashboard' });
 
     assert.equal(retried.statePath, first.statePath);
     const stateJson = JSON.parse(await readFile(retried.statePath, 'utf8'));
     assert.equal(stateJson.stateName, 'Current PR dashboard');
     assert.equal(stateJson.stateSlug, 'current-pr-dashboard-default-none');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState normalizes undefined metadata contract keys to null', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-metadata-'));
-
-  try {
-    const artifact = await captureNamedUiState({
-      page: {
-        async screenshot() {},
-      },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
+  await withTempDir(async (tempDir) => {
+    const artifact = await captureIn(tempDir, {
       stateName: 'Metadata defaults',
       metadata: {
         fixture: undefined,
@@ -245,23 +214,12 @@ test('captureNamedUiState normalizes undefined metadata contract keys to null', 
     assert.equal(stateJson.metadata.fixture, null);
     assert.equal(stateJson.metadata.route, null);
     assert.equal(stateJson.metadata.reviewHint, null);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState accepts an explicit outputDir without testInfo metadata', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-explicit-'));
-
-  try {
-    const artifact = await captureNamedUiState({
-      page: {
-        async screenshot() {},
-      },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'Fallback only',
-    });
+  await withTempDir(async (tempDir) => {
+    const artifact = await captureIn(tempDir, { stateName: 'Fallback only' });
 
     const stateJson = JSON.parse(await readFile(artifact.statePath, 'utf8'));
     assert.equal(stateJson.projectName, null);
@@ -271,16 +229,12 @@ test('captureNamedUiState accepts an explicit outputDir without testInfo metadat
     assert.equal(stateJson.metadata.fixture, null);
     assert.equal(stateJson.metadata.route, null);
     assert.equal(stateJson.metadata.reviewHint, null);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits snapshot.json as JSON null when the page exposes no accessible tree', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-null-tree-'));
-
-  try {
-    const artifact = await captureNamedUiState({
+  await withTempDir(async (tempDir) => {
+    const artifact = await captureIn(tempDir, {
       page: {
         async screenshot() {},
         accessibility: {
@@ -289,8 +243,6 @@ test('captureNamedUiState emits snapshot.json as JSON null when the page exposes
           },
         },
       },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
       stateName: 'No accessible tree',
     });
 
@@ -301,100 +253,66 @@ test('captureNamedUiState emits snapshot.json as JSON null when the page exposes
     const stateJson = JSON.parse(await readFile(artifact.statePath, 'utf8'));
     assert.equal(stateJson.artifacts.snapshot.fileName, 'snapshot.json');
     assert.equal(stateJson.artifacts.snapshot.relativePath, 'snapshot.json');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits snapshot.json as JSON null when the accessibility API is unavailable', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-no-a11y-'));
-
-  try {
+  await withTempDir(async (tempDir) => {
     // `page.accessibility` is a deprecated Playwright API that can be genuinely
     // absent in a deployed browser build; capture is best-effort and emits a
     // deterministic JSON null rather than throwing (which would break real smokes).
-    const artifact = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'No accessibility API',
-    });
+    const artifact = await captureIn(tempDir, { stateName: 'No accessibility API' });
     assert.equal(await readFile(artifact.snapshotPath, 'utf8'), 'null\n');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits axe.json with a stated skip when axe cannot run', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-axe-null-'));
-
-  try {
+  await withTempDir(async (tempDir) => {
     // axe is best-effort: a mock page (or a browser build without the runner)
     // throws inside the axe runner; capture falls back to a deterministic JSON
     // null rather than crashing the whole capture. The default runner is used
     // here (no injection), which dynamic-imports @axe-core/playwright and then
     // fails against the mock page.
-    const artifact = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'No axe run',
-    });
+    const artifact = await captureIn(tempDir, { stateName: 'No axe run' });
     // Never a bare null: axe.json states why (resolved-but-throwing against the
     // mock page, or unresolvable) so the review does not read as "axe found nothing".
     const axe = JSON.parse(await readFile(artifact.axePath, 'utf8'));
     assert.equal(axe.skipped, true);
     assert.match(axe.reason, /^axe: /);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits axe.json with a stated skip when the injected runner throws', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-axe-throw-'));
-
-  try {
-    const artifact = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
+  await withTempDir(async (tempDir) => {
+    const artifact = await captureIn(tempDir, {
       stateName: 'Throwing axe runner',
       runAxe: async () => { throw new Error('axe unsupported'); },
     });
     assert.deepEqual(JSON.parse(await readFile(artifact.axePath, 'utf8')), { skipped: true, reason: 'axe: runner failed: axe unsupported' });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState passes repoRoot to an injected runAxe', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-axe-root-'));
-  try {
+  await withTempDir(async (tempDir) => {
     let seen;
-    await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
+    await captureIn(tempDir, {
       stateName: 'Axe root',
       repoRoot: '/some/worktree',
       runAxe: async (_page, root) => { seen = root; return { violations: [] }; },
     });
     assert.equal(seen, '/some/worktree');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 // AC3: @axe-core/playwright installed only in the reviewed worktree (a global
 // dev-loops install has no copy) is resolved from <worktree>/package.json.
 test('defaultRunAxe resolves @axe-core/playwright from the reviewed worktree', async () => {
-  const wt = await mkdtemp(path.join(os.tmpdir(), 'ui-axe-wt-'));
+  const wt = await stubRepoRoot({
+    'package.json': '{"name":"fixture"}',
+    'node_modules/@axe-core/playwright/package.json': '{"name":"@axe-core/playwright","main":"index.js"}',
+    'node_modules/@axe-core/playwright/index.js': 'class AxeBuilder { constructor(o) { this.page = o.page; } async analyze() { return { violations: [{ id: "from-worktree" }] }; } }\nmodule.exports = { default: AxeBuilder };',
+  });
   try {
-    const pkgDir = path.join(wt, 'node_modules', '@axe-core', 'playwright');
-    await mkdir(pkgDir, { recursive: true });
-    await writeFile(path.join(wt, 'package.json'), '{"name":"fixture"}');
-    await writeFile(path.join(pkgDir, 'package.json'), '{"name":"@axe-core/playwright","main":"index.js"}');
-    await writeFile(path.join(pkgDir, 'index.js'), 'class AxeBuilder { constructor(o) { this.page = o.page; } async analyze() { return { violations: [{ id: "from-worktree" }] }; } }\nmodule.exports = { default: AxeBuilder };');
     const result = await defaultRunAxe({}, wt);
     assert.deepEqual(result, { violations: [{ id: 'from-worktree' }] });
   } finally {
@@ -404,13 +322,12 @@ test('defaultRunAxe resolves @axe-core/playwright from the reviewed worktree', a
 
 // AC4: a resolved-but-throwing analyze states its reason.
 test('defaultRunAxe states the reason when a resolved analyze throws', async () => {
-  const wt = await mkdtemp(path.join(os.tmpdir(), 'ui-axe-throw-'));
+  const wt = await stubRepoRoot({
+    'package.json': '{"name":"fixture"}',
+    'node_modules/@axe-core/playwright/package.json': '{"name":"@axe-core/playwright","main":"index.js"}',
+    'node_modules/@axe-core/playwright/index.js': 'class AxeBuilder { async analyze() { throw new Error("page closed"); } }\nmodule.exports = { default: AxeBuilder };',
+  });
   try {
-    const pkgDir = path.join(wt, 'node_modules', '@axe-core', 'playwright');
-    await mkdir(pkgDir, { recursive: true });
-    await writeFile(path.join(wt, 'package.json'), '{"name":"fixture"}');
-    await writeFile(path.join(pkgDir, 'package.json'), '{"name":"@axe-core/playwright","main":"index.js"}');
-    await writeFile(path.join(pkgDir, 'index.js'), 'class AxeBuilder { async analyze() { throw new Error("page closed"); } }\nmodule.exports = { default: AxeBuilder };');
     assert.deepEqual(await defaultRunAxe({}, wt), { skipped: true, reason: 'axe: analyze failed: page closed' });
   } finally {
     await rm(wt, { recursive: true, force: true });
@@ -419,9 +336,8 @@ test('defaultRunAxe states the reason when a resolved analyze throws', async () 
 
 // AC4: when the package is resolvable nowhere, the skip says so (never null).
 test('defaultRunAxe states a skip when @axe-core/playwright resolves nowhere', async () => {
-  const wt = await mkdtemp(path.join(os.tmpdir(), 'ui-axe-none-'));
+  const wt = await stubRepoRoot({ 'package.json': '{"name":"fixture"}' });
   try {
-    await writeFile(path.join(wt, 'package.json'), '{"name":"fixture"}');
     const noFallback = async () => { throw new Error('not found'); };
     assert.deepEqual(await defaultRunAxe({}, wt, noFallback), { skipped: true, reason: `axe: @axe-core/playwright not resolvable from ${wt} or dev-loops` });
   } finally {
@@ -430,60 +346,38 @@ test('defaultRunAxe states a skip when @axe-core/playwright resolves nowhere', a
 });
 
 test('captureNamedUiState emits console.json as JSON null when no capture seam is provided', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-console-null-'));
-
-  try {
+  await withTempDir(async (tempDir) => {
     // A plain smoke installs no console capture: this harness never listens on
     // its own (the drive owns the single walk-level buffer), so console.json is a
     // deterministic JSON null rather than skipped.
-    const artifact = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
-      stateName: 'No console capture',
-    });
+    const artifact = await captureIn(tempDir, { stateName: 'No console capture' });
     assert.equal(await readFile(artifact.consolePath, 'utf8'), 'null\n');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits console.json as JSON null when the injected capture seam throws', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-console-throw-'));
-
-  try {
-    const artifact = await captureNamedUiState({
-      page: { async screenshot() {} },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
+  await withTempDir(async (tempDir) => {
+    const artifact = await captureIn(tempDir, {
       stateName: 'Throwing console capture',
       captureConsole: async () => { throw new Error('slice failed'); },
     });
     assert.equal(await readFile(artifact.consolePath, 'utf8'), 'null\n');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('captureNamedUiState emits snapshot.json as JSON null when the accessibility API throws', async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ui-smoke-harness-a11y-throw-'));
-
-  try {
+  await withTempDir(async (tempDir) => {
     // A present-but-throwing accessibility API stays best-effort: fall back to a
     // deterministic JSON null rather than crashing the whole capture.
-    const artifact = await captureNamedUiState({
+    const artifact = await captureIn(tempDir, {
       page: {
         async screenshot() {},
         accessibility: { async snapshot() { throw new Error('accessibility unsupported'); } },
       },
-      outputDir: tempDir,
-      sliceId: 'inspect-run-viewer',
       stateName: 'Throwing accessibility API',
     });
     assert.equal(await readFile(artifact.snapshotPath, 'utf8'), 'null\n');
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 });
 
 // Playwright is an optional peer dependency, so both ways it can be missing must
