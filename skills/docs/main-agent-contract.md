@@ -518,7 +518,7 @@ the full run.
 - Under **Claude Code**, the **Edit/Write/NotebookEdit tool** path is enforced **mechanically** by a
   `PreToolUse` Edit/Write/NotebookEdit hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, wired via
   `.claude/settings.json` for this repo's own sessions and via `.claude/hooks/hooks.json` for the
-  Claude plugin): the hook classifies a target by the git repository that contains it (not the hook cwd), so tracked files of a loop worktree under `tmp/`, of any other git repository, and git internals (`.git/`) count as repo mutations. A Write/Edit whose target is inside such a working tree and not
+  Claude plugin): the hook classifies a target by the git repository that contains it (not the hook cwd), so tracked files of a loop worktree under `tmp/`, of any other git repository, and git internals (`.git/`) count as repo mutations. An Edit/Write/NotebookEdit whose target is inside such a working tree and not
   gitignored is **denied** when it originates from the main agent, and allowed only inside the
   `dev-loop` subagent context (detected via the neutral `DEVLOOPS_RUN_ID` run-id contract, or
   the dev-loop `agent_type`) or a worker subagent (`developer`/`fixer`/`quality`/`docs`) whose target is in a linked worktree (a main-checkout target stays denied); a generic subagent is not authorized.

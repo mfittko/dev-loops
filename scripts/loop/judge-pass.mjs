@@ -348,9 +348,8 @@ export function validateCliArgs(options) {
   options.judgeVerdict = requireValue(options.judgeVerdict, "--judge-verdict", parseError);
   // --judge-plan is enforced by judgePassCli (verifyJudgeDelivery), so an omitted flag still fails closed.
   if (options.judgePlan !== undefined) options.judgePlan = requireValue(options.judgePlan, "--judge-plan", parseError);
-  // Every configured path flag must be pairwise distinct: inputs must never be
-  // clobbered by an output, and --out must never be silently deduped against
-  // --ledger-out (which would yield no act list with no warning).
+  // Every configured path flag must be pairwise distinct: no output may overwrite
+  // an input or another output (--out would replace the sealed --ledger-out file).
   // Spec-authority enforcement is opt-in via --spec-file, but once opted in the
   // content-digest identity and the whole-spec verdict are BOTH mandatory — a
   // half-configured authority gate must fail closed, not silently skip.
