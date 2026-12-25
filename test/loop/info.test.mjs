@@ -315,76 +315,89 @@ test("info.mjs --pr produces human-readable output with gh stubs", async () => {
   }
 });
 
+const ROLLUP_REPO = "test-owner/test-repo";
+const rollupPr = (mergeStateStatus, statusCheckRollup) => ({
+  number: 42, title: "Unstable PR", body: "", state: "OPEN", isDraft: false,
+  headRefName: "feature-branch", baseRefName: "main", author: { login: "testuser" }, mergedAt: null,
+  mergeable: "MERGEABLE", mergeStateStatus, statusCheckRollup,
+  url: `https://github.com/${ROLLUP_REPO}/pull/42`, reviewRequests: [],
+});
+
 // The Mergeable line forwards prData.statusCheckRollup into
 // classifyBenignGateEvidenceUnstable; these integration cases exercise both the
 // wiring (statusCheckRollup requested + forwarded) and the UNSTABLE branch.
 // `rules` answers GET repos/<repo>/rules/branches/main; null makes the call fail.
 async function runPrInfoWithRollup(mergeStateStatus, statusCheckRollup, rules = [], extraArgs = []) {
+  const { runCli } = await import("../../scripts/loop/info.mjs");
+  let stdout = "";
+  const gh = (args) => {
+    if (args[0] === "api" && args[1] === `repos/${ROLLUP_REPO}/rules/branches/main?per_page=100` && rules !== null) {
+      return JSON.stringify(rules);
+    }
+    if (args[0] === "pr" && args[1] === "view" && args[2] === "42") {
+      // Guard the REQUEST half of the wiring: fail closed unless buildPrInfo asked
+      // for statusCheckRollup, so the test breaks if that field is dropped from
+      // the --json query rather than passing on the unconditional fixture below.
+      const fields = String(args[args.indexOf("--json") + 1]).split(",");
+      if (!fields.includes("statusCheckRollup")) throw new Error("stub: --json did not request statusCheckRollup");
+      return JSON.stringify(rollupPr(mergeStateStatus, statusCheckRollup));
+    }
+    throw new Error(`stub: unexpected gh ${args.join(" ")}`);
+  };
+  await runCli(["--pr", "42", "--repo", ROLLUP_REPO, ...extraArgs], {
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    gh,
+    readback: () => { throw new Error("stub: no handoff or gate readback"); },
+  });
+  return { stdout };
+}
+
+// A real process run with a gh on PATH, so the gate detector child fails for real.
+async function spawnPrInfo(extraArgs = []) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "info-test-unstable-"));
   initGitFixture(tmpDir);
   await writeFile(path.join(tmpDir, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
-  const repoSlug = "test-owner/test-repo";
-  const prNumber = 42;
   const ghPath = path.join(tmpDir, "gh");
   const ghScript = [
     "#!/usr/bin/env node",
     "const args = process.argv.slice(2);",
-    `const rules = ${JSON.stringify(rules)};`,
-    `if (args[0] === "api" && args[1] === "repos/${repoSlug}/rules/branches/main?per_page=100" && rules !== null) {`,
-    `  process.stdout.write(JSON.stringify(rules) + "\\n");`,
+    `if (args[0] === "api" && args[1] === "repos/${ROLLUP_REPO}/rules/branches/main?per_page=100") {`,
+    `  process.stdout.write("[]\\n");`,
     `  process.exit(0);`,
     `}`,
-    `if (args[0] === "pr" && args[1] === "view" && parseInt(args[2]) === ${prNumber}) {`,
-    // Guard the REQUEST half of the wiring: fail closed unless buildPrInfo asked
-    // for statusCheckRollup, so the test breaks if that field is dropped from
-    // the --json query rather than passing on the unconditional fixture below.
-    `  const jsonIdx = args.indexOf("--json");`,
-    `  const fields = jsonIdx >= 0 ? String(args[jsonIdx + 1] || "").split(",") : [];`,
-    `  if (!fields.includes("statusCheckRollup")) {`,
-    `    process.stderr.write("stub: --json did not request statusCheckRollup\\n");`,
-    `    process.exit(3);`,
-    `  }`,
-    `  process.stdout.write(JSON.stringify({`,
-    `    number: ${prNumber}, title: "Unstable PR", body: "", state: "OPEN", isDraft: false,`,
-    `    headRefName: "feature-branch", baseRefName: "main", author: { login: "testuser" }, mergedAt: null,`,
-    `    mergeable: "MERGEABLE", mergeStateStatus: ${JSON.stringify(mergeStateStatus)},`,
-    `    statusCheckRollup: ${JSON.stringify(statusCheckRollup)},`,
-    `    url: "https://github.com/${repoSlug}/pull/${prNumber}", reviewRequests: []`,
-    `  }) + "\\n");`,
+    `if (args[0] === "pr" && args[1] === "view" && args[2] === "42") {`,
+    `  process.stdout.write(${JSON.stringify(JSON.stringify(rollupPr("CLEAN", [])))} + "\\n");`,
     `  process.exit(0);`,
     `}`,
     `process.exit(1);`,
   ].join("\n");
   await writeFile(ghPath, ghScript);
-  await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
+  chmodSync(ghPath, 0o755);
   try {
-    const { code, stdout, stderr } = await runNode(["--pr", String(prNumber), "--repo", repoSlug, ...extraArgs], {
+    return await runNode(["--pr", "42", "--repo", ROLLUP_REPO, ...extraArgs], {
       env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
       cwd: tmpDir,
     });
-    return { code, stdout, stderr };
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
 }
 
 test("info.mjs --pr labels a benign UNSTABLE (gate-evidence green, only superseded job cancellations) as MERGEABLE", async () => {
-  const { code, stdout } = await runPrInfoWithRollup("UNSTABLE", [
+  const { stdout } = await runPrInfoWithRollup("UNSTABLE", [
     { context: "gate-evidence", state: "SUCCESS" },
     { name: "gate-evidence-runner", status: "COMPLETED", conclusion: "CANCELLED" },
     { name: "gate-evidence-reporter", status: "COMPLETED", conclusion: "CANCELLED" },
     { name: "verify", status: "COMPLETED", conclusion: "SUCCESS" },
   ]);
-  assert.equal(code, 0);
   assert.match(stdout, /Mergeable: .*MERGEABLE \(UNSTABLE — benign/);
 });
 
 test("info.mjs --pr labels a non-benign UNSTABLE (a real failing check) for investigation", async () => {
-  const { code, stdout } = await runPrInfoWithRollup("UNSTABLE", [
+  const { stdout } = await runPrInfoWithRollup("UNSTABLE", [
     { context: "gate-evidence", state: "SUCCESS" },
     { name: "verify", status: "COMPLETED", conclusion: "FAILURE" },
   ]);
-  assert.equal(code, 0);
   assert.match(stdout, /Mergeable: .*UNSTABLE — .*investigate before merge/);
 });
 
@@ -549,8 +562,7 @@ test("formatPrSummary keeps the observed CI state beside a missing required chec
 });
 
 test("info.mjs --pr names a missing ruleset-required check and the operator approval instead of CI success", async () => {
-  const { code, stdout } = await runPrInfoWithRollup("BLOCKED", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, MAIN_RULESET);
-  assert.equal(code, 0);
+  const { stdout } = await runPrInfoWithRollup("BLOCKED", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, MAIN_RULESET);
   // The handoff subprocess fails under the gh stub, so no snapshot CI line renders.
   assert.match(stdout, /Required checks: not reported at head: gate-evidence/);
   assert.doesNotMatch(stdout, /CI success/);
@@ -560,35 +572,30 @@ test("info.mjs --pr names a missing ruleset-required check and the operator appr
 
 test("info.mjs --pr --json emits the branchRules projection", async () => {
   const resolved = await runPrInfoWithRollup("BLOCKED", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, MAIN_RULESET, ["--json"]);
-  assert.equal(resolved.code, 0);
   const { branchRules } = JSON.parse(resolved.stdout);
   assert.equal(branchRules.resolved, true);
   assert.deepEqual(branchRules.missingRequiredChecks, ["gate-evidence"]);
   const failed = await runPrInfoWithRollup("CLEAN", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, null, ["--json"]);
-  assert.equal(failed.code, 0);
   assert.equal(JSON.parse(failed.stdout).branchRules.resolved, false);
 });
 
 test("info.mjs --pr renders no Operator blocker line when the merge state is not BLOCKED", async () => {
   const withGateEvidence = [...GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, { context: "gate-evidence", state: "SUCCESS" }];
-  const { code, stdout } = await runPrInfoWithRollup("CLEAN", withGateEvidence, MAIN_RULESET);
-  assert.equal(code, 0);
+  const { stdout } = await runPrInfoWithRollup("CLEAN", withGateEvidence, MAIN_RULESET);
   assert.doesNotMatch(stdout, /Operator blocker/);
 });
 
 test("info.mjs --pr keeps a real failure visible beside a missing ruleset-required check", async () => {
-  const { code, stdout } = await runPrInfoWithRollup("UNSTABLE", [
+  const { stdout } = await runPrInfoWithRollup("UNSTABLE", [
     { name: "verify", status: "COMPLETED", conclusion: "FAILURE" },
   ], MAIN_RULESET);
-  assert.equal(code, 0);
   // Only the Mergeable line carries the failure here: the handoff subprocess
   // fails under the gh stub, so no snapshot CI line renders.
   assert.match(stdout, /Mergeable: ⏳ BLOCKED \(UNSTABLE\) — ruleset-required check\(s\) not reported: gate-evidence; .*investigate before merge/);
 });
 
 test("info.mjs --pr reports an incomplete projection when the ruleset lookup fails", async () => {
-  const { code, stdout } = await runPrInfoWithRollup("CLEAN", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, null);
-  assert.equal(code, 0);
+  const { stdout } = await runPrInfoWithRollup("CLEAN", GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, null);
   assert.match(stdout, /Mergeable: .*INCOMPLETE/);
   assert.doesNotMatch(stdout, /✅ MERGEABLE/);
 });
@@ -1036,11 +1043,11 @@ test("info.mjs --pr reports a timed-out or non-JSON gate readback as gate.error"
 });
 
 test("info.mjs --pr exits 0 with Gate: unavailable and gate.error when the detector child fails", async () => {
-  const text = await runPrInfoWithRollup("CLEAN", []);
+  const text = await spawnPrInfo();
   assert.equal(text.code, 0, text.stderr);
   assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mjs.*\)$/m);
   assert.doesNotMatch(text.stdout, /Next:/);
-  const json = await runPrInfoWithRollup("CLEAN", [], [], ["--json"]);
+  const json = await spawnPrInfo(["--json"]);
   assert.equal(json.code, 0, json.stderr);
   assert.match(JSON.parse(json.stdout).gate.error, /detect-pr-gate-coordination-state/);
 });
