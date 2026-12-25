@@ -89,6 +89,7 @@ All notable changes to this project will be documented in this file.
 - The judge remedy for added scope removes the addition, after a search of its callers, and a PR description edit is no remedy (#3128)
 - The `holistic` reviewer reads each spec row literally and reports missing, unapplied or weakened phrases (#3128)
 - Pi needs pi-subagents 0.91.0 or later and Pi 1.2.0 or later. Install pi-subagents with `pi install npm:pi-subagents@0.91.0` and restart Pi (#4503)
+- `gate write-findings-log` drops `--provenance` and `--emit-plan` and takes fan-out provenance only from the keyed fan-in ledger (#2526)
 
 ### Fixed
 
