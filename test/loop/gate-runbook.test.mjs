@@ -444,6 +444,7 @@ test("the second-model wrapper runs once per round, only in the draft_gate secti
   // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
   assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
   assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery` command; name an exit 2 `error` in the result\./);
+  assert.match(source, /\nsecondModelError: step 10b, if present\n/);
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {

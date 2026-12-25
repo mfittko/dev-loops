@@ -1523,8 +1523,8 @@ function assertUntriered(artifact, message) {
   assert.ok(artifact.resolvedAngles.includes("docs"), `${message}: expected a non-tier angle (docs) in ${JSON.stringify(artifact.resolvedAngles)}`);
 }
 
-test("CLI derives gate:full from live PR labels: unlabelled PR applies the tier, labelled PR gets the untriered set", async () => {
-  for (const [labels, expectTier] of [[[], true], [[{ name: "gate:full" }], false]]) {
+test("CLI derives gate:full from live PR labels: unlabelled and gate:adversarial PRs apply the tier, gate:full gets the untriered set", async () => {
+  for (const [labels, expectTier] of [[[], true], [[{ name: "gate:adversarial" }], true], [[{ name: "gate:full" }], false]]) {
     const { repoRoot, baseSha, headSha } = await makeDocsOnlyDiffRepo();
     try {
       await writeDraftDevLoops(repoRoot, { tiers: DOCS_TIER });

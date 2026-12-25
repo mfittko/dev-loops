@@ -95,7 +95,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 Return the typed observation, not the result, when: step 0 finds no dispatch tool (`FANOUT_UNAVAILABLE`); the head changed (step 1 or a script); step 2 repeats `trusted_base_fetch_failed` at `pre_approval_gate`; the emitter refuses `ci_not_green`; a dispatch fails with a hard 4xx or a capacity error (`dispatch_escalated`: role `review`/`judge`, gate, head, verbatim error); a join returns `units_stalled` or `round_retired`; a step 10 stop; gate prior-heads exits non-zero; the judge or `judge-pass` fails twice; `judge-pass` returns `humanDecisionRequired`. A script refusal with a `recovery` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names `operator`, or recurs. Step 2 alone governs an incomplete validation result: do not apply this rule to its recovery. Exception (`GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION`): when a posted-verdict retirement refusal names `operator` and the posted verdict at the current head is blocked with `blockedBy` holding only `unticked_checkboxes`, `ci` or both (no findings and no `size_budget` cause), run its `retire-gate-round.mjs` command once and re-run the refused step once. Hand back every other `operator` recovery. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
-For a script path or its flags, read the [catalog](../../skills/docs/command-catalog.md) before you run `--help`.
+Read the [catalog](../../skills/docs/command-catalog.md) before `--help`.
 
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). Give a delegated author the contract's resolved path.
 
@@ -127,4 +127,5 @@ actList: $A/act-list.json
 specAuthorityIdentity: $G/$GATE-$H.spec-identity.json
 judgeSummary: act/defer/reject counts; scopeDrift; one line per act item (severity, angle, fingerprint, remedy)
 overridden, questions: from judge-pass, if present
+secondModelError: step 10b, if present
 ```
