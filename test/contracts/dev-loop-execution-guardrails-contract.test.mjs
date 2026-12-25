@@ -146,8 +146,8 @@ test("dev-loop agent contract broadens the blocking-wait invariant to CI/Copilot
   );
   assert.match(
     agent,
-    /blocking dispatch \(`async: false`\) or one `bg_wait` nonBlocking subscription/,
-    "subagent children should route to a blocking dispatch or bg_wait subscription",
+    /blocking dispatch \(`async: false`\) or one blocking `subagent_wait` call/,
+    "subagent children should route to a blocking dispatch or subagent_wait call",
   );
   // AC2: merge + retrospective + issue creation stated as orchestrator-owned; child emits findings and stops at approval.
   assert.match(
