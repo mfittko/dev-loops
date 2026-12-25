@@ -31,9 +31,8 @@ export function assertWritableBody(body, source, allowEmptyBody = false, remedy 
  * needs: read the file (or stdin, when `allowStdin` and `bodyFile === "-"`)
  * and FAIL CLOSED (throw) on an empty/whitespace-only result, so a blank or
  * unreadable `--body-file` can never silently clear a PR/comment body. When
- * `bodyFile` is absent, `body` is returned unchanged (no emptiness check -
- * callers that must reject an empty inline `--body` do that themselves,
- * since not every caller enforces it).
+ * `bodyFile` is absent, `body` is returned unchanged; a defined inline `body`
+ * gets the same empty and `null` refusal unless `allowEmptyBody` is set.
  *
  * @param {object} input
  * @param {string} [input.body] - inline body value, returned as-is when no bodyFile
@@ -252,10 +251,7 @@ export async function updateIssueComment({ repo, commentId, body }, { env = proc
     ["api", "-X", "PATCH", `repos/${repo}/issues/comments/${commentId}`, "-f", `body=${body}`],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh api PATCH issues/comments failed: ${detail}`);
-  }
+  assertGhSuccess(result, "gh api PATCH issues/comments");
   const payload = parseJsonText(result.stdout);
   const commentUrl = typeof payload?.html_url === "string" && payload.html_url.trim().length > 0
     ? payload.html_url.trim()

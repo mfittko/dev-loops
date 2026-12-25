@@ -19,8 +19,9 @@ export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, up
  * of duplicating gh-command construction. The CLI scripts keep their own
  * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list `gh`
  * calls and `./issue-writes.mjs` the create, edit and comment writes; this
- * module re-exports them, applies the comment reference guard before the post,
- * normalizes the list, and owns the linked-PR and ownership reads. Mirrors the
+ * module re-exports the create, edit and comment-edit writes, wraps the comment
+ * post in `commentIssue` with the reference guard, normalizes the list, and owns
+ * the linked-PR and ownership reads. Mirrors the
  * existing `../projects/move-queue-item.mjs` /
  * `../projects/list-queue-items.mjs` split (core logic + thin CLI wrapper).
  */
