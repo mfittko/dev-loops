@@ -294,7 +294,8 @@ function optionalPeersOf(pkg) {
 // `^`-anchor with `m` also means only the FIRST import on a physical line is
 // seen, so a compact `import{a}from"x";import{b}from"y";` under-reports; the
 // shipped tree has no such line outside the vendored bundle (itself skipped).
-const STATIC_SPECIFIER_RE = /^[ \t]*(?:import\s*(?:[\w$*,{}\s]*?\bfrom\s*)?|export\s*[\w$*,{}\s]*?\bfrom\s*)["']([^"']+)["']/gm;
+// The lookahead skips `import type`/`export type` statements: they are erased at load.
+const STATIC_SPECIFIER_RE = /^[ \t]*(?!(?:import|export)\s+type\s*[{*])(?:import\s*(?:[\w$*,{}\s]*?\bfrom\s*)?|export\s*[\w$*,{}\s]*?\bfrom\s*)["']([^"']+)["']/gm;
 
 test("shipped files never statically import an optional peer dependency", async () => {
   const repoRootUrl = new URL("../../", import.meta.url);
@@ -501,6 +502,10 @@ test("STATIC_SPECIFIER_RE catches every static form and no dynamic one", () => {
   assert.deepEqual(specifiers('  importPlaywright = () => import("@playwright/test")'), []);
   // A string that merely looks like one must not match.
   assert.deepEqual(specifiers('export default "@playwright/test";'), []);
+
+  // Type-only statements are erased when the file loads.
+  assert.deepEqual(specifiers('import type { A } from "@playwright/test";'), []);
+  assert.deepEqual(specifiers('export type { A } from "@playwright/test";'), []);
 
   // Multi-line binding lists, including the re-export twin — the dominant
   // multi-name style in this tree, and the shape a future dependency arrives
