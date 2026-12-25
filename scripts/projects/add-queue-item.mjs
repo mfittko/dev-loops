@@ -3,7 +3,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
 import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { runPickupRefinementGate } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { ghGraphql } from "@dev-loops/core/github/gh";
@@ -411,6 +411,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   }
   if (args.help) {
     stdout.write(USAGE);
+    return;
+  }
+  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
 

@@ -154,8 +154,8 @@ Every command of this route runs with the round's checkout as the launcher root 
    write the durable ledger through `node scripts/github/write-gate-findings-log.mjs` with
    `--findings-file <ledger-out-path> --execution-mode fanout_fanin`, plus
    `--judge-verdict <path> --spec-authority <identity-path>` on a judged round.
-   The writer derives provenance from the keyed
-   fan-in ledger (pass no `--emit-plan` or `--provenance`). Then `node
+   The writer takes provenance from the keyed
+   fan-in ledger only. Then `node
    scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
    --gate review --head-sha <sha> --findings-ledger <path> [--judge-spec-source <source> [--judge-unavailable-reason <reason>]] --submit <mode> [--auto]
    [...]` posts the SINGLE visible PR review surface

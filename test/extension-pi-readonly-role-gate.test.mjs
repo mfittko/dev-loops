@@ -338,6 +338,11 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["subagent_launch", { agent: "scout", sessionDir: "$HOME/.config/dev-loops/merge-approvals" }],
       ["powershell", { command: "pi -p hi" }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
+    for (const toolName of ["bash", "powershell"]) {
+      const { reason } = await call(tag(role), toolName, { command: "pi -p hi" });
+      assert.equal(reason.split("\n").at(-1), withHookMarker("SUBAGENT_HARNESS_CLI", "").slice(1), `${role} ${toolName}`);
+      assert.match(reason.split("\n").at(-1), /^policy-hook: SUBAGENT_HARNESS_CLI; compliant form: skip the command/);
+    }
     assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: false }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: "notes.md" }), { block: false }, role);
@@ -345,6 +350,19 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
   assert.deepEqual(await call("base prompt", "write", { path: file, content: "x" }), { block: false });
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
 });
+
+for (const toolName of ["subagent_resume", "subagent_workflow"]) {
+  test(`a tagged role cannot name the approval directory as an output or session path of ${toolName}`, async () => {
+    const handler = toolCallHandler();
+    const call = (input) => handler({ toolName, input }, { getSystemPrompt: () => tag("developer"), cwd: os.tmpdir() });
+    const owner = path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner");
+    for (const input of [
+      { options: { output: path.join(owner, "a".repeat(32)) } },
+      { options: { sessionDir: owner } },
+    ]) assert.equal((await call(input)).block, true, JSON.stringify(input));
+    assert.deepEqual(await call({ options: { output: "notes.md" } }), { block: false });
+  });
+}
 
 test("a tagged role cannot run a shell command from inside the approval directory", async () => {
   const handler = toolCallHandler();

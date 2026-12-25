@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { initGitFixture, makeGhMock, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, mergeBaseBranch, rewrittenCommit, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
 
 import {
   buildMeritRationale,
@@ -2413,46 +2413,52 @@ test("a prior-ledger act with remedyKind evidence_only is replied to and resolve
 });
 
 // A full-phase fix pass resolves no thread, so a later round that judged the fix closes the prior-round code act thread.
-// repoRoot becomes a git repo with commit A (the act round) and its descendant B (the current head); the prior act ledger sits at priorHead.
+// repoRoot becomes a git repo with commit A (the act round); `history` then builds the current head B ("fix" = a PR commit, "merge" = a
+// base merge). M is the head after the first step. The prior act ledger sits at priorHead: A, B, R (a rewritten commit) or X (not in the repo).
 const FIXED_ACT_FINDING = { severity: "worth-fixing-now", angle: "perf", summary: "stale cache not invalidated" };
 const FRESH_PERF = { perAngle: [{ angle: "perf", reviewer: "review-a" }] };
 
 // carried: { from: "A" | "M", verdict, midFindings } carries the angle from the act head A or from a middle head M whose
 // clean ledger sits between the act ledger and the current head (the PR 3846 shape, ADR 3852).
-const MID_HEAD = "d".repeat(40);
-
-async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false, gate = "draft_gate", angle, carried, sameHeadAct = false }, check) {
+async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false, gate = "draft_gate", angle, carried, sameHeadAct = false, history = carried?.from === "M" ? ["fix", "fix"] : ["fix"] }, check) {
   const actFinding = angle ? { ...FIXED_ACT_FINDING, angle } : FIXED_ACT_FINDING;
   if (angle) provenance = { perAngle: [{ angle, reviewer: "review-a" }] };
   const thread = threads ?? [openWfnThread({ commentId: 6004, fp: fingerprintFinding(actFinding), angle })];
+  const replyIncludes = ["did not raise it again", ...(check.replyIncludes ?? [])];
   await withLedgerFile(makeLedger({ gate }), (ledgerPath) => withGhStub(
     [
       ...roundEntries({ issueComments: roundHistory(gate, 4), threads: thread }),
-      ...(check.closes ? [{ ...postReplyEntry(6004, { id: 7004 }), assertStdinIncludes: ["did not raise it again", ...(check.replyIncludes ?? [])] }, resolveThreadEntry("THREAD_D")] : []),
+      ...(check.closes ? [{ ...postReplyEntry(6004, { id: 7004 }), assertStdinIncludes: replyIncludes }, resolveThreadEntry("THREAD_D")] : []),
       // Another disposition pass (evidence-only or reject) closes the thread; the fixed-act pass must not.
       ...(check.otherPassCloses ? [postReplyEntry(6004, { id: 7004 }), resolveThreadEntry("THREAD_D")] : []),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       initGitFixture(repoRoot);
       const a = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
-      const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+      const heads = history.map((step) => {
+        if (step === "merge") mergeBaseBranch(repoRoot);
+        else runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", step]);
+        return runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+      });
+      const b = heads.at(-1);
+      const m = heads[0];
+      if (check.repliesWithMidHead) replyIncludes.push(`head ${m}`);
       if (carried) {
-        const entry = { angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : MID_HEAD, carriedVerdict: carried.verdict ?? "clean" };
+        const entry = { angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : m, carriedVerdict: carried.verdict ?? "clean" };
         const fresh = { angle: entry.angle, reviewer: "review-a" };
         provenance = { perAngle: [...(carried.afterFresh ? [fresh, entry] : carried.beforeFresh ? [entry, fresh] : [entry]), ...(carried.extra ?? [])] };
       }
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
       await mkdir(findingsDir, { recursive: true });
-      const headOf = { A: a, B: b, X: "c".repeat(40), none: undefined }[priorHead];
+      const headOf = { A: a, B: b, R: rewrittenCommit(repoRoot), X: "c".repeat(40), none: undefined }[priorHead];
       await writeFile(
         path.join(findingsDir, `${gate}-${a}.json`),
         JSON.stringify({ repo: REPO, pr: PR, gate, headSha: headOf, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [{ ...actFinding, judgeDisposition: "act", judgeRationale: "fix it", ...priorFinding }], ...priorExtra }),
         "utf8",
       );
       if (carried?.from === "M") {
-        await writeFile(path.join(findingsDir, `${gate}-${MID_HEAD}.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: MID_HEAD, verdict: "clean", loggedAt: "2026-09-11T00:00:00.000Z", findings: carried.midFindings ?? [] }), "utf8");
+        await writeFile(path.join(findingsDir, `${gate}-${m}.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: m, verdict: "clean", loggedAt: "2026-09-11T00:00:00.000Z", findings: carried.midFindings ?? [] }), "utf8");
       }
       if (sameHeadAct) {
         await writeFile(path.join(findingsDir, `${gate}-${b}.round-1.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: b, verdict: "findings_present", loggedAt: "2026-09-12T00:00:00.000Z", findings: [{ ...actFinding, judgeDisposition: "act", judgeRationale: "fix it" }] }), "utf8");
@@ -2637,7 +2643,35 @@ test("a prior-ledger code act of a pre_approval_gate round is replied to and res
 });
 
 test("a prior-ledger code act at a head that is no ancestor of the current head (after a rebase) is replied to and resolved", async () => {
-  await fixedActCase({ priorHead: "X" }, closesWith(1));
+  await fixedActCase({ priorHead: "R" }, closesWith(1));
+});
+
+const leavesOpenWithoutFailure = { closes: false, assert: (result) => { closesWith(0).assert(result); assert.deepEqual(result.dispositionFailures ?? [], []); } };
+
+test("the fixed-act close leaves a thread open when only a base merge follows the act head", async () => {
+  await fixedActCase({ history: ["merge"] }, leavesOpenWithoutFailure);
+});
+
+test("the fixed-act close resolves a thread when a PR commit is followed by a base merge", async () => {
+  await fixedActCase({ history: ["fix", "merge"] }, closesWith(1));
+});
+
+test("the fixed-act close resolves a thread when a base merge is followed by a PR commit", async () => {
+  await fixedActCase({ history: ["merge", "fix"] }, closesWith(1));
+});
+
+test("the fixed-act close leaves a carried-clean thread open when only a base merge precedes the carried head", async () => {
+  await fixedActCase({ verdict: "clean", carried: { from: "M" }, history: ["merge", "fix"] }, leavesOpenWithoutFailure);
+});
+
+test("the fixed-act close leaves a thread open and records the fetch recovery when git cannot read the range", async () => {
+  await fixedActCase({ priorHead: "X" }, {
+    closes: false,
+    assert: (result) => {
+      closesWith(0).assert(result);
+      assert.match(result.dispositionFailures[0].error, /cannot read the range c{40}\.\.[0-9a-f]{40}.*git fetch origin c{40} [0-9a-f]{40}.*run the same close again/);
+    },
+  });
 });
 
 const FIXED_ACT_LEAVE_OPEN = [
@@ -2659,7 +2693,7 @@ for (const [name, options, otherPassCloses = false] of FIXED_ACT_LEAVE_OPEN) {
 
 // ADR 3852: an angle carried clean from a head after the act round counts as reviewed at that head.
 test("the fixed-act close resolves a thread whose angle the clean round carried clean from a later head, and the reply names that head", async () => {
-  await fixedActCase({ verdict: "clean", carried: { from: "M" } }, { ...closesWith(1), replyIncludes: [`head ${MID_HEAD}`] });
+  await fixedActCase({ verdict: "clean", carried: { from: "M" } }, { ...closesWith(1), repliesWithMidHead: true });
 });
 
 // A carried entry after a fresh entry for the same angle never overwrites the fresh review head: the mid ledger acts on the fingerprint, so an overwrite would keep the thread open.

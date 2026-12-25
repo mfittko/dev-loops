@@ -15,7 +15,7 @@ const waveRule = () => block("GATE-EXEC-WAVE-JOIN");
 
 test("the join rule is defined once and keeps the Pi blocking join", async () => {
   assert.equal((await readRepo(GATE_DOC)).split("rule: GATE-EXEC-HARNESS-JOIN").length - 1, 1);
-  assert.match(await rule(), /Pi: .*`async: false`.*`runs\.all`.*`bg_wait`/);
+  assert.match(await rule(), /Pi: .*`async: false`.*`runs\.all`.*`subagent_wait\(\{ all: true, stopOnAttention: false \}\)`.*repeats.*still runs/);
 });
 
 test("the parent-edge rule joins the --review judge with a foreground wait and holds no in-round wave step", async () => {
@@ -63,7 +63,15 @@ test("the gate coordinator names the command on Claude Code and does not require
     assert.match(text, /gate wait-for-units/);
     assert.match(text, /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate wait-for-units --emit-plan "\$G\/\$GATE-\$H\.emit-plan\.json" --unit <scope> --timeout 540`/);
     assert.match(text, /in the foreground, with an explicit `--timeout`/);
-    assert.doesNotMatch(text, /async: false|bg_wait/);
+    assert.doesNotMatch(text, /subagent_wait/);
+  }
+});
+
+test("the Pi wave surfaces send a workflow file and name no removed tool", async () => {
+  for (const file of ["skills/dev-loop/SKILL.md", GATE_DOC]) {
+    const text = await readRepo(file);
+    assert.match(text, /subagent_workflow\(\{ file/);
+    assert.doesNotMatch(text, /bg_wait|subagent_supervisor|workflowScriptPath/);
   }
 });
 

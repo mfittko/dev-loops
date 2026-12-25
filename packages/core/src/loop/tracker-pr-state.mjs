@@ -132,35 +132,7 @@ function hasCleanVisibleCurrentHeadDraftGate(snapshot) {
 
 
 function normalizeBooleanLike(value) {
-  if (typeof value === "boolean") {
-    return value;
-  }
-
-  if (typeof value === "number") {
-    if (value === 1) {
-      return true;
-    }
-
-    if (value === 0) {
-      return false;
-    }
-
-    return false;
-  }
-
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-
-    if (normalized === "true" || normalized === "1") {
-      return true;
-    }
-
-    if (normalized === "false" || normalized === "0" || normalized.length === 0) {
-      return false;
-    }
-  }
-
-  return false;
+  return value === true || value === 1 || (typeof value === "string" && ["true", "1"].includes(value.trim().toLowerCase()));
 }
 
 /** Recommended next action for each state. */
@@ -217,10 +189,7 @@ export function normalizeTrackerPrSnapshot(raw) {
 
   return {
     trackerItemExists,
-    trackerItemId:
-      trackerItemExists && typeof raw.trackerItemId === "string" && raw.trackerItemId.trim().length > 0
-        ? raw.trackerItemId.trim()
-        : null,
+    trackerItemId: trackerItemExists ? trimmedOrNull(raw.trackerItemId) : null,
     prExists,
     prNumber,
     prDraft: normalizeBooleanLike(raw.prDraft),

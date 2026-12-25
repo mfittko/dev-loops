@@ -1,13 +1,11 @@
 /**
  * Operator decision record (OPERATOR-DECISION-RECORDER): the pure comment builder, header parser and
- * answer-file validator behind `dev-loops decision record`. Slice 1 writes the record-only kinds
+ * answer-file validator behind `dev-loops decision record`. It writes the record-only kinds
  * (`accept`, `exempt`, `defer`); no gate reads them as evidence. Pure; no I/O.
  */
 import { createHash } from "node:crypto";
 
 export const RECORD_ONLY_KINDS = Object.freeze(["accept", "exempt", "defer"]);
-// Kinds the design names but a later slice writes; the recorder refuses them until then.
-export const LATER_SLICE_KINDS = Object.freeze(["approve-merge", "adr-allow", "copilot-disposition"]);
 
 const HEAD_RE = /^[0-9a-f]{40}$/u;
 const HEADER_RE = /^<!-- dev-loops:operator-decision kind=([a-z-]+) target=(pr|issue)-(\d+) head=([0-9a-f]{40}|none) answer-sha256=([0-9a-f]{64}) -->$/u;
@@ -18,11 +16,10 @@ const REASON_LINES = Object.freeze({
   defer: "Operator decision: defer (record only; the judge disposition is unchanged).",
 });
 
-/** Throws for an unknown kind or a kind a later slice writes. */
+/** Throws for an unknown kind. */
 export function assertSupportedKind(kind) {
   if (RECORD_ONLY_KINDS.includes(kind)) return kind;
-  if (LATER_SLICE_KINDS.includes(kind)) throw new Error(`--kind ${kind} is not yet supported by the decision recorder (it writes accept, exempt and defer)`);
-  throw new Error(`--kind must be one of ${[...RECORD_ONLY_KINDS, ...LATER_SLICE_KINDS].join(", ")}; got ${JSON.stringify(kind)}`);
+  throw new Error(`--kind must be one of ${RECORD_ONLY_KINDS.join(", ")}; got ${JSON.stringify(kind)}`);
 }
 
 /** Parse the operator answer file: JSON with non-empty string `question`, `option` and `answer`. Throws on any other shape. */

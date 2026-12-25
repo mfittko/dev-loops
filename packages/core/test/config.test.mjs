@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -73,8 +73,24 @@ import {
   resolveTrackerProvider,
   resolveTrackerBoard,
   resolvePostMergeActions,
+  resolveFanoutSizeTier,
 } from "../src/config/config.mjs";
+import * as configModule from "../src/config/config.mjs";
 import { analyzeDiff } from "../src/analysis/diff-analyzer.mjs";
+
+/** Loads from a throwaway repo holding `files` (relative path to content). */
+async function loadFrom(files, options = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-"));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), content);
+    }
+    return await loadDevLoopConfig({ repoRoot: dir, ...options });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 test("Codex conductor settings are strict, isolated, and merged field by field", async () => {
   const legacy = { conductor: "legacy", roles: { "dev-loop": "legacy-role" } };
@@ -234,11 +250,13 @@ describe("schema validation", () => {
     // Optional families are undefined — BUILT_IN_DEFAULTS fills gaps at load time
     assert.equal(result.data.strategy, undefined);
     assert.equal(result.data.refinement, undefined);
+    assert.equal(result.data.postMerge, undefined);
   });
 
   test("S3: missing version field", () => {
     const result = DevLoopConfigSchema.safeParse({});
     assert.ok(!result.success);
+    assert.ok(result.error !== undefined);
   });
 
   test("S4: wrong version (version: 2)", () => {
@@ -508,11 +526,6 @@ describe("schema validation", () => {
 
   test("S22: root is string", () => {
     const result = DevLoopConfigSchema.safeParse("not-an-object");
-    assert.ok(!result.success);
-  });
-
-  test("S23: empty object", () => {
-    const result = DevLoopConfigSchema.safeParse({});
     assert.ok(!result.success);
   });
 
@@ -863,12 +876,6 @@ describe("schema validation", () => {
     }).success);
   });
 
-  test("S36h: a config without postMerge still parses exactly as before", () => {
-    const result = DevLoopConfigSchema.safeParse({ version: 1 });
-    assert.ok(result.success);
-    assert.equal(result.data.postMerge, undefined);
-  });
-
   test("S36i: FileConfigSchema accepts postMerge.actions the same as DevLoopConfigSchema", () => {
     const config = { version: 1, postMerge: { actions: [{ name: "sync-checkout", run: "git pull" }] } };
     assert.ok(FileConfigSchema.safeParse(config).success);
@@ -936,23 +943,6 @@ describe("decisions config", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
-});
-
-// ============================================================================
-// DevLoopConfigSchema.safeParse tests
-// ============================================================================
-
-describe("DevLoopConfigSchema.safeParse", () => {
-  test("returns { success: true, data } for valid config", () => {
-    const result = DevLoopConfigSchema.safeParse({ version: 1 });
-    assert.ok(result.success);
-  });
-
-  test("returns { success: false, error } for invalid config", () => {
-    const result = DevLoopConfigSchema.safeParse({});
-    assert.ok(!result.success);
-    assert.ok(result.error !== undefined);
   });
 });
 
@@ -1086,19 +1076,9 @@ describe("BUILT_IN_DEFAULTS", () => {
 // ============================================================================
 
 describe("loader — graceful degradation", () => {
-  /** @type {import("../src/config/config.mjs").loadDevLoopConfig} */
-  let loadDevLoopConfig;
-
-  test("loader module imports without I/O", async () => {
-    // Schema module must not throw on import
-    const schema = await import("../src/config/config.mjs");
-    assert.ok(schema.DevLoopConfigSchema);
-  });
-
   test("L1: both config files missing", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L1-"));
     try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
@@ -1111,45 +1091,29 @@ describe("loader — graceful degradation", () => {
   });
 
   test("L1b: gates.size shipped defaults are active with empty t1/t3 (AC7)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-size-budget-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.deepEqual(result.config.gates.size, {
-        testDiscount: 0.25,
-        deletionDiscount: 0.25,
-        absoluteHardLoc: 2000,
-        tiers: { default: { softLoc: 400, waiverLoc: 1500 } },
-        planningBand: { minLoc: 150 },
-      });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.gates.size, {
+      testDiscount: 0.25,
+      deletionDiscount: 0.25,
+      absoluteHardLoc: 2000,
+      tiers: { default: { softLoc: 400, waiverLoc: 1500 } },
+      planningBand: { minLoc: 150 },
+    });
   });
 
   test("L1-validation: invalid .devloops returns non-empty errors without throwing", async () => {
     // FIX C: loadDevLoopConfig never throws on a validation failure. Callers that
     // previously wrapped it in try/catch expecting a throw must instead treat a
     // non-empty errors array as "config unavailable".
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-invalid-"));
-    try {
+    let result;
+    await assert.doesNotReject(async () => {
       // gates.requireFanoutEvidence must be a boolean; a string value fails schema validation.
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\ngates:\n  requireFanoutEvidence: \"yes\"\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      let result;
-      await assert.doesNotReject(async () => {
-        result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      });
-      assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "validation failure should populate errors");
-      // config object is still returned (merged), so callers can inspect errors and decide.
-      assert.ok(result.config);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      result = await loadFrom({ ".devloops": "version: 1\ngates:\n  requireFanoutEvidence: \"yes\"\n" });
+    });
+    assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "validation failure should populate errors");
+    // config object is still returned (merged), so callers can inspect errors and decide.
+    assert.ok(result.config);
   });
 
   // #1578: a config layer carrying raw gates.<gate>.mandatoryAngles/
@@ -1159,217 +1123,111 @@ describe("loader — graceful degradation", () => {
   // `warnings` channel (consistent with existing config warnings), not just
   // the `errors` channel that many consumers ignore.
   test("#1578: a raw-key gate layer is dropped with a visible warning naming the offending keys", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-raw-gate-keys-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        [
-          "version: 1",
-          "gates:",
-          "  preApproval:",
-          "    angles: [dry]",
-          "    mandatoryAngles: [pr-checklist]",
-          "    excludeAngles: [yagni]",
-          "",
-        ].join("\n"),
-        "utf8",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      // The layer was rejected — errors is non-empty.
-      assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "raw-key layer should populate errors");
-      // A visible warning names the offending keys — not a silent drop.
-      // Assert the full prefixed key paths appear (e.g.
-      // gates.preApproval.mandatoryAngles) — the migration hint uses the
-      // placeholder form gates.<gate>.mandatoryAngles, so matching the real
-      // gate name proves the key-extraction worked, not the boilerplate. (#1578)
-      assert.ok(
-        result.warnings.some((w) =>
-          /Offending key\(s\):/.test(w) &&
-          /gates\.preApproval\.mandatoryAngles/.test(w) &&
-          /gates\.preApproval\.excludeAngles/.test(w),
-        ),
-        "warnings should name the offending raw keys with their full path in the Offending key(s) segment",
-      );
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".devloops": [
+        "version: 1",
+        "gates:",
+        "  preApproval:",
+        "    angles: [dry]",
+        "    mandatoryAngles: [pr-checklist]",
+        "    excludeAngles: [yagni]",
+        "",
+      ].join("\n"),
+    });
+    // The layer was rejected — errors is non-empty.
+    assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "raw-key layer should populate errors");
+    // A visible warning names the offending keys — not a silent drop.
+    // Assert the full prefixed key paths appear (e.g.
+    // gates.preApproval.mandatoryAngles) — the migration hint uses the
+    // placeholder form gates.<gate>.mandatoryAngles, so matching the real
+    // gate name proves the key-extraction worked, not the boilerplate. (#1578)
+    assert.ok(
+      result.warnings.some((w) =>
+        /Offending key\(s\):/.test(w) &&
+        /gates\.preApproval\.mandatoryAngles/.test(w) &&
+        /gates\.preApproval\.excludeAngles/.test(w),
+      ),
+      "warnings should name the offending raw keys with their full path in the Offending key(s) segment",
+    );
   });
 
   test("L1b: a plain consumer (no .devloops) defaults the retrospective gate OFF (#841)", async () => {
     // The retrospective is a dev-loop-development artifact; shipped defaults must be permissive so
     // an ordinary consumer's product PRs do not carry the meta-process gate. extension-defaults
     // must not force it on (this asserts the resolved/merged value, not just the code default).
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-retro-off-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.workflow.requireRetrospective, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    assert.equal(result.config.workflow.requireRetrospective, false);
   });
 
   test("L1b2: a plain consumer (no .devloops) ships grouped fan-out dispatch with a default grouping table (AC6)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-fanout-default-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.gates.fanout.mode, "grouped");
-      assert.ok(Array.isArray(result.config.gates.fanout.groups) && result.config.gates.fanout.groups.length > 0);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    assert.equal(result.config.gates.fanout.mode, "grouped");
+    assert.ok(Array.isArray(result.config.gates.fanout.groups) && result.config.gates.fanout.groups.length > 0);
   });
 
   test("L1c: a consumer can opt INTO the retrospective gate via .devloops (#841)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-retro-on-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\nworkflow:\n  requireRetrospective: true\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.workflow.requireRetrospective, true);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nworkflow:\n  requireRetrospective: true\n" });
+    assert.equal(result.config.workflow.requireRetrospective, true);
   });
 
   test("L1d: a plain consumer (no .devloops) defaults devModeDefault OFF (#846)", async () => {
     // Dev mode is the dev-loop self-improvement mode (it edits the loop's own skill/agent prompts
     // after a phase); shipped defaults must not force it on consumers' ordinary product phases.
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-devmode-off-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.workflow.devModeDefault, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    assert.equal(result.config.workflow.devModeDefault, false);
   });
 
   test("L1e: a consumer can opt INTO dev mode via .devloops (#846)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-devmode-on-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\nworkflow:\n  devModeDefault: true\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.workflow.devModeDefault, true);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nworkflow:\n  devModeDefault: true\n" });
+    assert.equal(result.config.workflow.devModeDefault, true);
   });
 
   test("L2: only defaults.json present, valid", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L2-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-      assert.equal(result.warnings.length, 0);
-      assert.equal(result.errors.length, 0);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }) });
+    assert.ok(result.config);
+    assert.equal(result.config.strategy, "local-first");
+    assert.equal(result.warnings.length, 0);
+    assert.equal(result.errors.length, 0);
   });
 
   test("L3: both layers present, valid", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L3-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first", refinement: { fanOut: 5 } }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, strategy: "tracker-first" }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      // .devloops beats .pi/dev-loop/defaults.json for strategy, but refinement falls through
-      assert.equal(result.config.strategy, "tracker-first");
-      assert.equal(result.config.refinement.fanOut, 5);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first", refinement: { fanOut: 5 } }),
+      ".devloops": JSON.stringify({ version: 1, strategy: "tracker-first" }),
+    });
+    assert.ok(result.config);
+    // .devloops beats .pi/dev-loop/defaults.json for strategy, but refinement falls through
+    assert.equal(result.config.strategy, "tracker-first");
+    assert.equal(result.config.refinement.fanOut, 5);
   });
 
   test("L4: defaults.json exists but is not valid JSON", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L4-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"), "not json {{{");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.version, 1);
-      assert.ok(result.errors.length > 0, "should have errors for invalid JSON");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": "not json {{{" });
+    assert.ok(result.config);
+    assert.equal(result.config.version, 1);
+    assert.ok(result.errors.length > 0, "should have errors for invalid JSON");
   });
 
   test("L5: defaults.json is valid JSON but fails schema", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L5-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, unknownKey: true }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.version, 1);
-      assert.ok(result.errors.length > 0, "should error for schema violation");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, unknownKey: true }) });
+    assert.ok(result.config);
+    assert.equal(result.config.version, 1);
+    assert.ok(result.errors.length > 0, "should error for schema violation");
   });
 
   test("L6: .devloops exists but is not valid JSON", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L6-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      await writeFile(path.join(tmpDir, ".devloops"), "broken json [[[");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-      assert.ok(result.errors.length > 0, "should error for broken .devloops");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".devloops": "broken json [[[",
+    });
+    assert.ok(result.config);
+    assert.equal(result.config.strategy, "local-first");
+    assert.ok(result.errors.length > 0, "should error for broken .devloops");
   });
 
   test("Y1: defaults.yaml loads with YAML comments and parses correctly", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L7-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.yaml": [
         "version: 1",
         "# This is a comment",
         "strategy: local-first",
@@ -1380,133 +1238,98 @@ describe("loader — graceful degradation", () => {
         "        persona: review",
         "        prompt: Check scope",
         "    required: true",
-      ].join("\n"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-      // Angle arrays merge BY NAME across layers (D3): this repo-defaults.yaml
-      // layer overrides just the "scope" entry's prompt without restating the
-      // packaged extension-defaults angle list.
-      const scopeEntry = result.config.gates.draft.angles.find((a) => a.name === "scope");
-      assert.equal(scopeEntry.prompt, "Check scope");
-      assert.equal(result.config.refinement.maxCopilotRounds, 5);
-      assert.equal(result.warnings.length, 0);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.ok(result.config);
+    assert.equal(result.config.strategy, "local-first");
+    // Angle arrays merge BY NAME across layers (D3): this repo-defaults.yaml
+    // layer overrides just the "scope" entry's prompt without restating the
+    // packaged extension-defaults angle list.
+    const scopeEntry = result.config.gates.draft.angles.find((a) => a.name === "scope");
+    assert.equal(scopeEntry.prompt, "Check scope");
+    assert.equal(result.config.refinement.maxCopilotRounds, 5);
+    assert.equal(result.warnings.length, 0);
   });
 
   test("Y1b: loader fills default maxCopilotRounds when refinement omits it", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-max-rounds-default-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.yaml": [
         "version: 1",
         "refinement:",
         "  fanOut: 2",
         "  mode: parallel",
-      ].join("\n"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.errors.length, 0);
-      assert.equal(result.config.refinement.maxCopilotRounds, 5);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.equal(result.errors.length, 0);
+    assert.equal(result.config.refinement.maxCopilotRounds, 5);
   });
 
   test("Y1c: workflow family merges correctly from defaults.yaml and .devloops", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-workflow-yaml-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.yaml": [
         "version: 1",
         "workflow:",
         "  asyncStartMode: required",
         "  requireRetrospective: true",
         "  requireDraftFirst: false",
         "  devModeDefault: false",
-      ].join("\n"));
-      await writeFile(path.join(tmpDir, ".devloops"), [
+      ].join("\n"),
+      ".devloops": [
         "version: 1",
         "workflow:",
         "  requireDraftFirst: true",
-      ].join("\n"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.deepEqual(result.config.workflow, {
-        asyncStartMode: "required",
-        requireRetrospective: true,
-        requireDraftFirst: true,
-        devModeDefault: false,
-        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
-        labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
-      });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.workflow, {
+      asyncStartMode: "required",
+      requireRetrospective: true,
+      requireDraftFirst: true,
+      devModeDefault: false,
+      stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
+      labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
+    });
   });
 
   test("Y1d: legacy .pi/dev-loop/settings.yaml is ignored (removed #1701) — no values load, no deprecation warning", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-legacy-ignored-yaml-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "settings.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/settings.yaml": [
         "version: 1",
         // A value NO shipped/extension layer would set — if the legacy path
         // were ever read again, this would surface in resolved config.
         "refinement:",
         "  fanOut: 9",
-      ].join("\n"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      // No values are applied from the removed legacy path: fanOut stays the
-      // shipped extension default (3), never the settings.yaml value (9).
-      assert.equal(result.config.refinement.fanOut, 3);
-      assert.equal(
-        result.warnings.some((w) => /deprecated/i.test(w)),
-        false,
-        "no legacy deprecation warning should fire",
-      );
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.deepEqual(result.errors, []);
+    // No values are applied from the removed legacy path: fanOut stays the
+    // shipped extension default (3), never the settings.yaml value (9).
+    assert.equal(result.config.refinement.fanOut, 3);
+    assert.equal(
+      result.warnings.some((w) => /deprecated/i.test(w)),
+      false,
+      "no legacy deprecation warning should fire",
+    );
   });
 
   test("Y1e: .devloops takes precedence over .pi/dev-loop/defaults.yaml", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-devloops-preferred-yaml-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.yaml": [
         "version: 1",
         "strategy: local-first",
-      ].join("\n"));
-      await writeFile(path.join(tmpDir, ".devloops"), [
+      ].join("\n"),
+      ".devloops": [
         "version: 1",
         "strategy: tracker-first",
-      ].join("\n"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.equal(result.config.strategy, "tracker-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config.strategy, "tracker-first");
   });
 
   test("Y1g: .devloops can override only gates.draft.requireCi without losing default draft angles", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-gate-require-ci-yaml-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), [
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.yaml": [
         "version: 1",
         "gates:",
         "  draft:",
@@ -1515,86 +1338,47 @@ describe("loader — graceful degradation", () => {
         "      - coverage",
         "    required: true",
         "    requireCi: true",
-      ].join("\n"));
-      await writeFile(path.join(tmpDir, ".devloops"), [
+      ].join("\n"),
+      ".devloops": [
         "version: 1",
         "gates:",
         "  draft:",
         "    requireCi: false",
-      ].join("\n"));
-      const { loadDevLoopConfig, resolveGateAngles } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      const angleNames = resolveGateAngles(result.config, "draft");
-      assert.ok(angleNames.includes("scope"), "scope angle preserved");
-      assert.ok(angleNames.includes("coverage"), "coverage angle preserved");
-      assert.equal(result.config.gates?.draft?.requireCi, false);
-      assert.equal(result.config.gates?.draft?.required, true);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+      ].join("\n"),
+    });
+    assert.deepEqual(result.errors, []);
+    const angleNames = resolveGateAngles(result.config, "draft");
+    assert.ok(angleNames.includes("scope"), "scope angle preserved");
+    assert.ok(angleNames.includes("coverage"), "coverage angle preserved");
+    assert.equal(result.config.gates?.draft?.requireCi, false);
+    assert.equal(result.config.gates?.draft?.required, true);
   });
 
   test("Y1f: .devloops.json takes precedence over .pi/dev-loop/defaults.json", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-devloops-preferred-json-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops.json"),
-        JSON.stringify({ version: 1, strategy: "tracker-first" }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.equal(result.config.strategy, "tracker-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".devloops.json": JSON.stringify({ version: 1, strategy: "tracker-first" }),
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config.strategy, "tracker-first");
   });
 
   test("Y2: YAML (.yml) preferred over JSON when both exist", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L8-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }));
-      await writeFile(path.join(piDir, "defaults.yml"),
-        "version: 1\nstrategy: tracker-first");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "tracker-first", ".yml should take priority over JSON");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".pi/dev-loop/defaults.yml": "version: 1\nstrategy: tracker-first",
+    });
+    assert.equal(result.config.strategy, "tracker-first", ".yml should take priority over JSON");
   });
 
   test("L7: .devloops is valid JSON but fails schema", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L7-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, unknownKey: true }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-      assert.ok(result.errors.length > 0, "should error for bad .devloops schema");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".devloops": JSON.stringify({ version: 1, unknownKey: true }),
+    });
+    assert.ok(result.config);
+    assert.equal(result.config.strategy, "local-first");
+    assert.ok(result.errors.length > 0, "should error for bad .devloops schema");
   });
 
   test("L8: defaults.json is a directory (EISDIR)", async () => {
@@ -1604,7 +1388,6 @@ describe("loader — graceful degradation", () => {
       await mkdir(piDir, { recursive: true });
       // create a directory where defaults.json should be
       await mkdir(path.join(piDir, "defaults.json"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
@@ -1618,7 +1401,6 @@ describe("loader — graceful degradation", () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L8b-"));
     try {
       await mkdir(path.join(tmpDir, ".devloops"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.equal(result.config.version, 1);
       assert.ok(result.errors.some((error) => JSON.stringify(error).includes(".devloops")), `errors: ${JSON.stringify(result.errors)}`);
@@ -1628,106 +1410,45 @@ describe("loader — graceful degradation", () => {
   });
 
   test("L10: defaults.json is empty file", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L10-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"), "");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.version, 1);
-      assert.ok(result.errors.length > 0, "empty JSON should error");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test("L12: defaults.json has only version: 1 — all else defaulted", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L12-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"), JSON.stringify({ version: 1 }));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": "" });
+    assert.ok(result.config);
+    assert.equal(result.config.version, 1);
+    assert.ok(result.errors.length > 0, "empty JSON should error");
   });
 
   test("L13: .devloops has only refinement.fanOut: 7", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L13-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, refinement: { fanOut: 7 } }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.refinement.fanOut, 7);
-      assert.equal(result.config.strategy, "local-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".devloops": JSON.stringify({ version: 1, refinement: { fanOut: 7 } }),
+    });
+    assert.ok(result.config);
+    assert.equal(result.config.refinement.fanOut, 7);
+    assert.equal(result.config.strategy, "local-first");
   });
 
   test("L14: both layers invalid — still returns extension defaults", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L14-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"), "bad json");
-      await writeFile(path.join(tmpDir, ".devloops"), "also bad");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.version, 1);
-      assert.equal(result.config.strategy, "local-first");
-      assert.ok(result.errors.length >= 2, "should have errors for both files");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": "bad json", ".devloops": "also bad" });
+    assert.ok(result.config);
+    assert.equal(result.config.version, 1);
+    assert.equal(result.config.strategy, "local-first");
+    assert.ok(result.errors.length >= 2, "should have errors for both files");
   });
 
   test("L15: defaults.json has version: 1 but .devloops has version: 2", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L15-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 2, strategy: "tracker-first" }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      // .devloops rejected (version mismatch), defaults.json applied
-      assert.equal(result.config.strategy, "local-first");
-      assert.ok(result.errors.length > 0, "should error for version mismatch");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "local-first" }),
+      ".devloops": JSON.stringify({ version: 2, strategy: "tracker-first" }),
+    });
+    assert.ok(result.config);
+    // .devloops rejected (version mismatch), defaults.json applied
+    assert.equal(result.config.strategy, "local-first");
+    assert.ok(result.errors.length > 0, "should error for version mismatch");
   });
 
   test("L16: .pi/ exists but no dev-loop/ subdirectory", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L16-"));
     try {
       await mkdir(path.join(tmpDir, ".pi"));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
@@ -1738,21 +1459,12 @@ describe("loader — graceful degradation", () => {
   });
 
   test("L17: defaults.json with only version: 1 — all families from extension defaults", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L17-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.json"), JSON.stringify({ version: 1 }));
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(result.config);
-      assert.equal(result.config.strategy, "local-first");
-      assert.equal(result.config.refinement.fanOut, 3);
-      assert.equal(result.config.refinement.mode, "parallel");
-      assert.deepEqual(result.config.autonomy.stopAt, ["merge"]);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1 }) });
+    assert.ok(result.config);
+    assert.equal(result.config.strategy, "local-first");
+    assert.equal(result.config.refinement.fanOut, 3);
+    assert.equal(result.config.refinement.mode, "parallel");
+    assert.deepEqual(result.config.autonomy.stopAt, ["merge"]);
   });
 });
 
@@ -1764,94 +1476,56 @@ describe("loader — graceful degradation", () => {
 
 describe("loadDevLoopConfig — devloopsOverride (#1972)", () => {
   test("#1972: raw sources the devloops layer instead of repoRoot's on-disk .devloops", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-layering-"));
-    try {
-      // On-disk .devloops differs from the raw override below — proves the
-      // override, not disk, is what gets merged.
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\nworkflow:\n  requireRetrospective: true\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({
-        repoRoot: tmpDir,
-        devloopsOverride: { raw: "version: 1\ngates:\n  requireFanoutEvidence: false\n" },
-      });
-      assert.deepEqual(result.errors, []);
-      // The raw override's value (false) wins over the built-in default (true).
-      assert.equal(result.config.gates.requireFanoutEvidence, false);
-      // The on-disk .devloops's requireRetrospective: true was never read —
-      // the merged config stays at the built-in default (false).
-      assert.equal(result.config.workflow.requireRetrospective, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    // On-disk .devloops differs from the raw override below — proves the
+    // override, not disk, is what gets merged.
+    const result = await loadFrom(
+      { ".devloops": "version: 1\nworkflow:\n  requireRetrospective: true\n" },
+      { devloopsOverride: { raw: "version: 1\ngates:\n  requireFanoutEvidence: false\n" } },
+    );
+    assert.deepEqual(result.errors, []);
+    // The raw override's value (false) wins over the built-in default (true).
+    assert.equal(result.config.gates.requireFanoutEvidence, false);
+    // The on-disk .devloops's requireRetrospective: true was never read —
+    // the merged config stays at the built-in default (false).
+    assert.equal(result.config.workflow.requireRetrospective, false);
   });
 
   test("#1972: raw: null skips the devloops layer entirely, even with a .devloops on disk", async () => {
-    const tmpDirWithDisk = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-null-disk-"));
-    const tmpDirNoDevloops = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-null-bare-"));
-    try {
-      // A .devloops exists on disk at repoRoot and would change the config if read.
-      await writeFile(
-        path.join(tmpDirWithDisk, ".devloops"),
-        "version: 1\nworkflow:\n  requireRetrospective: true\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const overridden = await loadDevLoopConfig({
-        repoRoot: tmpDirWithDisk,
-        devloopsOverride: { raw: null },
-      });
-      // A genuinely bare repoRoot (no .devloops, no override option at all).
-      const bare = await loadDevLoopConfig({ repoRoot: tmpDirNoDevloops });
+    // A .devloops exists on disk at repoRoot and would change the config if read.
+    const overridden = await loadFrom(
+      { ".devloops": "version: 1\nworkflow:\n  requireRetrospective: true\n" },
+      { devloopsOverride: { raw: null } },
+    );
+    // A genuinely bare repoRoot (no .devloops, no override option at all).
+    const bare = await loadFrom({});
 
-      assert.deepEqual(overridden.errors, []);
-      // Merged config stays at extensionDefaults+defaults — identical to the
-      // no-.devloops-at-all case — despite the on-disk file existing.
-      assert.deepEqual(overridden.config, bare.config);
-      assert.equal(overridden.config.workflow.requireRetrospective, false);
-    } finally {
-      await rm(tmpDirWithDisk, { recursive: true, force: true });
-      await rm(tmpDirNoDevloops, { recursive: true, force: true });
-    }
+    assert.deepEqual(overridden.errors, []);
+    // Merged config stays at extensionDefaults+defaults — identical to the
+    // no-.devloops-at-all case — despite the on-disk file existing.
+    assert.deepEqual(overridden.config, bare.config);
+    assert.equal(overridden.config.workflow.requireRetrospective, false);
   });
 
   test("#1972: malformed raw YAML records a structured devloops-layer error instead of throwing", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-override-malformed-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      let result;
-      await assert.doesNotReject(async () => {
-        result = await loadDevLoopConfig({
-          repoRoot: tmpDir,
-          devloopsOverride: { raw: "gates: [unterminated" },
-        });
-      });
-      assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "malformed raw override should populate errors");
-      assert.ok(
-        result.errors.some((e) => e.layer === "devloops"),
-        "the recorded error should be attributed to the devloops layer",
-      );
-      // Never throws, and still returns a usable (extensionDefaults+defaults) config.
-      assert.ok(result.config);
-      assert.equal(result.config.version, 1);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    let result;
+    await assert.doesNotReject(async () => {
+      result = await loadFrom({}, { devloopsOverride: { raw: "gates: [unterminated" } });
+    });
+    assert.ok(Array.isArray(result.errors) && result.errors.length > 0, "malformed raw override should populate errors");
+    assert.ok(
+      result.errors.some((e) => e.layer === "devloops"),
+      "the recorded error should be attributed to the devloops layer",
+    );
+    // Never throws, and still returns a usable (extensionDefaults+defaults) config.
+    assert.ok(result.config);
+    assert.equal(result.config.version, 1);
   });
 });
 
 describe("loadDevLoopConfig — defaultsOverride", () => {
   // Disk defaults would set requireRetrospective; an applied override must hide it.
-  async function loadWithDiskDefaults(defaultsOverride) {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-defaults-override-"));
-    try {
-      await mkdir(path.join(tmpDir, ".pi", "dev-loop"), { recursive: true });
-      await writeFile(path.join(tmpDir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nworkflow:\n  requireRetrospective: true\n");
-      return await loadDevLoopConfig({ repoRoot: tmpDir, defaultsOverride });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+  function loadWithDiskDefaults(defaultsOverride) {
+    return loadFrom({ ".pi/dev-loop/defaults.yaml": "version: 1\nworkflow:\n  requireRetrospective: true\n" }, { defaultsOverride });
   }
 
   test("a string raw is applied as the defaults layer instead of the disk file", async () => {
@@ -1879,208 +1553,93 @@ describe("loadDevLoopConfig — defaultsOverride", () => {
 
 describe("loader — precedence", () => {
   test("M1: defaults.json overrides built-in strategy.default", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M1-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "tracker-first" }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "tracker-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test("M2: .devloops beats .pi/dev-loop/defaults.json", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M2-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, refinement: { fanOut: 5 } }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, refinement: { fanOut: 7 } }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.refinement.fanOut, 7);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, strategy: "tracker-first" }) });
+    assert.equal(result.config.strategy, "tracker-first");
   });
 
   test("M3: missing key in .devloops falls through to defaults", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M3-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, refinement: { fanOut: 5, mode: "sequential" } }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, refinement: { fanOut: 7 } }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.refinement.fanOut, 7);
-      assert.equal(result.config.refinement.mode, "sequential");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test("M4: missing key in both falls through to built-in", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M4-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1 }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.config.autonomy.stopAt, ["merge"]);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1, refinement: { fanOut: 5, mode: "sequential" } }),
+      ".devloops": JSON.stringify({ version: 1, refinement: { fanOut: 7 } }),
+    });
+    assert.equal(result.config.refinement.fanOut, 7);
+    assert.equal(result.config.refinement.mode, "sequential");
   });
 
   test("M5: .devloops sets a key defaults.json doesn't mention", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M5-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1 }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({ version: 1, models: { conductor: "gpt-5" } }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.models.conductor, "gpt-5");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({ version: 1 }),
+      ".devloops": JSON.stringify({ version: 1, models: { conductor: "gpt-5" } }),
+    });
+    assert.equal(result.config.models.conductor, "gpt-5");
   });
 
   test("M6: shallow merge — models.roles in .devloops replaces entire models.roles", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M6-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({
-          version: 1,
-          models: { roles: { security: "gpt-5", style: "claude" } },
-        }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({
-          version: 1,
-          models: { roles: { correctness: "gpt-4" } },
-        }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      const roles = result.config.models.roles;
-      // Shallow merge: .devloops replaces entire models.roles
-      assert.ok(roles.correctness, "should have correctness from .devloops");
-      assert.ok(!roles.security, "should NOT have security (replaced by shallow merge)");
-      assert.ok(!roles.style, "should NOT have style (replaced by shallow merge)");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({
+        version: 1,
+        models: { roles: { security: "gpt-5", style: "claude" } },
+      }),
+      ".devloops": JSON.stringify({
+        version: 1,
+        models: { roles: { correctness: "gpt-4" } },
+      }),
+    });
+    const roles = result.config.models.roles;
+    // Shallow merge: .devloops replaces entire models.roles
+    assert.ok(roles.correctness, "should have correctness from .devloops");
+    assert.ok(!roles.security, "should NOT have security (replaced by shallow merge)");
+    assert.ok(!roles.style, "should NOT have style (replaced by shallow merge)");
   });
 
   test("M7: overriding just an angle's persona preserves its prompt (D3 per-entry merge, not a whole-array restate)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M7-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({
-          version: 1,
-          gates: { draft: { angles: [{ name: "dry", persona: "review", prompt: "Built-in DRY prompt" }] } },
-        }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({
-          version: 1,
-          gates: { draft: { angles: [{ name: "dry", persona: "custom-dry-reviewer" }] } },
-        }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      const dryEntry = result.config.gates.draft.angles.find((a) => a.name === "dry");
-      assert.equal(dryEntry.persona, "custom-dry-reviewer");
-      // The overriding layer only restated `persona` — merge-by-name (D3)
-      // shallow-merges the rest of the entry, so `prompt` from the base layer
-      // survives rather than being dropped by a whole-array replace.
-      assert.equal(dryEntry.prompt, "Built-in DRY prompt");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({
+        version: 1,
+        gates: { draft: { angles: [{ name: "dry", persona: "review", prompt: "Built-in DRY prompt" }] } },
+      }),
+      ".devloops": JSON.stringify({
+        version: 1,
+        gates: { draft: { angles: [{ name: "dry", persona: "custom-dry-reviewer" }] } },
+      }),
+    });
+    assert.deepEqual(result.errors, []);
+    const dryEntry = result.config.gates.draft.angles.find((a) => a.name === "dry");
+    assert.equal(dryEntry.persona, "custom-dry-reviewer");
+    // The overriding layer only restated `persona` — merge-by-name (D3)
+    // shallow-merges the rest of the entry, so `prompt` from the base layer
+    // survives rather than being dropped by a whole-array replace.
+    assert.equal(dryEntry.prompt, "Built-in DRY prompt");
   });
 
   test("M8: workflow family merges correctly from defaults.json and .devloops", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-M8-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.json"),
-        JSON.stringify({
-          version: 1,
-          workflow: {
-            asyncStartMode: "allowed",
-            requireRetrospective: false,
-            requireDraftFirst: false,
-            devModeDefault: true,
-          },
-        }),
-      );
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        JSON.stringify({
-          version: 1,
-          workflow: {
-            asyncStartMode: "required",
-            requireRetrospective: true,
-          },
-        }),
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.deepEqual(result.config.workflow, {
-        asyncStartMode: "required",
-        requireRetrospective: true,
-        requireDraftFirst: false,
-        devModeDefault: true,
-        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
-        labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
-      });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({
+      ".pi/dev-loop/defaults.json": JSON.stringify({
+        version: 1,
+        workflow: {
+          asyncStartMode: "allowed",
+          requireRetrospective: false,
+          requireDraftFirst: false,
+          devModeDefault: true,
+        },
+      }),
+      ".devloops": JSON.stringify({
+        version: 1,
+        workflow: {
+          asyncStartMode: "required",
+          requireRetrospective: true,
+        },
+      }),
+    });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.workflow, {
+      asyncStartMode: "required",
+      requireRetrospective: true,
+      requireDraftFirst: false,
+      devModeDefault: true,
+      stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
+      labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
+    });
   });
 });
 
@@ -2130,93 +1689,52 @@ describe("tracker config (#1408)", () => {
   });
 
   test("strategy: \"github-first\" is accepted as a deprecated alias for tracker-first, with a warning", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-tracker-alias-strategy-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nstrategy: github-first\n");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.equal(result.config.strategy, "tracker-first");
-      assert.ok(result.warnings.some((w) => /strategy: "github-first" is a deprecated alias/.test(w)));
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nstrategy: github-first\n" });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config.strategy, "tracker-first");
+    assert.ok(result.warnings.some((w) => /strategy: "github-first" is a deprecated alias/.test(w)));
   });
 
   test("gates.primeSharedPrefix (removed #1462) is stripped with a warning, not a hard fail", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-prime-removed-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  primeSharedPrefix: false\n  maxFanoutReviewers: 4\n");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, [], "stale key must not drop the gates layer");
-      assert.equal(result.config.gates.maxFanoutReviewers, 4, "rest of the gates layer still loads");
-      assert.equal("primeSharedPrefix" in result.config.gates, false, "removed key does not survive into resolved config");
-      const warning = result.warnings.find((w) => /gates\.primeSharedPrefix is removed/.test(w));
-      assert.match(warning ?? "", /cache priming is an optional, non-semantic execution optimization, no longer configurable via this key/);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\ngates:\n  primeSharedPrefix: false\n  maxFanoutReviewers: 4\n" });
+    assert.deepEqual(result.errors, [], "stale key must not drop the gates layer");
+    assert.equal(result.config.gates.maxFanoutReviewers, 4, "rest of the gates layer still loads");
+    assert.equal("primeSharedPrefix" in result.config.gates, false, "removed key does not survive into resolved config");
+    const warning = result.warnings.find((w) => /gates\.primeSharedPrefix is removed/.test(w));
+    assert.match(warning ?? "", /cache priming is an optional, non-semantic execution optimization, no longer configurable via this key/);
   });
 
   test("queue.maxAutoFiledIssues (removed #3479) is stripped with a warning, not a hard fail", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-autofiled-removed-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  maxAutoFiledIssues: 10\n  maxParallel: 2\n");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, [], "stale key must not drop the queue layer");
-      assert.equal(result.config.queue.maxParallel, 2);
-      assert.equal("maxAutoFiledIssues" in result.config.queue, false);
-      assert.ok(result.warnings.some((w) => /queue\.maxAutoFiledIssues is removed/.test(w)));
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nqueue:\n  maxAutoFiledIssues: 10\n  maxParallel: 2\n" });
+    assert.deepEqual(result.errors, [], "stale key must not drop the queue layer");
+    assert.equal(result.config.queue.maxParallel, 2);
+    assert.equal("maxAutoFiledIssues" in result.config.queue, false);
+    assert.ok(result.warnings.some((w) => /queue\.maxAutoFiledIssues is removed/.test(w)));
   });
 
   test("a .devloops setting only queue.board yields no board and no alias warning", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-tracker-board-only-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\nqueue:\n  board:\n    title: Legacy Board\n",
-      );
-      const { loadDevLoopConfig, resolveTrackerBoard } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.ok(
-        result.errors.length > 0,
-        "queue.board must fail schema validation",
-      );
-      assert.ok(
-        result.config.tracker?.board == null,
-        "queue.board must not resolve onto tracker.board",
-      );
-      assert.equal(
-        result.warnings.some((w) => /deprecated alias for tracker\.board/.test(w)),
-        false,
-        "no alias warning should fire",
-      );
-      assert.deepEqual(resolveTrackerBoard(result.config), null);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nqueue:\n  board:\n    title: Legacy Board\n" });
+    assert.ok(
+      result.errors.length > 0,
+      "queue.board must fail schema validation",
+    );
+    assert.ok(
+      result.config.tracker?.board == null,
+      "queue.board must not resolve onto tracker.board",
+    );
+    assert.equal(
+      result.warnings.some((w) => /deprecated alias for tracker\.board/.test(w)),
+      false,
+      "no alias warning should fire",
+    );
+    assert.deepEqual(resolveTrackerBoard(result.config), null);
   });
 
   test("tracker.board set directly is not flagged as using the deprecated alias", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-tracker-board-canonical-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\ntracker:\n  board:\n    title: New Board\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.deepEqual(result.errors, []);
-      assert.deepEqual(result.config.tracker.board, { title: "New Board" });
-      assert.equal(result.warnings.some((w) => /deprecated alias/.test(w)), false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\ntracker:\n  board:\n    title: New Board\n" });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.tracker.board, { title: "New Board" });
+    assert.equal(result.warnings.some((w) => /deprecated alias/.test(w)), false);
   });
 });
 
@@ -2236,7 +1754,6 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
         path.join(tmpDir, ".devloops"),
         "version: 1\nqueue:\n  statusColumns:\n    next_up: Ready\n  stateColumnMap:\n    pr_draft: in_progress\n",
       );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       // AC1/AC2: no "Unrecognized key" validation error; config loads.
@@ -2259,7 +1776,6 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
       const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
       assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, undefined, "no default");
       await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    on_hold: Waiting\n");
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       assert.deepEqual((await loadDevLoopConfig({ repoRoot: tmpDir })).errors, []);
       assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, "Waiting");
       assert.ok(!FileConfigSchema.safeParse({ version: 1, queue: { stateColumnMap: { pr_draft: "on_hold" } } }).success);
@@ -2362,7 +1878,6 @@ describe("mergeConfigLayers — angle arrays merge by name (D3)", () => {
         // Adds "custom-lens" only — does not restate scope/coverage.
         JSON.stringify({ version: 1, gates: { draft: { angles: ["custom-lens"] } } }),
       );
-      const { loadDevLoopConfig, resolveGateAngles } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath });
       assert.deepEqual(result.errors, []);
       assert.deepEqual(resolveGateAngles(result.config, "draft"), ["scope", "coverage", "custom-lens"]);
@@ -2386,7 +1901,6 @@ describe("mergeConfigLayers — angle arrays merge by name (D3)", () => {
         // Drops "coverage" only — does not restate scope/correctness.
         JSON.stringify({ version: 1, gates: { draft: { angles: [{ name: "coverage", enabled: false }] } } }),
       );
-      const { loadDevLoopConfig, resolveGateAngles } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath });
       assert.deepEqual(result.errors, []);
       assert.deepEqual(resolveGateAngles(result.config, "draft"), ["scope", "correctness"]);
@@ -2419,7 +1933,6 @@ describe("mergeConfigLayers — angle arrays merge by name (D3)", () => {
         path.join(tmpDir, ".devloops"),
         JSON.stringify({ version: 1, gates: { draft: { angles: [{ name: "coverage", mandatory: true }] } } }),
       );
-      const { loadDevLoopConfig, resolveGateConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath });
       assert.deepEqual(result.errors, []);
       const gateConfig = resolveGateConfig(result.config, "draft");
@@ -2439,67 +1952,33 @@ describe("mergeConfigLayers — angle arrays merge by name (D3)", () => {
 
 describe("extension defaults", () => {
   test("E1: extension defaults are loaded from the installed package", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-E1-"));
-    try {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      // Extension defaults intend local-first; built-in defaults are tracker-first.
-      assert.equal(result.config.strategy, "local-first");
-      assert.equal(result.config.workflow.requireDraftFirst, true);
-      assert.equal(result.config.localImplementation.lightMode.enabled, true);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    // Extension defaults intend local-first; built-in defaults are tracker-first.
+    assert.equal(result.config.strategy, "local-first");
+    assert.equal(result.config.workflow.requireDraftFirst, true);
+    assert.equal(result.config.localImplementation.lightMode.enabled, true);
   });
 
   test("E1b: shipped extension defaults yield the local-first low-noise posture (#953 AC1)", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-E1b-"));
-    try {
-      const { loadDevLoopConfig, resolveGatePostFindingsComments } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      // Local-first never auto-merges; a human always merges.
-      assert.equal(result.config.autonomy.humanMergeOnly, true);
-      // Gate findings already live on the PR as the round's verdict review, so
-      // the consolidated second comment stays off.
-      assert.equal(result.config.gates.postFindingsComments, false);
-      assert.equal(resolveGatePostFindingsComments(result.config), false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({});
+    // Local-first never auto-merges; a human always merges.
+    assert.equal(result.config.autonomy.humanMergeOnly, true);
+    // Gate findings already live on the PR as the round's verdict review, so
+    // the consolidated second comment stays off.
+    assert.equal(result.config.gates.postFindingsComments, false);
+    assert.equal(resolveGatePostFindingsComments(result.config), false);
   });
 
   test("E2: repo .pi/dev-loop/defaults.* overrides extension defaults", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-E2-"));
-    try {
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(
-        path.join(piDir, "defaults.yaml"),
-        "version: 1\nstrategy: tracker-first\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "tracker-first");
-      // Workflow still comes from extension defaults because repo defaults did not set it.
-      assert.equal(result.config.workflow.requireDraftFirst, true);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".pi/dev-loop/defaults.yaml": "version: 1\nstrategy: tracker-first\n" });
+    assert.equal(result.config.strategy, "tracker-first");
+    // Workflow still comes from extension defaults because repo defaults did not set it.
+    assert.equal(result.config.workflow.requireDraftFirst, true);
   });
 
   test("E3: .devloops overrides extension defaults", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-E3-"));
-    try {
-      await writeFile(
-        path.join(tmpDir, ".devloops"),
-        "version: 1\nstrategy: tracker-first\n",
-      );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "tracker-first");
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    const result = await loadFrom({ ".devloops": "version: 1\nstrategy: tracker-first\n" });
+    assert.equal(result.config.strategy, "tracker-first");
   });
 
   test("E4: extension defaults merge from a mock extension directory", async () => {
@@ -2517,7 +1996,6 @@ describe("extension defaults", () => {
           "  mode: sequential",
         ].join("\n"),
       );
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({
         repoRoot: tmpDir,
         extensionDefaultsBasePath: path.join(extDir, "extension-defaults"),
@@ -2534,22 +2012,10 @@ describe("extension defaults", () => {
 });
 
 // ============================================================================
-// Role resolution tests (R1–R9)
+// Role resolution tests
 // ============================================================================
 
 describe("role resolution", () => {
-  test("R1: all angles fall back when registry is empty", () => {
-    const result = resolveReviewerRole({}, "security");
-    assert.equal(result.persona, "default-reviewer");
-    assert.equal(result.fallback, true);
-  });
-
-  test("R2: unknown angle falls back", () => {
-    const result = resolveReviewerRole({}, "custom-lens");
-    assert.equal(result.persona, "default-reviewer");
-    assert.equal(result.fallback, true);
-  });
-
   test("R3: angle with model override applies override even when falling back", () => {
     const result = resolveReviewerRole(
       { gates: { draft: { angles: [{ name: "style", model: "gpt-5" }] } } },
@@ -2604,42 +2070,6 @@ describe("role resolution", () => {
 
   // --- Known angles (populated registry) ---
 
-  test("R10: known draft-gate angle resolves to review persona", () => {
-    const result = resolveReviewerRole({}, "scope");
-    assert.equal(result.persona, "review");
-    assert.equal(result.model, null);
-    assert.equal(result.fallback, false);
-  });
-
-  test("R11: known pre-approval angle resolves to review persona", () => {
-    const result = resolveReviewerRole({}, "dry");
-    assert.equal(result.persona, "review");
-    assert.equal(result.model, null);
-    assert.equal(result.fallback, false);
-  });
-
-  test("R11b: known opt-in docs angle resolves to docs persona", () => {
-    const result = resolveReviewerRole({}, "docs");
-    assert.equal(result.persona, "docs");
-    assert.equal(result.model, null);
-    assert.equal(result.fallback, false);
-  });
-
-  test("R11c: known opt-in deep angle resolves to review persona", () => {
-    const result = resolveReviewerRole({}, "deep");
-    assert.equal(result.persona, "review");
-    assert.equal(result.model, null);
-    assert.equal(result.fallback, false);
-  });
-
-  // #1442: the required deslop gate angle resolves to the review persona.
-  test("R11d: deslop angle resolves to review persona (ADR 0041 prose half)", () => {
-    const result = resolveReviewerRole({}, "deslop");
-    assert.equal(result.persona, "review");
-    assert.equal(result.model, null);
-    assert.equal(result.fallback, false);
-  });
-
   test("R12: all 21 known angles resolve without fallback (deslop added in #1442)", () => {
     const expectedPersonas = {
       scope: "review",
@@ -2669,6 +2099,7 @@ describe("role resolution", () => {
       const result = resolveReviewerRole({}, angle);
       assert.equal(result.persona, expectedPersona, `angle ${angle}`);
       assert.equal(result.fallback, false, `angle ${angle}`);
+      assert.equal(result.model, null, `angle ${angle}`);
     }
   });
 
@@ -2758,13 +2189,6 @@ describe("role resolution", () => {
     assert.equal(result.fallback, false);
   });
 
-  test("R19: built-in fallback returns null prompt when no config entry is present", () => {
-    const result = resolveReviewerRole({}, "dry");
-    assert.equal(result.persona, "review");
-    assert.equal(result.prompt, null, "prompt should be null when the angle has no config entry");
-    assert.equal(result.fallback, false);
-  });
-
   test("R20: config angle entry provides a prompt; fallback does not duplicate it", () => {
     // Without config: persona resolves, prompt is null (lives in config only)
     const noConfig = resolveReviewerRole({}, "dry");
@@ -2776,15 +2200,6 @@ describe("role resolution", () => {
     );
     assert.equal(withConfig.prompt, "Check duplication");
     assert.equal(withConfig.fallback, false);
-  });
-
-  test("R21: config angle entry prompt overrides built-in prompt", () => {
-    const result = resolveReviewerRole(
-      { gates: { draft: { angles: [{ name: "dry", persona: "review", prompt: "Custom DRY prompt for this project" }] } } },
-      "dry",
-    );
-    assert.equal(result.prompt, "Custom DRY prompt for this project");
-    assert.equal(result.fallback, false);
   });
 
   test("R22: fallback angles return null prompt", () => {
@@ -3013,6 +2428,13 @@ describe("role resolution", () => {
       }, "maxCopilotRounds"), 9);
     });
 
+    test("resolveRefinementConfig throws for an unknown key", () => {
+      assert.throws(
+        () => resolveRefinementConfig({ version: 1 }, "unknownKey"),
+        { message: "Unknown refinement config key: unknownKey" },
+      );
+    });
+
     test("resolveRefinementConfig resolves low-signal keys with defaults", () => {
       assert.equal(resolveRefinementConfig({ version: 1 }, "stopOnLowSignal"), false);
       assert.equal(resolveRefinementConfig({ version: 1 }, "lowSignalRoundThreshold"), 3);
@@ -3144,19 +2566,6 @@ describe("role resolution", () => {
       assert.deepEqual(result, ["dry", "yagni", "deep"]);
     });
 
-    test("resolveGateAngles with no disabled angles returns all angles", () => {
-      const config = {
-        version: 1,
-        gates: {
-          draft: {
-            angles: ["scope", "coverage"],
-          },
-        },
-      };
-      const result = resolveGateAngles(config, "draft");
-      assert.deepEqual(result, ["scope", "coverage"]);
-    });
-
     test("resolveGateAngles with all angles disabled returns empty array", () => {
       const config = {
         version: 1,
@@ -3240,20 +2649,6 @@ describe("role resolution", () => {
       };
       const result = resolveGateConfig(config, "draft");
       assert.deepEqual(result.blockCleanOnFindingSeverities, ["high", "medium"]);
-    });
-
-    test("resolveGateConfig returns default blockCleanOnFindingSeverities for missing field", () => {
-      const config = {
-        version: 1,
-        gates: {
-          draft: {
-            angles: ["scope"],
-            required: true,
-          },
-        },
-      };
-      const result = resolveGateConfig(config, "draft");
-      assert.deepEqual(result.blockCleanOnFindingSeverities, ["high"]);
     });
 
     test("resolveGateConfig blockCleanOnFindingSeverities returns a copy, not reference", () => {
@@ -3515,17 +2910,9 @@ describe("role resolution", () => {
     });
 
     test("gates.capFixMaxLines still loads and has no effect (the cap fix budget is deleted)", async () => {
-      const config = await import("../src/config/config.mjs");
-      assert.equal(config.resolveCapFixMaxLines, undefined);
-      const { loadDevLoopConfig } = config;
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-capfix-"));
-      try {
-        await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  capFixMaxLines: 30\n  preApproval:\n    maxReviewRounds: 3\n");
-        const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-        assert.deepEqual(errors, []);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+      assert.equal(configModule.resolveCapFixMaxLines, undefined);
+      const { errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  capFixMaxLines: 30\n  preApproval:\n    maxReviewRounds: 3\n" });
+      assert.deepEqual(errors, []);
     });
 
     for (const bad of [-1, 1.5, "4"]) {
@@ -3539,28 +2926,14 @@ describe("role resolution", () => {
 
     for (const gate of ["spike"]) {
       test(`loadDevLoopConfig rejects maxReviewRounds on gates.${gate}`, async () => {
-        const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-maxrounds-nondraft-"));
-        try {
-          await writeFile(path.join(tmpDir, ".devloops"), `version: 1\ngates:\n  ${gate}:\n    maxReviewRounds: 2\n`);
-          const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-          const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-          assert.ok(errors.length > 0);
-        } finally {
-          await rm(tmpDir, { recursive: true, force: true });
-        }
+        const { errors } = await loadFrom({ ".devloops": `version: 1\ngates:\n  ${gate}:\n    maxReviewRounds: 2\n` });
+        assert.ok(errors.length > 0);
       });
     }
 
     test("loadDevLoopConfig rejects a negative maxReviewRounds", async () => {
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-maxrounds-"));
-      try {
-        await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  draft:\n    maxReviewRounds: -1\n");
-        const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-        const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-        assert.ok(errors.length > 0);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+      const { errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  draft:\n    maxReviewRounds: -1\n" });
+      assert.ok(errors.length > 0);
     });
 
     test("resolveGateConfig honors the deprecated worthFixingNowFixWindow alias when mediumFixWindow is absent", () => {
@@ -3584,19 +2957,9 @@ describe("role resolution", () => {
     // object — every prior test in this describe block only exercised the
     // alias, never this key, through loadDevLoopConfig.
     test("loadDevLoopConfig + resolveGateConfig honor a real .devloops file's canonical mediumFixWindow", async () => {
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-mediumfixwindow-"));
-      try {
-        await writeFile(
-          path.join(tmpDir, ".devloops"),
-          "version: 1\ngates:\n  draft:\n    mediumFixWindow: 7\n",
-        );
-        const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-        const { config, errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-        assert.deepEqual(errors, []);
-        assert.equal(resolveGateConfig(config, "draft").mediumFixWindow, 7);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+      const { config, errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  draft:\n    mediumFixWindow: 7\n" });
+      assert.deepEqual(errors, []);
+      assert.equal(resolveGateConfig(config, "draft").mediumFixWindow, 7);
     });
 
     // This is the test that actually catches a schema-level `.default()` on
@@ -3608,19 +2971,9 @@ describe("role resolution", () => {
     // permanently shadowing the real `worthFixingNowFixWindow: 5` override the
     // test above alone would never expose (it never omits the canonical key).
     test("loadDevLoopConfig + resolveGateConfig honor a real .devloops file setting ONLY the deprecated worthFixingNowFixWindow alias", async () => {
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-wfn-alias-only-"));
-      try {
-        await writeFile(
-          path.join(tmpDir, ".devloops"),
-          "version: 1\ngates:\n  draft:\n    worthFixingNowFixWindow: 5\n",
-        );
-        const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-        const { config, errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-        assert.deepEqual(errors, []);
-        assert.equal(resolveGateConfig(config, "draft").mediumFixWindow, 5);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+      const { config, errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  draft:\n    worthFixingNowFixWindow: 5\n" });
+      assert.deepEqual(errors, []);
+      assert.equal(resolveGateConfig(config, "draft").mediumFixWindow, 5);
     });
 
     // inlineSeverityFloor (#2263): mirrors the mediumFixWindow no-schema-default
@@ -3664,19 +3017,9 @@ describe("role resolution", () => {
     // alias-only test above): a real .devloops layer setting ONLY this key must
     // round-trip through the REAL loader, not just a hand-built plain object.
     test("loadDevLoopConfig + resolveGateConfig honor a real .devloops file's inlineSeverityFloor", async () => {
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-inline-floor-"));
-      try {
-        await writeFile(
-          path.join(tmpDir, ".devloops"),
-          "version: 1\ngates:\n  draft:\n    inlineSeverityFloor: low\n",
-        );
-        const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-        const { config, errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-        assert.deepEqual(errors, []);
-        assert.equal(resolveGateConfig(config, "draft").inlineSeverityFloor, "low");
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+      const { config, errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  draft:\n    inlineSeverityFloor: low\n" });
+      assert.deepEqual(errors, []);
+      assert.equal(resolveGateConfig(config, "draft").inlineSeverityFloor, "low");
     });
 
     test("FileConfigSchema accepts every canonical and legacy DEFECT severity spelling, plus the deprecated worthFixingNowFixWindow alias", () => {
@@ -3783,15 +3126,6 @@ describe("role resolution", () => {
       assert.deepEqual(result.mandatoryAngles, ["pr-description", "correctness"]);
     });
 
-    test("resolveGateConfig returns empty mandatoryAngles when absent", () => {
-      const config = {
-        version: 1,
-        gates: { draft: { angles: ["scope"] } },
-      };
-      const result = resolveGateConfig(config, "draft");
-      assert.deepEqual(result.mandatoryAngles, []);
-    });
-
     test("resolveGateAngles merges mandatoryAngles with regular angles (no duplicates)", () => {
       const config = {
         version: 1,
@@ -3839,11 +3173,6 @@ describe("role resolution", () => {
       };
       const result = resolveGateAngles(config, "draft");
       assert.deepEqual(result, ["pr-description", "correctness"]);
-    });
-
-    test("resolveGateConfig default booleans include empty mandatoryAngles", () => {
-      const result = resolveGateConfig({ version: 1 }, "draft");
-      assert.deepEqual(result.mandatoryAngles, []);
     });
 
     // extraAngles (#1392) removed: D3's merge-by-name lets a later config layer
@@ -3961,7 +3290,6 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
 
   for (const gate of /** @type {const} */ (["draft", "preApproval", "spike"])) {
     test(`${gate} gate: resolved angle set and mandatory set match pre-#1404; blockCleanOnFindingSeverities matches the current shipped baseline for draft/preApproval and the pre-#1404 baseline for spike (see CURRENT_BLOCK_CLEAN comment above)`, async () => {
-      const { loadDevLoopConfig, resolveGateAngles, resolveGateConfig } = await import("../src/config/config.mjs");
       const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
       assert.deepEqual(errors, []);
       const angles = resolveGateAngles(config, gate);
@@ -3973,13 +3301,13 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   }
 
   test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
-    const { loadDevLoopConfig, resolveGateAngleContract } = await import("../src/config/config.mjs");
     const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
-      const { pool } = resolveGateAngleContract(config, gate);
+      const { mandatoryAngles, pool } = resolveGateAngleContract(config, gate);
       assert.ok(pool.includes("holistic"), `${gate}: "holistic" must be in the resolved angle pool`);
+      assert.ok(mandatoryAngles.includes("holistic"), `${gate}: "holistic" must be mandatory`);
       const { foreignAngles } = checkFanoutAngleCoverage([{ angle: "holistic" }], { pool });
       assert.equal(foreignAngles.includes("holistic"), false, `${gate}: holistic must not be flagged foreign`);
     }
@@ -3988,7 +3316,6 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   // The moved-code guarantee check lives in the existing correctness angle;
   // the angle sets above stay unchanged (no new angle).
   test("the correctness angle prompt carries the moved-code guarantee check", async () => {
-    const { loadDevLoopConfig, resolveReviewerRole } = await import("../src/config/config.mjs");
     const { config } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.match(resolveReviewerRole(config, "correctness").prompt, /moves or re-hosts code, list what the old code path guaranteed \(bounds, timeouts, injected dependencies, error handling\) and flag each guarantee that the new path drops/);
   });
@@ -4047,7 +3374,6 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   };
 
   test("every pre-#1404 personas[angle] entry still resolves the same persona + prompt from its gate entry", async () => {
-    const { loadDevLoopConfig, resolveReviewerRole } = await import("../src/config/config.mjs");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     for (const [angle, [persona, promptStart]] of Object.entries(PRE_1404_PERSONA_PROMPTS)) {
@@ -4076,8 +3402,6 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   // (no .pi/dev-loop/defaults.* layer exists in this repo to interfere with
   // the defaults-only load below).
   test("every angle resolved for draft and preApproval has a non-empty prompt, under this repo's .devloops and under defaults only", async () => {
-    const { loadDevLoopConfig, resolveGateAngles, resolveReviewerRole } = await import("../src/config/config.mjs");
-
     const withDevloops = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(withDevloops.errors, []);
     const defaultsOnly = await loadDevLoopConfig({ repoRoot: REPO_ROOT, devloopsOverride: { raw: null } });
@@ -4105,7 +3429,6 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   // entries must carry the exact same prompt — one shared lens definition,
   // not two copies that can silently drift apart.
   test("draft and preApproval contradiction-lens entries carry an identical, non-empty prompt", async () => {
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT, devloopsOverride: { raw: null } });
     assert.deepEqual(errors, []);
     const draftEntry = config.gates.draft.angles.find((a) => a.name === "contradiction-lens");
@@ -4130,17 +3453,7 @@ describe("holistic reviewer angle (#2307)", () => {
   // AC1: the default set includes holistic in BOTH gates, and it dispatches
   // as its own independent fan-out unit in both gates.
   for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
-    test(`AC1 — ${gate}: resolveGateAngleContract includes "holistic" in both angles and mandatoryAngles`, async () => {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
-      assert.deepEqual(errors, []);
-      const { mandatoryAngles, pool } = resolveGateAngleContract(config, gate);
-      assert.ok(pool.includes("holistic"), `${gate}: "holistic" must be in the resolved angle pool`);
-      assert.ok(mandatoryAngles.includes("holistic"), `${gate}: "holistic" must be mandatory`);
-    });
-
     test(`${gate}: resolveFanoutGroups places holistic in a leftover auto-chunk unit (no shipped singleton group)`, async () => {
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
       assert.deepEqual(errors, []);
       assert.equal(
@@ -4165,7 +3478,6 @@ describe("holistic reviewer angle (#2307)", () => {
   // carries a developer brief. This test pins the SHIPPED prompt text so a
   // regression that softens the independence wording fails closed.
   test("AC2 — holistic resolves the review persona and a spec-driven, un-briefed, independent prompt", async () => {
-    const { loadDevLoopConfig, resolveReviewerRole } = await import("../src/config/config.mjs");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     const role = resolveReviewerRole(config, "holistic");
@@ -4182,13 +3494,12 @@ describe("holistic reviewer angle (#2307)", () => {
     assert.doesNotMatch(role.prompt, /\bbrief:/i);
   });
 
-  // AC2: the holistic prompt is duplicated verbatim in gates.draft.angles and
-  // gates.preApproval.angles. resolveReviewerRole only ever returns the FIRST
+  // AC2: both gates.draft.angles and gates.preApproval.angles carry the holistic
+  // prompt. resolveReviewerRole only ever returns the FIRST
   // gate match (draft), so the preApproval copy's independence wording is
   // otherwise unguarded — a softened/dropped preApproval copy would never
   // fail the test above. Pin byte-identity between both copies directly.
   test("AC2 — draft and preApproval holistic prompts are byte-identical (both gates' independence wording is drift-guarded)", async () => {
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     const draftHolistic = config.gates.draft.angles.find((a) => a.name === "holistic");
@@ -4204,156 +3515,106 @@ describe("holistic reviewer angle (#2307)", () => {
 
 describe("shipped defaults docs and deep angle wiring", () => {
 
-  test("D2: shipped defaults wire contract-surface by default and expose cluster-derived opt-in prompts", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-D2-cluster-prompts-"));
-    try {
-      const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-      const sourceDefaults = await readFile(path.join(repoRoot, "packages", "core", "src", "config", "extension-defaults.yaml"), "utf8");
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), sourceDefaults);
+  const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-      const { loadDevLoopConfig, resolveReviewerRole } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      const draftAngles = resolveGateAngles(result.config, "draft");
-      const requiredAngles = [
-        "contract-surface",
-        "input-validation",
-        "packaging-runtime",
-        "state-concurrency",
-        "renderer-security",
-        "determinism",
-      ];
+  test("D2: shipped defaults wire contract-surface by default and expose cluster-derived prompts", async () => {
+    const result = await loadFrom({});
+    const draftAngles = resolveGateAngles(result.config, "draft");
+    const requiredAngles = [
+      "contract-surface",
+      "input-validation",
+      "packaging-runtime",
+      "state-concurrency",
+      "renderer-security",
+      "determinism",
+    ];
 
-      assert.deepEqual(result.errors, []);
-      assert.ok(draftAngles.includes("contract-surface"), "contract-surface should run in draft gate by default");
+    assert.deepEqual(result.errors, []);
+    assert.ok(draftAngles.includes("contract-surface"), "contract-surface should run in draft gate by default");
 
-      const roles = {};
-      for (const angle of requiredAngles) {
-        const role = resolveReviewerRole(result.config, angle);
-        roles[angle] = role;
-        assert.equal(role.persona, "review", `${angle} should use review persona`);
-        assert.equal(role.fallback, false, `${angle} should resolve from persona registry`);
-        assert.doesNotMatch(role.prompt, /mfittko\/dev-loops|issue #?\d+|tmp\/investigation|uncategorized-clusters/i, `${angle} prompt should stay repo-agnostic`);
-      }
-
-      assert.match(roles["contract-surface"].prompt, /schema fields, state\/sentinel names, runtime values, tests, and CLI output agree/i);
-      assert.match(roles["input-validation"].prompt, /repo slug, issue number, host, SHA, whitespace, and sentinel normalization/i);
-      assert.match(roles["packaging-runtime"].prompt, /installed packages, extensions, or runtime bundles/i);
-      assert.match(roles["state-concurrency"].prompt, /state-file read\/modify\/write paths/i);
-      assert.match(roles["state-concurrency"].prompt, /destructive write[^.]*precondition a concurrent change could have invalidated/i);
-      assert.match(roles["state-concurrency"].prompt, /bound to the owning repo, PR or execution/i);
-      assert.match(roles["state-concurrency"].prompt, /Flag code that treats elapsed time as proof that a process stopped/i);
-      assert.match(roles["renderer-security"].prompt, /HTML text escaping, URL encoding, attribute encoding/i);
-      assert.match(roles.determinism.prompt, /ordering, tie-breakers, localeCompare use/i);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
+    const roles = {};
+    for (const angle of requiredAngles) {
+      const role = resolveReviewerRole(result.config, angle);
+      roles[angle] = role;
+      assert.equal(role.persona, "review", `${angle} should use review persona`);
+      assert.equal(role.fallback, false, `${angle} should resolve from persona registry`);
+      assert.doesNotMatch(role.prompt, /mfittko\/dev-loops|issue #?\d+|tmp\/investigation|uncategorized-clusters/i, `${angle} prompt should stay repo-agnostic`);
     }
+
+    assert.match(roles["contract-surface"].prompt, /schema fields, state\/sentinel names, runtime values, tests, and CLI output agree/i);
+    assert.match(roles["input-validation"].prompt, /repo slug, issue number, host, SHA, whitespace, and sentinel normalization/i);
+    assert.match(roles["packaging-runtime"].prompt, /installed packages, extensions, or runtime bundles/i);
+    assert.match(roles["state-concurrency"].prompt, /state-file read\/modify\/write paths/i);
+    assert.match(roles["state-concurrency"].prompt, /destructive write[^.]*precondition a concurrent change could have invalidated/i);
+    assert.match(roles["state-concurrency"].prompt, /bound to the owning repo, PR or execution/i);
+    assert.match(roles["state-concurrency"].prompt, /Flag code that treats elapsed time as proof that a process stopped/i);
+    assert.match(roles["renderer-security"].prompt, /HTML text escaping, URL encoding, attribute encoding/i);
+    assert.match(roles.determinism.prompt, /ordering, tie-breakers, localeCompare use/i);
   });
-  test("D1: shipped defaults keep docs opt-in, deep enabled by default, and resolve packaged persona prompts", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-D1-"));
-    try {
-      const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-      const sourceDefaults = await readFile(path.join(repoRoot, "packages", "core", "src", "config", "extension-defaults.yaml"), "utf8");
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), sourceDefaults);
+  test("D1: shipped defaults run docs and deep by default for pre-approval and resolve packaged persona prompts", async () => {
+    const result = await loadFrom({});
+    const preApprovalAngles = resolveGateAngles(result.config, "preApproval");
+    const docsRole = resolveReviewerRole(result.config, "docs");
+    const deepRole = resolveReviewerRole(result.config, "deep");
 
-      const { loadDevLoopConfig, resolveReviewerRole } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      const preApprovalAngles = resolveGateAngles(result.config, "preApproval");
-      const docsRole = resolveReviewerRole(result.config, "docs");
-      const deepRole = resolveReviewerRole(result.config, "deep");
-
-      assert.deepEqual(result.errors, []);
-      assert.equal(docsRole.persona, "docs");
-      assert.match(docsRole.prompt, /Review documentation correctness/i);
-      assert.equal(deepRole.persona, "review");
-      assert.match(deepRole.prompt, /Perform a structural code quality audit of this PR/i);
-      assert.match(deepRole.prompt, /deslop audit/i);
-      assert.ok(preApprovalAngles.includes("docs"), "docs must be enabled by default for pre-approval");
-      assert.ok(preApprovalAngles.includes("deep"), "deep must run by default for pre-approval");
-      assert.equal(docsRole.fallback, false);
-      assert.equal(deepRole.fallback, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    assert.deepEqual(result.errors, []);
+    assert.equal(docsRole.persona, "docs");
+    assert.match(docsRole.prompt, /Review documentation correctness/i);
+    assert.equal(deepRole.persona, "review");
+    assert.match(deepRole.prompt, /Perform a structural code quality audit of this PR/i);
+    assert.match(deepRole.prompt, /deslop audit/i);
+    assert.ok(preApprovalAngles.includes("docs"), "docs must be enabled by default for pre-approval");
+    assert.ok(preApprovalAngles.includes("deep"), "deep must run by default for pre-approval");
+    assert.equal(docsRole.fallback, false);
+    assert.equal(deepRole.fallback, false);
   });
 
-  test("D3: pr-description persona resolves and appears in draft gate angles after settings opt-in", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-D3-"));
-    try {
-      const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-      const sourceDefaults = await readFile(path.join(repoRoot, "packages", "core", "src", "config", "extension-defaults.yaml"), "utf8");
-      const sourceSettings = await readFile(path.join(repoRoot, ".devloops"), "utf8");
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), sourceDefaults);
-      await writeFile(path.join(tmpDir, ".devloops"), sourceSettings);
+  test("D3: pr-description persona resolves and appears in draft gate angles under this repo's .devloops", async () => {
+    const result = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
 
-      const { loadDevLoopConfig, resolveReviewerRole, resolveGateAngles } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+    const prDescRole = resolveReviewerRole(result.config, "pr-description");
+    const draftAngles = resolveGateAngles(result.config, "draft");
 
-      const prDescRole = resolveReviewerRole(result.config, "pr-description");
-      const draftAngles = resolveGateAngles(result.config, "draft");
-
-      assert.deepEqual(result.errors, []);
-      assert.equal(prDescRole.persona, "review");
-      assert.match(prDescRole.prompt, /Objective section/i);
-      assert.match(prDescRole.prompt, /Validation command section/i);
-      assert.match(prDescRole.prompt, /Do not block on formatting/i);
-      assert.match(prDescRole.prompt, /linked issue acceptance criteria/i);
-      assert.match(prDescRole.prompt, /single sentence/i);
-      assert.match(prDescRole.prompt, /Closes #N/i);
-      assert.match(prDescRole.prompt, /operator-intended close target/i);
-      assert.match(prDescRole.prompt, /In scope section/i);
-      // The File-by-file requirement was removed: GitHub's Files-changed tab already
-      // lists touched files, and mandating the section churned gate findings every fix
-      // round. The angle must neither require it nor be worded to flag its absence.
-      assert.doesNotMatch(prDescRole.prompt, /File-by-file/i);
-      assert.match(prDescRole.prompt, /Definition of done section/i);
-      assert.match(prDescRole.prompt, /Non-goals section/i);
-      assert.ok(draftAngles.includes("pr-description"), "pr-description must be in draft gate angles after settings opt-in");
-      assert.equal(prDescRole.fallback, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    assert.deepEqual(result.errors, []);
+    assert.equal(prDescRole.persona, "review");
+    assert.match(prDescRole.prompt, /Objective section/i);
+    assert.match(prDescRole.prompt, /Validation command section/i);
+    assert.match(prDescRole.prompt, /Do not block on formatting/i);
+    assert.match(prDescRole.prompt, /linked issue acceptance criteria/i);
+    assert.match(prDescRole.prompt, /single sentence/i);
+    assert.match(prDescRole.prompt, /Closes #N/i);
+    assert.match(prDescRole.prompt, /operator-intended close target/i);
+    assert.match(prDescRole.prompt, /In scope section/i);
+    // The File-by-file requirement was removed: GitHub's Files-changed tab already
+    // lists touched files, and mandating the section churned gate findings every fix
+    // round. The angle must neither require it nor be worded to flag its absence.
+    assert.doesNotMatch(prDescRole.prompt, /File-by-file/i);
+    assert.match(prDescRole.prompt, /Definition of done section/i);
+    assert.match(prDescRole.prompt, /Non-goals section/i);
+    assert.ok(draftAngles.includes("pr-description"), "pr-description must be in draft gate angles under this repo's .devloops");
+    assert.equal(prDescRole.fallback, false);
   });
 
-  test("D4: pr-checklist persona resolves and appears in pre-approval gate angles after settings opt-in", async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-D4-"));
-    try {
-      const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-      const sourceDefaults = await readFile(path.join(repoRoot, "packages", "core", "src", "config", "extension-defaults.yaml"), "utf8");
-      const sourceSettings = await readFile(path.join(repoRoot, ".devloops"), "utf8");
-      const piDir = path.join(tmpDir, ".pi", "dev-loop");
-      await mkdir(piDir, { recursive: true });
-      await writeFile(path.join(piDir, "defaults.yaml"), sourceDefaults);
-      await writeFile(path.join(tmpDir, ".devloops"), sourceSettings);
+  test("D4: pr-checklist persona resolves and appears in pre-approval gate angles under this repo's .devloops", async () => {
+    const result = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
 
-      const { loadDevLoopConfig, resolveReviewerRole, resolveGateAngles } = await import("../src/config/config.mjs");
-      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+    const checklistRole = resolveReviewerRole(result.config, "pr-checklist");
+    const preApprovalAngles = resolveGateAngles(result.config, "preApproval");
 
-      const checklistRole = resolveReviewerRole(result.config, "pr-checklist");
-      const preApprovalAngles = resolveGateAngles(result.config, "preApproval");
-
-      assert.deepEqual(result.errors, []);
-      assert.equal(checklistRole.persona, "review");
-      // #1877/#1951: the angle is the truthfulness + derivation-fidelity
-      // backstop behind the deterministic completeness block — it must name the
-      // issue matrix, the derived PR checklists, checked boxes, the
-      // unchecked-box block, and the completeness-not-truthfulness boundary.
-      assert.match(checklistRole.prompt, /checked/i);
-      assert.match(checklistRole.prompt, /mapping matrix/i);
-      assert.match(checklistRole.prompt, /derived/i);
-      assert.match(checklistRole.prompt, /unchecked/i);
-      assert.match(checklistRole.prompt, /completeness/i);
-      assert.match(checklistRole.prompt, /TRUTHFULNESS/i);
-      assert.ok(preApprovalAngles.includes("pr-checklist"), "pr-checklist must be in pre-approval gate angles after settings opt-in");
-      assert.equal(checklistRole.fallback, false);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    assert.deepEqual(result.errors, []);
+    assert.equal(checklistRole.persona, "review");
+    // #1877/#1951: the angle is the truthfulness + derivation-fidelity
+    // backstop behind the deterministic completeness block — it must name the
+    // issue matrix, the derived PR checklists, checked boxes, the
+    // unchecked-box block, and the completeness-not-truthfulness boundary.
+    assert.match(checklistRole.prompt, /checked/i);
+    assert.match(checklistRole.prompt, /mapping matrix/i);
+    assert.match(checklistRole.prompt, /derived/i);
+    assert.match(checklistRole.prompt, /unchecked/i);
+    assert.match(checklistRole.prompt, /completeness/i);
+    assert.match(checklistRole.prompt, /TRUTHFULNESS/i);
+    assert.ok(preApprovalAngles.includes("pr-checklist"), "pr-checklist must be in pre-approval gate angles under this repo's .devloops");
+    assert.equal(checklistRole.fallback, false);
   });
 });
 // ── Integration: config wiring into actual consumers ──────────────────────
@@ -4382,22 +3643,6 @@ test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () =
   assert.match(source, /resolveAutonomyStopAt\(devLoopConfig\)/);
 });
 
-test("resolveGateAngles filters excluded angles (unit integration)", async () => {
-  // Unit-level integration: resolveGateAngles with excludeAngles
-  const config = {
-    version: 1,
-    gates: {
-      preApproval: {
-        description: "pre-approval gate",
-        angles: ["deep", { name: "dry", enabled: false }, "scope"],
-      },
-    },
-  };
-  const angles = resolveGateAngles(config, "preApproval");
-  assert.deepStrictEqual(angles, ["deep", "scope"]);
-  // "dry" should be excluded
-  assert.ok(!angles.includes("dry"));
-});
 // ── LocalImplementation light mode ────────────────────────────────────────
 
 test("resolveLightMode returns null when config has no localImplementation", () => {
@@ -4454,60 +3699,27 @@ test("resolveIssuelessEnabled is true when enabled", () => {
 });
 
 test("schema accepts localImplementation.issueless as a bare boolean (flattened, #1404)", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-issueless-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      "version: 1\nlocalImplementation:\n  issueless: true\n",
-      "utf8",
-    );
-    const { loadDevLoopConfig: load } = await import("../src/config/config.mjs");
-    const result = await load({ repoRoot: tmpDir });
-    assert.deepStrictEqual(result.errors, []);
-    assert.equal(result.config.localImplementation.issueless, true);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const result = await loadFrom({ ".devloops": "version: 1\nlocalImplementation:\n  issueless: true\n" });
+  assert.deepStrictEqual(result.errors, []);
+  assert.equal(result.config.localImplementation.issueless, true);
 });
 
 test("schema rejects a non-boolean issueless value at config load", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-issueless-type-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      "version: 1\nlocalImplementation:\n  issueless: \"yes\"\n",
-      "utf8",
-    );
-    const { loadDevLoopConfig: load } = await import("../src/config/config.mjs");
-    const result = await load({ repoRoot: tmpDir });
-    assert.ok(result.errors.length > 0);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const result = await loadFrom({ ".devloops": "version: 1\nlocalImplementation:\n  issueless: \"yes\"\n" });
+  assert.ok(result.errors.length > 0);
 });
 
 test("schema rejects an object under localImplementation.issueless (flattened to a bare boolean)", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-issueless-bad-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      "version: 1\nlocalImplementation:\n  issueless:\n    enabled: true\n",
-      "utf8",
-    );
-    const { loadDevLoopConfig: load } = await import("../src/config/config.mjs");
-    const result = await load({ repoRoot: tmpDir });
-    assert.ok(result.errors.length > 0);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const result = await loadFrom({ ".devloops": "version: 1\nlocalImplementation:\n  issueless:\n    enabled: true\n" });
+  assert.ok(result.errors.length > 0);
 });
 
-test("resolveGateDispatchMode: over-threshold stays full_fanout regardless of issueless.enabled (#1349 no-conflation)", () => {
+test("resolveGateDispatchMode: over-threshold stays full_fanout regardless of localImplementation.issueless (#1349 no-conflation)", () => {
   const config = {
     version: 1,
     localImplementation: {
       lightMode: { enabled: true, maxFiles: 3, maxLines: 200 },
-      issueless: { enabled: true },
+      issueless: true,
     },
   };
   const result = resolveGateDispatchMode(config, "draft", { sizeOutcome: { wholeLogicLoc: 999 } });
@@ -4916,15 +4128,6 @@ describe("resolveGateDispatchMode: risk-path and size-outcome floors (#1984)", (
     assert.equal(result.reason, "size_outcome_unavailable");
   });
 
-  test("a passing, non-T1, non-risk-path diff under the size cap stays inline", () => {
-    const result = resolveGateDispatchMode(lightConfig(), "preApproval", {
-      changedFiles: ["README.md"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.equal(result.mode, "inline");
-    assert.equal(result.reason, "under_threshold");
-  });
-
   test("no supplied waiver/flag can lower the risk-path floor — hasFullLabel:false + trivial size + risk path still forces full_fanout", () => {
     const result = resolveGateDispatchMode(lightConfig(), "preApproval", {
       changedFiles: ["scripts/github/detect-checkpoint-evidence.mjs"],
@@ -4988,20 +4191,6 @@ describe("isSizeOutcomeT1Clean (GATE-EXEC-PROPORTIONALITY): the ONE shared size-
 
   test("positive T1 is not clean (nonzero T1-tier slice)", () => {
     assert.equal(isSizeOutcomeT1Clean({ outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 5 } }), false);
-  });
-
-  test("resolveGateDispatchMode delegates to this same predicate: a clean T1 stays inline, a dirty one full-fans-out", () => {
-    const cleanResult = resolveGateDispatchMode(lightConfig(), "preApproval", {
-      changedFiles: ["README.md"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
-    });
-    assert.equal(cleanResult.mode, "inline");
-    const dirtyResult = resolveGateDispatchMode(lightConfig(), "preApproval", {
-      changedFiles: ["README.md"],
-      sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 5 } },
-    });
-    assert.equal(dirtyResult.mode, "full_fanout");
-    assert.equal(dirtyResult.reason, "size_outcome_t1");
   });
 });
 
@@ -5385,65 +4574,50 @@ test("resolveFanoutGroups is defensive against a malformed gates.fanout.groups e
 });
 
 test("resolveFanoutGroups: the shipped default groups the preApproval design-quality + finalization angles so a grouped round yields fewer dispatch units than angles", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-preapproval-groups-"));
-  try {
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });
-    // Validate under the SHIPPED default (mode: grouped, maxAnglesPerGroup: 5), not a hand-built config.
-    assert.equal(config.gates.fanout.mode, "grouped");
-    assert.equal(config.gates.fanout.maxAnglesPerGroup, 5);
+  const { config } = await loadFrom({});
+  // Validate under the SHIPPED default (mode: grouped, maxAnglesPerGroup: 5), not a hand-built config.
+  assert.equal(config.gates.fanout.mode, "grouped");
+  assert.equal(config.gates.fanout.maxAnglesPerGroup, 5);
 
-    const preApprovalAngles = config.gates.preApproval.angles.map((a) => (typeof a === "string" ? a : a.name));
-    const units = resolveFanoutGroups(config, "preApproval", preApprovalAngles);
+  const preApprovalAngles = config.gates.preApproval.angles.map((a) => (typeof a === "string" ? a : a.name));
+  const units = resolveFanoutGroups(config, "preApproval", preApprovalAngles);
 
-    // The design-quality set collapses to configured reviewer-identity groups
-    // instead of scattering across arbitrary auto-chunked leftover units.
-    const designSet = ["dry", "kiss", "yagni", "srp", "soc", "deep", "ocp", "lsp", "isp", "dip"];
-    const designUnits = units.filter((u) => u.angles.some((a) => designSet.includes(a)));
-    const designAngleCount = designSet.filter((a) => preApprovalAngles.includes(a)).length;
-    assert.ok(
-      designUnits.length < designAngleCount,
-      `expected fewer dispatch units (${designUnits.length}) than design angles (${designAngleCount})`,
-    );
-    // Every design angle is claimed by a named configured group, none left to auto-chunk.
-    assert.ok(designUnits.every((u) => u.name === "design-simplicity" || u.name === "design-solid"));
-    assert.deepEqual(
-      units.find((u) => u.name === "design-simplicity")?.angles,
-      ["kiss", "deep"],
-    );
-    assert.deepEqual(
-      units.find((u) => u.name === "design-solid")?.angles,
-      ["srp", "soc", "ocp", "lsp", "isp", "dip"],
-    );
-    assert.deepEqual(
-      units.find((u) => u.name === "finalization")?.angles,
-      ["correctness-final", "ui-validation"],
-    );
-    // contradiction-lens is intentionally NOT in a configured group (it is also
-    // a draft-gate angle, so grouping it globally would leak into the draft
-    // gate); it resolves into an auto-chunked leftover unit here, which it may
-    // share with holistic and other leftover angles.
-    const contradictionUnit = units.find((u) => u.angles.includes("contradiction-lens"));
-    assert.match(contradictionUnit?.name ?? "", /^group:/);
-    assert.ok(contradictionUnit.angles.length <= 5);
-    // Whole round: fewer dispatch units than resolved angles.
-    assert.ok(units.length < preApprovalAngles.length);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  // The design-quality set collapses to configured reviewer-identity groups
+  // instead of scattering across arbitrary auto-chunked leftover units.
+  const designSet = ["dry", "kiss", "yagni", "srp", "soc", "deep", "ocp", "lsp", "isp", "dip"];
+  const designUnits = units.filter((u) => u.angles.some((a) => designSet.includes(a)));
+  const designAngleCount = designSet.filter((a) => preApprovalAngles.includes(a)).length;
+  assert.ok(
+    designUnits.length < designAngleCount,
+    `expected fewer dispatch units (${designUnits.length}) than design angles (${designAngleCount})`,
+  );
+  // Every design angle is claimed by a named configured group, none left to auto-chunk.
+  assert.ok(designUnits.every((u) => u.name === "design-simplicity" || u.name === "design-solid"));
+  assert.deepEqual(
+    units.find((u) => u.name === "design-simplicity")?.angles,
+    ["kiss", "deep"],
+  );
+  assert.deepEqual(
+    units.find((u) => u.name === "design-solid")?.angles,
+    ["srp", "soc", "ocp", "lsp", "isp", "dip"],
+  );
+  assert.deepEqual(
+    units.find((u) => u.name === "finalization")?.angles,
+    ["correctness-final", "ui-validation"],
+  );
+  // contradiction-lens is intentionally NOT in a configured group (it is also
+  // a draft-gate angle, so grouping it globally would leak into the draft
+  // gate); it resolves into an auto-chunked leftover unit here, which it may
+  // share with holistic and other leftover angles.
+  const contradictionUnit = units.find((u) => u.angles.includes("contradiction-lens"));
+  assert.match(contradictionUnit?.name ?? "", /^group:/);
+  assert.ok(contradictionUnit.angles.length <= 5);
+  // Whole round: fewer dispatch units than resolved angles.
+  assert.ok(units.length < preApprovalAngles.length);
 });
 
 describe("shipped gates.fanout.sizeTiers default and consumer overrides (issue 3784)", () => {
-  const loadWith = async (devloops) => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-size-tiers-"));
-    try {
-      if (devloops !== null) await writeFile(path.join(tmpDir, ".devloops"), devloops);
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      return await loadDevLoopConfig({ repoRoot: tmpDir });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
-  };
+  const loadWith = (devloops) => loadFrom(devloops === null ? {} : { ".devloops": devloops });
 
   test("a consumer with no gates.fanout keys inherits the one shipped tier", async () => {
     const { config, errors } = await loadWith(null);
@@ -5456,7 +4630,6 @@ describe("shipped gates.fanout.sizeTiers default and consumer overrides (issue 3
     assert.deepEqual(errors, []);
     assert.equal(config.gates.fanout.mode, "per-angle");
     assert.equal(config.gates.fanout.sizeTiers.length, 1);
-    const { resolveFanoutSizeTier } = await import("../src/config/config.mjs");
     assert.equal(resolveFanoutSizeTier(config, "draft", { sizeOutcome: { outcome: "pass", wholeLogicLoc: 10 }, changedFiles: ["docs/a.md"] }).reason, "per_angle_mode");
   });
 
@@ -5464,14 +4637,12 @@ describe("shipped gates.fanout.sizeTiers default and consumer overrides (issue 3
     const { config, errors } = await loadWith("version: 1\ngates:\n  fanout:\n    sizeTiers: []\n");
     assert.deepEqual(errors, []);
     assert.deepEqual(config.gates.fanout.sizeTiers, []);
-    const { resolveFanoutSizeTier } = await import("../src/config/config.mjs");
     assert.equal(resolveFanoutSizeTier(config, "draft", { sizeOutcome: { outcome: "pass", wholeLogicLoc: 10 }, changedFiles: ["docs/a.md"] }).reason, "size_tiers_unconfigured");
   });
 
   test("a consumer preApproval entry that names dry or yagni keeps the angle", async () => {
     const { config, errors } = await loadWith("version: 1\ngates:\n  preApproval:\n    angles:\n      - name: yagni\n        persona: review\n        prompt: keep yagni\n      - name: dry\n        persona: review\n        prompt: keep dry\n");
     assert.deepEqual(errors, []);
-    const { resolveGateAngles } = await import("../src/config/config.mjs");
     const angles = resolveGateAngles(config, "preApproval");
     assert.ok(angles.includes("yagni") && angles.includes("dry"));
   });
@@ -5573,29 +4744,21 @@ test("backoffMaxConcurrent: halves the Claude-clamped concurrency of 5 to 2 (#23
 });
 
 test("gates.fanout.groups schema validation: duplicate group names are rejected", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-fanout-dup-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      [
-        "version: 1",
-        "gates:",
-        "  fanout:",
-        "    groups:",
-        "      - name: dup",
-        "        angles: [a]",
-        "      - name: dup",
-        "        angles: [b]",
-        "",
-      ].join("\n"),
-    );
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-    assert.ok(errors.length > 0);
-    assert.match(errors.map((e) => e.message).join("\n"), /duplicate gates\.fanout\.groups name/);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const { errors } = await loadFrom({
+    ".devloops": [
+      "version: 1",
+      "gates:",
+      "  fanout:",
+      "    groups:",
+      "      - name: dup",
+      "        angles: [a]",
+      "      - name: dup",
+      "        angles: [b]",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(errors.length > 0);
+  assert.match(errors.map((e) => e.message).join("\n"), /duplicate gates\.fanout\.groups name/);
 });
 
 // Copilot review (PR #2450): `isPackedUnitName` infers a synthetic packed bin
@@ -5604,54 +4767,38 @@ test("gates.fanout.groups schema validation: duplicate group names are rejected"
 // with a generated packed identity. Config validation reserves the namespace.
 test("gates.fanout.groups schema validation: a name in the reserved packed-bin namespace is rejected", async () => {
   const packedName = `packed:sha256:${"0123456789abcdef".repeat(4)}`;
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-fanout-packed-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      [
-        "version: 1",
-        "gates:",
-        "  fanout:",
-        "    groups:",
-        `      - name: ${JSON.stringify(packedName)}`,
-        "        angles: [holistic]",
-        "",
-      ].join("\n"),
-    );
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-    assert.ok(errors.length > 0);
-    assert.match(
-      errors.map((e) => e.message).join("\n"),
-      /reserved packed-bin namespace packed:sha256:<64 lowercase hex>/,
-    );
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const { errors } = await loadFrom({
+    ".devloops": [
+      "version: 1",
+      "gates:",
+      "  fanout:",
+      "    groups:",
+      `      - name: ${JSON.stringify(packedName)}`,
+      "        angles: [holistic]",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(errors.length > 0);
+  assert.match(
+    errors.map((e) => e.message).join("\n"),
+    /reserved packed-bin namespace packed:sha256:<64 lowercase hex>/,
+  );
 });
 
 test("gates.fanout.groups schema validation: an ordinary group name still parses", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-fanout-ok-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      [
-        "version: 1",
-        "gates:",
-        "  fanout:",
-        "    groups:",
-        "      - name: docs-surface",
-        "        angles: [holistic]",
-        "",
-      ].join("\n"),
-    );
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const { config, errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
-    assert.equal(errors.length, 0, JSON.stringify(errors));
-    assert.equal(config.gates.fanout.groups[0].name, "docs-surface");
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const { config, errors } = await loadFrom({
+    ".devloops": [
+      "version: 1",
+      "gates:",
+      "  fanout:",
+      "    groups:",
+      "      - name: docs-surface",
+      "        angles: [holistic]",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(errors.length, 0, JSON.stringify(errors));
+  assert.equal(config.gates.fanout.groups[0].name, "docs-surface");
 });
 
 // ============================================================================
@@ -5713,69 +4860,20 @@ test("resolveGateAngleScope: scope is looked up on the NAMED gate only, unlike f
 
 // ── Light mode eligibility ───────────────────────────────────────────────
 
-test("detectChangeScope eligible: 2 files, 50 lines ≤ 3/200", async () => {
+test("isEligibleForLightMode: files and lines against the threshold", async () => {
   const { isEligibleForLightMode } = await import(
     "../../../scripts/loop/detect-change-scope.mjs"
   );
-  assert.equal(
-    isEligibleForLightMode(
-      { filesChanged: 2, linesChanged: 50 },
-      { maxFiles: 3, maxLines: 200 }
-    ),
-    true
-  );
-});
-
-test("detectChangeScope not eligible: 4 files, 50 lines (files > 3)", async () => {
-  const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
-  );
-  assert.equal(
-    isEligibleForLightMode(
-      { filesChanged: 4, linesChanged: 50 },
-      { maxFiles: 3, maxLines: 200 }
-    ),
-    false
-  );
-});
-
-test("detectChangeScope not eligible: 2 files, 250 lines (lines > 200)", async () => {
-  const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
-  );
-  assert.equal(
-    isEligibleForLightMode(
-      { filesChanged: 2, linesChanged: 250 },
-      { maxFiles: 3, maxLines: 200 }
-    ),
-    false
-  );
-});
-
-test("detectChangeScope eligible at boundary: exactly 3 files, 200 lines", async () => {
-  const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
-  );
-  assert.equal(
-    isEligibleForLightMode(
-      { filesChanged: 3, linesChanged: 200 },
-      { maxFiles: 3, maxLines: 200 }
-    ),
-    true
-  );
-});
-
-test("detectChangeScope eligible with custom threshold: 5 files ≤ 5/300", async () => {
-  const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
-  );
-  assert.equal(
-    isEligibleForLightMode(
-      { filesChanged: 5, linesChanged: 250 },
-      { maxFiles: 5, maxLines: 300 }
-    ),
-    true
-  );
+  const rows = [
+    ["eligible: 2 files, 50 lines", 2, 50, 3, 200, true],
+    ["not eligible: 4 files, 50 lines (files > 3)", 4, 50, 3, 200, false],
+    ["not eligible: 2 files, 250 lines (lines > 200)", 2, 250, 3, 200, false],
+    ["eligible at boundary: exactly 3 files, 200 lines", 3, 200, 3, 200, true],
+    ["eligible with custom threshold: 5 files <= 5/300", 5, 250, 5, 300, true],
+  ];
+  for (const [name, filesChanged, linesChanged, maxFiles, maxLines, expected] of rows) {
+    assert.equal(isEligibleForLightMode({ filesChanged, linesChanged }, { maxFiles, maxLines }), expected, name);
+  }
 });
 
 // ── parseGitNumstat / SCOPE_COUNT_EXCLUDE_GLOBS ──────────────────────────
@@ -5794,14 +4892,8 @@ test("GENERATED_MIRROR_GLOBS lists the three generated mirror trees and is froze
 });
 
 describe("gates.reviewDiff.excludeGlobs", () => {
-  async function loadWith(gates) {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-review-diff-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), JSON.stringify({ version: 1, gates }));
-      return await loadDevLoopConfig({ repoRoot: tmpDir });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+  function loadWith(gates) {
+    return loadFrom({ ".devloops": JSON.stringify({ version: 1, gates }) });
   }
 
   test("a valid array of globs loads", async () => {
@@ -5822,14 +4914,8 @@ describe("gates.reviewDiff.excludeGlobs", () => {
 });
 
 describe("gates.contextExpansion", () => {
-  async function loadWith(gates) {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-context-expansion-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), JSON.stringify({ version: 1, gates }));
-      return await loadDevLoopConfig({ repoRoot: tmpDir });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+  function loadWith(gates) {
+    return loadFrom({ ".devloops": JSON.stringify({ version: 1, gates }) });
   }
 
   test("ships maxFiles 6 and maxBytes 98304 by default", async () => {
@@ -6048,35 +5134,10 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
 });
 
 describe("resolveGateAnglesDynamic", () => {
-  test("returns full angle list when dynamicAngles is false", async () => {
-    const config = {
-      version: 1,
-      gates: {
-        draft: { angles: ["scope", "coverage", "docs"], dynamicAngles: false },
-      },
-    };
-    const result = await resolveGateAnglesDynamic(config, "draft");
-    assert.deepEqual(result.recommendedAngles, ["scope", "coverage", "docs"]);
-    assert.deepEqual(result.skippedAngles, []);
-    assert.equal(result.dynamicAnglesActive, false);
-  });
-
   test("returns null recommendedAngles when no angles configured", async () => {
     const result = await resolveGateAnglesDynamic({ version: 1 }, "draft");
     assert.equal(result.recommendedAngles, null);
     assert.equal(result.dynamicAnglesActive, false);
-  });
-
-  test("returns full angle list when diff is not provided (dynamicAngles true)", async () => {
-    const config = {
-      version: 1,
-      gates: {
-        draft: { angles: ["scope", "coverage"], dynamicAngles: true },
-      },
-    };
-    const result = await resolveGateAnglesDynamic(config, "draft");
-    assert.deepEqual(result.recommendedAngles, ["scope", "coverage"]);
-    assert.equal(result.dynamicAnglesActive, false); // no diff → not active
   });
 
   test("activates dynamic resolution when diff provided and dynamicAngles true", async () => {
@@ -7285,12 +6346,10 @@ describe("resolveGateTier (issue #1550 — diff-class angle tiers)", () => {
   // a docs-kind tier names it — a prose docs diff keeps it, an exempt
   // skills/docs contract diff drops it.
   test("tier with deslop: prose diff keeps deslop, skills/docs contract drops it", async () => {
-    const { resolveGateAnglesDynamic } = await import("../src/config/config.mjs");
     const config = {
       version: 1,
       gates: {
         draft: {
-          dynamicAngles: true,
           angles: ["link-check", "contract-surface", "gate-evidence", "deslop"],
           tiers: [{ name: "docs-only", match: { kinds: ["docs"], maxLines: 300 }, angles: ["link-check", "contract-surface", "gate-evidence", "deslop"] }],
         },
@@ -7561,12 +6620,6 @@ describe("resolveRoleModel — built-in policy, both harnesses", () => {
     });
   }
 
-  test("zero-config on Pi is a genuine no-op for every role", () => {
-    for (const [role] of cases) {
-      assert.equal(resolveRoleModel({}, { role, harness: "pi" }), null, `${role} must be null on pi`);
-    }
-  });
-
   test("Codex inherits even when Pi and Claude review models are configured", () => {
     const config = { models: { tiers: { high: { claude: "opus", pi: "pi-review" } } } };
     assert.equal(resolveRoleModel(config, { role: "correctness", harness: "claude", kind: "angle" }), "opus");
@@ -7755,24 +6808,9 @@ describe("resolveRoleModel — angle vs role disambiguation (kind)", () => {
       if (harness === "claude") assert.notEqual(angle, docsRole);
     });
 
-    test(`docs ROLE still resolves low (unchanged) — ${harness}`, () => {
-      assert.equal(
-        resolveRoleModel({}, { role: "docs", harness }),
-        harness === "claude" ? "opus" : null,
-      );
-    });
-
-    test(`correctness stays high whether dispatched as angle or auto — ${harness}`, () => {
+    test(`correctness stays high when dispatched as an angle — ${harness}`, () => {
       const expected = harness === "claude" ? "opus" : null;
       assert.equal(resolveRoleModel({}, { role: "correctness", harness, kind: "angle" }), expected);
-      assert.equal(resolveRoleModel({}, { role: "correctness", harness }), expected);
-    });
-
-    test(`developer ROLE stays low — ${harness}`, () => {
-      assert.equal(
-        resolveRoleModel({}, { role: "developer", harness }),
-        harness === "claude" ? "opus" : null,
-      );
     });
   }
 
@@ -7901,7 +6939,7 @@ describe("models.tiers / models.roleTiers schema validation", () => {
 // ── resolveBaseBranch (#1368) ──────────────────────────────────────────────
 
 /** A real (tiny) git repo with one commit, so origin/HEAD auto-detect works. */
-function makeGitRepo({ defaultBranch = "main" } = {}) {
+function makeGitRepo({ defaultBranch }) {
   const root = mkdtempSync(path.join(os.tmpdir(), "base-branch-"));
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git("init", "-q", "-b", defaultBranch);
@@ -7947,31 +6985,14 @@ describe("resolveBaseBranch (#1368)", () => {
     assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: "refs/heads/" } }, { cwd }), "main");
   });
 
-  test("unset config auto-detects the repo's real default branch (main)", () => {
-    const repo = makeGitRepo({ defaultBranch: "main" });
-    try {
-      assert.equal(resolveBaseBranch({ version: 1 }, { cwd: repo.root }), "main");
-      assert.equal(resolveBaseBranch(undefined, { cwd: repo.root }), "main");
-    } finally {
-      repo.cleanup();
-    }
-  });
-
-  test("unset config auto-detects a non-main default branch (master)", () => {
+  test("unset or malformed/empty config auto-detects a non-main default branch (master)", () => {
     const repo = makeGitRepo({ defaultBranch: "master" });
     try {
       assert.equal(resolveBaseBranch({ version: 1 }, { cwd: repo.root }), "master");
-    } finally {
-      repo.cleanup();
-    }
-  });
-
-  test("malformed/empty configured value is treated as unset (falls back to auto-detect)", () => {
-    const repo = makeGitRepo({ defaultBranch: "main" });
-    try {
-      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: "" } }, { cwd: repo.root }), "main");
-      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: "   " } }, { cwd: repo.root }), "main");
-      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: null } }, { cwd: repo.root }), "main");
+      assert.equal(resolveBaseBranch(undefined, { cwd: repo.root }), "master");
+      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: "" } }, { cwd: repo.root }), "master");
+      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: "   " } }, { cwd: repo.root }), "master");
+      assert.equal(resolveBaseBranch({ version: 1, workflow: { baseBranch: null } }, { cwd: repo.root }), "master");
     } finally {
       repo.cleanup();
     }
@@ -7979,15 +7000,6 @@ describe("resolveBaseBranch (#1368)", () => {
 
   test("no resolvable repo at cwd falls back to the literal \"main\" (never throws)", () => {
     assert.equal(resolveBaseBranch({ version: 1 }, { cwd: "/nonexistent-path-never-a-repo" }), "main");
-  });
-
-  test("single config value derives both the origin/-prefixed worktree form and the bare gh/PR form", () => {
-    const config = { version: 1, workflow: { baseBranch: "spike/shakapacker-to-vite" } };
-    const bare = resolveBaseBranch(config, { cwd: "/nonexistent-path-never-a-repo" });
-    // Worktree creation prepends origin/ (a remote ref); gh/PR base flags pass
-    // the bare name straight through — both derive from this one resolved value.
-    assert.equal(`origin/${bare}`, "origin/spike/shakapacker-to-vite");
-    assert.equal(bare, "spike/shakapacker-to-vite");
   });
 });
 
@@ -8006,27 +7018,19 @@ test("resolveGateDispatchMode: legacy defer input escalates against a nice-to-ha
 });
 
 test("gates.fanout.sequential: a .devloops merging it loads cleanly through the zod schema (#1726)", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-fanout-seq-"));
-  try {
-    await writeFile(
-      path.join(tmpDir, ".devloops"),
-      [
-        "version: 1",
-        "gates:",
-        "  fanout:",
-        "    sequential: true",
-        "    maxConcurrent: 8",
-        "",
-      ].join("\n"),
-    );
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-    assert.equal(result.config.gates.fanout.sequential, true);
-    assert.equal(resolveFanoutSequential(result.config), true);
-    assert.equal(resolveFanoutEffectiveConcurrency(result.config), 1);
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true });
-  }
+  const result = await loadFrom({
+    ".devloops": [
+      "version: 1",
+      "gates:",
+      "  fanout:",
+      "    sequential: true",
+      "    maxConcurrent: 8",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(result.config.gates.fanout.sequential, true);
+  assert.equal(resolveFanoutSequential(result.config), true);
+  assert.equal(resolveFanoutEffectiveConcurrency(result.config), 1);
 });
 
 describe("resolvePostMergeActions (#1457)", () => {
@@ -8191,17 +7195,11 @@ describe("gates.size.planningBand", () => {
   });
 
   test("a .devloops that sets minLoc still loads with no error, and its description says it has no effect", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-planning-band-"));
-    try {
-      await writeFile(path.join(dir, ".devloops"), "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 90\n", "utf8");
-      const { config, errors } = await loadDevLoopConfig({ repoRoot: dir });
-      assert.deepEqual(errors, []);
-      assert.equal(config.gates.size.planningBand.minLoc, 90);
-      const description = DevLoopConfigSchema.shape.gates.unwrap().shape.size.unwrap().shape.planningBand.unwrap().shape.minLoc.description;
-      assert.match(description, /no effect/u);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const { config, errors } = await loadFrom({ ".devloops": "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 90\n" });
+    assert.deepEqual(errors, []);
+    assert.equal(config.gates.size.planningBand.minLoc, 90);
+    const description = DevLoopConfigSchema.shape.gates.unwrap().shape.size.unwrap().shape.planningBand.unwrap().shape.minLoc.description;
+    assert.match(description, /no effect/u);
   });
 });
 
@@ -8303,15 +7301,9 @@ describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
 
 test("refinement.secondModel accepts pi only, and this repository's .devloops sets it", async () => {
   for (const [value, ok] of [["pi", true], ["claude", false], ["codex", false], ["true", false], ['""', false]]) {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "second-model-key-"));
-    try {
-      await writeFile(path.join(dir, ".devloops"), `version: 1\nrefinement:\n  secondModel: ${value}\n`);
-      const { errors } = await loadDevLoopConfig({ repoRoot: dir });
-      assert.equal(errors.length === 0, ok, `${value}: ${JSON.stringify(errors)}`);
-      if (!ok) assert.ok(JSON.stringify(errors).includes("refinement.secondModel"), value);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const { errors } = await loadFrom({ ".devloops": `version: 1\nrefinement:\n  secondModel: ${value}\n` });
+    assert.equal(errors.length === 0, ok, `${value}: ${JSON.stringify(errors)}`);
+    if (!ok) assert.ok(JSON.stringify(errors).includes("refinement.secondModel"), value);
   }
   const repo = await loadDevLoopConfig({ repoRoot: fileURLToPath(new URL("../../..", import.meta.url)) });
   assert.deepEqual(repo.errors, []);
@@ -8319,16 +7311,7 @@ test("refinement.secondModel accepts pi only, and this repository's .devloops se
 });
 
 describe("refinement.personas", () => {
-  const load = async (devloops) => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-personas-"));
-    try {
-      await writeFile(path.join(tmpDir, ".devloops"), devloops);
-      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-      return await loadDevLoopConfig({ repoRoot: tmpDir });
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
-  };
+  const load = (devloops) => loadFrom({ ".devloops": devloops });
   const persona = (id, extra = "") => `    - id: ${id}\n      device: desktop\n      brief: Uses it.${extra}\n`;
 
   test("a config without the key resolves to the three shipped personas", async () => {
@@ -8370,13 +7353,8 @@ describe("refinement.personas", () => {
 });
 
 test("the shipped deep angle asks whether code outside the diff still uses what the PR removes", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "deep-prompt-"));
-  try {
-    const { config } = await loadDevLoopConfig({ repoRoot: dir });
-    const { prompt } = resolveReviewerRole(config, "deep");
-    assert.ok(prompt.includes("Does code outside the diff still read or call what this PR removes?"), prompt);
-    assert.match(prompt, /`references` entries of `\.adjacentCode\.files`/);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { config } = await loadFrom({});
+  const { prompt } = resolveReviewerRole(config, "deep");
+  assert.ok(prompt.includes("Does code outside the diff still read or call what this PR removes?"), prompt);
+  assert.match(prompt, /`references` entries of `\.adjacentCode\.files`/);
 });

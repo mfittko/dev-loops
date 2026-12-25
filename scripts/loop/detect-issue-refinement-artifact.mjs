@@ -134,7 +134,7 @@ export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery, str
     throw error;
   }
 }
-async function loadInputPayload(inputPath) {
+export async function loadInputPayload(inputPath) {
   const text = await readFile(inputPath, "utf8");
   const payload = parseJsonText(text, { label: `input file ${inputPath}` });
   if (!payload || typeof payload !== "object") {

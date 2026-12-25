@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { initGitFixture } from "../_helpers.mjs";
+import { initGitFixture, seedFaninProvenance } from "../_helpers.mjs";
 
 function git(cwd, args) {
   execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
@@ -132,13 +132,13 @@ test("round-trip: write valid provenance -> buildFanoutEnforcement reads it -> p
   try {
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         // srp/kiss/pr-checklist are real preApproval pool angles (shipped
         // extension defaults); pr-checklist is also the gate's mandatory
         // angle, so angle-coverage enforcement passes at write time.
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({
@@ -163,14 +163,14 @@ test("round-trip: a below-floor (distinctReviewers:1) ledger FAILS closed", asyn
   try {
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         // A single fresh angle (the mandatory pr-checklist) reviewed by
         // one reviewer satisfies the write-time one-reviewer-per-angle floor
         // (1 fresh angle, 1 reviewer) while distinctReviewers (1) still sits
         // below the >=2 read-time floor this test exercises.
         provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "pr-checklist", reviewer: "review-a" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({
@@ -197,10 +197,10 @@ test("shadow-bug: a provenance-less ledger in an earlier checkout does NOT shado
     // repoA (enumerated later) carries the valid provenance-bearing ledger.
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({
@@ -225,19 +225,19 @@ test("residual shadow: a below-floor ledger in cwd checkout does NOT shadow a sa
     // angle, one reviewer) but READ-floor-BELOW ledger (distinctReviewers:1).
     await disableHolisticMandatory(repoB);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "pr-checklist", reviewer: "review-a" }] }),
-      },
+      }, { repoRoot: repoB }),
       { repoRoot: repoB },
     );
     // repoA (enumerated later) carries the SATISFYING >=2 ledger.
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({
@@ -286,10 +286,10 @@ test("selector scaled floor: a hand-crafted 3-fresh-angle/2-reviewer shadow does
     });
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({
@@ -319,10 +319,10 @@ test("selector pairing: a hand-crafted PADDED shadow (cardinality met, one revie
     });
     await disableHolisticMandatory(repoA);
     await writeGateFindingsLog(
-      {
+      await seedFaninProvenance({
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
-      },
+      }, { repoRoot: repoA }),
       { repoRoot: repoA },
     );
     const enforcement = await buildFanoutEnforcement({

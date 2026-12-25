@@ -8,6 +8,8 @@ Amends [ADR 0295](./0295-operator-decision-recorder.md): the Claude Bash hook no
 
 Amended by [3355](./3355-recorder-hook-nested-run-names-git-subcommands.md): the nested-run check narrows to whole-word flags and named git subcommands, and the hook names its accepted residuals.
 
+Amended by [4494](./4494-recorder-matcher-adjacency.md): `decision record` counts only directly after a launcher or entrypoint word, and the hook again denies a recorder spelling with an attached redirection (`decision record>x`, `record-operator-decision.mjs>x`).
+
 ## Context
 
 ADR 0295 makes the Claude Bash hook fail closed on the recorder. The hook also guessed whether a word built by the shell or a glob (`decision$IFS record`, `record-operator-*.mjs`) could expand to the recorder. That guess caused 173 of the 179 recorded denials in issue 3450, and the false denials in issues 3487, 3508 and 3520 came from it too. Each patch added another special case.

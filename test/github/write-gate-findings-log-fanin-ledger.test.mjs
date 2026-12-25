@@ -139,20 +139,6 @@ test("with the fan-in ledger present --verdict is optional and a contradicting -
   });
 });
 
-test("an explicit --provenance that differs from the fan-in ledger's provenance is refused", async () => {
-  await withRound({ plan: true, ledger: LEDGER }, async (write) => {
-    const differing = { distinctReviewers: 1, perAngle: [{ angle: "dry", reviewer: "reviewer-a" }] };
-    await assert.rejects(() => write({ provenance: JSON.stringify(differing) }), /differs from the fan-in ledger/);
-    assert.deepEqual((await write({ provenance: JSON.stringify(PROVENANCE) })).log.provenance, PROVENANCE);
-  });
-});
-
-test("with the fan-in ledger present an unparseable --provenance is refused", async () => {
-  await withRound({ plan: true, ledger: LEDGER }, async (write) => {
-    await assert.rejects(() => write({ provenance: "{not json" }), /--provenance is not valid JSON/);
-  });
-});
-
 test("a fan-in ledger that is not a JSON object is refused and names the file", async () => {
   await withRound({ plan: true, ledger: null }, async (write, repoRoot) => {
     await putJson(repoRoot, buildGateFaninLedgerPath(KEY), []);
@@ -163,15 +149,13 @@ test("a fan-in ledger that is not a JSON object is refused and names the file", 
   });
 });
 
-test("an explicit --emit-plan cannot replace validation of a conflicting keyed plan", async () => {
+test("a keyed emit plan that conflicts with the fan-in ledger's provenance is refused, and an agreeing one passes", async () => {
   const conflictingKeyed = { ...PLAN, count: 1, units: [{ angles: ["dry"], group: null }] };
   await withRound({ plan: true, ledger: LEDGER }, async (write, repoRoot) => {
     await putJson(repoRoot, buildGateEmitPlanPath(KEY), conflictingKeyed);
-    await putJson(repoRoot, "explicit-plan.json", PLAN);
-    await assert.rejects(() => write({ emitPlan: "explicit-plan.json" }));
-    // The agreeing explicit plan alone would have passed; the keyed plan must still be checked.
+    await assert.rejects(() => write(), /does not correspond to the emit plan fresh angles/);
     await putJson(repoRoot, buildGateEmitPlanPath(KEY), PLAN);
-    const { log } = await write({ emitPlan: "explicit-plan.json" });
+    const { log } = await write();
     assert.equal(log.executionMode, "fanout_fanin");
   });
 });
