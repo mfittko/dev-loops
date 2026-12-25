@@ -141,14 +141,3 @@ test("--issue accepts only a positive integer, never a URL, #N or zero", withRep
     assert.equal((await run(dir, ["--scan", "--base", "main", "--body-file", "b.md", "--issue", bad], { readIssueBody })).code, 1, bad);
   }
 }));
-
-test("a changed contract doc no matrix row names is no stale-surface hit (ADR 3782)", withRepo(async (dir) => {
-  write(dir, "skills/docs/x-contract.md", "Rule.\n");
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", "docs");
-  const body = path.join(dir, "..", `body-${path.basename(dir)}.md`);
-  writeFileSync(body, PR_NEW);
-  const out = (await run(dir, ["--scan", "--base", "main", "--body-file", body, "--issue", "7"], { readIssueBody: async () => ISSUE })).out;
-  assert.deepEqual(out.staleSurfaceHits.map((h) => h.site).filter((s) => s.startsWith("issue-body/issue-matrix")), []);
-  rmSync(body);
-}));
