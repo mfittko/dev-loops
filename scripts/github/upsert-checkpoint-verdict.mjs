@@ -482,7 +482,9 @@ Optional:
                                             OWN-AUTHORED review body or review
                                             thread (fingerprint match, resolved
                                             threads included) is dropped before
-                                            posting; an act finding is dropped only
+                                            posting; an act finding, and a rejected
+                                            high in draft_gate and
+                                            pre_approval_gate, is dropped only
                                             by a thread, and an update ignores the
                                             body it rewrites. Omit it and the body keeps the
                                             full per-angle breakdown, with no
@@ -2717,7 +2719,13 @@ async function postSkipNoteFromRead({ options, headSha, read }, gh) {
     process.stderr.write(`warning: could not post the untrusted-comments note: ${error.message}\n`);
   }
 }
-async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, updatingReviewId = null, preloadedLedger,inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
+// The entry bullets a rewritten body renders for these findings. A posted body that lacks one is stale, for example after a changed judge disposition.
+function renderBodyEntryBullets({ nonLocatable, folded, round }, { repo, headSha, pr }) {
+  const rows = mergeSameDefectFindings(nonLocatable).map(normalizeMergedBodyOnlyRow).filter(Boolean);
+  const lines = [...renderBodyOnlyFindingsList(rows, { repo, headSha }), ...renderVerdictDetailsBlock({ foldedFindings: folded, round, pr }).split("\n")];
+  return sanitizeCopilotSummonTokens(lines.join("\n")).split("\n").filter((line) => line.startsWith("- "));
+}
+async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, updatingReviewId = null, preloadedLedger, inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
   // The withheld-tier coverage check above already loaded and validated this
   // same --findings-ledger file for this same round; reuse it instead of
   // reading it a second time (undefined means it was never preloaded, e.g. a
@@ -2730,7 +2738,7 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, upd
   // The review that an update rewrites must not suppress its own entries, or the new body drops them.
   const isUpdating = (r) => updatingReviewId !== null && r.id === updatingReviewId;
   const suppressed = collectSuppressedFingerprints({ reviews: reviews.filter((r) => !isUpdating(r)), threads, login });
-  // An act finding that only a body marker records was rejected or deferred before, or has no thread: keep listing it.
+  // An act finding, or a rejected high in a lifecycle gate, that only a body marker records still needs its thread: only a thread suppresses it.
   const threaded = collectSuppressedFingerprints({ reviews: [], threads, login });
   const alreadyInBody = collectSuppressedFingerprints({ reviews: reviews.filter(isUpdating), threads: [], login });
   const round = await resolveGateRound({
@@ -2744,7 +2752,9 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, upd
   });
   // A non-act repeat that the judge bound to a posted fingerprint through `resurfaces` opens no new thread.
   const isRecorded = (f, set) => set.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && set.has(f.resurfaces));
-  const isSuppressed = (f) => isRecorded(f, f.judgeDisposition === "act" ? threaded : suppressed);
+  // A rejected high keeps a thread in the two lifecycle gates, because only the operator may clear it.
+  const rejectedHigh = (f) => options.gate !== "review" && f.judgeDisposition === "reject" && normalizeSeverity(f.severity) === "high";
+  const isSuppressed = (f) => isRecorded(f, f.judgeDisposition === "act" || rejectedHigh(f) ? threaded : suppressed);
   const candidates = ledger.findings.filter((f) => !isSuppressed(f));
   // The judge's verdict decides body visibility and inline threads (GATE-COMMENT-INLINE-SEVERITY-FLOOR).
   // On a create, a locatable finding at or above the inline floor, or visible, takes the inline track when
@@ -2757,11 +2767,18 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, upd
   // already-submitted review), so only visible candidates body-file on that path.
   const nonFolded = candidates.filter(isUpdate ? visible : inlineEligible);
   const folded = candidates.filter((f) => !nonFolded.includes(f));
+  const rewritten = reviews.find(isUpdating);
+  const listed = (findings) => findings.filter((f) => alreadyInBody.has(fingerprintFinding(f)));
+  const postedLines = new Set(String(rewritten?.body ?? "").split(/\r?\n/));
+  const staleEntries = rewritten
+    ? renderBodyEntryBullets({ nonLocatable: listed(nonFolded), folded: listed(folded), round }, { repo: options.repo, headSha, pr: options.pr })
+      .filter((line) => !postedLines.has(line)).length
+    : 0;
   const surface = {
     round,
     suppressedCount: ledger.findings.length - candidates.length,
-    // Candidates the updated review does not list yet; zero keeps a same-head rerun a noop.
-    unpostedCount: candidates.filter((f) => !isRecorded(f, alreadyInBody)).length,
+    // Entries the updated review does not list yet in their current form; zero keeps a same-head rerun a noop.
+    unpostedCount: candidates.filter((f) => !isRecorded(f, alreadyInBody)).length + staleEntries,
     locatable: [],
     nonLocatable: nonFolded,
     folded,
@@ -2779,9 +2796,8 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, upd
   const commentableSet = buildCommentableLineSet(await fetchPrFiles({ repo: options.repo, pr: options.pr }, gh));
   surface.locatable = [];
   surface.nonLocatable = [];
-  // Only an act or unjudged finding takes a thread. A rejected high keeps one in the two lifecycle gates, because only the operator may clear it.
-  const inlineAllowed = (f) => !f.judgeDisposition || f.judgeDisposition === "act"
-    || (options.gate !== "review" && f.judgeDisposition === "reject" && normalizeSeverity(f.severity) === "high");
+  // Only an act or unjudged finding, or a rejected high (above), takes a thread.
+  const inlineAllowed = (f) => !f.judgeDisposition || f.judgeDisposition === "act" || rejectedHigh(f);
   for (const finding of nonFolded) {
     if (inlineAllowed(finding) && isLocatableFinding(finding, commentableSet)) surface.locatable.push(finding);
     else if (visible(finding)) surface.nonLocatable.push(finding);
@@ -4499,6 +4515,13 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
   // The round is read here and its untrusted-comments note posts after the vocabulary guard and the preview, so a refusal writes nothing.
   const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: false }, gh);
+  // Read before the finding surface: the body of an own submitted review must not suppress its own entries.
+  const ownSubmitted = isReviewGate && !options.newRound
+    ? await findOwnSubmittedReview(
+      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
+      gh,
+    )
+    : null;
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4506,7 +4529,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       headSha: canonicalHeadSha,
       repoRoot,
       isUpdate: existing !== null,
-      updatingReviewId: existing?.surface === "review" ? existing.commentId : null,
+      updatingReviewId: existing?.surface === "review" ? existing.commentId : ownSubmitted?.id ?? null,
       preloadedLedger: roundLedger,
       inlineSeverityFloor: activeGateConfig.inlineSeverityFloor,
       blockingSeverities: activeGateConfig.blockCleanOnFindingSeverities ?? [],
@@ -4525,12 +4548,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   // Human mode (ADR 3911): a pending review of a human author's PR reads like one a person wrote. The one author read serves the body, the inline layout and the result.
   // A same-head own submitted review keeps its mechanical body, so a pending re-run over it renders no human body (the next run would not find it again and would duplicate the review).
-  const ownSubmitted = isReviewGate && !options.newRound
-    ? await findOwnSubmittedReview(
-      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
-      gh,
-    )
-    : null;
   const humanMode = isReviewGate && reviewSubmitMode === "pending" && !ownSubmitted && await readHumanAuthor();
   // ADR 4177: only a head with a second-model result carries the line. The stored result outlives a label removal, so the live label decides.
   let secondModel = options.gate === "draft_gate" ? findSecondModelResult({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, repoRoot) : null;

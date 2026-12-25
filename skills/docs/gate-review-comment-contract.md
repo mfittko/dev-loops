@@ -105,7 +105,7 @@ carries both values and the reader does not see them.
 
 Every clean (zero-finding) angle is collapsed into one comma-joined `**Clean (N):**`
 line inside the `Details` block, never a list/table row. A finding's full text always lives in EXACTLY ONE reader-reachable
-carrier — its own inline review comment (locatable) or its own body-list bullet (non-locatable, or folded under `Details`) —
+carrier — its own inline review comment (a finding with a thread) or its own body-list bullet (every other finding, folded under `Details` or visible) —
 never both, never neither, and never only the on-disk disposition ledger. The human mode (`GATE-REVIEW-SUBMIT-MODES`) adds a third exception: its visible list shows one line per cluster for body-only findings whose full text sits in the collapsed block (the first sentence of the cluster's judgeTitle, else of the primary member's summary; a question item shows its whole text), and the cut remainder of a capped inline field lives only in the ledger. The two other exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
 over-long round SHORTENS a body-only finding's rendered text rather than degrading it to an
 omitted-count/ledger pointer. Both tracks render at TOP LEVEL, never through the
@@ -288,8 +288,8 @@ with any `--submit` other than `pending`, `comment` or `approve`, with an empty 
 no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
 refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
 counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
-counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
-`pre_approval_gate` keep their inline rules.
+counts as `act`). A `defer` or `reject` finding is listed in the report body. For `draft_gate` and
+`pre_approval_gate`, `GATE-COMMENT-INLINE-SEVERITY-FLOOR` states which finding takes the inline track.
 On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
 On the `review` gate, a `findings_present` round left with no finding after the `gate-evidence` filter posts as `clean`, from a ledger or from `--findings-json`, including when only clean angle sections remain; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
 The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).

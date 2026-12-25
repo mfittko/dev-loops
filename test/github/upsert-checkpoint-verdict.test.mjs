@@ -8761,6 +8761,81 @@ test("upsert-checkpoint-verdict --findings-ledger: a same-head rerun over a body
   }, { prefix: "dev-loops-upsert-update-noop-body-" });
 });
 
+test("upsert-checkpoint-verdict --findings-ledger: a same-head rerun that accepts a body-listed rejected medium updates the body", async () => {
+  await withTempDir(async (tempDir) => {
+    const first = { severity: "medium", angle: "coverage", summary: "medium accepted from the start", judgeDisposition: "act" };
+    const second = { severity: "medium", angle: "coverage", summary: "medium accepted on the rerun", judgeDisposition: "reject" };
+    const listing = ownReviewListing(first, "findings_present");
+    listing.body = renderGateReviewCommentBody({
+      // The next action is the derived one of an act round, so only the changed disposition differs.
+      gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, repo: "owner/repo", pr: 17, verdict: "findings_present", findingsSummary: "1 finding", nextAction: "stay draft and fix",
+      executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)", round: 1, nonLocatableFindings: [first], foldedFindings: [second],
+    });
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [first, { ...second, judgeDisposition: "act" }]);
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ reviews: [listing], files: null }),
+      { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/706", "--input", "-"], stdout: '{"id":706,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-706"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "1 finding",
+      findingsLedger: ledgerPath, nextAction: "stay draft and fix", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.action, "updated");
+    const visibleBody = JSON.parse(calls.find((c) => c.args.includes("PUT")).stdinText).body.split("<details>")[0];
+    assert.match(visibleBody, /medium accepted on the rerun — judge: _`act`_/);
+  }, { prefix: "dev-loops-upsert-reject-to-act-" });
+});
+
+test("upsert-checkpoint-verdict --findings-ledger: a rejected high that an earlier body lists as a deferred medium still opens a thread", async () => {
+  await withTempDir(async (tempDir) => {
+    const finding = onLine(2, "high", "reject", "deferred as medium then rejected as high");
+    const earlier = ownReviewListing({ ...finding, severity: "medium", judgeDisposition: "defer" }, "clean");
+    earlier.body = earlier.body.replaceAll(SINGLE_SURFACE_HEAD, "f".repeat(40));
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [finding], { verdict: "clean" });
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ reviews: [earlier], files: THREAD_FILES, lightFacts: false }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":726,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-726"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "clean", findingsSummary: "1 finding",
+      findingsLedger: ledgerPath, nextAction: "mark ready for review", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.suppressed, 0);
+    const posted = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText);
+    assert.deepEqual(posted.comments.map((c) => c.line), [2]);
+  }, { prefix: "dev-loops-upsert-rejected-high-thread-" });
+});
+
+for (const [label, judgeSpecSource, action] of [["an identical rerun is a noop", "issue", "noop"], ["a changed body keeps the deferred medium", "pr_body", "updated"]]) {
+  test(`--gate review rerun over its own submitted review with a deferred medium: ${label}`, async () => {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [{ ...BODY_FILED_FINDING, severity: "medium", judgeDisposition: "defer" }], { overallVerdict: "findings_present" });
+      const post = (entries, extra = {}) => {
+        const mock = makeGhMock(entries);
+        return upsertCheckpointVerdict({
+          repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, findingsLedger: ledgerPath,
+          nextAction: "none — informational review, no re-gate required", executionMode: "fanout_fanin", submit: "comment", judgeSpecSource: "issue", ...extra,
+        }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: mock.runChild, repoRoot: tempDir }).then((result) => ({ result, calls: mock.calls }));
+      };
+      const created = await post([
+        ...reviewGateFindingSurfaceEntries(),
+        { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":981,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-981"}\n' },
+      ]);
+      const body = JSON.parse(created.calls.find((c) => c.args.includes("POST")).stdinText).body;
+      // submitted_at makes the review feed the fingerprint suppression, as a live one does.
+      const submitted = { ...seededSubmittedReview({ id: 981, body }), submitted_at: "2026-08-03T10:00:00Z" };
+      const { result, calls } = await post([
+        ...reviewGateFindingSurfaceEntries({ pendingReviews: [submitted], reviews: [submitted], submittedReviews: [submitted] }),
+        { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/981", "--input", "-"], stdout: '{"id":981,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-981"}\n' },
+      ], { judgeSpecSource });
+      assert.equal(result.action, action);
+      assert.equal(result.suppressed, 0);
+      const put = calls.find((c) => c.args.includes("PUT"));
+      if (put) assert.match(JSON.parse(put.stdinText).body, new RegExp(BODY_FILED_FINDING.summary));
+    }, { prefix: "dev-loops-upsert-review-rerun-deferred-" });
+  });
+}
+
 test("upsert-checkpoint-verdict --findings-ledger: an act finding recorded only by an earlier body marker opens a thread", async () => {
   await withTempDir(async (tempDir) => {
     const finding = onLine(2, "medium", "act", "rejected earlier and accepted now");
@@ -9359,15 +9434,15 @@ function reviewGateFindingSurfaceEntries({ issueComments = [], reviews = [], thr
       assertArgContains: ["reviewThreads"],
       stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }) + "\n",
     },
-    ...(files === null ? [] : [{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/files?per_page=100"], stdout: JSON.stringify(files) + "\n" }]),
     // findOwnSubmittedReview scan: same-head own SUBMITTED review dedup, run
-    // after resolveFindingSurface and before the body render (a submitted review
-    // keeps the mechanical body, so it decides the human mode).
+    // before resolveFindingSurface (its own entries must not suppress each other,
+    // and a submitted review keeps the mechanical body).
     // Default [] = no prior submitted review, so the create path is taken; the
     // `api user` author-identity read only fires when a header/head candidate
     // matches, so it is omitted for the default empty scan.
     { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(submittedReviews) + "\n" },
     ...(submittedReviews.length > 0 ? [{ assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' }] : []),
+    ...(files === null ? [] : [{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/files?per_page=100"], stdout: JSON.stringify(files) + "\n" }]),
     ...(author === undefined ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "author"], stdout: JSON.stringify({ author }) + "\n" }]),
   ];
 }
