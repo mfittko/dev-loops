@@ -111,7 +111,7 @@ never suppresses a real finding, since folding a fingerprint someone else could 
 would be a forgery vector, not a provenance check; cross-author suppression (recognizing a finding
 a foreign commenter has ALREADY discussed) is instead carried by the reviewer briefing's second,
 prose suppression layer described below. Suppression is binding across every round of a gate's
-chain AND across both gates, so a draft-gate deferral is never re-raised at pre-approval. Two exceptions apply. A finding the judge now disposes `act`, and a rejected `high` in `draft_gate` or `pre_approval_gate`, is suppressed only by a thread marker, so an earlier body entry never hides it. A same-head update ignores the markers of the review body it rewrites, so that body keeps its entries. On a
+chain AND across both gates, so a draft-gate deferral is never re-raised at pre-approval. Two exceptions apply. A finding the judge now disposes `act`, and a rejected `high` in `draft_gate` or `pre_approval_gate`, is suppressed only by a thread marker, so an earlier body entry never hides it. A same-head update ignores the markers of the review body it rewrites, so that body keeps an entry only when the new ledger repeats the finding. The retained findings log of the earlier round holds the others. On a
 same-head rerun the existing review's BODY is corrected in place (GitHub exposes no endpoint to
 add inline comments to a submitted review), so every still-unposted finding is body-filed on that
 correction rather than dropped.
