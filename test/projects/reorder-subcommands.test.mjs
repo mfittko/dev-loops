@@ -545,7 +545,12 @@ async function withTempDevloops(contents, fn) {
 }
 
 // A board item fixture: { itemId, issueNumber|prNumber, status, labels: [...], repo }.
-function byPriorityRunChild({ items = [], mutationFailOn = null } = {}) {
+// `executeByPriority` re-resolves every desired item by issue/PR NUMBER (never
+// node ID, #4484 pre-PR finding 1) before writing, so this mock answers both
+// the whole-board listing query (fieldValues shape) and the per-item
+// `issueOrPullRequest(number:...)` ref-resolution query (fieldValueByName
+// shape) from the same fixtures.
+function byPriorityRunChild({ items = [], mutationFailOn = null, refStatusOverrides = {} } = {}) {
   let mutationCount = 0;
   const nodes = items.map((it) => ({
     id: it.itemId,
@@ -557,6 +562,15 @@ function byPriorityRunChild({ items = [], mutationFailOn = null } = {}) {
       labels: { nodes: (it.labels ?? []).map((name) => ({ name })) },
     },
   }));
+  const extractVars = (argv) => {
+    const vars = {};
+    for (const arg of argv) {
+      if (typeof arg !== "string" || arg.startsWith("query=")) continue;
+      const eq = arg.indexOf("=");
+      if (eq > 0) vars[arg.slice(0, eq)] = arg.slice(eq + 1);
+    }
+    return vars;
+  };
   return async (_cmd, argv) => {
     const query = argv.find((a) => a.startsWith("query=")) ?? "";
     const json = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
@@ -570,6 +584,25 @@ function byPriorityRunChild({ items = [], mutationFailOn = null } = {}) {
         return { code: 1, stdout: "", stderr: "boom: API unreachable" };
       }
       return json({ updateProjectV2ItemPosition: { clientMutationId: null } });
+    }
+    if (query.includes("issueOrPullRequest(number")) {
+      const num = Number(extractVars(argv).number);
+      const match = items.find((it) => (it.prNumber ?? it.issueNumber) === num);
+      const refNodes = match
+        ? [{
+            id: match.itemId,
+            isArchived: false,
+            project: { id: "P_1" },
+            fieldValueByName: { name: refStatusOverrides[match.itemId] ?? match.status ?? "Next Up" },
+            content: {
+              __typename: match.prNumber != null ? "PullRequest" : "Issue",
+              number: match.prNumber ?? match.issueNumber,
+              repository: { nameWithOwner: match.repo ?? "o/r" },
+              labels: { nodes: (match.labels ?? []).map((name) => ({ name })) },
+            },
+          }]
+        : [];
+      return json({ repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: refNodes } } } });
     }
     return json({ node: { items: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
   };
@@ -690,6 +723,34 @@ describe("queue reorder by-priority — sort (#4484)", () => {
     assert.deepEqual(r.moves, []);
   });
 
+  it("a column already in order with --dry-run reports the no-op explicitly", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:0"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:1"] },
+    ];
+    const r = await runByPriority(byPriorityRunChild({ items }), { dryRun: true });
+    assert.deepEqual(r, { ok: true, dryRun: true, mutations: [], before: r.before });
+    assert.deepEqual(r.before.map((it) => it.itemId), ["I1", "I2"]);
+  });
+
+  it("a card that leaves Next Up before the per-item lookup trips the mixed-column guard: exit 1, zero mutations", async () => {
+    const items = [
+      { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
+      { itemId: "I2", issueNumber: 2, labels: ["prio:0"] },
+    ];
+    // The board scan still sees I1 in Next Up, but by the time by-priority
+    // re-resolves it by number (#4484 pre-PR finding 1) it has moved to
+    // another column — the shared mixed-Status-column guard in
+    // executeReorder must still fire before any write.
+    const { code, err } = await runReorderCliCaptured(
+      ["by-priority", "--repo", "o/r", "--project", "7"],
+      byPriorityRunChild({ items, refStatusOverrides: { I1: "In Progress" } }),
+    );
+    assert.equal(code, 1);
+    const parsed = JSON.parse(err);
+    assert.equal(parsed.code, "INVALID_MIXED_STATUS");
+  });
+
   it("a second run after a completed sort records zero position mutations", async () => {
     const outOfOrder = [
       { itemId: "I1", issueNumber: 1, labels: ["prio:1"] },
@@ -761,6 +822,24 @@ describe("queue reorder by-priority — fail-closed config (#4484)", () => {
 
     it(`a malformed priorities key stops with exit 2 and no write${withProject ? " (--project set)" : " (no --project)"}`, async () => {
       await withTempDevloops("priorities:\n  P0: 123\n", async (cwd) => {
+        let mutationCalls = 0;
+        const child = byPriorityRunChild({ items: [{ itemId: "I1", issueNumber: 1, labels: [] }] });
+        const counting = async (...a) => {
+          const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+          if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+          return child(...a);
+        };
+        const argv = withProject ? ["by-priority", "--repo", "o/r", "--project", "7"] : ["by-priority", "--repo", "o/r"];
+        const { code, err } = await runReorderCliCaptured(argv, counting, cwd);
+        assert.equal(code, 2);
+        const parsed = JSON.parse(err);
+        assert.equal(parsed.code, "CONFIG_ERROR");
+        assert.equal(mutationCalls, 0);
+      });
+    });
+
+    it(`a nested/array priorities value stops with exit 2 and no write${withProject ? " (--project set)" : " (no --project)"}`, async () => {
+      await withTempDevloops("priorities:\n  P0:\n    - urgent\n    - now\n", async (cwd) => {
         let mutationCalls = 0;
         const child = byPriorityRunChild({ items: [{ itemId: "I1", issueNumber: 1, labels: [] }] });
         const counting = async (...a) => {

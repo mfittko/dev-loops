@@ -196,16 +196,15 @@ function mainSubcommand(args, ctx) {
   return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
 }
 
-async function executeReorder(subcommand, refs, args, { env, child, repo, project }, { preResolved, describeRecovery } = {}) {
+async function executeReorder(subcommand, refs, args, { env, child, repo, project }, { describeRecovery } = {}) {
   // Resolve all referenced items up-front (fail closed before any mutation).
-  // The board listing is read only for the before/after snapshot. A caller
-  // that already resolved its items (e.g. by-priority, from its own board
-  // scan) passes `preResolved` and skips the per-item GraphQL lookup.
+  // The board listing is read only for the before/after snapshot. Every
+  // caller, by-priority included, resolves each ref through the per-item
+  // GraphQL lookup so a card that left the column between the board scan and
+  // this resolution still trips the mixed-Status-column guard below.
   const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
-  const resolved = preResolved ?? [];
-  if (!preResolved) {
-    for (const ref of refs) resolved.push(await resolveRef(ref, scope));
-  }
+  const resolved = [];
+  for (const ref of refs) resolved.push(await resolveRef(ref, scope));
 
   // Reordering positions within a single Status column. The before/after snapshot is scoped
   // to one column, and a cross-column move plan is misleading/invalid — so fail closed unless
@@ -366,16 +365,21 @@ async function executeByPriority(args, ctx) {
   const before = snapshot(candidates);
 
   // No-write short-circuit: when the column is already in the desired order,
-  // skip the board write entirely (no mutation call, no second snapshot).
+  // skip the board write entirely (no mutation call, no second snapshot, no
+  // re-resolution). --dry-run still reports the no-op outcome explicitly.
   const inOrder = candidates.every((c, i) => c.itemId === desired[i].itemId);
   if (inOrder) {
-    return { ok: true, moves: [], before, after: before };
+    return args.dryRun ? { ok: true, dryRun: true, mutations: [], before } : { ok: true, moves: [], before, after: before };
   }
 
-  // Reuse the shared `order` plan/mutation/error path with the items already
-  // resolved from the board scan above (no extra per-item GraphQL lookup).
-  return executeReorder("order", desired, args, { env, child, repo, project }, {
-    preResolved: desired,
+  // Re-resolve each desired item by issue/PR NUMBER (never by node ID: node-ID
+  // lookup in resolveProjectItem compares repo case-sensitively and would
+  // break a differently-cased --repo, while number lookup is scoped by the
+  // GraphQL query's own owner/name variables with no such comparison). This
+  // also re-trips the shared mixed-Status-column guard in executeReorder when
+  // a card left Next Up between this scan and the resolve.
+  const refs = desired.map((item) => ({ kind: "number", value: item.issueNumber ?? item.prNumber }));
+  return executeReorder("order", refs, args, { env, child, repo, project }, {
     describeRecovery: (i, total) => `by-priority partially applied: ${i} of ${total} moves completed; run \`queue reorder by-priority\` again to recover`,
   });
 }
