@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
@@ -97,7 +98,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
     "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
-    "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
+    "run-second-model-review", "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
@@ -433,11 +434,21 @@ test("issue 3723: the round-result block returns questions from judge-pass", () 
   assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
-test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
-  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
+test("the second-model wrapper runs once per round, only in the draft_gate section, after the spec identity and before the judge work order", () => {
+  const source = readFileSync(TEMPLATE_SOURCE, "utf8");
+  // One step serves grouped and per-angle dispatch: it precedes the emitter, so the unit count does not change the call count.
+  assert.equal(source.split("run-second-model-review.mjs").length - 1, 1);
+  assert.equal(filterTemplateSections(source, ["gate:draft_gate"]).split("run-second-model-review.mjs").length - 1, 1);
+  for (const gate of ["gate:pre_approval_gate", "gate:review"]) assert.doesNotMatch(filterTemplateSections(source, [gate]), /run-second-model-review/, gate);
+  const at = (text) => runbook.indexOf(text);
+  assert.ok(at("\n4. Spec identity") < at("\n5b. Second model") && at("\n5b. Second model") < at("\n7. Emit") && at("\n7. Emit") < at("\n11. Judge work order"));
+});
+
+test("issue 3590: one FOCUS file feeds steps 3, 5b, 7 and 11", () => {
+  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n5b. Second model", "\n6. CI check"],["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);
   }
-  assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 3);
+  assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 4);
   assert.doesNotMatch(runbook, /decision file|focus\.json|hand back the conflict/);
   assert.match(runbook, /\nFOCUS=<path of the pinned required read of kind operator-focus, else unset>\n/);
 });

@@ -338,6 +338,23 @@ for (const [title, stub, mode, reason, warning] of [
   });
 }
 
+test("a live gate:adversarial label resolves the draft gate to full_fanout and leaves preApproval unaffected", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
+  try {
+    const args = ["--repo", "o/n", "--pr", "7"];
+    const labelled = labelsStub([{ name: "gate:adversarial" }]);
+    const draft = await runLive(fixture, args, labelled);
+    assert.deepEqual([draft.result.mode, draft.result.reason], ["full_fanout", "adversarial_label"]);
+    const unlabelled = await runLive(fixture, args, labelsStub([]));
+    assert.deepEqual([unlabelled.result.mode, unlabelled.result.reason], ["inline", "under_threshold"]);
+    assert.deepEqual(draft.result.floors, unlabelled.result.floors);
+    const preApproval = await runLive(fixture, [...args, "--gate", "preApproval"], labelled);
+    assert.deepEqual([preApproval.result.mode, preApproval.result.reason], ["inline", "under_threshold"]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test("a lone --repo or --pr is a usage error", async () => {
   const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
   try {

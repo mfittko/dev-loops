@@ -10,7 +10,7 @@ Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (W
 
 ## Variables
 
-Round values derive from your context (`G` is `round.paths.context`, `F` is `round.paths.fanin` and `A` is `round.paths.judge`, literal absolute paths). In every command write the literal values of `$W`, `$R`, `$N`, `$GATE`, `$H`, `$SLUG`, `$G`, `$F`, `$A` and `$D`: the Bash gate resolves a redirect target only from a literal path. Set `PJ`, `PRIORS`, `PREV`, `HARNESS`, `BASE`, `FOCUS` and `REASON` in the Bash call that uses them.
+Round values derive from your context (`G` is `round.paths.context`, `F` is `round.paths.fanin` and `A` is `round.paths.judge`). In every command write the literal values of `$W`, `$R`, `$N`, `$GATE`, `$H`, `$SLUG`, `$G`, `$F`, `$A` and `$D`: the Bash gate resolves a redirect target only from a literal path. Set `PJ`, `PRIORS`, `PREV`, `HARNESS`, `BASE`, `FOCUS` and `REASON` in the Bash call that uses them.
 
 ```sh
 W="<target.checkout of your context>"; R="<target.repo>"; N=<target.pr>; GATE=<gate>; H=<headSha>
@@ -32,7 +32,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 0. Recheck tools after preflight: `Agent` (Claude), `subagent` (Pi), `collaboration.spawn_agent` (Codex). Absent: return `FANOUT_UNAVAILABLE_MESSAGE` (`FANOUT_UNAVAILABLE`) naming the tool; stop. Head or route may have changed (GATE-EXEC-GATE-COORDINATOR-ROUND).
 1. Head check. `git -C "$W" rev-parse HEAD` must equal $H. Else stop with `head_changed`. Then:
    `mkdir -p "$F" "$A"`
-2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). `incomplete` and `not_configured` (nonblocking) are valid evidence; continue. Exception: at `pre_approval_gate` a `reason` starting `trusted_base_fetch_failed` is no evidence; re-run once; if it recurs, stop with that token and hand back `reason` and `recovery`. `--profile auto` selects profile and suites from the changed paths; no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
+2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). `incomplete` and `not_configured` (nonblocking) are valid evidence; continue. Exception: at `pre_approval_gate` a `reason` starting `trusted_base_fetch_failed` is no evidence; re-run once; if it recurs, stop with that token and hand back `reason` and `recovery`. No `--suite`.
    `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --base "$BASE"`
 <!-- section: gate:review -->
 2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`. Capture every review thread of the PR:
@@ -51,11 +51,15 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    With an existing `$F/carry.json`, set `CARRIED` from it and add `--carried-angles "$CARRIED"` here.
    Read `jq -c '.rejudge // empty' "$F/wgc.json"`. On an object the rebuild kept a round that stopped at a human spec decision (GATE-EXEC-ROUND-RETIREMENT): run step 4, skip steps 5 to 10 and continue at step 11 with the existing `$F/ledger.json`.
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->
-4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on `review`. Take the spec source from the routed authority, `--issue <n>` for the single issue the gate context links, `--pr "$N"` only for `pr_body` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed `sha256:...` as `DIGEST`. One call waits up to 540 s for a GraphQL rate-limit reset.
+4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on `review`. Take the spec source from the routed authority, `--issue <n>` for the single issue the gate context links, `--pr "$N"` only for `pr_body` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed `sha256:...` as `DIGEST`. One call may wait 540 s on a rate limit.
    `dev-loops-run --repo-root "$W" scripts/loop/spec-context.mjs --repo "$R" --issue <n> --content-file "$G/$GATE-$H.diff" --head-sha "$H" --spec-out "$G/$GATE-$H.spec.json" --identity-out "$G/$GATE-$H.spec-identity.json" --jq .contentDigest`
 5. Carry-forward (Phase 1.2). Skip on `review` and on the gate's first round (no prior head). Otherwise run the resolver for `$PREV`; a re-gate never skips it (GATE-EXEC-ANGLE-CARRY-FORWARD, GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED). Add `--rerun-angle <angle>` per GATE-EXEC-RERUN-ANGLE.
    `dev-loops-run --repo-root "$W" scripts/github/resolve-angle-carry-forward.mjs --repo "$R" --pr "$N" --gate "$GATE" --prev-head "$PREV" --head-sha "$H" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/carry.json"`
    Keep `PLAN` = `jq -r .carryForwardPlanPath "$F/carry.json"` and `CARRIED` = `jq -c '[.carried[].angle]' "$F/carry.json"`. After each resolver run, rerun step 3 (add `--carried-angles "$CARRIED"` if `CARRIED` is not empty). On a non-zero exit run `jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"`: when the plan of this head records `fallback` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
+<!-- /section -->
+<!-- section: gate:draft_gate -->
+5b. Second model, once per round: foreground, 600 s tool timeout; no outcome stops the round. No `FOCUS`: omit it.
+    `dev-loops-run --repo-root "$W" scripts/loop/run-second-model-review.mjs --repo "$R" --pr "$N" --head-sha "$H" --diff-file "$G/$GATE-$H.diff" --spec-file "$G/$GATE-$H.spec.json" --operator-focus-file "$FOCUS"`
 <!-- /section -->
 <!-- section: gate:pre_approval_gate -->
 6. CI check (GATE-EXEC-GATE-COORDINATOR-ROUND). Skip on `review`. Step 7 refuses a non-green head with `ci_not_green` unless the gate's `requireCi` is false (`gates.preApproval`): stop on that refusal, and continue when `requireCi` is false.
@@ -84,7 +88,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
     `dev-loops-run --repo-root "$W" cli/index.mjs gate consolidate-fanin --repo "$R" --pr "$N" --findings-dir "$W/tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H" --head-sha "$H" --gate "$GATE" --expected-dispatch-units <n> --out "$F/findings.json" --ledger-out "$F/ledger.json" --spec-authority "$G/$GATE-$H.spec-identity.json" --emit-plan "$G/$GATE-$H.emit-plan.json" > "$F/fanin-result.json"`
     Read `jq -c '{overallVerdict, severityCounts}' "$F/fanin-result.json"`.
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->
-11. Judge work order (Phase 3.5; GATE-EXEC-JUDGE-PHASE, GATE-EXEC-JUDGE-NOT-FRESH). Pass no `--round`: the emitter derives it and the prior judge verdicts (from the closed prior-round ledgers). Pass no `--prior-verdict`, except when the `round` text of the `$FOCUS` file names `--prior-verdict` paths with a `--gate` and `--head-sha` equal to `$GATE` and `$H`: then pass exactly those, one flag per path. No `FOCUS`: omit it.
+11. Judge work order (Phase 3.5; GATE-EXEC-JUDGE-PHASE, GATE-EXEC-JUDGE-NOT-FRESH). Pass no `--round`: the emitter derives it and the prior judge verdicts. Pass no `--prior-verdict`, except when the `round` text of the `$FOCUS` file names `--prior-verdict` paths with a `--gate` and `--head-sha` equal to `$GATE` and `$H`: then pass exactly those, one flag per path. No `FOCUS`: omit it.
     `dev-loops-run --repo-root "$W" scripts/loop/emit-judge-work-order.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --findings-file "$F/ledger.json" --spec-file "$G/$GATE-$H.spec.json" --identity-file "$G/$GATE-$H.spec-identity.json" --tmp-root "$W/tmp" --operator-focus-file "$FOCUS" > "$F/judge-emit.json"`
     When it returns `judgeSkipped`, run no judge or `judge-pass`, write the log with step 14, and return `judgeSkipped` and `scopeDrift` in place of the judge summary with no act-list path.
 12. Dispatch the judge. Read `jq -r '.planPath, .dispatchPrompt' "$F/judge-emit.json"`. One `Agent` call, `subagent_type` = `round.agentTypes.judge` of your context, `prompt` = `dispatchPrompt` byte for byte, model per MAIN-CLAUDE-DISPATCH-MODEL (`gate resolve-role --role judge --harness "$HARNESS"`). Join it as in step 9:
@@ -115,7 +119,7 @@ Before drafting or revising GitHub prose, read and apply the [GitHub prose contr
 
 ## Result
 
-Include `judge-pass` `questions[]` (ADR 0345) in the result. A question never blocks a lane: the dev-loop coordinator hands back each one as an operator decision (`defer` or `reject:` by fingerprint in the operator focus file).
+Include `judge-pass` `questions[]` in the result. A question never blocks a lane.
 
 ## Boundary
 
