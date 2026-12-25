@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { defaultInstallDeps, depsFingerprint, ensureDeps,refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+import { defaultInstallDeps, depsFingerprint, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-"));
@@ -99,7 +99,7 @@ function withStubPnpm(script, run) {
 }
 
 test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, adds --ignore-workspace without an own workspace file and drops a node_modules link", () => {
-  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; } > "$(dirname "$0")/record"`, (stubDir) => {
+  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; printf '%s\\n' "$COREPACK_ENV_FILE"; } > "$(dirname "$0")/record"`, (stubDir) => {
     const worktree = path.join(stubDir, "worktree");
     const other = path.join(stubDir, "other");
     mkdirSync(worktree);
@@ -119,7 +119,7 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
       if (realCi === undefined) delete process.env.CI;
       else process.env.CI = realCi;
     }
-    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true"]);
+    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0"]);
     assert.equal(existsSync(path.join(worktree, "node_modules")), false);
     assert.equal(existsSync(path.join(other, "marker")), true);
 
@@ -140,7 +140,7 @@ test("ensureDeps: a failed pnpm install reports the stdout tail when stderr is e
     } finally {
       process.stderr.write = realWrite;
     }
-    assert.match(stderr, /pnpm install .*failed \(continuing\)/);
+    assert.equal(stderr, "[worktree-deps] WARN pnpm install failed (continuing): ERR_PNPM_OUTDATED_LOCKFILE  Cannot install\n");
   });
 });
 
@@ -160,6 +160,8 @@ test("pnpm: a matching stamp behind a node_modules link neither skips the instal
       let installs = 0;
       assert.equal(run(worktree, () => { installs += 1; return { ok: true }; }).ran, true);
       assert.equal(installs, 1);
+      // The stamp content alone cannot show a delete that was written back through the link.
+      assert.equal(lstatSync(path.join(worktree, "node_modules")).isSymbolicLink(), false);
       assert.equal(readFileSync(stamp, "utf8"), depsFingerprint(worktree));
     }
   } finally {

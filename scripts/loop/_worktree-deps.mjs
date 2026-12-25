@@ -32,7 +32,8 @@ export function defaultInstallDeps(cwd) {
     // Without an own workspace file pnpm would install into an ancestor checkout's workspace.
     if (!existsSync(path.join(cwd, "pnpm-workspace.yaml"))) args.push("--ignore-workspace");
     // Without CI=true and a TTY, pnpm can prompt, install nothing and exit 0.
-    env = { ...process.env, CI: "true" };
+    // A Corepack shim would load .corepack.env of the checked-out content and could run a tarball it names.
+    env = { ...process.env, CI: "true", COREPACK_ENV_FILE: "0" };
   }
   const r = spawnSync(bin, args, { cwd, env, timeout: 300000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (r.error) return { ok: false, reason: r.error.message };
@@ -98,7 +99,8 @@ export function ensureDeps(worktreePath, installDeps = defaultInstallDeps) {
       result = { ok: false, reason: err?.message ?? String(err) };
     }
     if (!result.ok) {
-      warn(`${lockfile === "pnpm-lock.yaml" ? "pnpm" : "bun"} install --frozen-lockfile --ignore-scripts failed (continuing): ${result.reason ?? ""}`);
+      // The pnpm flags vary and isolate the install, so no copyable command is printed for pnpm.
+      warn(`${lockfile === "pnpm-lock.yaml" ? "pnpm install" : "bun install --frozen-lockfile --ignore-scripts"} failed (continuing): ${result.reason ?? ""}`);
       return { ran: true, ...result };
     }
     if (result.ran === false) return { ran: true, ...result }; // a no-op installer leaves node_modules unchanged, so it earns no stamp
