@@ -24,7 +24,7 @@ export const PROJECT_AGENTS_SUBPATH = path.join(".pi", "agents");
  * `~/.agents/*.agent.md` lists only valid Pi builtin tool names (#1583).
  *
  *   read→read, search→grep+find+ls, execute→bash, bash→bash, edit→edit, write→write,
- *   agent→subagent, subagent→subagent+subagent_supervisor+bg_wait, todo→(drop), review_loop→review_loop
+ *   agent→subagent, subagent→subagent+subagent_reply, todo→(drop), review_loop→review_loop
  *
  * `todo` has no Pi builtin (Claude keeps `TodoWrite`); the dev-loop acceptance
  * checklist falls back to prose/bash under Pi — documented in
@@ -40,8 +40,8 @@ export const TOOL_NAME_MAP_PI = Object.freeze({
   edit: "edit",
   write: "write",
   agent: "subagent",
-  // A nested coordinator needs the reply and wait tools to answer a worker question.
-  subagent: ["subagent", "subagent_supervisor", "bg_wait"],
+  // pi-subagents expands `subagent` to its nine tools; `subagent_reply` fails the preflight on a version before 0.91.0.
+  subagent: ["subagent", "subagent_reply"],
   todo: null, // dropped — no Pi todo builtin
   review_loop: "review_loop",
 });

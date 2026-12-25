@@ -93,6 +93,21 @@ function tempDir() {
   return d;
 }
 
+// Runs the drive CLI for `dir` and captures stdout. `seams` are passed through, so a test can leave launchBrowser at its default.
+async function driveCli(dir, args, seams = {}) {
+  let text = "";
+  try {
+    await runCli(["--repo-root", dir, "--output-dir", path.join(dir, "out"), ...args], {
+      stdout: { write: (s) => { text += s; return true; } }, stderr: { write: () => true }, ...seams,
+    });
+    return { result: JSON.parse(text), text, exitCode: process.exitCode };
+  } finally {
+    process.exitCode = 0;
+  }
+}
+
+const STOP_KEYS = ["ok", "stopped", "stopReason", "steps", "captures", "failures", "caps", "appUrl", "driveSession", "rowManifest", "logs"];
+
 // A fake page exposing Playwright's emitter interface, so attachPageListeners is
 // exercised for real without launching a browser.
 function fakePage() {
@@ -126,20 +141,15 @@ test("parseUiReviewDriveCliArgs: --out takes a value and rejects a missing one",
 });
 
 test("runCli: --out writes the same JSON the stdout line carries", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-out-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(
     path.join(dir, ".devloops.json"),
     JSON.stringify({ version: 1, uiReview: { run: { command: "bin/app", readyUrl: "http://127.0.0.1:4000/healthz" } } }),
   );
-  let out = "";
-  const stdout = { write: (s) => { out += s; return true; } };
-  const stderr = { write: () => true };
   const outFile = path.join(dir, "nested", "drive.json");
-  await runCli(["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out"), "--out", outFile], { stdout, stderr });
-  process.exitCode = 0;
+  const { text } = await driveCli(dir, ["--app-url", "http://127.0.0.1:4000", "--out", outFile]);
 
-  assert.equal(readFileSync(outFile, "utf8"), out);
+  assert.equal(readFileSync(outFile, "utf8"), text);
 });
 
 // ─ The AC test: a swallowed error response is captured by the listener AND log ─
@@ -525,19 +535,14 @@ test("driveUiReview: no driveSession => driveSession null and an empty manifest 
 });
 
 test("runCli: no uiReview.login recipe still emits the stable envelope shape (driveSession null, empty manifest)", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-norecipe-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(
     path.join(dir, ".devloops.json"),
     JSON.stringify({ version: 1, uiReview: { run: { command: "bin/app", readyUrl: "http://127.0.0.1:4000/healthz" } } }),
   );
-  let out = "";
-  const stdout = { write: (s) => { out += s; return true; } };
-  const stderr = { write: () => true };
-  await runCli(["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out")], { stdout, stderr });
-  process.exitCode = 0;
+  const { result: r } = await driveCli(dir, ["--app-url", "http://127.0.0.1:4000"]);
 
-  const r = JSON.parse(out);
+  assert.deepEqual(Object.keys(r), STOP_KEYS);
   assert.equal(r.ok, false);
   assert.equal(r.stopped, true);
   // The documented envelope keys are present on the fail-closed early return too,
@@ -550,8 +555,7 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
   // Playwright is an optional peer, so "runner absent" is a setup gap a consumer
   // hits routinely. It must stay threadable as stage output rather than escaping
   // to stderr — the same property the missing-recipe path above guarantees.
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-nolauncher-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(
     path.join(dir, ".devloops.json"),
     JSON.stringify({
@@ -562,24 +566,16 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
       },
     }),
   );
-  let out = "";
-  const stdout = { write: (s) => { out += s; return true; } };
-  const stderr = { write: () => true };
   // Reject with the REAL exported constant, not a hand-written stand-in: the
   // documented promise is that a consumer sees the install commands in
   // stopReason, and a stubbed message would assert nothing about that.
   let launchOptions;
   const launchBrowser = (opts) => { launchOptions = opts; return Promise.reject(new Error(PLAYWRIGHT_MISSING_MESSAGE)); };
 
-  await runCli(
-    ["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out")],
-    { stdout, stderr, launchBrowser },
-  );
-  const exitCode = process.exitCode;
-  process.exitCode = 0;
+  const { result: r, exitCode } = await driveCli(dir, ["--app-url", "http://127.0.0.1:4000"], { launchBrowser });
 
   assert.deepEqual(launchOptions, { repoRoot: dir }, "the drive hands its --repo-root to the launcher");
-  const r = JSON.parse(out);
+  assert.deepEqual(Object.keys(r), STOP_KEYS);
   assert.equal(r.ok, false);
   assert.equal(r.stopped, true);
   assert.notEqual(exitCode, 0, "a fail-closed stage must exit non-zero");
@@ -605,8 +601,7 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
 // Keep the module and browser boundary deterministic under Bun's shared
 // no-isolate worker while still exercising the real default and classifier.
 test("runCli: the default launchBrowser really wires launchWebkit into the stage", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-defaultlauncher-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(
     path.join(dir, ".devloops.json"),
     JSON.stringify({
@@ -617,25 +612,11 @@ test("runCli: the default launchBrowser really wires launchWebkit into the stage
       },
     }),
   );
-  let out = "";
-  const stdout = { write: (s) => { out += s; return true; } };
-  const stderr = { write: () => true };
+  // launchBrowser deliberately OMITTED — that is the point of this test.
+  const { result: r } = await driveCli(dir, ["--app-url", "http://127.0.0.1:4000"], {
+    importPlaywright: async () => ({ webkit: { launch: async () => { throw new Error("Executable doesn't exist at test path"); } } }),
+  });
 
-  try {
-    // launchBrowser deliberately OMITTED — that is the point of this test.
-    await runCli(
-      ["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out")],
-      {
-        stdout,
-        stderr,
-        importPlaywright: async () => ({ webkit: { launch: async () => { throw new Error("Executable doesn't exist at test path"); } } }),
-      },
-    );
-  } finally {
-    process.exitCode = 0;
-  }
-
-  const r = JSON.parse(out);
   assert.equal(r.ok, false);
   assert.equal(r.stopped, true);
   assert.equal(r.stopReason, WEBKIT_MISSING_MESSAGE);
@@ -893,24 +874,21 @@ function fakeBrowser({ loginResponses = [] } = {}) {
 }
 
 function lightRepo(light = LIGHT, caps) {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-light-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN, light, ...(caps && { caps }) } }));
   return dir;
 }
 
 async function runLight(dir, { reader, fake = fakeBrowser(), extra = [] } = {}) {
-  let out = "";
   let reads = 0;
   const launched = [];
   const readLightTrack = async (a) => { reads += 1; reader.calls?.push(a); return reader.result; };
-  await runCli(
-    ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7", "--repo", "o/n", ...extra],
-    { stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true }, launchBrowser: async () => { launched.push(true); return fake.browser; }, readLightTrack },
+  const { result, exitCode } = await driveCli(
+    dir,
+    ["--app-url", "http://app", "--profile", "light", "--pr", "7", "--repo", "o/n", ...extra],
+    { launchBrowser: async () => { launched.push(true); return fake.browser; }, readLightTrack },
   );
-  const exitCode = process.exitCode;
-  process.exitCode = 0;
-  return { result: JSON.parse(out), exitCode, reads, launched, fake };
+  return { result, exitCode, reads, launched, fake };
 }
 
 test("runCli --profile light: no verified grant stops with the reader's recovery and launches no browser", async () => {
@@ -965,21 +943,18 @@ test("runCli --profile light: a granted PR drives one locale context each, logs 
 
 test("runCli without --profile: no grant read and the result carries no coverage field", async () => {
   const dir = lightRepo();
-  let out = "";
   const fake = fakeBrowser();
-  await runCli(["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out")], {
-    stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true },
+  const { result } = await driveCli(dir, ["--app-url", "http://app"], {
     launchBrowser: async () => fake.browser, readLightTrack: async () => { throw new Error("must not read"); },
   });
-  process.exitCode = 0;
-  assert.equal("coverage" in JSON.parse(out), false);
+  assert.equal("coverage" in result, false);
 });
 
 test("runCli --profile light: a repo without uiReview.light stops with a stated reason", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-nolight-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN } }));
   const { result, launched } = await runLight(dir, { reader: { result: { granted: true, source: "PR #7", recovery: null } } });
+  assert.deepEqual(Object.keys(result), [...STOP_KEYS, "recovery"]);
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /no light recipe/);
   assert.deepEqual(launched, []);
@@ -1043,17 +1018,10 @@ function driveWithListeners({ authenticate: login, runStep }) {
 }
 
 test("runCli: a login-window 401 is a logs diagnostic, not a failure or a first-state console.json entry", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drive-probe-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir();
   writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN, flows: [PROBE_FLOW] } }));
   const fake = fakeBrowser({ loginResponses: [{ status: 401, url: SESSION_URL }] });
-  let out = "";
-  await runCli(
-    ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out")],
-    { stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true }, launchBrowser: async () => fake.browser },
-  );
-  process.exitCode = 0;
-  const result = JSON.parse(out);
+  const { result } = await driveCli(dir, ["--app-url", "http://app"], { launchBrowser: async () => fake.browser });
   assert.deepEqual(result.failures, []);
   assert.equal(result.ok, true);
   assert.deepEqual(result.logs.filter((l) => l.startsWith("login window:")), [PROBE_LOG]);

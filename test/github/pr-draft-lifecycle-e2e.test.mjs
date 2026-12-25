@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, initSizeBudgetFixtureRepo, makeGhMock } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initSizeBudgetFixtureRepo, makeGhMock, seedFaninProvenance } from "../_helpers.mjs";
 
 import { convertToDraft } from "../../scripts/github/convert-to-draft.mjs";
 import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -58,7 +58,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
     // enforces post-time (see upsert-checkpoint-verdict.test.mjs's own
     // stageDurableLedger/buildLogPath fixtures) — rather than disabling the
     // gate the real remedy relies on.
-    await writeGateFindingsLog({
+    await writeGateFindingsLog(await seedFaninProvenance({
       repo: REPO,
       pr: PR,
       gate: "draft_gate",
@@ -75,7 +75,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
           { angle: "holistic", reviewer: "agent-b" },
         ],
       }),
-    }, { repoRoot: tempDir });
+    }, { repoRoot: tempDir }), { repoRoot: tempDir });
     // The fanout_fanin post also needs run-gate-validation.mjs's artifact for the head.
     const validationPath = path.join(tempDir, buildValidationResultsPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha, tmpRoot: "tmp" }));
     await mkdir(path.dirname(validationPath), { recursive: true });
