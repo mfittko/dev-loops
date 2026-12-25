@@ -28,190 +28,102 @@ function createReviewThreadsPayload(threads) {
 
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true, logCalls: true });
 
-test("reply-resolve-review-thread posts a reply then resolves the thread", async () => {
+const threadEntry = {
+  assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
+  stdout: createReviewThreadsPayload([{ id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } }]),
+};
+const replyEntry = (stdinIncludes) => ({
+  assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
+  ...(stdinIncludes ? { assertStdinIncludes: [stdinIncludes] } : {}),
+  stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
+});
+const resolveEntry = {
+  assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
+  stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
+};
+const threadArgs = (bodyFile, disposition = "fixed") => ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, ...(disposition ? ["--disposition", disposition] : [])];
+
+// Hermetic default cwd: a fresh git fixture, never the operator's checkout.
+const defaultFixtureDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-default-"));
+initGitFixture(defaultFixtureDir, { commit: "head" });
+afterAll(() => rm(defaultFixtureDir, { recursive: true, force: true }));
+const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: defaultFixtureDir, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } }).trim();
+const headViewEntry = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: `${JSON.stringify({ headRefOid: headSha })}\n` };
+
+async function runReply(body, entries, disposition, cwd = defaultFixtureDir, extraArgs = []) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-thread-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8. Added the missing symlinked-ancestor guard and coverage.\n", "utf8");
-
   try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
-        assertStdinIncludes: ['"body":"Fixed in 93cd7f8. Added the missing symlinked-ancestor guard and coverage.\\n"'],
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.deepEqual(JSON.parse(result.stdout), {
-      ok: true,
-      repo: "owner/repo",
-      pr: 17,
-      commentId: 123,
-      threadId: "THREAD_123",
-      replyId: 456,
-      replyUrl: "https://github.com/owner/repo/pull/17#discussion_r456",
-      resolved: true,
-    });
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 3);
-    assert.equal(ghLog[1].includes("--input"), true);
-    assert.equal(ghLog[1].some((entry) => entry.startsWith("body=")), false);
+    const bodyFile = path.join(tempDir, "reply.md");
+    await writeFile(bodyFile, body, "utf8");
+    const gh = await writeGhStub(tempDir, entries);
+    const env = { ...gh.env };
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    const result = await runNode([...threadArgs(bodyFile, disposition), ...extraArgs], { env, cwd });
+    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    return { result, ghLog };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+test("reply-resolve-review-thread posts a reply then resolves the thread", async () => {
+  const { result, ghLog } = await runReply(
+    "Fixed in 93cd7f8. Added the missing symlinked-ancestor guard and coverage.\n",
+    [threadEntry, replyEntry('"body":"Fixed in 93cd7f8. Added the missing symlinked-ancestor guard and coverage.\\n"'), resolveEntry],
+    "deferred",
+  );
+
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), {
+    ok: true,
+    repo: "owner/repo",
+    pr: 17,
+    commentId: 123,
+    threadId: "THREAD_123",
+    replyId: 456,
+    replyUrl: "https://github.com/owner/repo/pull/17#discussion_r456",
+    resolved: true,
+  });
+  assert.equal(ghLog.length, 3);
+  assert.equal(ghLog[1].includes("--input"), true);
+  assert.equal(ghLog[1].some((entry) => entry.startsWith("body=")), false);
 });
 
 test("reply-resolve-review-thread --disposition rejected skips the fixed-SHA check and still posts and resolves", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-rejected-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Rejected: the suggested change would broaden the scope of this PR.\n", "utf8");
+  const { result, ghLog } = await runReply(
+    "Rejected: the suggested change would broaden the scope of this PR.\n",
+    [threadEntry, replyEntry(), resolveEntry],
+    "rejected",
+  );
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          { id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } },
-        ]),
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "rejected"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 0);
-    assert.equal(JSON.parse(result.stdout).resolved, true);
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 3);
-    assert.equal(ghLog.some((entry) => entry.includes("pr") && entry.includes("view")), false);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 0);
+  assert.equal(JSON.parse(result.stdout).resolved, true);
+  assert.equal(ghLog.length, 3);
+  assert.equal(ghLog.some((entry) => entry.includes("pr") && entry.includes("view")), false);
 });
 
 test("reply-resolve-review-thread neutralizes a bare /copilot token in the reply body before posting", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-sanitize-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8. Also note the /copilot prohibition rule applies here.\n", "utf8");
+  const { result } = await runReply(
+    "Fixed in 93cd7f8. Also note the /copilot prohibition rule applies here.\n",
+    [threadEntry, replyEntry('"body":"Fixed in 93cd7f8. Also note the `/copilot` prohibition rule applies here.\\n"'), resolveEntry],
+    "deferred",
+  );
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
-        assertStdinIncludes: ['"body":"Fixed in 93cd7f8. Also note the `/copilot` prohibition rule applies here.\\n"'],
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
 });
 
 test("reply-resolve-review-thread rejects thin replies without commit SHA or dismissal reason", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-thin-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Acknowledged.\n", "utf8");
+  const { result, ghLog } = await runReply("Acknowledged.\n", [], "deferred");
 
-  try {
-    const gh = await writeGhStub(tempDir, []);
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(await readFile(gh.ghLogPath, "utf8"), "", "the refusal runs before any gh call");
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    const parsed = JSON.parse(result.stderr);
-    assert.equal(parsed.ok, false);
-    assert.match(parsed.error, /Reply body \(13 characters after trimming\) must contain either a commit SHA reference or a dismissal reason/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("reply-resolve-review-thread rejects pure-numeric tokens that are not commit SHAs", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-numeric-sha-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  // "1234567" matches the 7-40 hex-char regex but contains no hex letters; must not bypass the check
-  await writeFile(bodyFile, "1234567\n", "utf8");
-
-  try {
-    const gh = await writeGhStub(tempDir, []);
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(await readFile(gh.ghLogPath, "utf8"), "", "the refusal runs before any gh call");
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    const parsed = JSON.parse(result.stderr);
-    assert.equal(parsed.ok, false);
-    assert.match(parsed.error, /Reply body \(7 characters after trimming\) must contain either a commit SHA reference/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(ghLog.length, 0, "the refusal runs before any gh call");
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  const parsed = JSON.parse(result.stderr);
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /Reply body \(13 characters after trimming\) must contain either a commit SHA reference or a dismissal reason/);
 });
 
 test("hasCommitShaReference unit — hex-with-letters accepted, bare numeric rejected, contextualized numeric accepted", () => {
@@ -302,379 +214,132 @@ test("reply-resolve-review-thread refuses a literal null --body-file and names t
 });
 
 test("reply-resolve-review-thread preserves leading whitespace in the reply body payload", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-whitespace-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "  indented line with enough text to pass resolution contract\n", "utf8");
+  const { result } = await runReply(
+    "  indented line with enough text to pass resolution contract\n",
+    [threadEntry, replyEntry('"body":"  indented line with enough text to pass resolution contract\\n"'), resolveEntry],
+    "deferred",
+  );
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
-        assertStdinIncludes: ['"body":"  indented line with enough text to pass resolution contract\\n"'],
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
 });
 
 test("reply-resolve-review-thread reports reply and resolve failures deterministically", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-failure-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Resolved in 93cd7f8.\n", "utf8");
+  const body = "Resolved in 93cd7f8.\n";
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        stderr: "gh: forbidden\n",
-        exitCode: 1,
-      },
-    ]);
+  const { result: replyFailure } = await runReply(body, [threadEntry, { stderr: "gh: forbidden\n", exitCode: 1 }], "deferred");
+  assert.equal(replyFailure.code, 1);
+  assert.equal(replyFailure.stdout, "");
+  assert.deepEqual(JSON.parse(replyFailure.stderr), {
+    ok: false,
+    error: "gh command failed: gh: forbidden",
+  });
 
-    const replyFailure = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-    assert.equal(replyFailure.code, 1);
-    assert.equal(replyFailure.stdout, "");
-    assert.deepEqual(JSON.parse(replyFailure.stderr), {
-      ok: false,
-      error: "gh command failed: gh: forbidden",
-    });
+  const { result: missingReplyFields } = await runReply(body, [threadEntry, { stdout: '{"id":456}\n' }], "deferred");
+  assert.equal(missingReplyFields.code, 1);
+  assert.equal(missingReplyFields.stdout, "");
+  assert.deepEqual(JSON.parse(missingReplyFields.stderr), {
+    ok: false,
+    error: "Reply payload from gh did not include both id and html_url",
+  });
 
-    const ghMissingReplyFields = await writeGhStub(tempDir, [
-      {
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        stdout: '{"id":456}\n',
-      },
-    ]);
-
-    const missingReplyFields = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: ghMissingReplyFields.env },
-    );
-    assert.equal(missingReplyFields.code, 1);
-    assert.equal(missingReplyFields.stdout, "");
-    assert.deepEqual(JSON.parse(missingReplyFields.stderr), {
-      ok: false,
-      error: "Reply payload from gh did not include both id and html_url",
-    });
-
-    const ghResolve = await writeGhStub(tempDir, [
-      {
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-      {
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":false}}}}\n',
-      },
-    ]);
-
-    const resolveFailure = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: ghResolve.env },
-    );
-    assert.equal(resolveFailure.code, 1);
-    assert.equal(resolveFailure.stdout, "");
-    assert.deepEqual(JSON.parse(resolveFailure.stderr), {
-      ok: false,
-      error: "Review thread did not resolve successfully: THREAD_123",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const { result: resolveFailure } = await runReply(body, [
+    threadEntry,
+    replyEntry(),
+    { stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":false}}}}\n' },
+  ], "deferred");
+  assert.equal(resolveFailure.code, 1);
+  assert.equal(resolveFailure.stdout, "");
+  assert.deepEqual(JSON.parse(resolveFailure.stderr), {
+    ok: false,
+    error: "Review thread did not resolve successfully: THREAD_123",
+  });
 });
 
 test("reply-resolve-review-thread fails closed before mutating when comment and thread do not match", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-mismatch-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8.\n", "utf8");
+  const { result, ghLog } = await runReply("Fixed in 93cd7f8.\n", [
+    {
+      ...threadEntry,
+      stdout: createReviewThreadsPayload([
+        { id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_999", databaseId: 999 }] } },
+        { id: "THREAD_OLD", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } },
+      ]),
+    },
+  ], "deferred");
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_999", databaseId: 999 },
-              ],
-            },
-          },
-          {
-            id: "THREAD_OLD",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_123", databaseId: 123 },
-              ],
-            },
-          },
-        ]),
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Review comment 123 does not belong to review thread THREAD_123 on pull request owner/repo#17",
-    });
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Review comment 123 does not belong to review thread THREAD_123 on pull request owner/repo#17",
+  });
+  assert.equal(ghLog.length, 1);
 });
 
 test("reply-resolve-review-thread fails closed before mutating when the target thread is missing", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-missing-thread-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8.\n", "utf8");
+  const { result, ghLog } = await runReply("Fixed in 93cd7f8.\n", [
+    { stdout: createReviewThreadsPayload([{ id: "THREAD_OTHER", comments: { nodes: [{ id: "PRRC_node_999", databaseId: 999 }] } }]) },
+  ], "deferred");
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_OTHER",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_999", databaseId: 999 },
-              ],
-            },
-          },
-        ]),
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Review thread THREAD_123 was not found on pull request owner/repo#17",
-    });
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Review thread THREAD_123 was not found on pull request owner/repo#17",
+  });
+  assert.equal(ghLog.length, 1);
 });
 
 test("reply-resolve-review-thread fails closed before mutating when the target comment is missing", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-missing-comment-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8.\n", "utf8");
+  const { result, ghLog } = await runReply("Fixed in 93cd7f8.\n", [
+    { stdout: createReviewThreadsPayload([{ id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_999", databaseId: 999 }] } }]) },
+  ], "deferred");
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        stdout: createReviewThreadsPayload([
-          {
-            id: "THREAD_123",
-            comments: {
-              nodes: [
-                { id: "PRRC_node_999", databaseId: 999 },
-              ],
-            },
-          },
-        ]),
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Review comment 123 was not found on pull request owner/repo#17",
-    });
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Review comment 123 was not found on pull request owner/repo#17",
+  });
+  assert.equal(ghLog.length, 1);
 });
 
 test("reply-resolve-review-thread fails closed before mutating when the validation snapshot is malformed", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-malformed-snapshot-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8.\n", "utf8");
+  const { result, ghLog } = await runReply("Fixed in 93cd7f8.\n", [{ stdout: '{"data":{"repository":{"pullRequest":{}}}}\n' }], "deferred");
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        stdout: '{"data":{"repository":{"pullRequest":{}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Could not find review threads in payload",
-    });
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Could not find review threads in payload",
+  });
+  assert.equal(ghLog.length, 1);
 });
 
 test("#1731: reply-resolve-review-thread refuses a reply body containing a raw issue/PR id (guard fires before POST)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-guard-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Resolving this thread; the change tracks #1731 for backreference.\n", "utf8");
+  // Capture the review-threads validation call succeeds, then the guard must
+  // refuse the raw `#1731` in the reply body BEFORE any POST is issued.
+  const { result, ghLog } = await runReply("Resolving this thread; the change tracks #1731 for backreference.\n", [threadEntry], "deferred");
 
-  try {
-    // Capture the review-threads validation call succeeds, then the guard must
-    // refuse the raw `#1731` in the reply body BEFORE any POST is issued.
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          { id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } },
-        ]),
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: gh.env },
-    );
-
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /comment-id-guard refused to emit review-thread reply body/);
-
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-    assert.equal(ghLog.length, 1, "only the validation read ran; no reply POST may be issued");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /comment-id-guard refused to emit review-thread reply body/);
+  assert.equal(ghLog.length, 1, "only the validation read ran; no reply POST may be issued");
 });
 
 test("#1731: reply-resolve-review-thread allows a DELIBERATE cross-ref via --allowed-refs", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-allowed-refs-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Resolving; deliberate back-reference to #1731.\n", "utf8");
+  const { result } = await runReply(
+    "Resolving; deliberate back-reference to #1731.\n",
+    [threadEntry, replyEntry('"body":"Resolving; deliberate back-reference to #1731.\\n"'), resolveEntry],
+    "deferred",
+    defaultFixtureDir,
+    ["--allowed-refs", "1731"],
+  );
 
-  try {
-    const gh = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-        stdout: createReviewThreadsPayload([
-          { id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } },
-        ]),
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/comments/123/replies", "--input", "-"],
-        assertStdinIncludes: ['"body":"Resolving; deliberate back-reference to #1731.\\n"'],
-        stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "--field", "threadId=THREAD_123"],
-        stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n',
-      },
-    ]);
-
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123",
-       "--body-file", bodyFile, "--disposition", "deferred", "--allowed-refs", "1731"],
-      { env: gh.env },
-    );
-
-    assert.equal(result.code, 0);
-    assert.deepEqual(JSON.parse(result.stdout), {
-      ok: true, repo: "owner/repo", pr: 17, commentId: 123, threadId: "THREAD_123",
-      replyId: 456, replyUrl: "https://github.com/owner/repo/pull/17#discussion_r456", resolved: true,
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    ok: true, repo: "owner/repo", pr: 17, commentId: 123, threadId: "THREAD_123",
+    replyId: 456, replyUrl: "https://github.com/owner/repo/pull/17#discussion_r456", resolved: true,
+  });
 });
 
 test("#1817: reply-resolve-review-thread rejects a syntactically invalid --jq BEFORE replying/resolving (no mutation)", async () => {
@@ -704,54 +369,14 @@ test("#1817: reply-resolve-review-thread rejects a syntactically invalid --jq BE
 });
 
 test("#1731: reply-resolve-review-thread rejects a non-numeric --allowed-refs entry", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-allowed-refs-bad-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Resolving this thread.\n", "utf8");
-  try {
-    const gh = await writeGhStub(tempDir, []);
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123",
-       "--body-file", bodyFile, "--disposition", "deferred", "--allowed-refs", "1731,abc"],
-      { env: gh.env },
-    );
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /positive integers/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const { result } = await runReply("Resolving this thread.\n", [], "deferred", defaultFixtureDir, ["--allowed-refs", "1731,abc"]);
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /positive integers/);
 });
 
-// Hermetic default cwd: a fresh git fixture, never the operator's checkout.
-const defaultFixtureDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-default-"));
-initGitFixture(defaultFixtureDir, { commit: "head" });
-afterAll(() => rm(defaultFixtureDir, { recursive: true, force: true }));
-const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: defaultFixtureDir, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } }).trim();
-const headViewEntry = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: `${JSON.stringify({ headRefOid: headSha })}\n` };
-const threadEntry = {
-  assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
-  stdout: createReviewThreadsPayload([{ id: "THREAD_123", comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } }]),
-};
-const threadArgs = (bodyFile, disposition = "fixed") => ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, ...(disposition ? ["--disposition", disposition] : [])];
-
-async function runFixedReply(body, entries, disposition, cwd = defaultFixtureDir) {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-fixed-sha-"));
-  try {
-    const bodyFile = path.join(tempDir, "reply.md");
-    await writeFile(bodyFile, body, "utf8");
-    const gh = await writeGhStub(tempDir, entries);
-    const env = { ...gh.env };
-    delete env.GIT_DIR;
-    delete env.GIT_WORK_TREE;
-    const result = await runNode(threadArgs(bodyFile, disposition), { env, cwd });
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    return { result, ghLog };
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-}
-
 test("reply-resolve-review-thread refuses a fixed reply with only a short SHA, prints the full head SHA and mutates nothing", async () => {
-  const { result, ghLog } = await runFixedReply("Fixed in b08a862 with the missing guard.\n", [headViewEntry]);
+  const { result, ghLog } = await runReply("Fixed in b08a862 with the missing guard.\n", [headViewEntry]);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /fixed_reply_missing_full_sha/);
   assert.ok(result.stderr.includes(headSha));
@@ -759,12 +384,7 @@ test("reply-resolve-review-thread refuses a fixed reply with only a short SHA, p
 });
 
 test("reply-resolve-review-thread posts and resolves a fixed reply whose full SHA is contained in the PR head", async () => {
-  const { result, ghLog } = await runFixedReply(`Fixed in ${headSha} with the missing guard.\n`, [
-    headViewEntry,
-    threadEntry,
-    { stdout: '{"id":456,"html_url":"https://github.com/owner/repo/pull/17#discussion_r456"}\n' },
-    { stdout: '{"data":{"resolveReviewThread":{"thread":{"id":"THREAD_123","isResolved":true}}}}\n' },
-  ]);
+  const { result, ghLog } = await runReply(`Fixed in ${headSha} with the missing guard.\n`, [headViewEntry, threadEntry, replyEntry(), resolveEntry]);
   assert.equal(result.code, 0);
   assert.equal(JSON.parse(result.stdout).resolved, true);
   assert.equal(ghLog.length, 4);
@@ -780,7 +400,7 @@ test("reply-resolve-review-thread refuses a fixed reply citing an existing commi
     git("commit", "-q", "--allow-empty", "-m", "newer");
     const newer = git("rev-parse", "HEAD");
     const olderHeadEntry = { ...headViewEntry, stdout: `${JSON.stringify({ headRefOid: olderHead })}\n` };
-    const { result, ghLog } = await runFixedReply(`Fixed in ${newer} with the missing guard.\n`, [olderHeadEntry], undefined, repoDir);
+    const { result, ghLog } = await runReply(`Fixed in ${newer} with the missing guard.\n`, [olderHeadEntry], undefined, repoDir);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /fixed_reply_sha_not_in_head/);
     assert.equal(ghLog.length, 1);
@@ -790,7 +410,7 @@ test("reply-resolve-review-thread refuses a fixed reply citing an existing commi
 });
 
 test("reply-resolve-review-thread refuses an unverifiable SHA (unknown object) with a distinct reason and a fetch hint", async () => {
-  const { result, ghLog } = await runFixedReply(`Fixed in ${"deadbeef".repeat(5)} with the missing guard.\n`, [headViewEntry]);
+  const { result, ghLog } = await runReply(`Fixed in ${"deadbeef".repeat(5)} with the missing guard.\n`, [headViewEntry]);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /fixed_reply_sha_unverifiable/);
   assert.match(result.stderr, /git fetch/);
@@ -798,28 +418,28 @@ test("reply-resolve-review-thread refuses an unverifiable SHA (unknown object) w
 });
 
 test("reply-resolve-review-thread refuses a fixed reply and mutates nothing when the PR head cannot be read", async () => {
-  const { result, ghLog } = await runFixedReply(`Fixed in ${headSha} with the missing guard.\n`, [{ ...headViewEntry, stdout: "{}\n" }]);
+  const { result, ghLog } = await runReply(`Fixed in ${headSha} with the missing guard.\n`, [{ ...headViewEntry, stdout: "{}\n" }]);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /Cannot read the head commit/);
   assert.equal(ghLog.length, 1);
 });
 
 test("reply-resolve-review-thread refuses a call without --disposition, names the flag and runs no gh call", async () => {
-  const { result, ghLog } = await runFixedReply(`Fixed in ${headSha} with the missing guard.\n`, [headViewEntry], null);
+  const { result, ghLog } = await runReply(`Fixed in ${headSha} with the missing guard.\n`, [headViewEntry], null);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /--disposition/);
   assert.equal(ghLog.length, 0);
 });
 
 test("reply-resolve-review-thread refuses an unknown --disposition value", async () => {
-  const { result, ghLog } = await runFixedReply(`Fixed in ${headSha} with the missing guard.\n`, [headViewEntry], "tackled");
+  const { result, ghLog } = await runReply(`Fixed in ${headSha} with the missing guard.\n`, [headViewEntry], "tackled");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /--disposition/);
   assert.equal(ghLog.length, 0);
 });
 
 test("reply-resolve-review-thread refuses a fixed reply that cites no SHA at all and prints the full head SHA", async () => {
-  const { result, ghLog } = await runFixedReply("Added the missing guard and the coverage for it.\n", [headViewEntry]);
+  const { result, ghLog } = await runReply("Added the missing guard and the coverage for it.\n", [headViewEntry]);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /fixed_reply_missing_full_sha/);
   assert.ok(result.stderr.includes(headSha));

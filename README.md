@@ -44,7 +44,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | Command | Claude Code | Pi | Does |
 |---|---|---|---|
 | start | `/loop-start <issue>` | `/dev-loops start <issue>` | Start a dev loop on an issue |
-| auto | `/loop-auto <issue>` | `/dev-loops auto <issue>` | Run autonomously to the human-approval checkpoint |
+| auto | `/loop-auto [issue]` | `/dev-loops auto <issue>` | Run autonomously to the human-approval checkpoint; bare Claude Code pulls the top of the board |
 | continue | `/loop-continue [issue\|pr]` | `/dev-loops continue [issue\|pr]` | Continue; bare resumes the in-progress board item |
 | start-spike | `/loop-start-spike <question>` | `/dev-loops start-spike <question>` | Time-boxed spike (or `--file <path>`) |
 | info | `/loop-info <issue\|pr>` | `/dev-loops info <issue\|pr>` | Read-only state summary |

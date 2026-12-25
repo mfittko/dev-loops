@@ -233,16 +233,16 @@ test("wait-pr-checks scopes mixed-state diagnostics to the refreshed head after 
 });
 
 test("wait-pr-checks exits 0 with status success when all checks pass", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(), runChild });
       assert.equal(code, 0);
       const result = JSON.parse(stdout.text());
       assert.equal(result.status, "success");
@@ -295,16 +295,16 @@ test("wait-pr-checks settles success when a cancelled job has a successful same-
 });
 
 test("wait-pr-checks exits 1 immediately with status failure when a check fails", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["lint"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "failure", name: "lint" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(), runChild });
       assert.equal(code, 1);
       const result = JSON.parse(stdout.text());
       assert.equal(result.status, "failure");
@@ -314,16 +314,16 @@ test("wait-pr-checks exits 1 immediately with status failure when a check fails"
 });
 
 test("wait-pr-checks exits 2 when CI stays pending past the wait budget (timeout)", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "2"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "2"], { stdout, stderr, ...fastDeps(), runChild });
       assert.equal(code, 2);
       const result = JSON.parse(stdout.text());
       assert.equal(result.status, "timeout");
@@ -413,16 +413,16 @@ test("wait-pr-checks --baseline-sha accepts a 40-hex SHA and rejects empty, blan
 });
 
 test("wait-pr-checks at or under the cap and --timeout 0 return no pending outcome", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       for (const timeout of ["0", "2"]) {
         const stdout = makeStream();
-        await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", timeout], { stdout, stderr: makeStream(), ...fastDeps(env) });
+        await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", timeout], { stdout, stderr: makeStream(), ...fastDeps(), runChild });
         assert.equal(JSON.parse(stdout.text()).outcome, undefined);
       }
     },
@@ -432,16 +432,16 @@ test("wait-pr-checks at or under the cap and --timeout 0 return no pending outco
 test("wait-pr-checks does not fabricate green on a lone zero-registered-checks poll (grace race guard)", async () => {
   // Genuinely check-less head (empty rollup, zero check-runs/statuses): must NOT
   // settle green on the first poll, only after the inherited grace window.
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", []) },
       { match: ["check-runs"], stdout: checkRuns([]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"], { stdout, stderr, ...fastDeps(), runChild });
       const result = JSON.parse(stdout.text());
       assert.equal(code, 0);
       assert.equal(result.status, "success");
@@ -452,16 +452,16 @@ test("wait-pr-checks does not fabricate green on a lone zero-registered-checks p
 });
 
 test("wait-pr-checks --jq extracts a field and exits per the standard jq-output contract", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--jq", ".status"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--jq", ".status"], { stdout, stderr, ...fastDeps(), runChild });
       assert.equal(code, 0);
       assert.equal(stdout.text(), "success\n");
     },
@@ -469,16 +469,16 @@ test("wait-pr-checks --jq extracts a field and exits per the standard jq-output 
 });
 
 test("wait-pr-checks --fields alone prints one tab-separated line", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
       { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--fields", "status"], { stdout, stderr, ...fastDeps(env) });
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--fields", "status"], { stdout, stderr, ...fastDeps(), runChild });
       assert.equal(code, 0);
       assert.equal(stdout.text(), "success\n");
     },
@@ -788,17 +788,17 @@ test("wait-pr-checks accepts --timeout 0 and fractions", () => {
 });
 
 test("wait-pr-checks clamps a poll interval above the cap so a check-less head still settles success", async () => {
-  await withGhStub(
+  await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", []) },
       { match: ["check-runs"], stdout: checkRuns([]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
-    async (env) => {
+    async (runChild) => {
       let t = 1_000_000;
       const stdout = makeStream();
       const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "200", "--timeout", "600"], {
-        stdout, stderr: makeStream(), env, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
+        stdout, stderr: makeStream(), runChild, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
       });
       const result = JSON.parse(stdout.text());
       assert.equal(code, 0);

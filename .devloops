@@ -115,15 +115,15 @@ gates:
     # the verdict: a non-empty act list gives findings_present and an empty one
     # gives clean, whatever the severities. Severity, the round number and the
     # medium fix window (mediumFixWindow) are inputs to the judge. No code path
-    # stamps a deferral from severity or round alone. A LOCATABLE finding
-    # (in-diff file:line) stays an open PR review thread until the fixer
-    # resolves it, the judge defers it, the judge rejects a medium, low or nit
-    # (a rejected question needs an answer reply first and a rejected high
-    # stays open), or the judge disposes it act with an evidence-only or
-    # pr_body remedy (pr_body closes once the PR body differs, checkbox
-    # state ignored).
-    # A NON-LOCATABLE one
-    # is body-filed and carries disposition=deferred only on a judge defer
+    # stamps a deferral from severity or round alone. A finding on a changed
+    # line (in-diff file:line) opens a PR review thread only when the judge
+    # accepts it (act) or it has no disposition, or when it is a rejected high
+    # in draft_gate or pre_approval_gate. Every other finding is listed in the
+    # review body. An existing thread stays open until a fixed-act,
+    # evidence-only or PR-body act close closes it (pr_body closes once the PR
+    # body differs, checkbox state ignored), or the judge defers it or rejects
+    # a question, medium, low or nit (a rejected high stays open). A body-filed finding
+    # carries disposition=deferred only on a judge defer
     # (never on a nit, which carries no stamp and no issue link). An
     # unjudged finding stays open. This key lists the severities that the
     # fan-in verdict treats as blocking when no judge ran or a finding stays
@@ -140,9 +140,9 @@ gates:
     # finding, so a light-dispatched draft PR whose inline pass surfaces only
     # medium stays inline instead of escalating.
     #
-    # A deferred finding is recorded on its own thread's resolving reply and in
-    # the durable findings-log ledger (GATE-EXEC-DEFERRAL-RECORD), never in a
-    # separate summary comment.
+    # A deferred finding is recorded by its review body entry and in the durable
+    # findings-log ledger (GATE-EXEC-DEFERRAL-RECORD), and by the resolving
+    # reply only when it has a thread, never in a separate summary comment.
     blockCleanOnFindingSeverities:
       - high
   preApproval:
@@ -270,6 +270,8 @@ queue:
   maxParallel: 3
   reDispatchMaxRetries: 1
   archiveOlderThanDays: 7
+  statusColumns:
+    on_hold: "On hold"
 
 # Operator override (mfittko, 2026-08-18, ADR 0050): lifts the repo-level bar on
 # agent-executed merges so the per-run authorization signal is honored again. The

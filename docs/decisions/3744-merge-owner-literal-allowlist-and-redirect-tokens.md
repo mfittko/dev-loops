@@ -8,6 +8,8 @@ Amended by [3897](3897-merge-owner-grant-in-the-merge-wrapper.md): a runtime gua
 
 Amended by [3600](3600-coordinator-script-runs-outside-sanctioned-roots.md): a `run` target also covers a direct interpreter run of a script outside the sanctioned roots.
 
+Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): decisions 1, 2 and 6 end.
+
 The filename keeps the original slug so that existing links stay valid. The literal-grammar exemption it names is superseded (decision 1).
 
 ## Context

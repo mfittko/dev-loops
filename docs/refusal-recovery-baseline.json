@@ -53,7 +53,7 @@
   "scripts/loop/spec-context.mjs": 2,
   "scripts/loop/standing-authorization.mjs": 1,
   "scripts/loop/ui-designer-review-contract.mjs": 4,
-  "scripts/loop/ui-review-drive.mjs": 3,
+  "scripts/loop/ui-review-drive.mjs": 2,
   "scripts/loop/ui-review-lenses.mjs": 4,
   "scripts/loop/ui-review-provision.mjs": 8,
   "scripts/loop/ui-review-teardown.mjs": 5,

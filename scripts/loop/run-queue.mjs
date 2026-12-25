@@ -3,11 +3,12 @@
  * run-queue.mjs — Queue runner for dev-loop queue mode.
  *
  * Usage:
- *   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>]
+ *   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel [--max-parallel <n>]] [--redispatch-max-retries <n>]
  *
  * Reads queue state from .pi/dev-loop-queue.json and drives entries
- * through the sequential queue driver. Queue config (maxParallel etc.)
- * lives in .devloops at repo root.
+ * through the sequential queue driver. Queue config lives in .devloops at
+ * repo root. The cap of the schedule that --parallel prints comes only from
+ * --max-parallel.
  *
  * For parallel execution, use --parallel (file-overlap detection is
  * deferred to a future phase; currently falls back to sequential).
@@ -29,9 +30,11 @@ import {
 
 
 const USAGE = `Usage:
-  dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>]
+  dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel [--max-parallel <n>]] [--redispatch-max-retries <n>]
 
 Run the dev-loop queue driver over entries in .pi/dev-loop-queue.json.
+--max-parallel <n> (default 3) caps the groups per wave of the schedule that --parallel prints (a dependency chain is one group).
+Entries still run sequentially. Without --parallel it has no effect.
 Exit codes: 0 success, 1 error`.trim();
 
 function parseCliArgs(argv) {

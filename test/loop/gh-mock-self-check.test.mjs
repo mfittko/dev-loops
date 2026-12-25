@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
 
-import { makeGhMock } from "../_helpers.mjs";
+import { makeGhMock, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 // makeGhMock underpins the in-process gh-call assertions across the loop suite.
 // Only its PASS side is exercised by those tests, so a port bug in a guard
@@ -64,3 +65,16 @@ test("git resolves hermetically and any other command throws", async () => {
 
   await assert.rejects(() => runChild("curl", ["https://example.com"], {}, ""), /unexpected command/);
 });
+
+test("an empty entry list refuses every call, also with repeatLastOnOverflow", async () => {
+  const refused = /unexpected extra gh call #1: pr view 7/;
+  const mocked = await makeGhMock([], { repeatLastOnOverflow: true }).runChild("gh", ["pr", "view", "7"], {}, "");
+  assert.equal(mocked.code, 97);
+  assert.match(mocked.stderr, refused);
+  await withTempDir(async (directory) => {
+    const { env } = await writeGhStub(directory, [], { repeatLastOnOverflow: true });
+    const spawned = spawnSync("gh", ["pr", "view", "7"], { env, encoding: "utf8", timeout: 20_000 });
+    assert.equal(spawned.status, 97);
+    assert.match(spawned.stderr, refused);
+  });
+}, 30_000);

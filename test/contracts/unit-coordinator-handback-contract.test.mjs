@@ -308,7 +308,7 @@ for (const root of ["skills", ".claude/skills"]) {
     assert.match(handoff, /`approvalPath: comment_marker` the operator posts the exact `approveMergeLine`/);
     const guidance = await read("docs/worktree-guidance.md");
     assert.match(guidance, /All agents must keep hook paths out of shell commands/);
-    assert.match(guidance, /Subagents must also keep the PR merge helper out of shell commands/);
+    assert.match(guidance, /A subagent may read, search and test the merge wrapper and never runs it, `--check` included/);
     const merge = await read("docs/merge-preconditions.md");
     assert.match(merge, /Only the orchestrator runs this preflight/);
     assert.match(merge, /orchestrator passes `--standing-authorization` only for a recorded standing authorization/);
