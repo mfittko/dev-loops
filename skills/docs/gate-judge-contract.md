@@ -215,7 +215,7 @@ comment on the deferral comment target via `commentDeferredFindings`
 (`scripts/github/_gate-finding-surface.mjs`). The target is the PR's linked spec issue when
 `tracker.provider` resolves to `github` and the PR has exactly one closing issue reference (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N);
 otherwise it is the PR itself, and a PR target posts no comment (a folded finding is recorded by its Details
-marker in the Deferred group, which carries `issue=<pr>`; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
+marker in the Deferred group, which carries `issue=<pr>`; a finding without a thread by its visible body entry and marker; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
 other than GitHub. The comment goes through the sanctioned `commentIssue` from
 `@dev-loops/core/github/issue-ops`, never a raw `gh` call. `close-gate-findings.mjs`'s own
 judge-defer pass routes through the SAME `commentDeferredFindings`, so both paths

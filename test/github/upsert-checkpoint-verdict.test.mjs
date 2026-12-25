@@ -7001,7 +7001,7 @@ test("upsert-checkpoint-verdict --findings-json renders structured per-angle fin
         assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
         assertStdinIncludes: [
           "**Execution mode:** fanout_fanin",
-          "Body-only findings — no anchorable changed line, so carried in full here (plain list, angle in brackets, `file:line` linked to the blob when known):",
+          "Body-only findings — no review thread, so carried in full here (plain list, angle in brackets, `file:line` linked to the blob when known):",
           "- 🔴 high — broken edge case _`a.mjs:7`_ _(correctness)_", // "must-fix" input normalizes to canonical "high"
           "**Clean (5):** coverage, pr-description, holistic, kiss, yagni",
           "**Findings summary:** 6 angles reviewed; 1 finding (see per-angle breakdown below).",
@@ -8493,6 +8493,16 @@ test("upsert-checkpoint-verdict --findings-ledger: a round whose only finding is
   }, { prefix: "dev-loops-upsert-disposition-locatable-nextaction-" });
 });
 
+test("upsert-checkpoint-verdict --findings-ledger: a round whose only finding is a rejected high keeps stay draft and fix", async () => {
+  await withTempDir(async (tempDir) => {
+    const { body, posted } = await postDispositionRound(tempDir, [
+      { severity: "high", angle: "coverage", summary: "rejected high", judgeDisposition: "reject", files: ["src/db.mjs"], line: 2 },
+    ]);
+    assert.equal(posted.comments.length, 1);
+    assert.match(body, /\*\*Next action:\*\* stay draft and fix/);
+  }, { prefix: "dev-loops-upsert-disposition-rejected-high-" });
+});
+
 async function postWithFindingsJson(tempDir, ledgerFindings, jsonFindings) {
   const ledgerPath = await writeSingleSurfaceLedger(tempDir, ledgerFindings);
   const findingsPath = path.join(tempDir, "findings.json");
@@ -8681,6 +8691,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
         listedOnce(text);
         assert.ok(visible.includes(text), text);
       }
+      assert.doesNotMatch(posted.body, /no anchorable changed line/);
       listedOnce("rejected medium text");
       assert.ok(details.includes("rejected medium text"));
       assert.match(visible, /follow-up 500[^\n]*/);

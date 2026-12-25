@@ -122,7 +122,7 @@ gates:
     # review body. An existing thread stays open until a fixed-act,
     # evidence-only or PR-body act close closes it (pr_body closes once the PR
     # body differs, checkbox state ignored), or the judge defers it or rejects
-    # a medium, low or nit (a rejected high stays open). A body-filed finding
+    # a question, medium, low or nit (a rejected high stays open). A body-filed finding
     # carries disposition=deferred only on a judge defer
     # (never on a nit, which carries no stamp and no issue link). An
     # unjudged finding stays open. This key lists the severities that the

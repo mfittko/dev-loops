@@ -1831,7 +1831,7 @@ function renderUnparseableBodyLine(finding) {
   const angleSuffix = finding.angle ? ` _(${sanitizeStructuredInline(finding.angle)})_` : "";
   return `- ⚪ finding could not be interpreted (severity: \`${sev}\`)${angleSuffix}`;
 }
-const BODY_ONLY_FINDINGS_HEADER = "Body-only findings — no anchorable changed line, so carried in full here (plain list, angle in brackets, `file:line` linked to the blob when known):";
+const BODY_ONLY_FINDINGS_HEADER = "Body-only findings — no review thread, so carried in full here (plain list, angle in brackets, `file:line` linked to the blob when known):";
 // Render a flat list of body-only findings (each already normalized via
 // normalizeFlatFindingWithAngle, or flattened via flattenAnglesForBodyList) as
 // a plain bulleted list — NEVER a markdown table: this track is
@@ -2124,7 +2124,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   //     its own finding surface): a locatable finding is carried ENTIRELY by
   //     its own inline PR review comment (renderInlineCommentBody) — the body
   //     states only the aggregate `**Inline findings:**` line, never a
-  //     per-finding row. A non-locatable finding has no inline carrier, so it
+  //     per-finding row. A finding without a thread has no inline carrier, so it
   //     renders in full as a body-only bulleted list item.
   //   - NO-LEDGER path (`structuredFindings` alone): every finding is
   //     body-only, so the SAME body-only list renderer
