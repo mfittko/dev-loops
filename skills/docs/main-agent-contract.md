@@ -515,8 +515,8 @@ the full run.
 ## Enforcement posture
 
 - Under **Pi**, this contract is enforced by convention and review.
-- Under **Claude Code**, the **Edit/Write tool** path is enforced **mechanically** by a
-  `PreToolUse` Write/Edit hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, wired via
+- Under **Claude Code**, the **Edit/Write/NotebookEdit tool** path is enforced **mechanically** by a
+  `PreToolUse` Edit/Write/NotebookEdit hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, wired via
   `.claude/settings.json` for this repo's own sessions and via `.claude/hooks/hooks.json` for the
   Claude plugin): the hook classifies a target by the git repository that contains it (not the hook cwd), so tracked files of a loop worktree under `tmp/`, of any other git repository, and git internals (`.git/`) count as repo mutations. A Write/Edit whose target is inside such a working tree and not
   gitignored is **denied** when it originates from the main agent, and allowed only inside the

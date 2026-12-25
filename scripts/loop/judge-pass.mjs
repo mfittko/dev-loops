@@ -44,6 +44,7 @@ import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDig
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
@@ -400,9 +401,10 @@ export function validateCliArgs(options) {
   const pathFlags = ["findingsFile", "judgeVerdict", "judgePlan", "out", "ledgerOut", "specFile", "specAuthorityVerdict", "priorApprovals", "approvalsOut", "carryForwardProof", "changedPaths", "coverageMap"].filter(
     (k) => options[k] !== undefined,
   );
+  const resolved = (k) => realpathNearestExisting(path.resolve(options.repoRoot ?? "", options[k]));
   for (let i = 0; i < pathFlags.length; i += 1) {
     for (let j = i + 1; j < pathFlags.length; j += 1) {
-      if (options[pathFlags[i]] === options[pathFlags[j]]) {
+      if (resolved(pathFlags[i]) === resolved(pathFlags[j])) {
         const flag = (k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
         throw parseError(`${flag(pathFlags[i])} and ${flag(pathFlags[j])} must be different paths`);
       }
@@ -1042,7 +1044,6 @@ export async function judgePassCli(
   // finding, one per reviewer report.
   const dedupedAct = dedupeActListByCluster(result.act, result.clusters, result.enriched);
 
-  const written = new Set();
   if (options.ledgerOut) {
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
@@ -1057,20 +1058,17 @@ export async function judgePassCli(
         2,
       ) + "\n",
     );
-    written.add(ledgerPath);
   }
   if (options.out) {
     const outPath = path.resolve(resolvedRoot, options.out);
-    if (!written.has(outPath)) {
-      await mkdir(path.dirname(outPath), { recursive: true });
-      // ALWAYS a bare act-list array (byte-identical to before spec-authority
-      // was introduced), spec-authority engaged or not: the fix pass consumes
-      // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
-      // -contract.md). AC1's durable fixer-facing record of the pinned
-      // revision identity is carried by the STAMPED --ledger-out above, never
-      // by --out.
-      await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
-    }
+    await mkdir(path.dirname(outPath), { recursive: true });
+    // ALWAYS a bare act-list array (byte-identical to before spec-authority
+    // was introduced), spec-authority engaged or not: the fix pass consumes
+    // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
+    // -contract.md). AC1's durable fixer-facing record of the pinned
+    // revision identity is carried by the STAMPED --ledger-out above, never
+    // by --out.
+    await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
   }
 
   // GATE-EXEC-LOW-ROUND-FLOOR: name each judge `act` or `defer` cluster a later step changed (derived, no state).
