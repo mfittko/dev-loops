@@ -20,6 +20,7 @@ import {
   resolveBoardProject,
   resolveStatusColumn,
   classifyQueueExitCode,
+  fieldOptionMutation,
 } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue add --repo <owner/name> [--project <number|id>] --item <number>
@@ -181,16 +182,6 @@ const ADD_PROJECT_ITEM = [
   "mutation($projectId:ID!, $contentId:ID!) {",
   "  addProjectV2ItemById(input:{projectId:$projectId, contentId:$contentId}) {",
   "    item {",
-  "      id",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const UPDATE_ITEM_FIELD = [
-  "mutation($projectId:ID!, $itemId:ID!, $fieldId:ID!, $optionId:String!) {",
-  "  updateProjectV2ItemFieldValue(input:{projectId:$projectId, itemId:$itemId, fieldId:$fieldId, value:{singleSelectOptionId:$optionId}}) {",
-  "    projectV2Item {",
   "      id",
   "    }",
   "  }",
@@ -380,12 +371,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   }
 
   // 7. Set initial Status
-  const updatePayload = await ghGraphql(UPDATE_ITEM_FIELD, {
-    projectId: project.id,
-    itemId: newItem.id,
-    fieldId: statusField.id,
-    optionId: effectiveTargetOption.id,
-  }, env, child);
+  const { query, variables } = fieldOptionMutation(project.id, newItem.id, statusField.id, effectiveTargetOption.id);
+  const updatePayload = await ghGraphql(query, variables, env, child);
 
   const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
   if (!updated) {

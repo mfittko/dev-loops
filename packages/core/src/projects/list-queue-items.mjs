@@ -2,54 +2,11 @@ import { runChild as _runChild } from "../cli/primitives.mjs";
 import { resolveProjectSelector } from "./resolve-project.mjs";
 import {
   validateProjectsRepo,
-  paginateNodes,
   extractStatus,
   resolveBoardProject,
   resolveStatusColumn,
-} from "./projects-access.mjs";
-
-// ── GraphQL fragments ────────────────────────────────────────────────────
-
-const GET_PROJECT_ITEMS = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:100, after:$after) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            __typename",
-  "            ... on Issue { number title url id state }",
-  "            ... on PullRequest { number title url id state }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-// ── Paginated item listing ───────────────────────────────────────────────
-
-function listAllItems(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_ITEMS,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.items,
-    env,
-    runChild,
-    entity: "items",
-  });
-}
+  listItemsWithState,
+} from "./queue-board-access.mjs";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
@@ -85,7 +42,7 @@ async function main(args, { env = process.env, runChild } = {}) {
   const { statusField } = await resolveStatusColumn({ project, column: args.column || null, env, runChild: child });
 
   // 4. List and filter items (ordered by position ascending, GraphQL default)
-  const rawItems = await listAllItems(project.id, env, child);
+  const rawItems = await listItemsWithState(project.id, env, child);
 
   const results = [];
   for (const item of rawItems) {
