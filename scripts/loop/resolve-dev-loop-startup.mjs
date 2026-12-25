@@ -70,7 +70,7 @@ import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } 
 import { enqueueBoardItem } from "../github/create-pr.mjs";
 import { main as reconcileQueue } from "../projects/reconcile-queue.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -1977,6 +1977,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const options = parseResolveDevLoopStartupCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   // Resolve repo root via the adapter so the CLI stays harness-agnostic.

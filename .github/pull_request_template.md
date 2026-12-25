@@ -33,7 +33,7 @@ Closes #N
 ## Validation
 
 <!-- rule-ref: OPS-PR-VALIDATION-STABLE-EVIDENCE -->
-<!-- For tracker-backed PRs, list targeted local checks and their stable pass/fail outcomes, plus full CI or sanctioned full-validation evidence when available. Mark missing evidence incomplete. Keep volatile counts, durations, timestamps, and incidental totals in the head-stamped validation/gate artifacts unless an explicit acceptance criterion requires the exact quantity. -->
+<!-- For tracker-backed PRs, list each exact command, with the path of each changed test file, and its stable pass/fail outcome. Leave out a check that has not finished. Keep volatile counts, durations, timestamps, and incidental totals in the head-stamped validation/gate artifacts unless an explicit acceptance criterion requires the exact quantity. -->
 
 <!-- Use real markdown checkboxes (`- [ ]` / `- [x]`). Do not wrap checkbox markers in backticks. -->
 <!-- State gate and merge outcomes (for example "draft_gate and pre_approval_gate pass on the final head") as prose, never as an AC/DoD checkbox: the gates and merge-pr enforce them, and an unchecked box blocks the gate that would satisfy it. -->
