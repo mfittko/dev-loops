@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { bumpVersion, inspectSurfaces, run, stampChangelog, writeManifestSurfaces } from "../../scripts/release/bump-version.mjs";
+import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mjs";
 import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -37,8 +37,9 @@ function lockfile(version) {
   return `{\n  "workspaces": {\n    "": { "dependencies": { "${CORE_DEP}": "^${version}" } },\n    "packages/core": { "name": "${CORE_DEP}", "version": "${version}" }\n  }\n}\n`;
 }
 
-// A minimal `.claude` plugin lock fixture carrying just the two first-party lockstep entries
-// `writeClaudePluginPin` mutates (#2123) — mirrors the committed lock's relevant shape.
+// A minimal `.claude` plugin lock fixture mirroring the committed lock's relevant shape: the two
+// first-party entries `writeClaudePluginPin` mutates carry a stale integrity value, and one
+// third-party `yaml` entry must stay unchanged after a bump.
 function claudePluginLock(version) {
   return {
     lockfileVersion: 3,
@@ -47,11 +48,18 @@ function claudePluginLock(version) {
       "node_modules/dev-loops": {
         version,
         resolved: `https://registry.npmjs.org/dev-loops/-/dev-loops-${version}.tgz`,
-        dependencies: { "@dev-loops/core": `^${version}` },
+        integrity: "sha512-stale-should-be-removed-on-bump==",
+        dependencies: { "@dev-loops/core": `^${version}`, yaml: "^2.9.0" },
       },
       "node_modules/@dev-loops/core": {
         version,
         resolved: `https://registry.npmjs.org/@dev-loops/core/-/core-${version}.tgz`,
+        integrity: "sha512-stale-should-be-removed-on-bump==",
+      },
+      "node_modules/yaml": {
+        version: "2.9.0",
+        resolved: "https://registry.npmjs.org/yaml/-/yaml-2.9.0.tgz",
+        integrity: "sha512-real-third-party-hash==",
       },
     },
   };
@@ -79,6 +87,109 @@ function makeFixture(from) {
   return dir;
 }
 
+// The Claude plugin's `.claude/package.json` dependency pin and the two first-party entries in
+// `.claude/package-lock.json` must stay in lockstep with the released `dev-loops` version, or a
+// plugin-only install resolves the wrong (or an unpublished) toolchain. `writeClaudePluginPin` is
+// pure JSON surgery (bump runs pre-publish, before the target tarball exists on the registry).
+function readJson(file) {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+test("writeClaudePluginPin patches the manifest pin and both first-party lock entries", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    const touched = writeClaudePluginPin(dir, "9.9.9");
+    assert.deepEqual(touched, [path.join(dir, ".claude/package.json"), path.join(dir, ".claude/package-lock.json")]);
+
+    const manifest = readJson(path.join(dir, ".claude/package.json"));
+    assert.equal(manifest.dependencies["dev-loops"], "9.9.9");
+
+    const lock = readJson(path.join(dir, ".claude/package-lock.json"));
+    assert.equal(lock.packages[""].dependencies["dev-loops"], "9.9.9");
+
+    const dl = lock.packages["node_modules/dev-loops"];
+    assert.equal(dl.version, "9.9.9");
+    assert.equal(dl.resolved, "https://registry.npmjs.org/dev-loops/-/dev-loops-9.9.9.tgz");
+    assert.equal("integrity" in dl, false);
+    assert.equal(dl.dependencies["@dev-loops/core"], "^9.9.9");
+
+    const core = lock.packages["node_modules/@dev-loops/core"];
+    assert.equal(core.version, "9.9.9");
+    assert.equal(core.resolved, "https://registry.npmjs.org/@dev-loops/core/-/core-9.9.9.tgz");
+    assert.equal("integrity" in core, false);
+
+    // The rest of the transitive tree is left byte-stable.
+    const yaml = lock.packages["node_modules/yaml"];
+    assert.equal(yaml.version, "2.9.0");
+    assert.equal(yaml.integrity, "sha512-real-third-party-hash==");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeClaudePluginPin is idempotent on a re-run at the same target", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    writeClaudePluginPin(dir, "9.9.9");
+    const once = readFileSync(path.join(dir, ".claude/package-lock.json"), "utf8");
+    writeClaudePluginPin(dir, "9.9.9");
+    const twice = readFileSync(path.join(dir, ".claude/package-lock.json"), "utf8");
+    assert.equal(twice, once);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeClaudePluginPin fails closed when the manifest has no dev-loops dependency", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    writeJson(path.join(dir, ".claude/package.json"), { name: "dev-loops-plugin", private: true, dependencies: {} });
+    assert.throws(() => writeClaudePluginPin(dir, "9.9.9"), /dev-loops dependency/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeClaudePluginPin fails closed when the lock is missing a first-party entry", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    const lock = readJson(path.join(dir, ".claude/package-lock.json"));
+    delete lock.packages["node_modules/@dev-loops/core"];
+    writeJson(path.join(dir, ".claude/package-lock.json"), lock);
+    assert.throws(() => writeClaudePluginPin(dir, "9.9.9"), /node_modules\/@dev-loops\/core/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeClaudePluginPin fails closed with a named path when node_modules/dev-loops has no dependencies object", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    const lock = readJson(path.join(dir, ".claude/package-lock.json"));
+    delete lock.packages["node_modules/dev-loops"].dependencies;
+    writeJson(path.join(dir, ".claude/package-lock.json"), lock);
+    assert.throws(
+      () => writeClaudePluginPin(dir, "9.9.9"),
+      /node_modules\/dev-loops"\]\.dependencies/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inspectSurfaces flags drift when the plugin pin is stale (the target version's own bump wasn't applied)", () => {
+  const dir = makeFixture("1.0.0-pre.0"); // pin left at the OLD version; inspect against the NEW target
+  try {
+    const surfaces = inspectSurfaces(dir, "9.9.9");
+    const drifted = surfaces.filter((s) => !s.ok).map((s) => s.name);
+    assert.ok(drifted.includes(".claude plugin dev-loops pin"), JSON.stringify(drifted));
+    assert.ok(drifted.includes(".claude lockfile dev-loops"), JSON.stringify(drifted));
+    assert.ok(drifted.includes(".claude lockfile @dev-loops/core"), JSON.stringify(drifted));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("writeManifestSurfaces sets root version, core version, and the ^-pinned core range", () => {
   const dir = makeFixture("1.0.0-pre.0");
   try {
@@ -96,6 +207,7 @@ test("writeManifestSurfaces sets root version, core version, and the ^-pinned co
 test("inspectSurfaces confirms every surface row when in lockstep and flags each drift", () => {
   const dir = makeFixture(PRERELEASE); // fixture already fully at the token
   try {
+    writeClaudePluginPin(dir, PRERELEASE); // a lockstep lock carries no first-party integrity
     const clean = inspectSurfaces(dir, PRERELEASE);
     assert.ok(clean.every((s) => s.ok), `expected all surfaces ok, got ${JSON.stringify(clean)}`);
     // Root and core version, core range, bun.lock, plugin.json, plugin pin, and the two plugin lock entries.
