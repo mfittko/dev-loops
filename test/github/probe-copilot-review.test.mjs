@@ -75,7 +75,7 @@ function createActivityPayload({ threads = [], reviews = [], issueComments = [] 
 const activityRead = (payload) => Array(2).fill({ stdout: JSON.stringify(payload) + "\n" });
 
 async function writeGhStub(tempDir, entries) {
-  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true, defaultStdout: "null\n" });
+  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
   return env;
 }
 
