@@ -11,7 +11,7 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runNode 
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
 import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs,runBasePickupPreflight, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -54,7 +54,8 @@ const GH_MOCK_ENTRIES = Symbol.for("dev-loops.ghMockEntries");
 // keep working: stdout is the emitResult JSON line, exit code follows result.ok,
 // stderr carries anything the entry fn wrote. Falls back to a real CLI spawn when
 // no entries are stashed (parse-error / removed-flag smokes with no env and the
-// claims/log-mode boundary tests that build env via writeGhStubHelper). The git stub is scoped around the runHandoff call only.
+// claims/log-mode boundary tests that build env via writeGhStubHelper). The git
+// stub is scoped around the runHandoff call only.
 const runNode = async (args = [], options = {}) => {
   const entries = options.env?.[GH_MOCK_ENTRIES];
   if (!entries) {
@@ -862,6 +863,10 @@ for (const { name, reviews } of [
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.equal(result.calls.length, entries.length);
+    entries.forEach(({ assertArgs }, index) => {
+      const { args } = result.calls[index];
+      assert.ok(assertArgs.every((arg) => args.includes(arg)), `call ${index + 1}: ${args.join(" ")}`);
+    });
     const output = JSON.parse(result.stdout);
     assert.equal(output.ok, true);
     assert.equal(output.action, "watch");
@@ -2351,6 +2356,7 @@ test("copilot-pr-handoff --lightweight: maxCopilotRounds=0 disables Copilot roun
 });
 
 test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async () => {
+  let filesClaimed = false;
   const env = ghMockEnv([
     // detect: pr view (autoDetectSnapshot first call)
     { matchByClaims: true, assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json"], stdout: JSON.stringify({isDraft:false,state:"OPEN",number:17,headRefOid:"abc123",reviews:[],statusCheckRollup:[{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }]}) + "\n" },
@@ -2359,7 +2365,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
     // detect: graphql threads
     { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
     // internal-only detection: a consumer-facing path
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
+    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: () => { filesClaimed = true; return "src/app.mjs\n"; } },
     // request: check requested_reviewers
     { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
     // request: check reviews
@@ -2373,8 +2379,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...env, GH_STUB_MODE: "claims" } });
   assert.equal(result.code, 0);
-  // The claims mock answers this read from the `--json files` entry only.
-  assert.ok(result.calls.some((call) => call.args.includes("files")), "internal-only detection must run");
+  assert.ok(filesClaimed, "internal-only detection must claim the `--json files` entry");
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, true);
   assert.equal(output.action, "watch");

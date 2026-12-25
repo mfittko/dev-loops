@@ -931,7 +931,7 @@ test("watcher-exclusivity gate permits the copilot watch when this run owns the 
   );
   assert.equal(recordedWaitKind, "copilot_review");
   assert.equal(claims, 1, "only the pre-watch exclusivity gate call happens on the copilot path");
-  assert.equal(watcherCalled, true,"the copilot watch ran once this run owned the boundary");
+  assert.equal(watcherCalled, true, "the copilot watch ran once this run owned the boundary");
   assert.equal(result.watchStatus, "changed");
   assert.equal(result.watcherExclusivity ?? null, null, "no post-watch transition marker on the copilot path (no watcher-reported head to validate against)");
 });
