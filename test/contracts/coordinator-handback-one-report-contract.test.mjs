@@ -112,6 +112,11 @@ test("COORDINATOR-HANDBACK-ONE-REPORT limits pauses during a join", async () => 
   const text = await rule(ONE);
   assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(developer, quality, docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
   assert.match(text, /does not end a join: the coordinator answers and continues the join in the same turn/);
+  assert.match(text, /or after the third consecutive `timeout` of a `--judge-plan` join that the dev-loop coordinator runs itself \(the `--review` route and thread mode; the pause names the judge by agent id and `joinRef`\)/);
+  assert.match(await readRepo(GATE), /When the judge still runs after the third consecutive `timeout`, the dev-loop coordinator makes no hand-back\. It pauses in plain text under `COORDINATOR-HANDBACK-ONE-REPORT` and names the judge by agent id and `joinRef`\./);
+  for (const file of ["skills/docs/anti-patterns.md", "skills/dev-loop/SKILL.md"]) {
+    assert.match(await readRepo(file), /`--judge-plan` join that the dev-loop coordinator runs itself \(`GATE-EXEC-HARNESS-JOIN`\)/, file);
+  }
 });
 
 test("no replacement coordinator starts while a worker of the lane runs, and a hung worker is stopped", async () => {
@@ -121,6 +126,7 @@ test("no replacement coordinator starts while a worker of the lane runs, and a h
   assert.match(text, /agent-level stall paragraph.*`--session <worker transcript> --threshold-min 30`.*On `stalled` the orchestrator stops the worker, applies the same check for the earlier coordinator and then dispatches the replacement\./s);
   assert.match(await readRepo(MAIN), /When the orchestrator dispatches a replacement for one of those\nreasons, it first runs the worker check of `COORDINATOR-HANDBACK-ONE-REPORT`/);
   assert.match(await readRepo("skills/dev-loop/SKILL.md"), /On Claude Code, a coordinator whose worker still runs is not stalled; probe the worker under `COORDINATOR-HANDBACK-ONE-REPORT`/);
+  assert.match(await readRepo("skills/docs/agent-stall-detection.md"), /## What is NOT a stall\n[^#]*- Claude Code: a \*\*coordinator whose worker still runs\*\* is not stalled\. The\s+orchestrator neither bails nor replaces it, and it probes the worker under\s+`COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
 
 test("required-rules lists both rules", async () => {
