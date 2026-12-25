@@ -613,7 +613,6 @@
     "test/projects/_resolve-project.test.mjs": 5,
     "test/loop/inspect-run-viewer-handoff-envelope-renderer.test.mjs": 4,
     "test/loop/test-inventory.test.mjs": 4,
-    "test/unit/release-bump-claude-pin.test.mjs": 4,
     "test/loop/repo-wiki-local.test.mjs": 3,
     "test/loop/run-post-merge-actions.test.mjs": 3,
     "test/loop/standing-waiver-isolation.test.mjs": 3,
