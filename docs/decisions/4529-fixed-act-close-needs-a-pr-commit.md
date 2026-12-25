@@ -8,7 +8,7 @@ Amends [ADR 3651](./3651-close-gate-threads-after-a-fix-pass.md) and [ADR 3852](
 
 ## Context
 
-The fixed-act close and the coordinator route to it asked only whether the head of the act round differs from the current or review head. A merge of the base branch moves the head without any change by the PR. A posted finding is also suppressed from later rounds. Together the two facts let the close resolve an accepted finding that no commit addressed. This happened on [PR 4515](https://github.com/mfittko/dev-loops/pull/4515), whose base is not `main`.
+The fixed-act close and the coordinator route to it asked only whether the head of the act round differs from the current or review head. A merge of the base branch moves the head without any change by the PR. A posted finding is also suppressed from later rounds. Together the two facts let the close resolve an accepted finding that no commit addressed. On [PR 4515](https://github.com/mfittko/dev-loops/pull/4515), whose base is not `main`, three accepted findings met the old close condition after a base merge alone.
 
 ## Decision
 
