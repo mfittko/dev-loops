@@ -118,7 +118,7 @@ test("no replacement coordinator starts while a worker of the lane runs, and a h
   const text = await rule(ONE);
   assert.match(text, /Before the orchestrator dispatches a replacement coordinator, it reads `ListAgents` and compares it with the workers that the earlier coordinator dispatched\./);
   assert.match(text, /While one of them is `running`, the orchestrator dispatches no replacement and waits for the completion notification of that worker, which arrives in the main session\./);
-  assert.match(text, /agent-level stall paragraph.*`--session <worker transcript> --threshold-min 30`.*On `stalled` the orchestrator stops the worker and then dispatches the replacement\./s);
+  assert.match(text, /agent-level stall paragraph.*`--session <worker transcript> --threshold-min 30`.*On `stalled` the orchestrator stops the worker, applies the same check for the earlier coordinator and then dispatches the replacement\./s);
   assert.match(await readRepo(MAIN), /When the orchestrator dispatches a replacement for one of those\nreasons, it first runs the worker check of `COORDINATOR-HANDBACK-ONE-REPORT`/);
   assert.match(await readRepo("skills/dev-loop/SKILL.md"), /On Claude Code, a coordinator whose worker still runs is not stalled; probe the worker under `COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
@@ -135,10 +135,10 @@ test("the Claude mirror of the main-agent contract carries both rules", async ()
 
 test("typed answers are no pause during a join, and the replacement waits for the worker or a stalled probe", async () => {
   const text = await rule(ONE);
-  assert.match(text, /\(no dispatch, push, gate result or new stop\), except during an `--artifact` join, where the next bullet applies\./);
-  assert.match(text, /After that notification the orchestrator dispatches the replacement\./);
-  assert.match(text, /After 30 minutes without the notification, and at each later wake, the orchestrator runs that probe/);
-  assert.match(text, /While the probe does not report `stalled`, the orchestrator keeps waiting\. When stall detection is disabled, it tells the operator\./);
+  assert.match(text, /\(no dispatch, push, gate result or new stop\), except during a `gate wait-for-units` join, where the next bullet applies\./);
+  assert.match(text, /After that notification the orchestrator reads `ListAgents` again\. While the earlier coordinator is `running`, it dispatches no replacement and waits for that coordinator's next report\. Otherwise it dispatches the replacement\./);
+  assert.match(text, /When the wait begins, the orchestrator tells the operator which worker is awaited\. At each wake that comes 30 minutes or more after the wait began, it runs that probe/);
+  assert.match(text, /On `not_stalled` it keeps waiting\. On `no_evidence` it corrects the transcript path and runs the probe again, or tells the operator\. When stall detection is disabled \(`reason: disabled`\), it tells the operator\./);
 });
 
 test("the gate coordinator role template cites the forced hand-back exception", async () => {
