@@ -86,7 +86,7 @@ import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
-import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
+import { GATE_NAMES, normalizeGate as normalizeGateShared,normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { SECOND_MODEL_LABEL, findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
@@ -397,6 +397,9 @@ Optional:
   --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item. On a ready PR, entry is admitted while those gate threads are the only open review threads, and a closed item holds back no verified AC or DoD row.
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
+                                            actList is the inlined array of the
+                                            round's act items; a path to an
+                                            act-list file is refused.
                                             A round whose open act items are
                                             all PR-body items (remedyKind pr_body,
                                             excluding review-thread and
@@ -1137,7 +1140,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     if (token.name === "gate") {
       const gate = normalizeGateName(requireTokenValue(token, parseError));
       if (!gate) {
-        throw parseError("--gate must be one of: draft_gate, pre_approval_gate");
+        throw parseError(`--gate must be one of: ${GATE_NAMES.join(", ")}`);
       }
       options.gate = gate;
       continue;

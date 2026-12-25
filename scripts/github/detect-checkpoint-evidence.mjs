@@ -201,7 +201,6 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
       pr: { type: "string" },
-      "require-before-merge": { type: "boolean" },
       "skip-fanout-ledger-check": { type: "boolean" },
       "read-only": { type: "boolean" },
       "base-ref-name": { type: "string" },
