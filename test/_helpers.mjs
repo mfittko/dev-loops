@@ -167,7 +167,6 @@ export async function withoutClaudeCode(fn) {
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,
-  defaultStdout = "{}\n",
   matchMode = entries.some((entry) => entry.matchByClaims === true) ? "claims" : "sequential",
 } = {}) {
   const calls = [];
@@ -199,13 +198,11 @@ export function makeGhMock(entries = [], {
     if (matchMode === "claims" && claimedIndex === -1) {
       return { code: 97, stdout: "", stderr: `no unclaimed gh fixture matched: ${args.join(" ")}\n` };
     }
-    if (matchMode !== "claims" && current >= entries.length && !repeatLastOnOverflow) {
+    if (matchMode !== "claims" && current >= entries.length && (!repeatLastOnOverflow || entries.length === 0)) {
       return { code: 97, stdout: "", stderr: `unexpected extra gh call #${current + 1}: ${args.join(" ")}\n` };
     }
-    const index = matchMode === "claims"
-      ? claimedIndex
-      : entries.length === 0 ? -1 : Math.min(current, entries.length - 1);
-    const entry = index >= 0 ? (entries[index] ?? { stdout: defaultStdout }) : { stdout: defaultStdout };
+    const index = matchMode === "claims" ? claimedIndex : Math.min(current, entries.length - 1);
+    const entry = entries[index];
     if (matchMode === "claims") claimed.add(index);
     counter = current + 1;
     if (entry.assertArgs) {
@@ -625,14 +622,13 @@ function buildGhStubScript() {
     'const ghLogPath = process.env.GH_LOG_PATH;',
     'const mode = process.env.GH_STUB_MODE || "sequential";',
     'const repeatLast = process.env.GH_REPEAT_LAST_ON_OVERFLOW === "1";',
-    'const defaultStdout = process.env.GH_DEFAULT_STDOUT ?? "{}\\n";',
     'const entries = JSON.parse(readFileSync(sequencePath, "utf8"));',
     'const actual = process.argv.slice(2);',
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
-    '    const candidate = entries[index] ?? { stdout: defaultStdout };',
+    '    const candidate = entries[index];',
     '    const expectedArgs = Array.isArray(candidate.assertArgs) ? candidate.assertArgs : [];',
     '    if (!expectedArgs.every((expected) => actual.includes(expected))) continue;',
     '    try {',
@@ -648,11 +644,11 @@ function buildGhStubScript() {
     '  }',
     '} else {',
     '  const current = Number(readFileSync(counterPath, "utf8").trim() || "0");',
-    '  if (current >= entries.length && !repeatLast) {',
+    '  if (current >= entries.length && (!repeatLast || entries.length === 0)) {',
     '    fail(97, `unexpected extra gh call #${current + 1}: ${actual.join(" ")}`);',
     '  }',
-    '  const index = entries.length === 0 ? -1 : Math.min(current, entries.length - 1);',
-    '  entry = index >= 0 ? (entries[index] ?? { stdout: defaultStdout }) : { stdout: defaultStdout };',
+    '  const index = Math.min(current, entries.length - 1);',
+    '  entry = entries[index];',
     '  writeFileSync(counterPath, String(current + 1));',
     '}',
     'if (ghLogPath) {',
@@ -709,7 +705,6 @@ export async function writeGhStub(tempDir, entries = [], {
   commandName = "gh",
   matchMode = "sequential",
   repeatLastOnOverflow = false,
-  defaultStdout = "{}\n",
   logCalls = false,
 } = {}) {
   const sequencePath = path.join(tempDir, `${commandName}-sequence.json`);
@@ -741,7 +736,6 @@ export async function writeGhStub(tempDir, entries = [], {
     GH_SEQUENCE_PATH: sequencePath,
     GH_STUB_MODE: matchMode,
     GH_REPEAT_LAST_ON_OVERFLOW: repeatLastOnOverflow ? "1" : "0",
-    GH_DEFAULT_STDOUT: defaultStdout,
   };
 
   if (counterPath) {
