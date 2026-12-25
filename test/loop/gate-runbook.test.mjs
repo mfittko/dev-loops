@@ -412,7 +412,8 @@ test("AC6: Pi, Claude Code and Codex read the same round brief through the agent
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
   assert.equal(runbook.split("\n").filter((line) => line.includes("Models (MAIN-CLAUDE-DISPATCH-MODEL)")).length, 1, "one model rule");
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
-  assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
+  assert.match(runbook, /On Pi: ONE `subagent_workflow\(\{ file, cwd, async: false, options: \{ timeoutMs \} \}\)` call, one `runs\.all`, a unique key per unit/);
+  assert.match(runbook, /On Pi the blocking `subagent_workflow` call is the join\./);
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
 });
 
