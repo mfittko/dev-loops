@@ -19,6 +19,7 @@ import { mkdtempSync, mkdirSync, rmSync, copyFileSync, readFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeGhStub } from "./_helpers.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -40,9 +41,9 @@ function buildDepsLessCheckout() {
   return dir;
 }
 
-function runCli(dir, args) {
+function runCli(dir, args, env = RUN_ENV) {
   try {
-    const stdout = execFileSync("node", [path.join(dir, "cli/index.mjs"), ...args], { encoding: "utf8", env: RUN_ENV });
+    const stdout = execFileSync("node", [path.join(dir, "cli/index.mjs"), ...args], { encoding: "utf8", env });
     return { status: 0, stdout, stderr: "" };
   } catch (err) {
     return { status: err.status ?? 1, stdout: err.stdout?.toString() ?? "", stderr: err.stderr?.toString() ?? "" };
@@ -88,14 +89,15 @@ test("a command that needs core prints one friendly line and exits non-zero — 
   }
 });
 
-test("doctor and help still run in a deps-less checkout and doctor names the condition", () => {
+test("doctor and help still run in a deps-less checkout and doctor names the condition", async () => {
   const dir = buildDepsLessCheckout();
   try {
     const help = runCli(dir, ["help"]);
     assert.equal(help.status, 0);
     assert.equal(help.stderr, "");
 
-    const doctor = runCli(dir, ["doctor"]);
+    const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"] }]);
+    const doctor = runCli(dir, ["doctor"], { ...RUN_ENV, ...ghEnv });
     assert.equal(doctor.status, 0);
     assert.match(doctor.stdout, /@dev-loops\/core resolvable/);
     assert.match(doctor.stdout, /npx dev-loops/);

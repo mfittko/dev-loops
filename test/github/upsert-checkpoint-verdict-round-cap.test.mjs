@@ -285,7 +285,8 @@ test("past the cap a reasoned medium reject and a medium defer to another issue 
     assert.equal(verdictOf(out), "clean");
     assert.doesNotMatch(out.body, /severity_disagreement/);
     assert.match(out.body, /judge: reject - reject-reason-text/);
-    assert.match(out.body, /judge: defer \(follow-up 99\) - defer-reason-text/);
+    // The deferred medium sits in the visible body-only list, the rejected one in Details.
+    assert.match(out.body.slice(0, out.body.indexOf("<details>")), /judge: _`defer`_ \(follow-up 99\) - defer-reason-text/);
   }, { prefix: "dev-loops-round-cap-final-medium-" });
 });
 
