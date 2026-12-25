@@ -581,6 +581,7 @@ for (const [title, labelRead, forwarded, warned] of [
   ["forwards --label gate:adversarial when the issue carries it", { stdout: `${JSON.stringify({ labels: [{ name: "gate:adversarial" }] })}\n` }, true, false],
   ["forwards no label when the issue does not carry gate:adversarial", { stdout: `${JSON.stringify({ labels: [{ name: "gate:full" }] })}\n` }, false, false],
   ["warns and forwards no label when the label read fails", { stderr: "boom\n", code: 1 }, false, true],
+  ["warns and forwards no label when the label read exits 0 with no JSON", { stdout: "not json\n" }, false, true],
 ]) {
   test(`create-pr --issue <n> ${title}`, async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-label-"));

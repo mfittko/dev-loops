@@ -425,11 +425,11 @@ const ref = (number, repo = "o/n") => ({ number, repository: { name: repo.split(
 const LINKED_ISSUE = { body: "", closingIssuesReferences: [ref(42)], isCrossRepository: false };
 
 /** A runner for the live label read and the PR facts read of the grant. */
-function dispatchStub(facts, calls = []) {
+function dispatchStub(facts, calls = [], labels = []) {
   return async (_command, args) => {
     calls.push(args.join(" "));
     const fields = args[args.indexOf("--json") + 1];
-    return { code: 0, stdout: JSON.stringify(fields === "labels" ? { labels: [] } : facts), stderr: "" };
+    return { code: 0, stdout: JSON.stringify(fields === "labels" ? { labels } : facts), stderr: "" };
   };
 }
 
@@ -514,6 +514,25 @@ for (const [floor, devloops, headFiles, reason, extraArgs] of [
     }
   });
 }
+
+test("gate:adversarial on an over-threshold PR with a light-track grant stays full_fanout and reads no grant", async () => {
+  await withFixture(OVER_FILES, [{ targetType: "issue", pr: 42 }], async ({ fixture, env }) => {
+    const calls = [];
+    const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls, [{ name: "gate:adversarial" }]));
+    assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["full_fanout", "over_threshold", false]);
+    assert.deepEqual(calls.filter((c) => c.includes("closingIssuesReferences")), []);
+  });
+});
+
+test("gate:adversarial together with gate:full resolves full_fanout with reason gate_full_label", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
+  try {
+    const { result } = await runLive(fixture, ["--repo", "o/n", "--pr", "7"], labelsStub([{ name: "gate:adversarial" }, { name: "gate:full" }]));
+    assert.deepEqual([result.mode, result.reason], ["full_fanout", "gate_full_label"]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
 
 test("an under-threshold PR and an over-threshold run without --repo and --pr read no grant", async () => {
   const calls = [];

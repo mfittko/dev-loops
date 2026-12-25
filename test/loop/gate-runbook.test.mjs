@@ -98,8 +98,8 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
     "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
-    "run-second-model-review", "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
-    "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
+    "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
+    "run-second-model-review", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
@@ -434,18 +434,20 @@ test("issue 3723: the round-result block returns questions from judge-pass", () 
   assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
-test("the second-model wrapper runs once per round, only in the draft_gate section, after the spec identity and before the judge work order", () => {
+test("the second-model wrapper runs once per round, only in the draft_gate section, after the angle units and before the judge work order", () => {
   const source = readFileSync(TEMPLATE_SOURCE, "utf8");
-  // One step serves grouped and per-angle dispatch: it precedes the emitter, so the unit count does not change the call count.
+  // One step serves grouped and per-angle dispatch: it follows the fan-in, so the unit count does not change the call count.
   assert.equal(source.split("run-second-model-review.mjs").length - 1, 1);
   assert.equal(filterTemplateSections(source, ["gate:draft_gate"]).split("run-second-model-review.mjs").length - 1, 1);
   for (const gate of ["gate:pre_approval_gate", "gate:review"]) assert.doesNotMatch(filterTemplateSections(source, [gate]), /run-second-model-review/, gate);
   const at = (text) => runbook.indexOf(text);
-  assert.ok(at("\n4. Spec identity") < at("\n5b. Second model") && at("\n5b. Second model") < at("\n7. Emit") && at("\n7. Emit") < at("\n11. Judge work order"));
+  // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
+  assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
+  assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery` command; name an exit 2 `error` in the result\./);
 });
 
-test("issue 3590: one FOCUS file feeds steps 3, 5b, 7 and 11", () => {
-  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n5b. Second model", "\n6. CI check"],["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
+test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {
+  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n10b. Second model", "\n11. Judge work order"], ["\n7. Emit", "\n8. Waves"],["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);
   }
   assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 4);
