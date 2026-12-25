@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
@@ -6732,14 +6732,17 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     comments: { nodes: [{ author: { login: author }, body: `${buildFindingMarker({ fp: fingerprintFinding(FINDING), severity, angle: "perf", round: 1 })}\n**${severity}** (\`perf\`): ${FINDING.summary}` }] },
   });
 
-  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean" } = {}) {
+  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean", history = ["fix"] } = {}) {
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-stale-threads-"));
     try {
       initGitFixture(repoRoot);
       const a = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+      for (const step of history) {
+        if (step === "merge") mergeBaseBranch(repoRoot);
+        else runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", step]);
+      }
       const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      const heads = { A: a, B: b, X: "c".repeat(40) };
+      const heads = { A: a, B: b, R: rewrittenCommit(repoRoot), X: "c".repeat(40) };
       const tmpRoot = path.join(repoRoot, "tmp");
       for (const { gate, head, findings = [{ ...FINDING, judgeDisposition: "act", judgeRationale: "fix it" }], verdict = "findings_present", loggedAt } of ledgers) {
         const file = buildLogPath({ repo: REPO, pr: PR, gate, headSha: heads[head], tmpRoot });
@@ -6760,7 +6763,19 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
   });
 
   it("is true for a judge-act thread whose round ran at a head that is no ancestor of the current head", async () => {
-    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), true);
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "R" }]), true);
+  });
+
+  it("is false when only a base merge follows the act head", async () => {
+    assert.equal(await staleCase([ACT_AT_A], { history: ["merge"] }), false);
+  });
+
+  it("is true when a PR commit follows a base merge", async () => {
+    assert.equal(await staleCase([ACT_AT_A], { history: ["merge", "fix"] }), true);
+  });
+
+  it("is false when git cannot read the range from the act head", async () => {
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), false);
   });
 
   it("is false for a question thread", async () => {
