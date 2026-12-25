@@ -19,6 +19,9 @@ A dev-loop child (subagent) is **stalled** when:
   heartbeats its runner claim (`assertRunnerOwnership` / watch-cycle). Only
   sanctioned long waits refresh the runner-coordination `activeRun.updatedAt`,
   so a fresh heartbeat proves the run is legitimately busy waiting, not stalled.
+- Claude Code: a **coordinator whose worker still runs** is not stalled. The
+  orchestrator neither bails nor replaces it, and it probes the worker under
+  `COORDINATOR-HANDBACK-ONE-REPORT` in [Main Agent Contract](./main-agent-contract.md).
 
 ## Config surface
 
