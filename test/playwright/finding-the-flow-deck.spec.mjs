@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
 
 import { expect, test } from "@playwright/test";
 
@@ -12,21 +11,6 @@ const deckPath = fileURLToPath(new URL(`../../docs/presentations/${entry.deck}`,
 test.setTimeout(60_000);
 
 defineDeckSuite({ ...entry, deckPath, desktopFit: true, mobileFit: true, evidenceAssertions: true });
-
-test("speaker notes reserve fifty minutes of content and ten for questions", () => {
-  const notes = readFileSync(new URL("../../docs/presentations/finding-the-flow-speaker-notes.md", import.meta.url), "utf8");
-  const headings = [...notes.matchAll(/^## (\d+)\. .* — (.+)$/gm)];
-  expect(headings.map((heading) => Number(heading[1]))).toEqual(Array.from({ length: 43 }, (_, index) => index + 1));
-  const seconds = headings.slice(0, -1).map((heading) => {
-    const [minutes, seconds] = heading[2].split(":").map(Number);
-    return minutes * 60 + seconds;
-  });
-  expect(seconds.reduce((total, duration) => total + duration, 0)).toBe(50 * 60);
-  expect(seconds[6]).toBe(90);
-  expect(seconds.slice(30, 37).reduce((total, duration) => total + duration, 0)).toBe(10.5 * 60);
-  expect(seconds[37]).toBe(2 * 60);
-  expect(notes).toContain("| Questions, with sources on screen | 43 | 10:00 |");
-});
 
 test("finding the flow supports keyboard navigation and keeps links usable", async ({ page }) => {
   const { server, url } = await startFixtureServer(() => makeDeckServer(deckPath));

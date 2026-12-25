@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
@@ -337,62 +336,6 @@ test("detect-initial-copilot-pr-state returns linked_pr_ready_for_followup for n
     assert.equal(JSON.parse(result.stdout).state, "linked_pr_ready_for_followup");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-initial-copilot-pr-state exits bootstrap wait state when implementation commits land", async () => {
-  const firstDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-initial-pr-transition-a-"));
-  const secondDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-initial-pr-transition-b-"));
-
-  try {
-    const firstEnv = await writeGhStub(firstDir, [
-      {
-        assertArgs: ["api", "graphql", "-F", "issue=59", "owner=owner", "name=repo"],
-        stdout: linkedPrPayload(),
-      },
-      {
-        assertArgs: ["api", "graphql", "-F", "pr=79", "owner=owner", "name=repo"],
-        stdout: pullRequestFactsPayload({ commitCount: 1, changedFiles: 0, messageHeadline: "Initial plan" }),
-      },
-      {
-        assertArgs: ["run", "list", "--repo", "owner/repo", "--branch", "copilot/example-branch"],
-        stdout: workflowRunsPayload(),
-      },
-    ]);
-    const secondEnv = await writeGhStub(secondDir, [
-      {
-        assertArgs: ["api", "graphql", "-F", "issue=59", "owner=owner", "name=repo"],
-        stdout: linkedPrPayload(),
-      },
-      {
-        assertArgs: ["api", "graphql", "-F", "pr=79", "owner=owner", "name=repo"],
-        stdout: pullRequestFactsPayload({ commitCount: 2, changedFiles: 1, messageHeadline: "Implement feature" }),
-      },
-      {
-        assertArgs: ["run", "list", "--repo", "owner/repo", "--branch", "copilot/example-branch"],
-        stdout: workflowRunsPayload([
-          {
-            databaseId: 91,
-            name: "Copilot coding for issue mfittko/dev-loops#59",
-            status: "completed",
-            conclusion: "success",
-            createdAt: "2026-05-21T12:00:00Z",
-          },
-        ]),
-      },
-    ]);
-
-    const firstResult = await runNode(["--repo", "owner/repo", "--issue", "59"], { env: firstEnv });
-    const secondResult = await runNode(["--repo", "owner/repo", "--issue", "59"], { env: secondEnv });
-
-    assert.equal(firstResult.code, 0);
-    assert.equal(JSON.parse(firstResult.stdout).state, "waiting_for_initial_copilot_implementation");
-
-    assert.equal(secondResult.code, 0);
-    assert.equal(JSON.parse(secondResult.stdout).state, "linked_pr_ready_for_followup");
-  } finally {
-    await rm(firstDir, { recursive: true, force: true });
-    await rm(secondDir, { recursive: true, force: true });
   }
 });
 

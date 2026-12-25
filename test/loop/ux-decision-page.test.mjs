@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { renderDecisionPage } from "../../scripts/refine/ux-decision-page.mjs";
+import { renderDecisionPage, runCli as runDecisionPage } from "../../scripts/refine/ux-decision-page.mjs";
 
 const cliPath = path.resolve("cli/index.mjs");
 const runCli = (args) => runNode(cliPath, ["refine", "decision-page", ...args]);
@@ -33,12 +33,13 @@ async function refusal(doc, mutate) {
   const dir = await makeRunDir(doc);
   try {
     if (mutate) await mutate(dir);
-    const result = await runCli(["--run-dir", dir]);
-    assert.equal(result.code, 1);
-    const parsed = JSON.parse(result.stderr.trim());
-    assert.equal(parsed.ok, false);
-    assert.ok(parsed.recovery, "refusal names its recovery");
-    return parsed;
+    let refused;
+    await assert.rejects(runDecisionPage(["--run-dir", dir]), (error) => {
+      refused = { error: error.message, recovery: error.recovery };
+      return true;
+    });
+    assert.ok(refused.recovery, "refusal names its recovery");
+    return refused;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -243,7 +244,9 @@ test("decision-page refuses a missing options.json and a bad device and a missin
   try {
     const missing = await runCli(["--run-dir", dir]);
     assert.equal(missing.code, 1);
-    assert.ok(JSON.parse(missing.stderr.trim()).recovery);
+    const refused = JSON.parse(missing.stderr.trim());
+    assert.equal(refused.ok, false);
+    assert.ok(refused.recovery);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
