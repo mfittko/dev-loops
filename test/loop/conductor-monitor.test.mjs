@@ -6,8 +6,8 @@ import path from "node:path";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 
-import { runConductorMonitor, isPrHealthy, listRepoAsyncRuns, selectLatestExitedRunForPr } from "../../scripts/loop/conductor-monitor.mjs";
-import { makeGhMock, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { runConductorMonitor, isPrHealthy, listRepoAsyncRuns, parseDevLoopArtifact, selectLatestExitedRunForPr } from "../../scripts/loop/conductor-monitor.mjs";
+import { makeGhMock, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/conductor-monitor.mjs");
 const mixedThreadsFixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
@@ -1659,4 +1659,61 @@ test("conductor-monitor decouples merge-success run-state from non-zero post-mer
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test("selectLatestExitedRunForPr returns the exact tie, missing timestamp and equal timestamp results", () => {
+  const candidate = (runId, timestampMs, runState) => ({
+    run: { runId, childIndex: 0, timestampMs, outputArtifactPath: `${runId}.md`, sessionPath: `${runId}.jsonl`, runState },
+    parsedArtifact: { ok: true, pr: 41 },
+  });
+  const entry = (runId, timestampMs) => ({ runId, childIndex: 0, timestampMs, outputArtifactPath: `${runId}.md`, sessionPath: `${runId}.jsonl` });
+  const select = (exitedRuns, activeRuns) => JSON.stringify(selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns, activeRuns }));
+  const manual = (reason, runs) => JSON.stringify({ kind: "manual_attention", reason, runs });
+
+  assert.equal(
+    select([candidate("run-a", 5), candidate("run-b", 5)], []),
+    manual("multiple_candidate_runs", [entry("run-a", 5), entry("run-b", 5)]),
+  );
+  const equal = candidate("run-equal", 5, "running");
+  assert.equal(
+    select([candidate("run-a", 5)], [equal]),
+    manual("artifact_live_state_conflict", [entry("run-a", 5), { ...entry("run-equal", 5), runState: "running" }]),
+  );
+  // A run without a timestamp takes precedence over a run with an equal timestamp.
+  assert.equal(
+    select([candidate("run-a", 5)], [equal, candidate("run-missing", null, "running")]),
+    manual("artifact_live_state_conflict", [entry("run-a", 5), { ...entry("run-missing", null), runState: "running" }]),
+  );
+});
+
+test("parseDevLoopArtifact returns the missing artifact result for a record without any text source", async () => {
+  const paths = { outputArtifactPath: null, resultSummaryPath: null, resultPath: null, outputLogPath: null, sessionPath: null };
+  assert.equal(JSON.stringify(await parseDevLoopArtifact({ ...paths, resultSummaryText: null })), JSON.stringify({
+    ok: false,
+    reason: "missing_output_artifact",
+    evidence: paths,
+    weakFallbackText: null,
+    source: "weak_fallback_only",
+  }));
+});
+
+test("conductor-monitor scans local phase summaries in subagents and subagents/raw", async () => {
+  await withTempDir(async (repoRoot) => {
+    const subagentsDir = path.join(repoRoot, "tmp", "phases", "phase-1", "subagents");
+    await mkdir(path.join(subagentsDir, "raw"), { recursive: true });
+    await writeFile(path.join(subagentsDir, "run-done.md"), "- agent: developer\n- status: done\n", "utf8");
+    await writeFile(path.join(subagentsDir, "raw", "run-failed.md"), "- agent: fixer\n- state: failed\n", "utf8");
+    const { runChild } = makeGhMock(buildGhEntries({ prs: [] }));
+
+    const payload = await runConductorMonitor({ repo: "owner/repo" }, { runChild, repoRoot, env: {} });
+
+    assert.equal(payload.localPhaseOrphanedCount, 1);
+    assert.deepEqual(
+      payload.localPhaseResumePlans.map(({ runId, agent, runState, summaryPath }) => ({ runId, agent, runState, summaryPath })),
+      [
+        { runId: "run-done", agent: "developer", runState: "completed", summaryPath: path.join(subagentsDir, "run-done.md") },
+        { runId: "run-failed", agent: "fixer", runState: "failed", summaryPath: path.join(subagentsDir, "raw", "run-failed.md") },
+      ],
+    );
+  });
 });
