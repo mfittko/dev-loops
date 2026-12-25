@@ -168,7 +168,7 @@ Optional when used:
 
 Use the templates in `../dev-loop/templates/` (the sibling `skills/dev-loop/templates/` directory in this repo).
 
-Use deterministic helper scripts from `../dev-loop/scripts/` (the sibling `skills/dev-loop/scripts/` directory in this repo; in installed-skill layouts these live at `../dev-loop/scripts/` relative to this skill file, not inside this skill's own directory) for repeatable support tasks such as phase initialization, phase-file updates, template materialization, bash-exit logging, and dev-mode context collection.
+Use deterministic helper scripts from `skills/dev-loop/scripts/` of the dev-loops package for repeatable support tasks such as phase initialization, phase-file updates, template materialization, bash-exit logging, and dev-mode context collection.
 
 ## Bootstrap missing support files
 
@@ -254,9 +254,9 @@ Create or update:
 - `tmp/phases/index.json`
 
 Prefer the deterministic helper:
-- `../dev-loop/scripts/init-phase.mjs`
+- `dev-loops-run skills/dev-loop/scripts/init-phase.mjs --phase <phase>`
 
-Use `../dev-loop/scripts/phase-files.mjs` only when you need a narrower manifest/index update without regenerating the standard phase-planning scaffold.
+Use `dev-loops-run skills/dev-loop/scripts/phase-files.mjs --phase <phase>` only when you need a narrower manifest/index update without regenerating the standard phase-planning scaffold.
 
 ### 2. Read the previous phase's learning before planning the next one
 
@@ -496,7 +496,7 @@ Dev mode improves the local implementation loop itself while using it. A repo ma
 
 After the normal phase summary and retrospective, run one extra bounded self-improvement pass:
 
-1. Collect a deterministic context bundle: `../dev-loop/scripts/dev-mode-context.mjs` → `tmp/phases/phase-x/dev-mode-context.json`.
+1. Collect a deterministic context bundle: `dev-loops-run skills/dev-loop/scripts/dev-mode-context.mjs --phase <phase>` → `tmp/phases/phase-x/dev-mode-context.json`.
 2. Review the phase artifacts/logs for planning quality, review quality, validation friction, bash exit-code-1 patterns, and places where prompts or deterministic tooling should improve.
 3. Write `Dev Mode Retrospective` (`tmp/phases/phase-x/dev-mode-retrospective.md`) — required; name the highest-value prompt/workflow follow-ups revealed by the phase.
 4. Optionally write `Dev Mode Review` (`tmp/phases/phase-x/dev-mode-review.md`) when separate analytical notes help.
@@ -511,7 +511,7 @@ Dev mode is still phase-bounded: it improves the loop around the completed phase
 
 The required durable-doc + `tmp/` artifact set for a phase is defined once in [Deterministic logging structure](#deterministic-logging-structure); this section MUST NOT duplicate that list. Those artifacts are normally temporary and do not need to be checked into git; do not force-add them unless the user explicitly wants checked-in examples or fixtures. Also log validation output summaries and notable decisions if they help evaluate the local dev loop later.
 
-Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `../dev-loop/scripts/log-bash-exit-1.mjs`. Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
+Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `dev-loops-run skills/dev-loop/scripts/log-bash-exit-1.mjs --log <path>` (the JSON record on stdin). Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
 
 ## Stop conditions
 

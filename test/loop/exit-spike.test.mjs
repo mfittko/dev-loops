@@ -72,10 +72,10 @@ describe("exit-spike CLI", () => {
     }
   });
 
-  test("graduate: writes a base-valid plan file and makes zero gh calls", async () => {
+  test("graduate: writes a base-valid plan file into a missing nested directory and makes zero gh calls", async () => {
     const { tempDir, spikePath, ghStub } = await setup();
     try {
-      const planPath = path.join(tempDir, "graduated-plan.md");
+      const planPath = path.join(tempDir, "docs", "plans", "graduated-plan.md");
       const result = await runNode(
         cliPath,
         [
