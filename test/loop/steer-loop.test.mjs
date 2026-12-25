@@ -48,6 +48,17 @@ async function withTempDir(fn) {
 
 const writeJson = writeJsonHelper;
 
+// inspectRun reads the outer-loop checkpoint from process.cwd(), not from runSubmit's cwd option.
+async function inDir(dir, fn) {
+  const previous = process.cwd();
+  process.chdir(dir);
+  try {
+    return await fn();
+  } finally {
+    process.chdir(previous);
+  }
+}
+
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries);
 
 // ---------------------------------------------------------------------------
@@ -484,20 +495,21 @@ test("runSubmit operator mode rejects checkpoint-only inspection snapshots and k
       headSha: "abc123",
     });
 
-    await runSubmit([
+    await inDir(dir, () => runSubmit([
       "--repo", "owner/repo",
       "--pr", "55",
       "--kind", "stop_at_next_safe_gate",
       "--directive", "Stop before the next safe gate",
       "--seq", "1",
       "--state-file", stateFile,
-    ], { stdout: stream, cwd: dir, env: { ...process.env, PATH: dir } });
+    ], { stdout: stream, cwd: dir, env: { ...process.env, PATH: dir } }));
 
     const output = read();
     assert.equal(output.ok, true);
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
-    assert.match(output.acknowledgement.reason, /could not be confidently identified|degraded or stale/i);
+    assert.equal(output.acknowledgement.reasonCode, "inspection_target_unidentifiable");
+    assert.equal(output.acknowledgement.inspectedState, "waiting_for_copilot_review");
     assert.deepEqual(output.steeringState.events, []);
   });
 });
@@ -600,7 +612,7 @@ test("runSubmit operator mode rejects conflict-marked inspections with a determi
       submittedReviewCommitSha: "abc123",
     });
 
-    await runSubmit([
+    await inDir(dir, () => runSubmit([
       "--repo", "owner/repo",
       "--pr", "55",
       "--kind", "stop_at_next_safe_gate",
@@ -609,13 +621,14 @@ test("runSubmit operator mode rejects conflict-marked inspections with a determi
       "--copilot-input", copilotPath,
       "--reviewer-input", reviewerPath,
       "--state-file", stateFile,
-    ], { stdout: stream, cwd: dir });
+    ], { stdout: stream, cwd: dir }));
 
     const output = read();
     assert.equal(output.ok, true);
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.match(output.acknowledgement.reason, /degraded or stale/i);
+    assert.match(output.acknowledgement.reason, /conflicts=3/);
     assert.deepEqual(output.steeringState.events, []);
   });
 });
