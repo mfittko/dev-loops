@@ -254,7 +254,7 @@ sequenceDiagram
 
 Type: `stateDiagram-v2`
 
-The life of a loop-owned worktree. `ensure-worktree.mjs` fetches, then reuses an existing worktree at the canonical path or creates one. An existing worktree on a different branch is a hard conflict. On create, the branch origin is an existing local branch, a tracked remote branch, or a new branch off the base. A created worktree gets a frozen install for its `bun.lock` or `pnpm-lock.yaml`, and a reused worktree reruns it only when its dependency fingerprint differs from `node_modules/.dev-loops-deps-stamp`. Both paths install the `pre-commit`, `pre-merge-commit` and `pre-push` guard hooks. After a confirmed merge, `scripts/github/merge-pr.mjs` calls `cleanupWorktree`. Cleanup skips a dirty or locked worktree or one that holds `tmp/gate-findings/` files, and never touches a path outside `tmp/worktrees/dev-loops/`. Derived from `skills/docs/worktree-guidance.md` (`WORKTREE-CREATE-PROVISION`, `WORKTREE-CLEANUP`), `scripts/loop/ensure-worktree.mjs`, `packages/core/src/loop/default-branch-guard.mjs` and `scripts/loop/cleanup-worktree.mjs`.
+The life of a loop-owned worktree. `ensure-worktree.mjs` fetches, then reuses an existing worktree at the canonical path or creates one. An existing worktree on a different branch is a hard conflict. On create, the branch origin is an existing local branch, a tracked remote branch, or a new branch off the base. A created worktree gets `bun install --frozen-lockfile --ignore-scripts`, and a reused worktree reruns it only when its dependency fingerprint differs from `node_modules/.dev-loops-deps-stamp`. Both paths install the `pre-commit`, `pre-merge-commit` and `pre-push` guard hooks. After a confirmed merge, `scripts/github/merge-pr.mjs` calls `cleanupWorktree`. Cleanup skips a dirty or locked worktree or one that holds `tmp/gate-findings/` files, and never touches a path outside `tmp/worktrees/dev-loops/`. Derived from `skills/docs/worktree-guidance.md` (`WORKTREE-CREATE-PROVISION`, `WORKTREE-CLEANUP`), `scripts/loop/ensure-worktree.mjs`, `packages/core/src/loop/default-branch-guard.mjs` and `scripts/loop/cleanup-worktree.mjs`.
 
 ```mermaid
 stateDiagram-v2
@@ -264,9 +264,9 @@ stateDiagram-v2
   Conflict --> [*]: hard error
   PathCheck --> Reused: worktree at path exists
   PathCheck --> Create: no worktree at path
-  Reused --> Guarded: reused-local or reused-detached, frozen install if deps fingerprint changed
+  Reused --> Guarded: reused-local or reused-detached, bun install if deps fingerprint changed
   Create --> Provisioned: reused-local, tracked-remote or created-from-base
-  Provisioned --> Guarded: frozen install for bun.lock or pnpm-lock.yaml
+  Provisioned --> Guarded: bun install --frozen-lockfile --ignore-scripts
   Guarded --> Working: guard hooks installed
   Working --> Merged: PR merged
   Merged --> Removed: cleanup-worktree.mjs
