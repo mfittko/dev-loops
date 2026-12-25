@@ -4,7 +4,7 @@
   "packages/core/src/bash-exit-one.mjs": 1,
   "packages/core/src/claude/headless-entry.mjs": 1,
   "packages/core/src/claude/hook-decisions.mjs": 5,
-  "packages/core/src/cli/primitives.mjs": 8,
+  "packages/core/src/cli/primitives.mjs": 3,
   "packages/core/src/config/config.mjs": 107,
   "packages/core/src/debt/cluster.mjs": 2,
   "packages/core/src/debt/remediation-to-issue.mjs": 2,
