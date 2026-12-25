@@ -6,6 +6,8 @@ Accepted — 2026-11-01 ([issue 2462](https://github.com/mfittko/dev-loops/issue
 
 Amends [0218](0218-slice-a-cap-round-chain-and-single-child-join.md) item 4. Accepted records remain unchanged.
 
+Amended by [4530](4530-bounded-repeat-of-a-timed-out-single-child-join.md): item 3 of the Decision.
+
 ## Context
 
 ADR 0218 item 4 joins a single child with `gate wait-for-units --artifact`. For a full-phase fixer the outputRef is written by `verify-fixer-disposition.mjs --construct` before the verifier and `--check` finish, so the join can return while the fixer still runs. The 10-second stability window narrows that gap and makes the result depend on the caller's `--timeout`. A fixer that exits at step 3 or at a verifier refusal (`ci_failed`, `ci_pending`, `ci_unknown`) writes no artifact. A file left from an earlier dispatch reads as a finished child.

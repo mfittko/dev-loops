@@ -8,6 +8,8 @@ Amends [0223](0223-single-child-join-final-on-write-and-notification-fallback.md
 
 Amended by [4025](4025-fixer-ci-wait-one-budget.md): the retry clause of the Decision.
 
+Amended by [4530](4530-bounded-repeat-of-a-timed-out-single-child-join.md): the notification paragraph of the Decision.
+
 ## Context
 
 Claude Code moves a subagent's foreground Bash call to the background after 180 seconds, even with a longer Bash timeout. `GATE-EXEC-BOUNDED-WAIT-CAP` in `skills/docs/gate-review-sub-loop-contract.md` caps each bounded wait call at about 170 seconds (`WAIT_CAP_MS` in `scripts/lib/timeout-flag.mjs`). A capped call returns `outcome: "pending"` with a `reissue` command when requested time remains. The fixer work order from `scripts/loop/emit-fixer-work-order.mjs` still requested a 900 s `wait-pr-checks` wait in step 3 and ran it at most twice. A fixer whose wait the harness moved to the background could fall back to raw `gh pr checks`, which does not exclude `gate-evidence`. A coordinator in the notification fallback could also receive a "waiting on its own background work" notification and treat it as a finished join.
