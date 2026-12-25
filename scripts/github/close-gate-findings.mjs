@@ -35,6 +35,8 @@ import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_rep
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
+import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpers";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
 import { mkdir, readFile } from "node:fs/promises";
@@ -65,8 +67,8 @@ current-ledger duplicate-fingerprint entries that disagree or prior ledgers
 that disagree, also skips) is never
 selected, at any severity and round (ADR 0089): it gets no
 stamp, no reply, no resolve, and no deferral entry, and stays open until an act
-close resolves it. Four exceptions: (0) a thread
-the fixed-act close resolves (fixedActClosed); (1) a thread whose markers are all judge \`act\`
+close resolves it. Five exceptions: (0) a thread
+the fixed-act close resolves (fixedActClosed); (0b) once the draft_gate comment at the ledger head is converged to a fixed head, a thread whose markers are all accepted low or nit code findings of this ledger is closed with a reply naming that head (convergedActClosed, present only when above 0; pre_approval_gate reviews the fixed head); (1) a thread whose markers are all judge \`act\`
 with remedyKind evidence_only is closed with an evidence-only reply (evidenceOnlyClosed); (2) a thread whose markers are all judge \`act\` with remedyKind pr_body is closed with a reply citing the PR-body change by its two digest prefixes (no commit) once the live PR body differs from the pr-body read whose digest the disposing ledger recorded (else the gate context's digest at each marker's verdict head), ignoring checkbox state (prBodyActClosed; an unchanged body, or a checkbox tick or untick alone, leaves it open; for a ledger with no recorded digest, a missing, unreadable or ambiguous context digest, a context rebuilt at the same head, a digest found only in a non-reviewed checkout or an unknown verdict head records body_read_unrecorded, as does a retained pr-body file that is missing, unreadable or does not match the recorded digest in any checkout; a failed live body read records body_read_failed, both in dispositionFailures); (3) a nit member
 of a judge-deferred mixed cluster closes with the cluster rationale ("Closed at gate close"),
 with no stamp and no filing. Otherwise only a thread whose every marker the judge
@@ -710,6 +712,30 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
   return { fixedActClosed: closed, dispositionFailures };
 }
 
+// Low-only draft exit close (GATE-EXEC-THREAD-DISPOSITION, GATE-EXEC-NO-DEAD-END): once the draft_gate comment at the ledger head is converged to a
+// fixed head, a gate thread whose every marker is an accepted low or nit code finding of this ledger closes; any other thread keeps its own close rule.
+async function runConvergedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, allowedRefs = [] }, gh) {
+  if (gate !== "draft_gate") return { convergedActClosed: 0, dispositionFailures: [] };
+  const fixed = records.map((record) => parseGateReviewCommentBody(record.body))
+    .find((parsed) => parsed?.gate === gate && parsed.headSha === headSha && parsed.verdict === "clean" && parsed.converged?.fixerCommit)?.converged.fixerCommit;
+  if (!fixed || fixed === headSha) return { convergedActClosed: 0, dispositionFailures: [] };
+  const accepted = (fp) => {
+    const matches = findings.filter((f) => f && findingFingerprintMatches(f, fp));
+    return matches.length > 0 && matches.every((f) => isOpenActItem(f) && !isDeltaBodyItem(f) && isLowOnlyActItem(f));
+  };
+  const { closed, dispositionFailures } = await runActClosePass(
+    { label: "converged act", repo, pr, threads, snapshot, login, allowedRefs },
+    gh,
+    (thread, marker) => {
+      const fps = new Set([marker.fp]);
+      collectFingerprints(thread.body, fps);
+      return [...fps].every(accepted);
+    },
+    (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${fixed}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`,
+  );
+  return { convergedActClosed: closed, dispositionFailures };
+}
+
 const VERIFICATION_RECOVERY = {
   prior_act_unverified: "Recover the settled pre-approval code-act ledger for this member and rerun gate coordination.",
   angle_not_reviewed: "Run the scoped review for this angle at the current head and rerun the close.",
@@ -1278,10 +1304,16 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
-  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed;
-  const combinedDispositionFailures = [...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures];
+  const records = filterTrustedRoundInputs([...reviews.filter((r) => r.state !== "PENDING"), ...issueComments], login);
+  const { convergedActClosed, dispositionFailures: convergedFailures } = await runConvergedActClosePass(
+    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, allowedRefs: options.allowedRefs ?? [] },
+    gh,
+  );
+  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
+  const combinedDispositionFailures = [...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
 
   const result = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
+  if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;
   // GATE-EXEC-DEFERRAL-RECORD: only present when the round had a fileable
   // deferral — the number of the comment target (linked spec issue or PR).
   if (followUpIssueNumber !== undefined) {

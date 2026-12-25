@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
@@ -69,6 +70,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: ownShas, stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
     // The closing reference of a release fixture: a refined linked issue.
     if (a.startsWith("issue view")) return { code: 0, stdout: JSON.stringify({ number: 9, body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n\n## Non-goals\n\n- n/a\n" }) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews/55") && a.includes("PUT")) {
@@ -708,3 +710,43 @@ test("carry: a changed PR blob, a hand-resolved merge, a non-ancestor F, a criss
     }
   }, { prefix: "dev-loops-converged-carry-refuse-" });
 });
+
+// The low-only post { fixerCommit }: the poster reads the act items from the ledger of A and the fixer handoff itself.
+async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {} }) {
+  const planDir = path.join(repoRoot, "tmp", "gate-fixer");
+  await rm(planDir, { recursive: true, force: true });
+  await writeFixerDelivery(repoRoot, { repo: "owner/repo", pr: 17, reviewed: A, fixed });
+  const cleanup = await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY);
+  try {
+    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions });
+  } finally {
+    await cleanup();
+    await rm(planDir, { recursive: true, force: true });
+  }
+}
+
+test("low-only: the post updates the comment at A to clean with the Converged line naming F", async () => {
+  await withTempDir(async (tempDir) => {
+    const { result, body, error } = await lowOnlyPost(tempDir, { findings: [finding("low", 1), finding("nit", 2)] });
+    assert.equal(error, undefined);
+    assert.equal(result.action, "updated");
+    assert.match(body, /\*\*Verdict:\*\* clean/);
+    assert.ok(body.includes("**Converged:** fixer") && body.includes(FIX), body);
+  }, { prefix: "dev-loops-lowonly-post-" });
+});
+
+for (const [label, opts, refusal, recovery] of [
+  ["an accepted finding above low", { findings: [finding("low", 1), finding("medium", 2)] }, /^above_low:/, /next draft_gate round/],
+  ["no delivered fix", { findings: [finding("low", 1)], fixed: null }, /^no_delivered_fix:/, /next draft_gate round/],
+  ["an accepted PR-body finding with an unchanged body", { findings: [finding("low", 1), bodyFinding("low", 2)] }, /^body_unchanged:/, /edit the PR body/],
+  ["a posted blocked verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "blocked") } }, /needs a posted findings_present/, /next draft_gate round/],
+]) {
+  test(`low-only: ${label} refuses with a recovery and posts nothing`, async () => {
+    await withTempDir(async (tempDir) => {
+      const out = await lowOnlyPost(tempDir, opts);
+      assert.match(out.error ?? "", refusal);
+      assert.match(out.recovery ?? "", recovery);
+      assert.deepEqual(out.puts, []);
+    }, { prefix: "dev-loops-lowonly-refuse-" });
+  });
+}

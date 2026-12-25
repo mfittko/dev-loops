@@ -43,7 +43,7 @@ import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-ro
 import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
-import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
+import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
 import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
@@ -1621,6 +1621,27 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
 }
 
 /**
+ * GATE-EXEC-NO-DEAD-END low-only draft exit: the current head F has no draft round of its own, and the newest draft round at head A, posted
+ * findings_present, holds only low and nit accepted findings whose fix was delivered (checkLowOnlyDraftExit). Returns `{ headSha: A, fixedHeadSha: F }` or null.
+ * An unreadable ledger is null, so the draft round runs as before.
+ */
+export async function resolveLowOnlyDraftExit(context, { repoRoot, deferred = new Set(), runtime = {} }) {
+  const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
+  const posted = context.gateEvidence?.draftGate;
+  if (context.prData?.isDraft !== true || !/^[0-9a-f]{40,64}$/.test(head) || posted?.verdict !== "findings_present" || posted.converged) return null;
+  const logs = await readClosedPriorRoundLogs({ repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: head }, { repoRoot, includeLiveCurrentHead: true });
+  const last = logs.at(-1);
+  const reviewed = String(last?.headSha ?? "").trim().toLowerCase();
+  if (!last || reviewed === head || !posted.headSha || !reviewed.startsWith(String(posted.headSha).toLowerCase())) return null;
+  const open = listOpenActItems(last.findings);
+  // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
+  const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, logs, open)]);
+  const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
+  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems }, { repoRoot, runtime });
+  return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : null;
+}
+
+/**
  * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items
  * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
  * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). Any read failure is false: the earlier routing stays.
@@ -1707,6 +1728,7 @@ export function buildGateCoordinationEvaluatorInput({
   roundGrant = null,
   draftOpenActList = null,
   bodyOnlyRetire = false,
+  lowOnlyExit = null,
   capBrakes = null,
 }) {
   return {
@@ -1784,6 +1806,7 @@ export function buildGateCoordinationEvaluatorInput({
     roundGrant,
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
+    ...(lowOnlyExit ? { lowOnlyExit } : {}),
     ...(capBrakes ? { capBrakes } : {}),
     ...(earlySurface ?? {}),
   };
@@ -1893,6 +1916,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
+  const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
   const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
@@ -1915,6 +1939,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     preApprovalRefusal: !isDraft && refused ? { spent, items } : null,
     draftOpenActList,
     bodyOnlyRetire,
+    lowOnlyExit,
     ...(capBrakes ? { capBrakes } : {}),
   }));
   // Copilot review request guard: when Copilot has reviewed the PR but no

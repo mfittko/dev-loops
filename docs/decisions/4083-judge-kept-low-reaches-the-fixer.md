@@ -6,6 +6,8 @@ Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0339](./0339-low-floors-at-reject-from-draft-round-2.md): an `act` on a cluster holding a `low` is no longer floored to `reject` from draft round 2. Amends [ADR 0188](./0188-low-nit-never-block.md) and [ADR 0196](./0196-pre-approval-gate-low-nit-never-block.md) for the same case: an `act` on a `low` cluster is no longer coerced to `defer` at `pre_approval_gate`.
 
+Amended by [ADR 4532](./4532-low-only-draft-round-exits-with-the-converged-post.md): after a low-only draft round with a delivered fix, no further draft round judges that fix.
+
 ## Context
 
 ADR 0339 floored a low-only `act` at `reject` from draft round 2 and at `defer` at `pre_approval_gate`. The fixer emitter refused a low or nit only act list at `pre_approval_gate`. An operator `fix:` decision on a low had no route, so the lane used a prose-briefed worker. The v1.1.0 combined retro of issue 3753 recorded this in L166 (4 real low or nit defects hidden), L236 and L279. Estimate, not measured: the floor saved fixer churn on cosmetic lows, and the judge already rejects a cosmetic low on its merits.

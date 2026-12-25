@@ -8,7 +8,7 @@ import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateAngleContract, resolveGateConfig, resolveLightMode, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, QUESTION_DEFER_REASON, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
-import { composeBodyOnlyConvergedDraftGate, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
+import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -81,6 +81,7 @@ import {
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
+import { checkLowOnlyDraftExit } from "./verify-fixer-disposition.mjs";
 import { checkboxNeutralSha256, closeGateFindings, readReleasedBodyDigest } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
@@ -396,7 +397,15 @@ Required:
                                             value and derives "mark ready for review".)
 Optional:
   --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item. On a ready PR, entry is admitted while those gate threads are the only open review threads, and a closed item holds back no verified AC or DoD row.
-  --converged-json <path>                   draft_gate body-only post
+  --converged-json <path>                   draft_gate converged post. Low-only
+                                            shape { fixerCommit }: a round whose
+                                            accepted findings are all low or nit
+                                            and whose fix the fixer delivered
+                                            (GATE-EXEC-NO-DEAD-END) clears; the
+                                            poster reads the act items from the
+                                            ledger and the fixer handoff itself,
+                                            and refuses with a recovery.
+                                            Body-only shape
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
                                             all PR-body items (remedyKind pr_body,
@@ -413,8 +422,8 @@ Optional:
                                             head),
                                             or blocked_item. body_unchanged
                                             ignores checkbox state and the
-                                            deferral release. A file without
-                                            bodyOnly: true is refused. Requires --gate draft_gate and
+                                            deferral release. Any other shape
+                                            is refused. Both need --gate draft_gate and
                                             --findings-ledger, with
                                             --head-sha the reviewed head A and
                                             the PR head equal to fixerCommit, or a
@@ -3367,7 +3376,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // refusal below reuses its already-computed per-gate ledgerExists/ledgerPath.
   let postTimeFanoutEnforcement = null;
   let preloadedFindingsLedger;
-  // The body-only post { fixerCommit, actList, bodyOnly: true } from --converged-json; null otherwise.
+  // The body-only post { fixerCommit, actList, bodyOnly: true } or the low-only post { fixerCommit } from --converged-json; null otherwise.
   let convergedInput = null;
   if (options.convergedJson) {
     try {
@@ -3375,8 +3384,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     } catch (err) {
       throw new Error(`Cannot read --converged-json "${options.convergedJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (convergedInput === null || typeof convergedInput !== "object" || Array.isArray(convergedInput) || convergedInput.bodyOnly !== true) {
-      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }. A body-only post requires all open act items to have remedyKind pr_body, excluding review-thread and operator-focus items. Other open act items need a fix commit and the next draft_gate round.`);
+    const lowOnlyShape = convergedInput !== null && typeof convergedInput === "object" && !Array.isArray(convergedInput) && Object.keys(convergedInput).join() === "fixerCommit";
+    if (!lowOnlyShape && (convergedInput === null || typeof convergedInput !== "object" || Array.isArray(convergedInput) || convergedInput.bodyOnly !== true)) {
+      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }, or exactly { fixerCommit } for a low-only round. A body-only post requires all open act items to have remedyKind pr_body, excluding review-thread and operator-focus items. Other open act items need a fix commit and the next draft_gate round.`);
     }
   }
   // The only path that lets a clean verdict stand over open act items is the GATE-EXEC-NO-DEAD-END body-only post, checked in composeBodyOnlyConvergedDraftGate. Items compare by severity and trimmed summary as a multiset: the ledger and
@@ -3388,6 +3398,26 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const declinedActFps = async (findings) => (coordinationContext?.resolvedGateThreads?.length
     ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
     : new Set());
+  // The low-only post: the accepted findings come from the ledger of A, and the delivered fix is read here, never taken from the input.
+  const refuseLowOnlyExit = async (actItems, ledgerFindings) => {
+    const refuse = (message, recovery) => Object.assign(new Error(`${message} (GATE-EXEC-NO-DEAD-END)`), { recovery });
+    const nextRound = `run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}\` and run the next draft_gate round it names`;
+    const posted = evidence.draftGate?.verdict;
+    if (posted !== "findings_present") throw refuse(`--converged-json: the low-only post needs a posted findings_present draft_gate verdict at ${canonicalHeadSha} (got ${JSON.stringify(posted ?? null)})`, nextRound);
+    const exit = await checkLowOnlyDraftExit(
+      { repo: options.repo, pr: options.pr, reviewedHeadSha: canonicalHeadSha, fixedHeadSha: evidence.currentHeadSha, findings: ledgerFindings, actItems },
+      { repoRoot, runtime: { env, ghCommand, runChild } },
+    );
+    if (!exit.ok) throw refuse(`${exit.refusal}: ${exit.reason}`, nextRound);
+    if (!actItems.some(isDeltaBodyItem)) return;
+    const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
+    if (!reviewedBodySha) throw refuse(`body_read_unrecorded: no round context records a pr-body read at ${canonicalHeadSha}, so the PR-body edit cannot be shown`, nextRound);
+    const unchanged = await readReleasedBodyDigest({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: options.contextTmpRoot }, canonicalHeadSha, reviewedBodySha, repoRoot);
+    const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], { env, ghCommand, runChild });
+    if (unchanged.includes(checkboxNeutralSha256(live.body))) {
+      throw refuse("body_unchanged: an accepted PR-body finding is open and the live PR body equals the reviewed pr-body read", `edit the PR body with scripts/github/edit-pr.mjs, then rerun this post`);
+    }
+  };
   const guardedActItems = async (findings) => {
     const declined = await declinedActFps(findings);
     const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
@@ -3409,6 +3439,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const round = await countCapRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
     const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
     // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
+    if (convergedInput.bodyOnly !== true) {
+      await refuseLowOnlyExit(roundActItems, ledgerFindings);
+      convergedMarker = composeLowOnlyConvergedMarker({ fixerCommit: convergedInput.fixerCommit, actItems: roundActItems });
+      return [];
+    }
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
     const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
     const unchangedBodyShas = reviewedBodySha

@@ -126,6 +126,13 @@ describe("gate coordination for a converged draft_gate", () => {
     assert.equal(ready.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
   });
 
+  test("a gate thread left open after a converged post names the close with the ledger of the reviewed head and allows report_blocked", () => {
+    const state = stateAt([commentBody()], { repo: "owner/repo", unresolvedGateThreadCount: 1 });
+    assert.equal(state.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+    assert.equal(state.agentRemedy.command, `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${A}>'`);
+    assert.ok(state.allowedNextActions.includes(PR_CHECKPOINT_ACTION.REPORT_BLOCKED));
+  });
+
   test("a missing or malformed converged marker keeps the full draft_gate round", () => {
     for (const body of [commentBody({ converged: null }), commentBody({ converged: "fixer nonsense" })]) {
       const state = stateAt([body]);
