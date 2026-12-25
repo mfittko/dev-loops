@@ -12,9 +12,9 @@
 // module linker: the import() promise never settles, main() never returns, and
 // the process eventually exits 13 with "Detected unsettled top-level await"
 // (issue #1455) — silently, without posting the gate verdict. Breaking the cycle
-// by extracting the shared mutations here (imported statically by both callers,
-// with no back-reference) removes the deadlock at its source instead of working
-// around it with retries or a load timeout.
+// by extracting the shared mutations here (every caller imports the shared flips
+// statically, with no back-reference) removes the deadlock at its source instead
+// of working around it with retries or a load timeout.
 import { convertPullRequestToDraft, markPullRequestReady } from "@dev-loops/core/github/pr-writes";
 import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { deletePrGateCoordinationSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
