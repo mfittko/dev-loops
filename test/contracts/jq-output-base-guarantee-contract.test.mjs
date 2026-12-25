@@ -407,6 +407,9 @@ const MUTATION_WRAPPERS = [
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
+  // verify-fixer-disposition.mjs's main() runs preflightFieldsSpec/preflightJqFilter before
+  // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
+  // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
   ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
   ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
@@ -419,8 +422,13 @@ const MUTATION_WRAPPERS = [
   ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json")]],
+  // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
+  // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
+  // this row needs no --judge-plan flag or findings/verdict-file fixtures.
   ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
   ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
+  // ui-review-submit.mjs's main() runs preflightFieldsSpec/preflightJqFilter before the only
+  // readFileSync of --summary-file, so no summary.md fixture is needed here.
   ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
 
