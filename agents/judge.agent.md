@@ -5,7 +5,7 @@ tools: read, search, bash, write
 argument-hint: "The compact dispatch line: run pull-work-order.mjs with the emitted values or the executionIdentity alone."
 systemPromptMode: append
 inheritProjectContext: true
-defaultContext: fork
+defaultContext: fresh
 user-invocable: false
 claudeModel: opus
 ---
