@@ -398,6 +398,19 @@ export function initGitFixture(dir, { remote, branch, commit = "init" } = {}) {
   if (remote) runGitFixture(dir, ["remote", "add", "origin", remote]);
 }
 
+// Merge a base branch that holds its own commit into the checked-out branch, as a base refresh does.
+export function mergeBaseBranch(dir, name = "base") {
+  runGitFixture(dir, ["switch", "-q", "-c", name]);
+  runGitFixture(dir, ["commit", "-q", "--allow-empty", "-m", "base work"]);
+  runGitFixture(dir, ["switch", "-q", "-"]);
+  runGitFixture(dir, ["merge", "-q", "--no-ff", "-m", "merge base", name]);
+}
+
+// A real commit outside the history of HEAD, as the old head of a rebased branch is.
+export function rewrittenCommit(dir) {
+  return runGitFixture(dir, ["commit-tree", "HEAD^{tree}", "-m", "rewritten"]);
+}
+
 /**
  * Give a repo with a commit a local bare `origin` (kept inside `.git`) whose default branch is the
  * current branch, so the entry scripts' default-branch trust-config read resolves offline.
