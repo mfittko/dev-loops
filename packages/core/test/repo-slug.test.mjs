@@ -14,6 +14,7 @@ import {
   repoSlugEquals,
   tryNormalizeRepoSlug,
   detectRepoSlug,
+  parseGitHubRemoteSlug,
 } from "../src/github/repo-slug.mjs";
 
 // ---------------------------------------------------------------------------
@@ -195,17 +196,18 @@ test("detectRepoSlug returns owner/repo from git remote", () => {
   }
 });
 
-test("detectRepoSlug returns null for a remote whose owner or name is unsafe", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    const { GIT_DIR: _d, GIT_WORK_TREE: _w, ...env } = process.env;
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore", env });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "git@github.com:own er/repo.git"], { env });
-    assert.equal(detectRepoSlug(tmpDir), null);
-    execFileSync("git", ["-C", tmpDir, "remote", "set-url", "origin", "git@github.com:own/repo.git"], { env });
-    assert.equal(detectRepoSlug(tmpDir), "own/repo");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+test("parseGitHubRemoteSlug accepts only a safe owner/name on github.com", () => {
+  const rows = [
+    ["git@github.com:own er/repo.git", null],
+    ["https://example.com", null],
+    ["https://github.com/owner/name", "owner/name"],
+    ["git@github.com:owner/name.git", "owner/name"],
+    ["ssh://git@github.com/owner/name.git", "owner/name"],
+    ["https://gitlab.com/owner/repo.git", null],
+    ["git@bitbucket.org:owner/name.git", null],
+  ];
+  for (const [url, expected] of rows) {
+    assert.equal(parseGitHubRemoteSlug(url), expected, url);
   }
 });
 
@@ -240,79 +242,6 @@ test("detectRepoSlug returns null when no origin remote", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
   try {
     execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, null);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns null for unparseable remote URL", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    // URL with no recognizable owner/name pair after the final : or /
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "https://example.com"]);
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, null);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns owner/repo from an HTTPS github.com remote without a .git suffix", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "https://github.com/owner/name"]);
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, "owner/name");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns owner/repo from an SSH scp-style github.com remote", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "git@github.com:owner/name.git"]);
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, "owner/name");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns owner/repo from an ssh:// github.com remote", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "ssh://git@github.com/owner/name.git"]);
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, "owner/name");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns null for a non-github.com HTTPS remote", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "https://gitlab.com/owner/repo.git"]);
-    const slug = detectRepoSlug(tmpDir);
-    assert.equal(slug, null);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("detectRepoSlug returns null for a non-github.com scp-style remote", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
-  try {
-    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
-    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "git@bitbucket.org:owner/name.git"]);
     const slug = detectRepoSlug(tmpDir);
     assert.equal(slug, null);
   } finally {

@@ -225,14 +225,14 @@ elsewhere refuses the install) — see `installCommitMsgGuard` in
 
 <!-- rule: WORKTREE-WRONG-CHECKOUT-GUARD -->
 `WORKTREE-WRONG-CHECKOUT-GUARD`: under the Claude harness, the PreToolUse
-`Edit`/`Write` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
+`Edit`/`Write`/`NotebookEdit` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
 `decideWorktreeCheckoutGuard`) refuses a file mutation that would land on the
 MAIN checkout while a worktree cycle is active. The "active worktree" is the
 one CONTAINING the call context's `cwd`. A write is refused when cwd sits inside
 a listed worktree and the target resolves to a non-gitignored file in the main
 checkout (`git check-ignore`, so a new untracked source file is caught too); the
 refusal names the worktree-local path to use instead. This guard is ALWAYS ON:
-it runs in-process on every `Edit`/`Write` and needs no hook install. It is the
+it runs in-process on every `Edit`/`Write`/`NotebookEdit` and needs no hook install. It is the
 tool-call-time counterpart to the commit-time
 `pre-commit-branch-guard.mjs --block-main-checkout` check.
 
@@ -304,7 +304,7 @@ guard has documented no-op paths; addressing the tree explicitly does not.
 ## Agent shell commands
 
 <!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->
-`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
+`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Inspect these files only through permitted native read tools. A subagent may read, search and test the merge wrapper and never runs it, `--check` included. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
 An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
 forms. An interactive prompt hangs an agent shell. The `command` prefix skips

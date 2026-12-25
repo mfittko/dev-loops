@@ -433,7 +433,7 @@ function fitFindingsToRenderBudget(findingsJson) {
 }
 
 // Bound to write-gate-findings-log.mjs's own carriedFromHead validation
-// (--provenance.perAngle[].carriedFromHead) so the two provenance surfaces
+// (provenance.perAngle[].carriedFromHead) so the two provenance surfaces
 // agree on what a head SHA is.
 const CARRIED_FROM_HEAD_RE = /^[0-9a-f]{7,64}$/i;
 

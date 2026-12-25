@@ -9,6 +9,7 @@
 
 import { normalizeRepoSlug } from "../github/repo-slug.mjs";
 import { STATE, interpretLoopState } from "./copilot-loop-state.mjs";
+import { trimmedOrNull } from "./normalize.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -97,6 +98,11 @@ export function classifySafePoint(loopState) {
 // Schema normalization
 // ---------------------------------------------------------------------------
 
+/** A positive finite number floored to an integer, or null. */
+function positiveIntOrNull(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+}
+
 /**
  * Normalize a raw steering event into a validated, canonical shape.
  *
@@ -118,16 +124,12 @@ export function normalizeSteeringEvent(raw) {
     throw new Error("Steering event must be a non-null object");
   }
 
-  const eventId = typeof raw.eventId === "string" && raw.eventId.trim().length > 0
-    ? raw.eventId.trim()
-    : null;
+  const eventId = trimmedOrNull(raw.eventId);
   if (!eventId) {
     throw new Error("Steering event requires a non-empty eventId");
   }
 
-  const runId = typeof raw.runId === "string" && raw.runId.trim().length > 0
-    ? raw.runId.trim()
-    : null;
+  const runId = trimmedOrNull(raw.runId);
   if (!runId) {
     throw new Error("Steering event requires a non-empty runId");
   }
@@ -137,20 +139,14 @@ export function normalizeSteeringEvent(raw) {
     throw new Error(`Steering event kind must be one of: ${[...VALID_STEERING_KINDS].join(", ")}`);
   }
 
-  const directive = typeof raw.directive === "string" && raw.directive.trim().length > 0
-    ? raw.directive.trim()
-    : null;
+  const directive = trimmedOrNull(raw.directive);
   if (!directive) {
     throw new Error("Steering event requires a non-empty directive");
   }
 
-  const submittedAt = typeof raw.submittedAt === "string" && raw.submittedAt.trim().length > 0
-    ? raw.submittedAt.trim()
-    : new Date().toISOString();
+  const submittedAt = trimmedOrNull(raw.submittedAt) ?? new Date().toISOString();
 
-  const seq = typeof raw.seq === "number" && Number.isFinite(raw.seq) && raw.seq > 0
-    ? Math.floor(raw.seq)
-    : null;
+  const seq = positiveIntOrNull(raw.seq);
   if (seq === null) {
     throw new Error("Steering event requires a positive integer seq");
   }
@@ -160,23 +156,6 @@ export function normalizeSteeringEvent(raw) {
   return { eventId, runId, kind, directive, submittedAt, seq, applyMode };
 }
 
-/**
- * Normalize a raw steering state object into a validated, canonical shape.
- *
- * Durable steering state schema:
- * - runId {string} — identifies the target run
- * - schemaVersion {1} — version discriminator for future migration
- * - events {object[]} — ordered log of all submitted events
- * - effectiveStack {object[]} — events currently in effect
- * - queuedEvents {object[]} — events waiting for the next safe point
- * - resultHistory {object[]} — ordered log of all acknowledgement results
- * - latestResult {object|null} — most recent acknowledgement result
- * - nextSeq {number} — next expected seq value for ordering validation
- *
- * @param {object} raw
- * @returns {object} normalized steering state
- * @throws {Error} if required fields are missing
- */
 function normalizeSteeringTarget(raw) {
   if (raw === null || raw === undefined) {
     return null;
@@ -189,9 +168,7 @@ function normalizeSteeringTarget(raw) {
     errorMessage: "target.repo must be a non-empty owner/name repo slug",
   });
 
-  const pr = typeof raw.pr === "number" && Number.isFinite(raw.pr) && raw.pr > 0
-    ? Math.floor(raw.pr)
-    : null;
+  const pr = positiveIntOrNull(raw.pr);
   if (pr === null) {
     throw new Error("target.pr must be a positive integer");
   }
@@ -204,16 +181,12 @@ function normalizeResultEntry(raw, fieldName) {
     throw new Error(`${fieldName} entry must be an object`);
   }
 
-  const eventId = typeof raw.eventId === "string" && raw.eventId.trim().length > 0
-    ? raw.eventId.trim()
-    : null;
+  const eventId = trimmedOrNull(raw.eventId);
   if (!eventId) {
     throw new Error(`${fieldName} entry requires a non-empty eventId`);
   }
 
-  const seq = typeof raw.seq === "number" && Number.isFinite(raw.seq) && raw.seq > 0
-    ? Math.floor(raw.seq)
-    : null;
+  const seq = positiveIntOrNull(raw.seq);
   if (seq === null) {
     throw new Error(`${fieldName} entry requires a positive integer seq`);
   }
@@ -223,9 +196,7 @@ function normalizeResultEntry(raw, fieldName) {
     throw new Error(`${fieldName} entry result must be one of: ${[...VALID_STEERING_RESULTS].join(", ")}`);
   }
 
-  const acknowledgedAt = typeof raw.acknowledgedAt === "string" && raw.acknowledgedAt.trim().length > 0
-    ? raw.acknowledgedAt.trim()
-    : null;
+  const acknowledgedAt = trimmedOrNull(raw.acknowledgedAt);
   if (!acknowledgedAt) {
     throw new Error(`${fieldName} entry requires a non-empty acknowledgedAt timestamp`);
   }
@@ -259,24 +230,32 @@ function normalizeResultList(rawList, fieldName) {
   if (!Array.isArray(rawList)) {
     return [];
   }
-  return rawList.map((entry, index) => {
-    try {
-      return normalizeResultEntry(entry, `${fieldName}[${index}]`);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(detail);
-    }
-  });
+  return rawList.map((entry, index) => normalizeResultEntry(entry, `${fieldName}[${index}]`));
 }
 
+/**
+ * Normalize a raw steering state object into a validated, canonical shape.
+ *
+ * Durable steering state schema:
+ * - runId {string} — identifies the target run
+ * - schemaVersion {1} — version discriminator for future migration
+ * - events {object[]} — ordered log of all submitted events
+ * - effectiveStack {object[]} — events currently in effect
+ * - queuedEvents {object[]} — events waiting for the next safe point
+ * - resultHistory {object[]} — ordered log of all acknowledgement results
+ * - latestResult {object|null} — most recent acknowledgement result
+ * - nextSeq {number} — next expected seq value for ordering validation
+ *
+ * @param {object} raw
+ * @returns {object} normalized steering state
+ * @throws {Error} if required fields are missing
+ */
 export function normalizeSteeringState(raw) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Steering state must be a non-null object");
   }
 
-  const runId = typeof raw.runId === "string" && raw.runId.trim().length > 0
-    ? raw.runId.trim()
-    : null;
+  const runId = trimmedOrNull(raw.runId);
   if (!runId) {
     throw new Error("Steering state requires a non-empty runId");
   }
@@ -314,9 +293,7 @@ export function normalizeSteeringState(raw) {
     queuedEvents,
     resultHistory,
     latestResult,
-    nextSeq: typeof raw.nextSeq === "number" && Number.isFinite(raw.nextSeq) && raw.nextSeq > 0
-      ? Math.floor(raw.nextSeq)
-      : 1,
+    nextSeq: positiveIntOrNull(raw.nextSeq) ?? 1,
   };
 }
 

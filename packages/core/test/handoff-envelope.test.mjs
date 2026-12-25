@@ -10,7 +10,6 @@ import {
   acceptanceKey,
   deriveCwd,
   normalizeGateState,
-  normalizeRetrospectiveFindings,
   lookupAcceptanceTemplate,
   buildWorktreeSlug,
   flattenSlugSegment,
@@ -901,7 +900,6 @@ test("cwd: startup inside the target's own worktree names that root, not a neste
     [prBundle(42), "/repo/tmp/worktrees/dev-loops/pr-42"],
   ]) {
     assert.equal(deriveCwd(input.bundle, { repoRoot: expected }), expected);
-    assert.ok(!deriveCwd(input.bundle, { repoRoot: expected }).includes(`${expected}/tmp/worktrees`));
   }
   // An issue-named checkout serving its PR is NOT the PR's own root, so the derivation still
   // appends the PR namespace. Most routes never consume that path: the CLI builder binds
@@ -924,7 +922,6 @@ test("cwd: a non-namespaced own worktree is that root, not a nested namespace", 
     [prBundle(42), "/repo/tmp/worktrees/pr-42"],
   ]) {
     assert.equal(deriveCwd(input.bundle, { repoRoot: ownRoot }), ownRoot, input.bundle.activeArtifact.kind);
-    assert.ok(!deriveCwd(input.bundle, { repoRoot: ownRoot }).includes(`${ownRoot}/tmp/worktrees`));
   }
   for (const [input, foreignRoot, expected] of [
     [issueBundle(42), "/repo/tmp/worktrees/issue-4", "/repo/tmp/worktrees/issue-4/tmp/worktrees/dev-loops/issue-42"],
@@ -958,7 +955,6 @@ test("cwd: only the documented tmp/worktrees layout is the unit's own worktree r
   for (const mainCheckout of ["/home/worktrees/issue-42", "/repo/worktrees/issue-42"]) {
     const derived = deriveCwd(issueBundle(42).bundle, { repoRoot: mainCheckout });
     assert.equal(derived, `${mainCheckout}/tmp/worktrees/dev-loops/issue-42`, mainCheckout);
-    assert.notEqual(derived, mainCheckout, `${mainCheckout} is a main checkout, never the unit worktree`);
   }
 });
 
@@ -973,7 +969,6 @@ test("cwd: the PR and unrelated-worktrees-segment forms decide ownership the sam
   // Rejected: an unrelated path that merely ends in a worktrees-like segment is not bound either.
   const unrelated = "/srv/worktrees/dev-loops-issue-42";
   assert.equal(deriveCwd(issueBundle(42).bundle, { repoRoot: unrelated }), `${unrelated}/tmp/worktrees/dev-loops/issue-42`);
-  assert.notEqual(deriveCwd(issueBundle(42).bundle, { repoRoot: unrelated }), unrelated);
 });
 
 // issue 2532: `\` is a legal POSIX filename character, so a POSIX root's backslash is part of the
@@ -983,7 +978,6 @@ test("cwd: a POSIX root keeps its literal backslash", () => {
   const oddRoot = "/repo/name\\part";
   assert.equal(deriveCwd(issueBundle(42).bundle, { repoRoot: "/repo", worktreeCwd: oddRoot }), oddRoot);
   assert.equal(deriveCwd(issueBundle(42).bundle, { repoRoot: oddRoot }), `${oddRoot}/tmp/worktrees/dev-loops/issue-42`);
-  assert.notEqual(deriveCwd(issueBundle(42).bundle, { repoRoot: oddRoot }), "/repo/name/part/tmp/worktrees/dev-loops/issue-42");
 });
 
 // issue 2532: the slug fallback serves local_branch/local_phase units, whose own namespaced
@@ -995,7 +989,6 @@ test("cwd: a slug checkout is its own root, and one logical root keeps one spell
     [localPhaseBundle("custom", { issue: 2335 }), "/repo/tmp/worktrees/dev-loops/phase-2335-custom"],
   ]) {
     assert.equal(deriveCwd(input.bundle, { repoRoot: ownRoot }), ownRoot, input.bundle.activeArtifact.kind);
-    assert.ok(!deriveCwd(input.bundle, { repoRoot: ownRoot }).includes(`${ownRoot}/tmp/worktrees`));
   }
   // Backslash-separated roots normalize to one spelling instead of falling through the suffix test.
   assert.equal(
@@ -1029,16 +1022,6 @@ test("cwd: Windows drive and UNC roots keep their shape, and a share prefix neve
   for (const [repoRoot, expected] of accepted) {
     assert.equal(deriveCwd(issueBundle(42).bundle, { repoRoot }), expected, repoRoot);
   }
-  // Rejected: the share root rewritten to a root-relative POSIX path names no real worktree.
-  assert.notEqual(
-    deriveCwd(issueBundle(42).bundle, { repoRoot: "//fileserver/git/dev-loops" }),
-    "/fileserver/git/dev-loops/tmp/worktrees/dev-loops/issue-42"
-  );
-  // Rejected: a doubled separator between the root and the namespace.
-  assert.notEqual(
-    deriveCwd(issueBundle(42).bundle, { repoRoot: "/repo//" }),
-    "/repo//tmp/worktrees/dev-loops/issue-42"
-  );
 });
 
 // issue 2532: a separator-only root and a drive root are the two roots whose only content IS
@@ -1400,7 +1383,6 @@ test("determinism: injectable now makes derivedAt stable", () => {
   const e2 = buildDevLoopHandoffEnvelope(issueBundle(99), defaultSettings, {}, defaultOptions, new Date(frozen));
   assert.strictEqual(e1.gateState.derivedAt, frozen);
   assert.strictEqual(e2.gateState.derivedAt, frozen);
-  assert.strictEqual(e1.gateState.derivedAt, e2.gateState.derivedAt);
 });
 
 test("determinism: derivedAt defaults to current time when now not provided", () => {
@@ -1595,41 +1577,63 @@ test("validate: valid envelope returns ok: true", () => {
   assert.equal(result.warnings, undefined);
 });
 
-test("validate: null envelope returns error", () => {
-  const result = validateHandoffEnvelope(null);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "_root"));
-});
+const without = (env, key) => { const { [key]: _dropped, ...rest } = env; return rest; };
+const withTarget = (env, target) => ({ ...env, target });
+const withAcceptance = (env, acceptance) => ({ ...env, acceptance });
+const withCriteria = (env, criteria) => withAcceptance(env, { ...env.acceptance, criteria });
 
-test("validate: undefined envelope returns error", () => {
-  const result = validateHandoffEnvelope(undefined);
-  assert.equal(result.ok, false);
-});
+const ASYNC_START_REASON = "must be one of: required, allowed";
+const badCriteria = "entries at indices [0] must have valid id, must, and severity fields";
 
-test("validate: array envelope at root returns error", () => {
-  const result = validateHandoffEnvelope(["not", "an", "object"]);
+// One row per single-field rejection: [name, mutation of a valid envelope, error field, exact reason].
+for (const [name, mutate, field, reason] of [
+  ["null envelope returns error", () => null, "_root"],
+  ["undefined envelope returns error", () => undefined, "_root"],
+  ["array envelope at root returns error", () => ["not", "an", "object"], "_root"],
+  ["non-object envelope returns error", () => "not-an-object", "_root"],
+  ["missing handoffVersion returns error", (env) => without(env, "handoffVersion"), "handoffVersion"],
+  ["negative handoffVersion returns error", (env) => ({ ...env, handoffVersion: -1 }), "handoffVersion"],
+  ["missing target returns error", (env) => without(env, "target"), "target"],
+  ["missing target.kind returns error", (env) => withTarget(env, { repo: "a/b" }), "target.kind"],
+  ["invalid target.kind returns error", (env) => withTarget(env, { kind: "unknown", repo: "a/b" }), "target.kind"],
+  ["missing target.repo returns error", (env) => withTarget(env, { kind: "issue", issue: 1 }), "target.repo"],
+  ["issue target without issue number returns error", (env) => withTarget(env, { kind: "issue", repo: "a/b" }), "target.issue"],
+  ["pr target without pr number returns error", () => withTarget(buildDevLoopHandoffEnvelope(prBundle(10), defaultSettings, {}, defaultOptions), { kind: "pr", repo: "a/b" }), "target.pr"],
+  ["local_branch target without branch returns error", (env) => withTarget(env, { kind: "local_branch", repo: "a/b" }), "target.branch"],
+  ["missing nextAction returns error", (env) => without(env, "nextAction"), "nextAction"],
+  ["empty nextAction returns error", (env) => ({ ...env, nextAction: "  " }), "nextAction"],
+  ["missing requiredReads returns error", (env) => without(env, "requiredReads"), "requiredReads"],
+  ["requiredReads not an array returns error", (env) => ({ ...env, requiredReads: "not-an-array" }), "requiredReads"],
+  ["requiredReads with empty string entries returns error", (env) => ({ ...env, requiredReads: ["valid.md", "", "  ", "also-valid.md"] }), "requiredReads", "entries at indices [1,2] must be non-empty strings"],
+  ["missing acceptance returns error", (env) => without(env, "acceptance"), "acceptance"],
+  ["acceptance.criteria missing returns error", (env) => withAcceptance(env, { evidence: [], maxFinalizationTurns: 4 }), "acceptance.criteria"],
+  ["acceptance.criteria not an array returns error", (env) => withAcceptance(env, { criteria: "not-array", evidence: [], maxFinalizationTurns: 4 }), "acceptance.criteria"],
+  ["empty acceptance.criteria returns error", (env) => withAcceptance(env, { criteria: [], evidence: [], maxFinalizationTurns: 4 }), "acceptance.criteria"],
+  ["malformed criteria entry (missing id) returns error", (env) => withCriteria(env, [{ must: "do something" }]), "acceptance.criteria", badCriteria],
+  ["malformed criteria entry (missing must) returns error", (env) => withCriteria(env, [{ id: "test", severity: "required" }]), "acceptance.criteria", badCriteria],
+  ["missing stopRules returns error", (env) => without(env, "stopRules"), "stopRules"],
+  ["stopRules not an array returns error", (env) => ({ ...env, stopRules: "not-an-array" }), "stopRules"],
+  ["stopRules with non-string entries returns error", (env) => ({ ...env, stopRules: ["merge", 42, "draft-pr"] }), "stopRules", "entries at indices [1] must be strings"],
+  ["missing executionMode returns error", (env) => without(env, "executionMode"), "executionMode", "must be present"],
+  ["invalid executionMode returns error", (env) => ({ ...env, executionMode: "invalid_mode" }), "executionMode", "must be one of: bounded_handoff, durable_auto"],
+  ["missing asyncStartMode returns error", (env) => without(env, "asyncStartMode"), "asyncStartMode", "must be present"],
+  ["invalid asyncStartMode returns error", (env) => ({ ...env, asyncStartMode: "invalid_mode" }), "asyncStartMode", ASYNC_START_REASON],
+  ["missing asyncStartEffective returns error", (env) => without(env, "asyncStartEffective"), "asyncStartEffective", "must be present"],
+  ["invalid asyncStartEffective returns error", (env) => ({ ...env, asyncStartEffective: "invalid_mode" }), "asyncStartEffective", ASYNC_START_REASON],
+  ["target.repo with invalid slug returns error", (env) => withTarget(env, { kind: "issue", issue: 1, repo: "invalid slug with spaces" }), "target.repo"],
+  ["target.repo with extra segments returns error (no throw)", (env) => withTarget(env, { kind: "issue", issue: 1, repo: "a/b/c" }), "target.repo"],
+  ["target.issue with zero value returns error", (env) => withTarget(env, { kind: "issue", issue: 0, repo: "a/b" }), "target.issue"],
+  ["target.issue with negative value returns error", (env) => withTarget(env, { kind: "issue", issue: -1, repo: "a/b" }), "target.issue"],
+  ["target.pr with zero value returns error", (env) => withTarget(env, { kind: "pr", pr: 0, repo: "a/b" }), "target.pr"],
+  ["target.local_phase without phase or issue returns error", (env) => withTarget(env, { kind: "local_phase", repo: "a/b" }), "target.phase"],
+  ["criteria entry with invalid severity returns error", (env) => withCriteria(env, [{ id: "test", must: "do something", severity: "critical" }]), "acceptance.criteria", badCriteria],
+  ["criteria entry without severity returns error (severity is required)", (env) => withCriteria(env, [{ id: "test", must: "do something" }]), "acceptance.criteria", badCriteria],
+]) test(`validate: ${name}`, () => {
+  const result = validateHandoffEnvelope(mutate(validEnvelope()));
   assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "_root"));
-});
-
-test("validate: non-object envelope returns error", () => {
-  const result = validateHandoffEnvelope("not-an-object");
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "_root"));
-});
-
-test("validate: missing handoffVersion returns error", () => {
-  const env = { ...validEnvelope() }; delete env.handoffVersion;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "handoffVersion"));
-});
-
-test("validate: negative handoffVersion returns error", () => {
-  const env = { ...validEnvelope(), handoffVersion: -1 };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "handoffVersion"));
+  const error = result.errors.find((e) => e.field === field);
+  assert.ok(error, JSON.stringify(result.errors));
+  if (reason) assert.equal(error.reason, reason);
 });
 
 test("validate: wrong handoffVersion returns warning", () => {
@@ -1639,173 +1643,11 @@ test("validate: wrong handoffVersion returns warning", () => {
   assert.ok(result.warnings.some(w => w.field === "handoffVersion"));
 });
 
-test("validate: missing target returns error", () => {
-  const env = { ...validEnvelope() }; delete env.target;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target"));
-});
-
-test("validate: missing target.kind returns error", () => {
-  const env = { ...validEnvelope(), target: { repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.kind"));
-});
-
-test("validate: invalid target.kind returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "unknown", repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.kind"));
-});
-
-test("validate: missing target.repo returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", issue: 1 } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.repo"));
-});
-
-test("validate: issue target without issue number returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.issue"));
-});
-
-test("validate: pr target without pr number returns error", () => {
-  const env = buildDevLoopHandoffEnvelope(
-    prBundle(10),
-    defaultSettings,
-    {},
-    defaultOptions
-  );
-  const mutated = { ...env, target: { kind: "pr", repo: "a/b" } };
-  const result = validateHandoffEnvelope(mutated);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.pr"));
-});
-
-test("validate: local_branch target without branch returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "local_branch", repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.branch"));
-});
-
-test("validate: missing nextAction returns error", () => {
-  const env = { ...validEnvelope() }; delete env.nextAction;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "nextAction"));
-});
-
-test("validate: empty nextAction returns error", () => {
-  const env = { ...validEnvelope(), nextAction: "  " };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "nextAction"));
-});
-
-test("validate: missing requiredReads returns error", () => {
-  const env = { ...validEnvelope() }; delete env.requiredReads;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "requiredReads"));
-});
-
-test("validate: requiredReads not an array returns error", () => {
-  const env = { ...validEnvelope(), requiredReads: "not-an-array" };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "requiredReads"));
-});
-
 test("validate: empty requiredReads returns warning only", () => {
   const env = { ...validEnvelope(), requiredReads: [] };
   const result = validateHandoffEnvelope(env);
   assert.equal(result.ok, true);
   assert.ok(result.warnings.some(w => w.field === "requiredReads"));
-});
-
-test("validate: requiredReads with empty string entries returns error", () => {
-  const env = { ...validEnvelope(), requiredReads: ["valid.md", "", "  ", "also-valid.md"] };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "requiredReads"));
-});
-
-test("validate: missing acceptance returns error", () => {
-  const env = { ...validEnvelope() }; delete env.acceptance;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance"));
-});
-
-test("validate: acceptance.criteria missing returns error", () => {
-  const env = { ...validEnvelope(), acceptance: { evidence: [], maxFinalizationTurns: 4 } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: acceptance.criteria not an array returns error", () => {
-  const env = { ...validEnvelope(), acceptance: { criteria: "not-array", evidence: [], maxFinalizationTurns: 4 } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: empty acceptance.criteria returns error", () => {
-  const env = { ...validEnvelope(), acceptance: { criteria: [], evidence: [], maxFinalizationTurns: 4 } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: malformed criteria entry (missing id) returns error", () => {
-  const base = validEnvelope();
-  const env = { ...base, acceptance: { ...base.acceptance, criteria: [{ must: "do something" }] } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: malformed criteria entry (missing must) returns error", () => {
-  const base = validEnvelope();
-  const env = { ...base, acceptance: { ...base.acceptance, criteria: [{ id: "test", severity: "required" }] } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: missing stopRules returns error", () => {
-  const env = { ...validEnvelope() }; delete env.stopRules;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "stopRules"));
-});
-
-test("validate: stopRules not an array returns error", () => {
-  const env = { ...validEnvelope(), stopRules: "not-an-array" };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "stopRules"));
-});
-
-test("validate: stopRules with non-string entries returns error", () => {
-  const env = { ...validEnvelope(), stopRules: ["merge", 42, "draft-pr"] };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "stopRules"));
-});
-
-test("validate: invalid executionMode returns error", () => {
-  const env = { ...validEnvelope(), executionMode: "invalid_mode" };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "executionMode"));
 });
 
 test("validate: missing derivedAt returns warning", () => {
@@ -1835,62 +1677,6 @@ test("validate: multiple errors reported together", () => {
   assert.ok(result.errors.some(e => e.field === "acceptance"));
 });
 
-test("validate: missing executionMode returns error", () => {
-  const env = { ...validEnvelope() }; delete env.executionMode;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "executionMode"));
-});
-
-test("validate: missing asyncStartMode returns error", () => {
-  const env = { ...validEnvelope() }; delete env.asyncStartMode;
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "asyncStartMode"));
-});
-
-test("validate: target.repo with invalid slug returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", issue: 1, repo: "invalid slug with spaces" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.repo"));
-});
-
-test("validate: target.repo with extra segments returns error (no throw)", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", issue: 1, repo: "a/b/c" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.repo"));
-});
-
-test("validate: target.issue with zero value returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", issue: 0, repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.issue"));
-});
-
-test("validate: target.issue with negative value returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "issue", issue: -1, repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.issue"));
-});
-
-test("validate: target.pr with zero value returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "pr", pr: 0, repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.pr"));
-});
-
-test("validate: target.local_phase without phase or issue returns error", () => {
-  const env = { ...validEnvelope(), target: { kind: "local_phase", repo: "a/b" } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "target.phase"));
-});
-
 test("validate: target.local_phase with valid issue but no phase is ok", () => {
   const env = { ...validEnvelope(), target: { kind: "local_phase", issue: 42, repo: "a/b" } };
   const result = validateHandoffEnvelope(env);
@@ -1907,22 +1693,6 @@ test("validate: target.local_phase with valid phase is ok", () => {
   };
   const result = validateHandoffEnvelope(env);
   assert.equal(result.ok, true);
-});
-
-test("validate: criteria entry with invalid severity returns error", () => {
-  const base = validEnvelope();
-  const env = { ...base, acceptance: { ...base.acceptance, criteria: [{ id: "test", must: "do something", severity: "critical" }] } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
-});
-
-test("validate: criteria entry without severity returns error (severity is required)", () => {
-  const base = validEnvelope();
-  const env = { ...base, acceptance: { ...base.acceptance, criteria: [{ id: "test", must: "do something" }] } };
-  const result = validateHandoffEnvelope(env);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some(e => e.field === "acceptance.criteria"));
 });
 
 test("validate: errors include got values for diagnostics", () => {
@@ -2051,26 +1821,6 @@ test("retrospectiveFindings (#1077): structured findings flow from gateState to 
   assert.equal(validateHandoffEnvelope(env).ok, true);
 });
 
-test("retrospectiveFindings (#1077): non-empty rawCallViolations do NOT block — envelope stays valid", () => {
-  const env = buildDevLoopHandoffEnvelope(
-    issueBundle(42),
-    defaultSettings,
-    {
-      retrospectiveFindings: {
-        ok: false,
-        internalToolingOnly: false,
-        rawCallViolations: ["gh: gh api", "python3: python3 -c 'x'", "node -e: node -e '1'"],
-        allowedWriteOps: [],
-      },
-    },
-    defaultOptions,
-  );
-  // Advisory: findings present, nextAction/gateBoundary unchanged — never a block.
-  assert.equal(env.retrospectiveFindings.rawCallViolations.length, 3);
-  assert.equal(env.retrospectiveFindings.internalToolingOnly, false);
-  assert.equal(validateHandoffEnvelope(env).ok, true);
-});
-
 test("retrospectiveFindings (#1077): options.retrospectiveFindings is a fallback source", () => {
   const env = buildDevLoopHandoffEnvelope(
     issueBundle(42),
@@ -2136,21 +1886,6 @@ test("retrospectiveFindings (#1077): whitespace entries are trimmed before filte
   );
   // "  gh: gh api  " is trimmed to "gh: gh api"; whitespace-only/empty are dropped.
   assert.deepEqual(env.retrospectiveFindings.rawCallViolations, ["gh: gh api"]);
-});
-
-test("retrospectiveFindings (#1077): normalizeRetrospectiveFindings carries the check-retro-tooling JSON shape", () => {
-  // Mirrors scripts/loop/check-retro-tooling.mjs --json output.
-  const out = normalizeRetrospectiveFindings({
-    ok: false,
-    internalToolingOnly: false,
-    rawCallViolations: ["gh: gh api repos/o/r/pulls/1/comments", "python3: python3 -c 'json.load(...)'"],
-    allowedWriteOps: ["gh pr merge", "gh pr ready"],
-  });
-  assert.deepEqual(out, {
-    internalToolingOnly: false,
-    rawCallViolations: ["gh: gh api repos/o/r/pulls/1/comments", "python3: python3 -c 'json.load(...)'"],
-    allowedWriteOps: ["gh pr merge", "gh pr ready"],
-  });
 });
 
 test("retrospectiveFindings validation (#1077): malformed field fails validation", () => {

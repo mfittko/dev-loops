@@ -139,11 +139,11 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     // resolves (no ERR_MODULE_NOT_FOUND).
     const devLoopsBin = path.join(installDir, "node_modules/dev-loops/cli/index.mjs");
 
-    // Playwright is an OPTIONAL peer, so a consumer install must not pull it in.
+    // Playwright and Pi are OPTIONAL peers, so a consumer install must not pull them in.
     // Asserted rather than assumed: if it were ever made non-optional (or moved
     // to dependencies) the stage --help runs below would still pass, and the
     // dynamic-import regression guard they provide would quietly stop guarding.
-    for (const peer of ["@playwright/test", "@axe-core/playwright"]) {
+    for (const peer of ["@playwright/test", "@axe-core/playwright", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"]) {
       assert.ok(
         !existsSync(path.join(installDir, "node_modules", peer)),
         `${peer} must not be installed by a consumer — it is an optional peer`,
