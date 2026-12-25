@@ -130,7 +130,7 @@ if (binding) {
 // A process wrapper needs no parser: the rules read every token of the command.
 // Comment writes use the same token model: `comment` with a body or editor flag, `pr review` with a body flag, `close|reopen` with a comment flag, and graphql comment or review mutations.
 // `--{body,x}` expands to `--body`, `--x`: one innermost comma group per pass; a comma-less group nested in it stays literal.
-// The product of the group sizes is exponential, so a word past BRACE_EXPANSION_CAP returns null and the caller fails closed.
+// The product of the group sizes is exponential, so a word past BRACE_EXPANSION_CAP returns null and the body check then denies a command that holds `gh`.
 const BRACE_EXPANSION_CAP = 64;
 function braceExpansions(value) {
   let words = [value];
@@ -189,6 +189,8 @@ function segmentWriteKind(command, bodyCommand = null) {
   // A backslash-newline is a line continuation: bash joins the words (`-\<nl>c` is `-c`), so delete it before the whitespace split.
   const plainWords = command.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "").replace(/[`$();|&<>\s]+/g, " ").split(" ").filter(Boolean);
   const decoded = decodedOf(command);
+  // Both limits decide only the body pass (`bodyCommand`), so a comment write keeps its own rule. An undecoded string can hide `gh`, so this limit returns before the `gh` check.
+  if (overCap && bodyCommand !== null) return "body";
   const words = [...plainWords, ...decoded].filter(Boolean);
   const splitWord = (w) => w.split(/[\s=$(){},`]+/).filter(Boolean);
   const expand = (ws) => ws.flatMap((word) =>
@@ -199,14 +201,13 @@ function segmentWriteKind(command, bodyCommand = null) {
   // Tokens are lower-cased: on case-insensitive filesystems `GH` runs the real gh. Every pattern below is lower-case.
   const has = (test) => tokens.some((token) => test(token.toLowerCase()));
   // `-S`/`-iS` before `gh` covers `env -Sgh` / `env -iSgh`, where the split-string value joins the option cluster.
-  if (overCap) return "body";
   if (!has((t) => /^(?:-[a-z]*s)?gh$/.test(t.split("/").pop()))) return null;
   const bodyFlag = () => has((t) => t.startsWith("--body") || /^-[^-]*[bf]/.test(t));
   const isPrBody = has((t) => t === "pr") && has((t) => t === "edit" || t === "create") && bodyFlag();
   const isApiBody = has((t) => t === "api") && (has((t) => t.startsWith("--input")) ||
       (has((t) => /^(?:-f|--(?:raw-)?field)$/.test(t)) && has((t) => t === "body")) || has((t) => /^-fbody$/.test(t)) ||
       (has((t) => t === "graphql") && has((t) => /update(?:pullrequest|issue)/.test(t) || t === "body")));
-  if (bodyCommand !== null) return isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
+  if (bodyCommand !== null) return overCap || isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
   const isBody = isPrBody || isApiBody;
   const issueOrPr = has((t) => t === "issue" || t === "pr");
   // `comment` opens an editor on `-e`/`--editor` (or edits on `--edit-last`), so GH_EDITOR can supply the body: these count as body flags.
