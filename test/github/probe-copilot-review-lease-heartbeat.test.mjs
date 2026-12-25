@@ -30,7 +30,6 @@ async function withGhStub(fn) {
     // budget and times out -> the inter-poll heartbeat loop runs on each poll.
     const { env } = await writeGhStubHelper(tempDir, [{ stdout: JSON.stringify(emptyActivityPayload()) + "\n" }], {
       repeatLastOnOverflow: true,
-      defaultStdout: "null\n",
     });
     return await fn(env);
   } finally {

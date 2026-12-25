@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { test } from "bun:test";
 
-import { writeGhStub } from "../_helpers.mjs";
 import {
   detectPostConvergenceSignificantChange,
   getLatestSubmittedCopilotReviewHeadSha,
@@ -37,14 +33,9 @@ function baseInput(overrides = {}) {
 }
 
 // Runs the detector with a single mocked `gh` compare response.
-async function runWithCompare(compareEntry, overrides = {}) {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pcc-"));
-  try {
-    const { env } = await writeGhStub(tempDir, [compareEntry]);
-    return await detectPostConvergenceSignificantChange(baseInput(overrides), { env, ghCommand: "gh" });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+async function runWithCompare({ exitCode = 0, stdout = "" }, overrides = {}) {
+  const runChild = async () => ({ code: exitCode, stdout, stderr: "" });
+  return detectPostConvergenceSignificantChange(baseInput(overrides), { runChild });
 }
 
 // --- fail-closed guards that short-circuit BEFORE any gh call ---

@@ -308,6 +308,11 @@ function isLsofNoListenerResult(error) {
   return stderr.length === 0;
 }
 
+export function isMissingLsofError(error) {
+  return error?.code === "ENOENT"
+    && (error?.path === "lsof" || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? "")));
+}
+
 export async function listListeningPidsForPort(port, { execFileImpl = execFile } = {}) {
   try {
     const { stdout } = await execFileImpl("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"]);
@@ -621,40 +626,27 @@ export function createInspectRunViewerServer(options, deps = {}) {
       // A failed inbox query (rate limit, auth, network) used to render exactly
       // like a genuinely empty inbox. Keep it and surface it on the page.
       let inboxError = null;
-      if (supportsAssignedInbox) {
+      // A JSON request that names a PR discards the inbox, so only the page and target-less requests search.
+      if (supportsAssignedInbox && (requestedView.target === null || requestPath === "/")) {
         try {
-          if (fixedRepo !== null) {
-            const rawAssignedEntries = await listAssignedPullRequests({
-              ...adapterOptions,
-              repo: fixedRepo,
-              updatedWithinDays: requestedView.updatedWithinDays,
-              limit: MAX_INBOX_RESULT_LIMIT,
-              state: requestedView.state,
-              mode: requestedView.mode,
-            });
-            assignedEntries = normalizeAssignedEntries(rawAssignedEntries);
+          const loadAssignedEntries = (repo) => listAssignedPullRequests({
+            ...adapterOptions,
+            repo,
+            updatedWithinDays: requestedView.updatedWithinDays,
+            limit: MAX_INBOX_RESULT_LIMIT,
+            state: requestedView.state,
+            mode: requestedView.mode,
+          });
+          if (fixedRepo !== null || requestedView.scopeFilter === null) {
+            assignedEntries = normalizeAssignedEntries(await loadAssignedEntries(fixedRepo ?? undefined));
             scopeSourceEntries = assignedEntries;
           } else {
-            const loadAssignedEntries = (repo) => listAssignedPullRequests({
-              ...adapterOptions,
-              repo,
-              updatedWithinDays: requestedView.updatedWithinDays,
-              limit: MAX_INBOX_RESULT_LIMIT,
-              state: requestedView.state,
-              mode: requestedView.mode,
-            });
-            if (requestedView.scopeFilter === null) {
-              const rawAssignedEntries = await loadAssignedEntries(undefined);
-              assignedEntries = normalizeAssignedEntries(rawAssignedEntries);
-              scopeSourceEntries = assignedEntries;
-            } else {
-              const [rawScopeEntries, rawAssignedEntries] = await Promise.all([
-                loadAssignedEntries(undefined),
-                loadAssignedEntries(requestedView.scopeFilter),
-              ]);
-              scopeSourceEntries = normalizeAssignedEntries(rawScopeEntries);
-              assignedEntries = normalizeAssignedEntries(rawAssignedEntries);
-            }
+            const [rawScopeEntries, rawAssignedEntries] = await Promise.all([
+              loadAssignedEntries(undefined),
+              loadAssignedEntries(requestedView.scopeFilter),
+            ]);
+            scopeSourceEntries = normalizeAssignedEntries(rawScopeEntries);
+            assignedEntries = normalizeAssignedEntries(rawAssignedEntries);
           }
         } catch (error) {
           logErrorImpl(error);

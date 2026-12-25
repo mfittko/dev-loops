@@ -17,7 +17,9 @@ test("Bun owns development while Node and npm retain consumer boundaries", async
   assert.equal(core.engines.node, ">=24");
   assert.equal(lock.lockfileVersion, 2);
   assert.equal(lock.packages["@dev-loops/core"][0], "@dev-loops/core@workspace:packages/core");
-  assert.deepEqual(new Set(lock.workspaces[""].optionalPeers), new Set(["@axe-core/playwright", "@playwright/test"]));
+  assert.deepEqual(new Set(lock.workspaces[""].optionalPeers), new Set([
+    "@axe-core/playwright", "@playwright/test", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui",
+  ]));
   assert.match(bunfig, /^auto\s*=\s*"disable"$/m);
   assert.doesNotMatch(bunfig, /^peer\s*=/m);
   await assert.rejects(access(path.join(root, "package-lock.json")));

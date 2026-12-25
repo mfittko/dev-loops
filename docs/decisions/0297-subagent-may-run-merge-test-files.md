@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-21 ([issue 3345](https://github.com/mfittko/dev-loops/issues/3345)).
+Superseded by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md) — 2026-12-25 ([issue 4533](https://github.com/mfittko/dev-loops/issues/4533))
 
 Supersedes [0249](0249-subagent-merge-pr-deny.md).
 

@@ -483,8 +483,8 @@ test("--artifact requires an absolute --after with exit 1 and a remedy", () => {
 
 test("the artifact timeout remedy names the full-phase fixer fallback and a stale artifact gets its own branch", async () => {
   const result = await waitForUnits({ artifact: "/nonexistent/x.json", after: process.execPath, timeoutMs: 0, ...fakeClock() });
-  assert.match(result.remedy, /^Full-phase fixer: after one timeout, end your turn once.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*--timeout 0.*published report.*do not repeat the wait/);
-  assert.doesNotMatch(result.remedy.split("Full-phase fixer:")[1], /re-run the same command/i, "the full-phase branch carries no re-run instruction");
+  assert.match(result.remedy, /^Full-phase fixer: read the queued notifications first.*If the final completion notification is there.*--timeout 0.*published report.*do not repeat the join.*Otherwise keep your turn open and run the original command again with its original --timeout.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*three consecutive timeout outcomes, pause in plain text/);
+  assert.doesNotMatch(result.remedy, /end your turn once/);
   await withDir(async (root) => {
     const file = path.join(root, "report.json");
     const after = path.join(root, "plan.json");
@@ -535,7 +535,7 @@ test("--artifact: a JSON write with the terminal field gives all_done at once; a
     const wait = (timeoutMs = 0) => waitForUnits({ artifact: file, after, timeoutMs, ...fakeClock() });
     const absent = await wait();
     assert.equal(absent.outcome, "timeout");
-    assert.match(absent.remedy, /^Full-phase fixer: after one timeout/);
+    assert.match(absent.remedy, /^Full-phase fixer: read the queued notifications first/);
     await writeFile(file, "");
     assert.equal((await wait()).outcome, "timeout", "an empty file is pending");
     await writeFile(file, "{not json");

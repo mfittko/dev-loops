@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted — 2026-12-22 ([PR 4315](https://github.com/mfittko/dev-loops/pull/4315))
 
 Amends [ADR 0292](./0292-run-id-from-worktree-run-context-and-join-heartbeat.md): run-id resolution and startup persistence (items 1 and 2).
 

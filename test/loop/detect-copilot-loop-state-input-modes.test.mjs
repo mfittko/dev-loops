@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { test } from "bun:test";
 
 import {
@@ -10,8 +9,6 @@ import {
 } from "../../scripts/loop/detect-copilot-loop-state.mjs";
 import {
   GH_RUNNER,
-  makeComment,
-  makeThread,
   runNode,
   writeAutoDetectGhStub,
   writeGhStub,
@@ -336,356 +333,194 @@ test("detect-copilot-loop-state --input returns done for merged PR snapshot", as
 // ---------------------------------------------------------------------------
 
 test("detect-copilot-loop-state auto-detect accepts successful status-context rollup entries", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-status-context-success-"));
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [{ state: "SUCCESS" }] } });
 
-  try {
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          headRefOid: "abc123",
-          reviews: [],
-          statusCheckRollup: [
-            { state: "SUCCESS" },
-          ],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: emptyThreads + "\n",
-      },
-    ]);
+  assert.equal(result.code, 0, `stderr: ${result.stderr}`);
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.state, "pr_ready_no_feedback");
-    assert.equal(output.snapshot.ciStatus, "success");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.state, "pr_ready_no_feedback");
+  assert.equal(output.snapshot.ciStatus, "success");
 });
 
 test("detect-copilot-loop-state auto-detect returns waiting_for_ci when statusCheckRollup is missing", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-auto-missing-rollup-"));
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { headRefOid: undefined, statusCheckRollup: undefined } });
 
-  try {
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: emptyThreads + "\n",
-      },
-    ]);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    assert.equal(output.state, "waiting_for_ci");
-    assert.equal(output.snapshot.ciStatus, "none");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.ok, true);
+  assert.equal(output.state, "waiting_for_ci");
+  assert.equal(output.snapshot.ciStatus, "none");
 });
 
 
 test("detect-copilot-loop-state auto-detect tracks completed Copilot review rounds in the snapshot", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-auto-round-count-"));
+  const { env } = await writeAutoDetectGhStub({
+    pr: 17,
+    prView: {
+      reviews: [
+        {
+          id: "r-old",
+          author: { login: "copilot-pull-request-reviewer[bot]" },
+          state: "COMMENTED",
+          commit: { oid: "old123" },
+          submittedAt: "2026-01-10T00:00:00Z",
+        },
+        {
+          id: "r-current",
+          author: { login: "copilot-pull-request-reviewer[bot]" },
+          state: "CHANGES_REQUESTED",
+          commit: { oid: "abc123" },
+          submittedAt: "2026-01-11T00:00:00Z",
+        },
+        {
+          id: "r-human",
+          author: { login: "human-reviewer" },
+          state: "APPROVED",
+          commit: { oid: "abc123" },
+          submittedAt: "2026-01-11T01:00:00Z",
+        },
+      ],
+      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
+    },
+  });
 
-  try {
-    const { env } = await writeAutoDetectGhStub(tempDir, {
-      pr: 17,
-      prView: {
-        headRefOid: "abc123",
-        reviews: [
-          {
-            id: "r-old",
-            author: { login: "copilot-pull-request-reviewer[bot]" },
-            state: "COMMENTED",
-            commit: { oid: "old123" },
-            submittedAt: "2026-01-10T00:00:00Z",
-          },
-          {
-            id: "r-current",
-            author: { login: "copilot-pull-request-reviewer[bot]" },
-            state: "CHANGES_REQUESTED",
-            commit: { oid: "abc123" },
-            submittedAt: "2026-01-11T00:00:00Z",
-          },
-          {
-            id: "r-human",
-            author: { login: "human-reviewer" },
-            state: "APPROVED",
-            commit: { oid: "abc123" },
-            submittedAt: "2026-01-11T01:00:00Z",
-          },
-        ],
-        statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-      },
-      requestedReviewers: { users: [], teams: [] },
-      reviewThreads: [],
-    });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
 
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    assert.equal(output.snapshot.copilotReviewRoundCount, 2);
-    assert.equal(output.snapshot.copilotReviewOnCurrentHead, true);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.ok, true);
+  assert.equal(output.snapshot.copilotReviewRoundCount, 2);
+  assert.equal(output.snapshot.copilotReviewOnCurrentHead, true);
 });
 
 test("autoDetectSnapshot uses the default ghCommand when deps omit it", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-auto-detect-default-deps-"));
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { headRefOid: undefined } });
 
-  try {
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
+  const snapshot = await autoDetectSnapshot(
+    { repo: "owner/repo", pr: 17 },
+    { env, runChild: env[GH_RUNNER] },
+  );
 
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [],
-          statusCheckRollup: [],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: `${emptyThreads}\n`,
-      },
-    ]);
-
-    const snapshot = await autoDetectSnapshot(
-      { repo: "owner/repo", pr: 17 },
-      { env, runChild: env[GH_RUNNER] },
-    );
-
-    assert.equal(snapshot.prExists, true);
-    assert.equal(snapshot.prNumber, 17);
-    assert.equal(snapshot.copilotReviewRequestStatus, "none");
-    assert.equal(snapshot.unresolvedThreadCount, 0);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(snapshot.prExists, true);
+  assert.equal(snapshot.prNumber, 17);
+  assert.equal(snapshot.copilotReviewRequestStatus, "none");
+  assert.equal(snapshot.unresolvedThreadCount, 0);
 });
 
 
 test("detect-copilot-loop-state auto-detect returns done for merged PR", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-auto-merged-"));
+  const { env } = await writeGhStub([
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
+      stdout: JSON.stringify({
+        isDraft: false,
+        state: "MERGED",
+        number: 17,
+        reviews: [],
+        statusCheckRollup: [],
+      }) + "\n",
+    },
+  ]);
 
-  try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "MERGED",
-          number: 17,
-          reviews: [],
-          statusCheckRollup: [],
-        }) + "\n",
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+  assert.equal(result.code, 0);
 
-    assert.equal(result.code, 0);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.state, "done");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.state, "done");
 });
 
 test("detect-copilot-loop-state auto-detect returns no_pr when gh reports PR not found", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-auto-no-pr-"));
+  const { env } = await writeGhStub([
+    {
+      assertArgs: ["pr", "view", "99", "--repo", "owner/repo"],
+      stderr: "no pull requests found for branch\n",
+      exitCode: 1,
+    },
+  ]);
 
-  try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "99", "--repo", "owner/repo"],
-        stderr: "no pull requests found for branch\n",
-        exitCode: 1,
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "99"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "99"], { env });
+  assert.equal(result.code, 0);
 
-    assert.equal(result.code, 0);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.state, "no_pr");
-    assert.equal(output.snapshot.prExists, false);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.state, "no_pr");
+  assert.equal(output.snapshot.prExists, false);
 });
 
 
 test("detect-copilot-loop-state auto-detect detects CI pending status", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-ci-pending-"));
+  const { env } = await writeAutoDetectGhStub({
+    pr: 17,
+    prView: {
+      headRefOid: undefined,
+      statusCheckRollup: [
+        { status: "IN_PROGRESS", conclusion: null, name: "build" },
+        { status: "COMPLETED", conclusion: "SUCCESS", name: "lint" },
+      ],
+    },
+  });
 
-  try {
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [],
-          statusCheckRollup: [
-            { status: "IN_PROGRESS", conclusion: null, name: "build" },
-            { status: "COMPLETED", conclusion: "SUCCESS", name: "lint" },
-          ],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: emptyThreads + "\n",
-      },
-    ]);
+  assert.equal(result.code, 0);
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.snapshot.ciStatus, "pending");
-    assert.equal(output.state, "waiting_for_ci");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.snapshot.ciStatus, "pending");
+  assert.equal(output.state, "waiting_for_ci");
 });
 
 test("detect-copilot-loop-state auto-detect prioritizes CI failure over pending checks", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-ci-failure-priority-"));
+  const { env } = await writeAutoDetectGhStub({
+    pr: 17,
+    prView: {
+      headRefOid: undefined,
+      statusCheckRollup: [
+        { status: "COMPLETED", conclusion: "FAILURE", name: "test" },
+        { status: "IN_PROGRESS", conclusion: null, name: "build" },
+      ],
+    },
+  });
 
-  try {
-    const emptyThreads = JSON.stringify({
-      data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
-    });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [],
-          statusCheckRollup: [
-            { status: "COMPLETED", conclusion: "FAILURE", name: "test" },
-            { status: "IN_PROGRESS", conclusion: null, name: "build" },
-          ],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: emptyThreads + "\n",
-      },
-    ]);
+  assert.equal(result.code, 0);
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0);
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.snapshot.ciStatus, "failure");
-    assert.equal(output.state, "blocked_needs_user_decision");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.snapshot.ciStatus, "failure");
+  assert.equal(output.state, "blocked_needs_user_decision");
 });
 
 test("detect-copilot-loop-state auto-detect fails when the gh stub is missing a scripted invocation", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-gh-budget-"));
+  const { env } = await writeGhStub([
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
+      stdout: JSON.stringify({
+        isDraft: false,
+        state: "OPEN",
+        number: 17,
+        reviews: [],
+        statusCheckRollup: [],
+      }) + "\n",
+    },
+  ]);
 
-  try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [],
-          statusCheckRollup: [],
-        }) + "\n",
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "gh command failed: unexpected gh args: api repos/owner/repo/pulls/17/requested_reviewers",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "gh command failed: unexpected gh args: api repos/owner/repo/pulls/17/requested_reviewers",
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -756,65 +591,53 @@ test("detect-copilot-loop-state --help prints usage and exits 0", async () => {
 });
 
 test("detect-copilot-loop-state reports gh failures deterministically", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-gh-failure-"));
+  const { env } = await writeGhStub([
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
+      stderr: "gh: authentication required\n",
+      exitCode: 1,
+    },
+  ]);
 
-  try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stderr: "gh: authentication required\n",
-        exitCode: 1,
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "gh command failed: gh: authentication required",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "gh command failed: gh: authentication required",
+  });
 });
 
 test("detect-copilot-loop-state fails closed when review threads cannot be fetched", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-thread-failure-"));
+  const { env } = await writeGhStub([
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
+      stdout: JSON.stringify({
+        isDraft: false,
+        state: "OPEN",
+        number: 17,
+        reviews: [{ id: "r-1", author: { login: "copilot-pull-request-reviewer[bot]" } }],
+        statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
+      }) + "\n",
+    },
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
+      stdout: '{"users":[],"teams":[]}\n',
+    },
+    {
+      assertArgs: ["api", "graphql"],
+      stderr: "GraphQL error: reviewThreads unavailable\n",
+      exitCode: 1,
+    },
+  ]);
 
-  try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false,
-          state: "OPEN",
-          number: 17,
-          reviews: [{ id: "r-1", author: { login: "copilot-pull-request-reviewer[bot]" } }],
-          statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-        }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stderr: "GraphQL error: reviewThreads unavailable\n",
-        exitCode: 1,
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
+  });
 });

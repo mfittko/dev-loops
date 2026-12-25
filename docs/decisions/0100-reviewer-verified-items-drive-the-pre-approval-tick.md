@@ -6,6 +6,8 @@ Accepted — 2026-09-28 ([issue #2407](https://github.com/mfittko/dev-loops/issu
 
 This record amends no ADR. The bodies of ADR 0059, ADR 0078, ADR 0089 and ADR 0095 stay unchanged. No ADR covers the composed checkpoint verdict from issue #2389.
 
+Amended by [ADR 0138](./0138-gate-verdict-body-visibility-by-judge-disposition.md): the remaining gate blocker items render as a visible list below the `**Gate blockers:**` line, not in a collapsed block.
+
 Amended by [ADR 0230](0230-poster-ticks-after-refusal-checks.md) for the tick order: the poster ticks after every refusal check.
 
 Amended by [ADR 3948](./3948-inline-ledger-verified-items-tick.md): an admissible `inline_single_agent` ledger posted in inline mode is trusted for the tick without provenance.

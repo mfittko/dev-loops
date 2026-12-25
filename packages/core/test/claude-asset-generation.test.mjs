@@ -40,6 +40,11 @@ test("rewriteCliInvocation renders node <dev-loops-package-root>/scripts/ as the
   assert.equal(out, "Run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh`.");
 });
 
+test("rewriteCliInvocation renders node <dev-loops-package-root>/skills/ as the launcher form with the path unchanged", () => {
+  const out = rewriteCliInvocation("Run `node <dev-loops-package-root>/skills/dev-loop/scripts/init-phase.mjs --phase <phase>`.");
+  assert.equal(out, "Run `dev-loops-run skills/dev-loop/scripts/init-phase.mjs --phase <phase>`.");
+});
+
 test("rewriteCliInvocation keeps a top-level skill-local <resolved-skill-scripts>/ script unrewritten", () => {
   const body = "Run `node <resolved-skill-scripts>/post-gate-verdict-fallback.mjs --pr 1`.";
   assert.equal(rewriteCliInvocation(body), body);
