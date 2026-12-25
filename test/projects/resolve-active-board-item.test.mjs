@@ -109,8 +109,11 @@ const runArgs = (child) => main({ repo: "o/r", project: "7" }, { runChild: child
 function runCliCaptured(argv, child, cwd = ISOLATED_CWD) {
   let out = "";
   let err = "";
-  const prev = process.exitCode;
-  process.exitCode = undefined;
+  // Bun's process.exitCode setter does not clear a previously-assigned
+  // number back to "unset" when reassigned `undefined` (observed: setting
+  // 1 then undefined leaves the process exiting 1); 0 is the only value
+  // that actually resets it, so restore to 0, not the captured prior value.
+  process.exitCode = 0;
   return runCli(argv, {
     stdout: { write: (s) => { out += s; } },
     stderr: { write: (s) => { err += s; } },
@@ -118,7 +121,7 @@ function runCliCaptured(argv, child, cwd = ISOLATED_CWD) {
     cwd,
   }).then(() => {
     const code = process.exitCode;
-    process.exitCode = prev;
+    process.exitCode = 0;
     return { code, out, err };
   });
 }
@@ -216,6 +219,61 @@ describe("resolve-active-board-item main — In Progress vs Next Up (#1091)", ()
       () => runArgs(boardRunChild({ columns: { "In Progress": [] }, itemsError: true })),
       /gh api graphql failed/,
     );
+  });
+});
+
+describe("resolve-active-board-item --next-up (#4484)", () => {
+  it("ignores In Progress entirely and returns the Next Up head, source next-up", async () => {
+    let itemsQueryCount = 0;
+    const child = boardRunChild({
+      columns: {
+        "In Progress": [{ issueNumber: 42, title: "A" }, { issueNumber: 43, title: "B" }],
+        "Next Up": [{ issueNumber: 7, title: "Head" }],
+      },
+      assignees: { 7: [] },
+    });
+    const counting = async (...a) => {
+      const res = await child(...a);
+      const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+      if (q.includes("items(first") || q.includes("fieldValues")) itemsQueryCount += 1;
+      return res;
+    };
+    const r = await main({ repo: "o/r", project: "7", nextUp: true }, { runChild: counting, cwd: ISOLATED_CWD });
+    assert.deepEqual(r, { ok: true, target: { kind: "issue", number: 7 }, source: "next-up" });
+    // Exactly one board-items query (the Next Up scan) — never queries/reads
+    // In Progress at all.
+    assert.equal(itemsQueryCount, 1);
+  });
+
+  it("without the flag, behavior is unchanged (fails closed on multiple In Progress)", async () => {
+    const r = await runArgs(boardRunChild({ columns: {
+      "In Progress": [{ issueNumber: 42, title: "A" }, { issueNumber: 43, title: "B" }],
+      "Next Up": [{ issueNumber: 7, title: "Head" }],
+    } }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /2 in-progress board items/);
+  });
+
+  it("claims an unassigned Next Up head as today, same as the bare Next Up fallthrough", async () => {
+    const claims = [];
+    const r = await main(
+      { repo: "o/r", project: "7", nextUp: true },
+      { runChild: boardRunChild({ columns: { "Next Up": [{ issueNumber: 7, title: "Head" }] }, assignees: { 7: [] }, claims }), cwd: ISOLATED_CWD },
+    );
+    assert.deepEqual(r, { ok: true, target: { kind: "issue", number: 7 }, source: "next-up" });
+    assert.deepEqual(claims, [{ kind: "issue", number: 7, action: "add-assignee", logins: ["@me"] }]);
+  });
+
+  it("--help describes --next-up", async () => {
+    const { code, out } = await runCliCaptured(["--help"], boardRunChild());
+    assert.ok(!code);
+    assert.match(out, /--next-up/);
+  });
+
+  it("--next-up=x exits 1", async () => {
+    const { code, err } = await captureCli(boardRunChild(), ["--next-up=x"]);
+    assert.equal(code, 1);
+    assert.match(err, /Unknown flag/);
   });
 });
 
@@ -775,8 +833,9 @@ process.stderr.write("shim: unexpected gh argv: " + JSON.stringify(argv)); proce
       const shimEnv = { ...process.env, PATH: `${binDir}${nodePath.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
       let out = "";
       let err = "";
-      const prev = process.exitCode;
-      process.exitCode = undefined;
+      // See runCliCaptured above: Bun's process.exitCode does not reset to
+      // "unset" from `undefined`, so restore to 0, not the captured prior value.
+      process.exitCode = 0;
       try {
         await runCli(["--repo", "o/r"], {
           stdout: { write: (s2) => { out += s2; } },
@@ -786,7 +845,7 @@ process.stderr.write("shim: unexpected gh argv: " + JSON.stringify(argv)); proce
         });
       } finally {
         var code = process.exitCode;
-        process.exitCode = prev;
+        process.exitCode = 0;
       }
       assert.ok(!String(err).includes("runChild is not a function"), `must not crash on the missing default: ${err}`);
       assert.equal(code, 0, `expected a resolved head, got exit ${code}: ${err || out}`);
