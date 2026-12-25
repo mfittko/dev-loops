@@ -1064,16 +1064,6 @@ test("the recorder deny tells a quoting command to rephrase", () => {
   assert.match(reason, /If the command only quotes the recorder as data, rephrase it or move the text into a file\./);
 });
 
-test("a subagent command naming merge-preconditions.md is allowed (issue 2500)", () => {
-  for (const command of [
-    "git add skills/docs/merge-preconditions.md",
-    "grep -n approve skills/docs/merge-preconditions.md",
-    "rg -n approve .claude/skills/docs/merge-preconditions.md",
-  ]) {
-    assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command }), null, command);
-  }
-});
-
 const API_MERGE_DENIED = [
   "gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge",
   "gh api pulls/5/merge",

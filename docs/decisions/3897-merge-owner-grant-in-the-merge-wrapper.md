@@ -6,7 +6,7 @@ Accepted — 2026-12-22 ([issue 3897](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 4503](./4503-pi-subagents-091-is-the-supported-version.md): the approval directory guard reads the paths of `subagent` and every `subagent_*` tool.
 
-Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): the Bash name check is no longer a first line before the wrapper.
+Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): the Bash name check is no longer a first line before the wrapper, and the `claude`/`pi` command denial is now recoverable (skip the command first).
 
 ## Context
 
