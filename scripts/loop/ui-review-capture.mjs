@@ -343,6 +343,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     reviewHint: metadata.reviewHint ?? null,
   };
 
+  const ref = (filePath) => ({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
   const stateArtifact = {
     schemaVersion: 5,
     artifactType: 'named-ui-state',
@@ -358,31 +359,11 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     testTitle: testInfo?.title ?? null,
     testFile: testInfo?.file ?? null,
     artifacts: {
-      screenshot: {
-        fileName: path.basename(paths.screenshotPath),
-        relativePath: path.basename(paths.screenshotPath),
-        path: paths.screenshotPath,
-      },
-      state: {
-        fileName: path.basename(paths.statePath),
-        relativePath: path.basename(paths.statePath),
-        path: paths.statePath,
-      },
-      snapshot: {
-        fileName: path.basename(paths.snapshotPath),
-        relativePath: path.basename(paths.snapshotPath),
-        path: paths.snapshotPath,
-      },
-      axe: {
-        fileName: path.basename(paths.axePath),
-        relativePath: path.basename(paths.axePath),
-        path: paths.axePath,
-      },
-      console: {
-        fileName: path.basename(paths.consolePath),
-        relativePath: path.basename(paths.consolePath),
-        path: paths.consolePath,
-      },
+      screenshot: ref(paths.screenshotPath),
+      state: ref(paths.statePath),
+      snapshot: ref(paths.snapshotPath),
+      axe: ref(paths.axePath),
+      console: ref(paths.consolePath),
     },
     metadata: normalizedMetadata,
   };

@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, seedFaninProvenance, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   isGateMachineArtifactBody,
@@ -2161,7 +2161,7 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck end-to-end (AC7): the SAME
 // succeeds, and detect-checkpoint-evidence (no --skip-fanout-ledger-check)
 // reads the on-disk ledger as satisfied — parity with the posted-comment
 // surface, with no manual backfill.
-test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with explicit provenance covering both", async () => {
+test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with a keyed fan-in ledger provenance covering both", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-"));
   // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
   const findingsDir = buildGateReviewsDir({ repo: "owner/repo", pr: 99, gate: "pre_approval_gate", headSha: "e".repeat(40), tmpRoot: path.join(repoRoot, "tmp") });
@@ -2243,9 +2243,9 @@ test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger wr
       /mandatory angle.*no provenance was supplied/,
     );
 
-    // 2b. Case B: the SAME write, this time WITH explicit --provenance
-    // covering the fresh mandatory angle AND both carried angles — succeeds.
-    const writeResult = await writeGateFindingsLog({
+    // 2b. Case B: the SAME write, this time WITH a keyed fan-in ledger whose
+    // provenance covers the fresh mandatory angle AND both carried angles — succeeds.
+    const writeResult = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo",
       pr: 99,
       gate: "pre_approval_gate",
@@ -2261,7 +2261,7 @@ test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger wr
           { angle: "docs", reviewer: "review-b", carriedFromHead: priorHeadSha, carriedVerdict: "clean" },
         ],
       }),
-    }, { repoRoot });
+    }, { repoRoot }), { repoRoot });
     assert.equal(writeResult.ok, true);
 
     // AC1/AC3: the durable, on-disk ledger (not just the in-memory result)
@@ -2589,6 +2589,10 @@ test("buildPreMergeGateCheck FAILS closed when mandatory angles are configured b
     result.failures.some((f) => f.includes("no valid fan-out provenance") && f.includes("route to conductor")),
     JSON.stringify(result.failures),
   );
+  // The recovery reruns the round's fan-in and writer steps, never a hand-built provenance (issue 2526).
+  const failure = result.failures.find((f) => f.includes("no valid fan-out provenance"));
+  assert.ok(failure.includes("in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again"), failure);
+  assert.ok(!failure.includes("--provenance"), failure);
 });
 
 test("buildPreMergeGateCheck adds NO failure for absent provenance when the gate configures no mandatory angles", () => {
