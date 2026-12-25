@@ -27,7 +27,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
   assert.match(adr, /v1\.0\.9 follow-up slice on #2462 \(`--report-path`\), with a deadline of Tuesday 2026-11-03 evening/);
   assert.doesNotMatch(adr, /staging/);
   assert.match(contract, /A coordinator never ends its turn while a single child runs, before the `--artifact` join returns\./);
-  assert.match(contract, /Pi: the coordinator joins the child with a blocking dispatch \(`async: false`\), `runs\.all` or `bg_wait`.*`extension\/index\.ts` runs the foreground `async: false` child/);
+  assert.match(contract, /Pi: the coordinator joins the child with a blocking dispatch \(`async: false`\), `runs\.all` or `subagent_wait`.*`extension\/index\.ts` runs the foreground `async: false` child/);
   assert.ok(JSON.parse(read("skills/docs/required-rules.json")).requiredRules.some((rule) => rule.id === "COORDINATOR-SINGLE-CHILD-JOIN"));
 });
 

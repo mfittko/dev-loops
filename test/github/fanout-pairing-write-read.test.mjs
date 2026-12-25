@@ -15,6 +15,7 @@ import { loadDevLoopConfig, resolveFanoutGroups, resolveGateAngleContract } from
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { countFreshDispatchUnits, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { seedFaninProvenance } from "../_helpers.mjs";
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
@@ -59,12 +60,12 @@ async function withRepo(fn) {
 async function writeCheck(dir, perAngle) {
   const tmpRoot = path.join(dir, "out");
   try {
-    await writeGateFindingsLog({
+    await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA,
       verdict: "clean", findings: "[]",
       provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
       tmpRoot,
-    }, { repoRoot: dir });
+    }, { repoRoot: dir }), { repoRoot: dir });
     return null;
   } catch (error) {
     return error.message;
@@ -278,11 +279,11 @@ async function writePacked(dir, gate, groups, perAngle, unitBound) {
   await mkdir(path.dirname(contextPath), { recursive: true });
   await writeFile(contextPath, JSON.stringify({ fanout: { groups, pendingGroups: groups, unitBound } }), "utf8");
   try {
-    const result = await writeGateFindingsLog({
+    const result = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo", pr: 5, gate, headSha: HEAD_SHA, verdict: "clean", findings: "[]",
       provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
       tmpRoot: OUT,
-    }, { repoRoot: dir });
+    }, { repoRoot: dir }), { repoRoot: dir });
     return { error: null, provenance: result.log.provenance };
   } catch (error) {
     return { error: error.message, provenance: null };
@@ -376,12 +377,12 @@ describe("fanoutReviewerPairingError against recorded dispatch membership (packe
         })));
 
         const ledgerTmpRoot = path.join(dir, "custom-ledger-tmp");
-        const result = await writeGateFindingsLog({
+        const result = await writeGateFindingsLog(await seedFaninProvenance({
           repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, verdict: "clean", findings: "[]",
           provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
           ...(relocated ? { contextTmpRoot } : {}),
           tmpRoot: ledgerTmpRoot,
-        }, { repoRoot: dir });
+        }, { repoRoot: dir }), { repoRoot: dir });
         assert.ok(result.path.startsWith(ledgerTmpRoot), "the custom root still controls the ledger path");
         assert.deepEqual(result.log.provenance.dispatchUnits, artifact.fanout.groups, `the recorded membership is the ${label} produced packed plan`);
       });
@@ -616,11 +617,11 @@ const reorderings = (entries) => [
 
 async function writeUnpacked(dir, gate, perAngle) {
   try {
-    const result = await writeGateFindingsLog({
+    const result = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo", pr: 5, gate, headSha: HEAD_SHA, verdict: "clean", findings: "[]",
       provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
       tmpRoot: OUT,
-    }, { repoRoot: dir });
+    }, { repoRoot: dir }), { repoRoot: dir });
     return { error: null, provenance: result.log.provenance };
   } catch (error) {
     return { error: error.message, provenance: null };
@@ -712,12 +713,12 @@ async function writeDispatched(dir, gate, configGate, angles) {
   const units = expandDispatchUnits(plan.groups, new Set((config.gates.fanout.groups ?? []).map((g) => g.name)));
   const perAngle = perUnitProvenance(units);
   try {
-    const result = await writeGateFindingsLog({
+    const result = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo", pr: 5, gate, headSha: HEAD_SHA, verdict: "clean", findings: "[]",
       executionMode: "fanout_fanin",
       provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
       tmpRoot: OUT,
-    }, { repoRoot: dir });
+    }, { repoRoot: dir }), { repoRoot: dir });
     return { error: null, plan, provenance: result.log.provenance };
   } catch (error) {
     return { error: error.message, plan, provenance: null };
