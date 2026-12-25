@@ -6,8 +6,9 @@
  *   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel [--max-parallel <n>]] [--redispatch-max-retries <n>]
  *
  * Reads queue state from .pi/dev-loop-queue.json and drives entries
- * through the sequential queue driver. Queue config (maxParallel etc.)
- * lives in .devloops at repo root.
+ * through the sequential queue driver. Queue config lives in .devloops at
+ * repo root. The cap of the schedule that --parallel prints comes only from
+ * --max-parallel.
  *
  * For parallel execution, use --parallel (file-overlap detection is
  * deferred to a future phase; currently falls back to sequential).
