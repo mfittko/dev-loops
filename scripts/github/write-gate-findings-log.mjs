@@ -1405,6 +1405,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const prBodyDigest = await readReviewedBodySha256({ repo: options.repo, pr: options.pr, gate: options.gate, contextTmpRoot: options.contextTmpRoot }, options.headSha, repoRoot).catch(() => null);
   // Derived before retainSameHeadLedger runs, so the prior round is the one this round follows.
   const { roundCause, warnings: roundCauseWarnings } = await resolveRoundCause({ ...priorOptions, roundIdentity: { ...roundIdentity, completed: roundCompleted() }, prBodySha256: prBodyDigest, contextTmpRoot: options.contextTmpRoot }, { repoRoot });
+  // An inline round runs no judge, which would otherwise add the fingerprint the operator focus file binds to (GATE-EXEC-OPERATOR-FOCUS).
+  if (executionMode === "inline_single_agent") findings = findings.map((f) => ({ ...f, fingerprint: fingerprintFinding(f) }));
   const log = {
     repo: options.repo,
     pr: options.pr,

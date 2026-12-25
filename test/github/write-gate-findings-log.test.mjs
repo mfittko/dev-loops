@@ -363,7 +363,8 @@ test("writeGateFindingsLog accepts a valid 16-hex fingerprint", async () => {
     const result = await writeGateFindingsLog({
       repo: "a/b",
       pr: 1,
-      gate: "draft_gate",
+      gate: "review",
+      executionMode: "fanout_fanin",
       headSha: "abc1234500000000000000000000000000000000",
       verdict: "findings_present",
       findings: JSON.stringify([{ severity: "low", angle: "scope", summary: "x", fingerprint: "0123456789abcdef" }]),
@@ -3169,6 +3170,23 @@ test("writeGateFindingsLog persists the caller verdict as overallVerdict on a dr
     assert.equal((await write("draft_gate", "inline_single_agent")).overallVerdict, "clean");
     assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, "clean");
     assert.equal((await write("review", "inline_single_agent")).overallVerdict, undefined);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeGateFindingsLog fingerprints every finding of an inline log and adds none to a fan-out finding", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-fp-"));
+  try {
+    const findings = [
+      { severity: "low", angle: "scope", summary: "with a file", files: ["src/a.mjs"], line: 3 },
+      { severity: "low", angle: "docs", summary: "without a file" },
+    ];
+    const write = async (executionMode) => JSON.parse(await readFile((await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "review", headSha: "abc1234567890abcdef000000000000000000000", verdict: "findings_present", findings: JSON.stringify(findings), executionMode, tmpRoot: tmpDir,
+    }, { repoRoot: tmpDir })).path, "utf8")).findings;
+    assert.deepEqual((await write("inline_single_agent")).map((f) => f.fingerprint), findings.map(fingerprintFinding));
+    assert.deepEqual((await write("fanout_fanin")).map((f) => "fingerprint" in f), [false, false]);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
