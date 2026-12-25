@@ -3664,6 +3664,12 @@ test("parseCloseGateFindingsCliArgs: --operator-focus-file is read for the dispo
   assert.throws(() => parseCloseGateFindingsCliArgs(["--verify-pre-approval", "--repo", REPO, "--pr", "1", "--head-sha", HEAD_SHA, "--operator-focus-file", "/tmp/f.json"]), /normal disposition pass/);
 });
 
+test("a missing --operator-focus-file is refused before any gh call", async () => {
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [lowCode(1)] }), (ledgerPath) => withGhStub([], async (gh) => {
+    await assert.rejects(closeGateFindings({ ledgerPath, operatorFocusFile: path.join(gh.repoRoot, "typo.json") }, gh), /operator focus file is missing or unreadable/);
+  }));
+});
+
 test("converged close: a deferred, declined or malformed-marker thread and a round without a fixer delivery stay open", async () => {
   const finding = lowCode(1);
   const fp = fingerprintFinding(finding);

@@ -352,7 +352,7 @@ test("body-only: a ledger whose composed verdict is not clean (blocked) refuses 
   await withTempDir(async (tempDir) => {
     const findings = [bodyFinding("low", 1)];
     const { error, puts } = await bodyOnlyPost(tempDir, { findings, overallVerdict: "blocked" });
-    assert.match(error, /needs a clean composed verdict over a validated body-only act list/);
+    assert.match(error, /needs a clean composed verdict over a validated body-only or low-only post/);
     assert.deepEqual(puts, []);
   }, { prefix: "dev-loops-converged-unjudged-" });
 });
@@ -713,13 +713,18 @@ test("carry: a changed PR blob, a hand-resolved merge, a non-ancestor F, a criss
 });
 
 // The low-only post { fixerCommit }: the poster reads the act items from the ledger of A and the fixer handoff itself.
-async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {}, reviewedRead = true, ledgerPath }) {
+async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {}, reviewedRead = true, ledgerPath, focus }) {
+  const extraArgs = [];
+  if (focus) {
+    extraArgs.push("--operator-focus-file", path.join(tempDir, "focus.json"));
+    await writeFile(extraArgs[1], JSON.stringify({ items: focus }), "utf8");
+  }
   const planDir = path.join(repoRoot, "tmp", "gate-fixer");
   await rm(planDir, { recursive: true, force: true });
   await writeFixerDelivery(repoRoot, { repo: "owner/repo", pr: 17, reviewed: A, fixed, actList: findings });
   const cleanup = reviewedRead ? await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY) : async () => {};
   try {
-    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions, ledgerPath });
+    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions, ledgerPath, extraArgs });
   } finally {
     await cleanup();
     await rm(planDir, { recursive: true, force: true });
@@ -760,7 +765,9 @@ for (const [label, opts, refusal, recovery] of [
   ["an accepted finding above low", { findings: [finding("low", 1), finding("medium", 2)] }, /^above_low:/, /next draft_gate round/],
   ["no delivered fix", { findings: [finding("low", 1)], fixed: null }, /^no_delivered_fix:/, /next draft_gate round/],
   ["an accepted PR-body finding with an unchanged body", { findings: [finding("low", 1), bodyFinding("low", 2)] }, /^body_unchanged:/, /edit the PR body/],
-  ["a posted blocked verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "blocked") } }, /needs a posted findings_present/, /next draft_gate round/],
+  ["a posted blocked verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "blocked") } }, /needs a posted findings_present/, /follow its `nextAction`/],
+  ["a posted clean verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "clean") } }, /needs a posted findings_present/, /follow its `nextAction`/],
+  ["a finding above low beside a focus file", { findings: [finding("medium", 2)], focus: [{ fingerprint: "f".repeat(16), decision: "defer" }] }, /^above_low:/, /--operator-focus-file .*focus\.json.*next draft_gate round/],
   ["an accepted PR-body finding with an unrecorded reviewed body", { findings: [finding("low", 1), bodyFinding("low", 2)], reviewedRead: false }, /^body_read_unrecorded:/, /next draft_gate round/],
 ]) {
   test(`low-only: ${label} refuses with a recovery and posts nothing`, async () => {

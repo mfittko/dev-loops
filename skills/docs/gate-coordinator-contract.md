@@ -397,7 +397,7 @@ Consolidation:
   severity floor. The posted review verdict of a judged round
   depends only on the judge act list (ADR 0089 as amended, `GATE-COMMENT-VERDICT-VALUES`):
   - `clean`: the judge act list is empty, whatever the severities (except
-    the `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271) clears medium, low or nit PR-body act items that are not fail-open and not from a security angle at any round, ADR 0332)
+    the `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271) clears medium, low or nit PR-body act items that are not fail-open and not from a security angle at any round, ADR 0332, and except the low-only draft exit of `GATE-EXEC-NO-DEAD-END`)
   - `findings_present`: the judge act list is not empty
   - `blocked`: the gate could not complete or a hard blocker prevented a verdict
 

@@ -3389,7 +3389,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }, or exactly { fixerCommit } for a low-only round. A body-only post requires all open act items to have remedyKind pr_body, excluding review-thread and operator-focus items. Other open act items need a fix commit and the next draft_gate round.`);
     }
   }
-  // The only path that lets a clean verdict stand over open act items is the GATE-EXEC-NO-DEAD-END body-only post, checked in composeBodyOnlyConvergedDraftGate. Items compare by severity and trimmed summary as a multiset: the ledger and
+  // A clean verdict stands over open act items only on the two GATE-EXEC-NO-DEAD-END converged posts: body-only (composeBodyOnlyConvergedDraftGate) and low-only (checkLowOnlyDraftExit). Items compare by severity and trimmed summary as a multiset: the ledger and
   // --findings-json can carry the same finding.
   let convergedMarker = null;
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
@@ -3402,9 +3402,12 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // The low-only post: the accepted findings come from the ledger of A, and the delivered fix is read here, never taken from the input.
   const refuseLowOnlyExit = async (actItems, ledgerFindings) => {
     const refuse = (message, recovery) => Object.assign(new Error(`${message} (GATE-EXEC-NO-DEAD-END)`), { recovery });
-    const nextRound = `run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}\` and run the next draft_gate round it names`;
+    // gate-coordination reads operator closures only from this flag.
+    const focusFlag = options.operatorFocusFile === undefined ? "" : ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}`;
+    const coordinate = `run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}${focusFlag}\``;
+    const nextRound = `${coordinate} and run the next draft_gate round it names`;
     const posted = evidence.draftGate?.verdict;
-    if (posted !== "findings_present") throw refuse(`--converged-json: the low-only post needs a posted findings_present draft_gate verdict at ${canonicalHeadSha} (got ${JSON.stringify(posted ?? null)})`, nextRound);
+    if (posted !== "findings_present") throw refuse(`--converged-json: the low-only post needs a posted findings_present draft_gate verdict at ${canonicalHeadSha} (got ${JSON.stringify(posted ?? null)})`, `${coordinate} and follow its \`nextAction\``);
     const exit = await checkLowOnlyDraftExit(
       { repo: options.repo, pr: options.pr, reviewedHeadSha: canonicalHeadSha, fixedHeadSha: evidence.currentHeadSha, findings: ledgerFindings, actItems, specDigest: preloadedFindingsLedger.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest },
       { repoRoot, runtime: { env, ghCommand, runChild }, bodyRead: { contextTmpRoot: options.contextTmpRoot, findingsLedger: options.findingsLedger } },
@@ -3417,7 +3420,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
   };
   const guardedActItems = async (findings) => {
-    const declined = await declinedActFps(findings);    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
+    const declined = await declinedActFps(findings);
+    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {
@@ -3432,15 +3436,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const fromPassed = group(notDeferred(listOpenActItems(findings.filter((f) => !ledgerFindings.includes(f)))));
     const roundActItems = [...new Set([...fromLedger.keys(), ...fromPassed.keys()])]
       .flatMap((k) => ((fromLedger.get(k)?.length ?? 0) >= (fromPassed.get(k)?.length ?? 0) ? fromLedger.get(k) : fromPassed.get(k)));
-    // GATE-EXEC-ROUND-CAP: the same cap-round count as every other draft consumer, so a base-merge-forced round never counts toward the cap.
-    const round = await countCapRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
-    const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
-    // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
     if (convergedInput.bodyOnly !== true) {
       await refuseLowOnlyExit(roundActItems, ledgerFindings);
       convergedMarker = composeLowOnlyConvergedMarker({ fixerCommit: convergedInput.fixerCommit, actItems: roundActItems });
       return [];
     }
+    // GATE-EXEC-ROUND-CAP: the same cap-round count as every other draft consumer, so a base-merge-forced round never counts toward the cap.
+    const round = await countCapRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
+    const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
+    // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
     const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
     const unchangedBodyShas = reviewedBodySha
@@ -4118,7 +4122,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     throw new Error(`--verdict "clean" for ${options.gate} @ ${canonicalHeadSha} contradicts ${actItems.length} open judge act item(s) in --findings-ledger "${options.findingsLedger}" (GATE-COMMENT-VERDICT-VALUES, skills/docs/gate-review-comment-contract.md; ADR 0089): ${actItems.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}. Post "findings_present" or fix the act items first.`);
   }
   if (convergedInput && (convergedMarker === null || options.verdict !== "clean")) {
-    throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated body-only act list (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
+    throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated body-only or low-only post (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
   }
   // SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a later round may not raise the escalated finding again, so the record, not the ledger, keeps the post from clean.
   const roundSpecDigest = preloadedFindingsLedger?.specAuthority?.specDigest ?? specAuthorityIdentity?.specDigest;

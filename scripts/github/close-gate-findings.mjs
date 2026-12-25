@@ -145,7 +145,8 @@ Output (stdout, JSON):
     "evidenceOnlyClosed": <threads whose every marker is a judge act with remedyKind evidence_only, reply+resolved with no stamp and no filing; 0 when none qualify>,
     "prBodyActClosed": <threads whose every marker is a judge act with remedyKind pr_body, reply+resolved with no stamp and no filing because the live PR body differs, checkbox state ignored, from the body recorded at the verdict head; 0 when none qualify>,
     "rejectClosed": <judge-rejected question threads and judge-rejected medium/low/nit defect threads reply+resolved this pass (ADR 0088, 0144); 0 when none qualify>,
-    "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only and PR-body act passes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
+    "convergedActClosed"?: <threads of accepted low code findings reply+resolved after the low-only converged post; present only when above 0>,
+    "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only, PR-body act, fixed-act and converged closes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
     "followUpIssueNumber"?: <the deferral target number (the linked spec issue the comment goes to, or the PR itself, which gets no comment); present when the round had a fileable thread target OR a fileable folded finding>,
     "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
@@ -1236,6 +1237,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   if (options.verifyPreApproval) return verifyPreApprovalActs(options, gh, repoRoot);
   const ledger = await readGateFindingsLedger(options.ledgerPath, { errorFactory: parseError });
   const { repo, pr, gate, headSha, verdict, provenance, prBodySha256: ledgerBodySha256 } = ledger;
+  // Read before the first GitHub call, so a bad path fails with nothing written.
+  const operatorClosed = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   // A caller that merged judge dispositions onto the ledger in memory passes them, so the close reads what the post judged.
   const findings = options.findings ?? ledger.findings;
   // The findings-log ledger (resolveGateRound's local-count cross-check) is
@@ -1323,7 +1326,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   );
   const records = filterTrustedRoundInputs([...reviews.filter((r) => r.state !== "PENDING"), ...issueComments], login);
   const { convergedActClosed, dispositionFailures: convergedFailures } = await runConvergedActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile)), repoRoot, allowedRefs: options.allowedRefs ?? [] },
+    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
   const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;

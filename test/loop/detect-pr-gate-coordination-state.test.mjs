@@ -6827,7 +6827,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6860,11 +6860,23 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
     };
-    return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) };
+    let operatorFocusFile;
+    if (focus) {
+      operatorFocusFile = path.join(tempDir, "focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: focus }), "utf8");
+    }
+    return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, runtime) };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+test("a low-only round with an operator-deferred medium names the converged post with the focus file", async () => {
+  const medium = { ...LOW_ACT, summary: "deferred medium", severity: "medium" };
+  const { result } = await detectLowOnly({ findings: [LOW_ACT, medium], focus: [{ fingerprint: fingerprintFinding(medium), decision: "defer" }] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+  assert.match(result.agentRemedy.command, /--operator-focus-file .*--converged-json /);
+});
 
 for (const [label, earlierRounds] of [["round 1", 0], ["the last round before the ceiling", 5]]) {
   test(`low-only draft round at ${label} with a delivered fix names the converged post and forbids run_draft_gate`, async () => {
