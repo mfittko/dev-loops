@@ -7,7 +7,7 @@ import {
   GH_STUB_ATTESTATION_ENV,
 } from "@dev-loops/core/github/test-mode-write-guard";
 import { runChild as liveRunChild } from "@dev-loops/core/cli/primitives";
-import { createIssue, editIssue, commentIssue } from "@dev-loops/core/github/issue-ops";
+import { createIssue, editIssue, commentIssue, updateIssueComment } from "@dev-loops/core/github/issue-ops";
 
 // A run seam that must never actually execute: if the guard fails to fire, the
 // test fails loudly here instead of reaching a live `gh` call.
@@ -122,6 +122,14 @@ test("AC1/AC3 editIssue (close via --state) throws unstubbed in test mode", asyn
 test("AC1/AC3 commentIssue throws unstubbed in test mode", async () => {
   await assert.rejects(
     () => commentIssue({ repo: "owner/repo", issue: 1, body: "hi" }),
+    (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
+  );
+});
+
+// The command does not exist, so a missing guard cannot reach GitHub.
+test("updateIssueComment throws unstubbed in test mode, before it calls gh", async () => {
+  await assert.rejects(
+    () => updateIssueComment({ repo: "owner/repo", commentId: 1, body: "hi" }, { ghCommand: "dev-loops-no-such-gh" }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
   );
 });
