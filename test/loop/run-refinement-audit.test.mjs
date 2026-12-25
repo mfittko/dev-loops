@@ -208,6 +208,17 @@ test("duplicate-block candidate is emitted", async () => {
     assert.equal(finding.path, "dup.md");
     assert.equal(finding.evidence.duplicateWindowLines, 4);
     assert.ok(finding.evidence.duplicateBlockMatches >= 2);
+    // The refiner chain reads these handoff fields in this order.
+    assert.deepEqual(Object.keys(parsed), [
+      "ok",
+      "repoRoot",
+      "paths",
+      "auditedFiles",
+      "findings",
+      "highestValueFollowUpCandidates",
+      "scopeBoundary",
+    ]);
+    assert.ok(parsed.highestValueFollowUpCandidates.some((entry) => entry.path === "dup.md"));
   } finally {
     await cleanupRepo(repoRoot);
   }

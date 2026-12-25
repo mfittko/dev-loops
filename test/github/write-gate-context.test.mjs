@@ -2350,7 +2350,7 @@ test("CLI tripwire: the DEFAULT coordination path reuses the pre-flight snapshot
   const options = { repo: "owner/repo", pr: 2 };
   await writePrGateCoordinationSnapshot(options, { coordinationSnapshotRoot: snapshotRoot }, { currentHeadSha: headSha, prData: { isDraft: true }, gateEvidence: { draftGateSatisfied: false } });
   const runWith = async (expectedHeadSha) => {
-    const { runChild, calls } = makeGhMock([], { defaultStdout: "{}\n" });
+    const { runChild, calls } = makeGhMock([]);
     const priorExitCode = process.exitCode;
     const origErr = process.stderr.write;
     const stderrChunks = [];

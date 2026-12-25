@@ -2,6 +2,47 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.1
+
+### Added
+
+- `dev-loops queue reorder by-priority` sorts the Next Up column by priority label (#4484)
+- `dev-loops queue resolve-active --next-up` skips In Progress for unattended pickup (#4484)
+- Bare `/loop-auto` sorts Next Up by priority and pulls its head (#4484)
+
+### Changed
+
+- `draft_gate` and `pre_approval_gate` open no thread for a rejected or deferred finding, except a rejected high; the review body lists it (#2903)
+- The gate judge on Pi starts in a fresh context (#2927)
+- The Bash hook allows `decision record` in a title or body; quoted text after `dev-loops`, `dev-loops-run` or `index.mjs` stays denied outside a plain file command with no nested run (#3300)
+- `decision record` refuses `approve-merge`, `adr-allow` and `copilot-disposition` as unknown kinds (#3300)
+- The handoff contract names the exported acceptance and stop rule tables in place of its outdated copies (#4489)
+- The envelope validator, worktree setup and conflict resolver hold each check once, with unchanged behavior (#4489)
+- A run viewer JSON request that names a PR no longer runs the inbox search, and the run inspection loads the repository config one time less (#4491)
+- CI runs the viewer smoke for its harness and WebKit setup changes, and it now runs the UI review drive browser spec (#4491)
+- The shipped configuration defaults hold each shared gate prompt once, and resolved settings are unchanged (#4492)
+
+### Fixed
+
+- `exit-spike --disposition graduate` creates the missing parent directory of `--plan-file` (#2908)
+- Codex workers rerun a WebKit launch that aborts in the workspace sandbox once, with an approval request (#3551)
+- Codex workers give each `npm view` or `pnpm view` lookup a new npm cache directory (#3550)
+- Codex workers collect their test result when the sandbox blocks an optional process listing (#3565)
+- `dev-loops loop runner-coordination` prints an argument error as one JSON object, no longer as a JSON string that holds JSON (#4489)
+- A live steering submit no longer reads the review round metrics from GitHub, which saves six reads (#4489)
+- 26 GitHub-writing commands now reject an invalid `--jq` or `--fields` with exit 2 before any `gh` call, instead of writing first and failing after (#4496)
+- npm installs dev-loops next to Pi `^1.2.0` without a peer conflict, and an install without Pi downloads no Pi package (#4504)
+- dev-loops requires zod `^4.6.6`, which fixes a known memory exhaustion vulnerability (#4504)
+- A merge of the base branch alone no longer closes an accepted gate finding as fixed; the PR needs a commit of its own (#4529)
+- A Claude Code coordinator repeats a timed-out fixer join and pauses only after three timeouts, and no replacement starts while a worker runs (#4530)
+- Subagents can read, search, stage and test files that name the merge script; only the main session can merge (#4533)
+- The judge can run `grep` and `rg` with read-only flags in any order on Claude Code (#4533)
+- A refused `claude` or `pi` command no longer stops a subagent run; the denial names the recovery (#4533)
+- `gate judge-pass` refuses two spellings of one output path before it writes anything (#4538)
+- Helper script commands that the skills name now run in a plugin-only install (#4538)
+- Align the registered tool list of the write check with the edit tools of the harness: Edit, Write and NotebookEdit (#4538)
+- Pre-approval verification refused every dispatch plan the emitter wrote; plans already written now verify again, with no new review round, while the PR head stays unchanged (#4555)
+
 ## 1.3.0
 
 ### Added
@@ -41,6 +82,13 @@ All notable changes to this project will be documented in this file.
 - The grill runs a persona study on UI issues, and `refinement.personas` sets the personas; three personas ship by default (#4225)
 - The grill runs a UX design stage for UI issues and `refine decision-page --run-dir <dir>` renders the static decision page from `options.json` (#4225)
 - `loop startup --issue <n> --ux-refine` routes an issue to the read-only UX persona study of the grill, and `emit-coordinator-work-order.mjs --entry fresh` carries it as `--ux-refine` (#4225)
+- `gate write-findings-log --gate review --amend-text` changes finding text in a sealed review ledger and keeps the original (#3157)
+- The review preview returns the inline comments as `previewComments` (#3157)
+- Under Claude Code, a `Yes` to the Copilot disposition question posts the `operator` marker, so a Copilot body finding needs no hand-posted comment (#3300)
+- `copilotBodyDispositionRequired` carries the filled ask-dialog `question` (#3300)
+- Gate comments wrap a bare `release v<version>` mention, so review text no longer stalls a gate post (#3300)
+- An issue line `Base branch:` followed by a branch in backticks makes `loop startup` print the worktree command with that base (#4466)
+- `dev-loops gate resolve-validation --base <branch>` checks the head and the changed paths against the PR base (#4466)
 
 ### Changed
 
@@ -78,6 +126,11 @@ All notable changes to this project will be documented in this file.
 - The hook commit proposal writes its diff to a file under `tmp/hook-commit-proposals/` and the Yes description names the file, so the retyped description no longer goes stale (#4221)
 - Round-cap and light-track refusals tell Pi and Codex operators to answer the grant question in a Claude Code session on the same host and account (#4223)
 - The coordinator dispatch refusal names `--ux-refine` in the `--issue` form of the emitter command (#4238)
+- With a linked issue, the `scope` reviewer takes the issue as the contract and reports added behavior, also when the PR description lists it (#3128)
+- The judge remedy for added scope removes the addition, after a search of its callers, and a PR description edit is no remedy (#3128)
+- The `holistic` reviewer reads each spec row literally and reports missing, unapplied or weakened phrases (#3128)
+- Pi needs pi-subagents 0.91.0 or later and Pi 1.2.0 or later. Install pi-subagents with `pi install npm:pi-subagents@0.91.0` and restart Pi (#4503)
+- `gate write-findings-log` drops `--provenance` and `--emit-plan` and takes fan-out provenance only from the keyed fan-in ledger (#2526)
 
 ### Fixed
 
@@ -173,6 +226,18 @@ All notable changes to this project will be documented in this file.
 - The fixer disposition check no longer refuses a conforming gate-fix act-list handoff that lists no thread dispositions or site coverage (#4292)
 - `dev-loops loop handoff` no longer stops on the tool's own carried-heads record comment as a new human comment (#4309)
 - Pi checks the selected packaged agent on covered child launches and refuses before the child starts if its required tools or effective model are unavailable (#2854)
+- The merge check refuses a findings log in the main checkout that was edited after its writer sealed it, and names the recovery (#2892)
+- A base fetch denied by the Codex sandbox in a linked worktree now names the `writable_roots` setting the operator must change (#3569)
+- `emit-fanout-dispatch.mjs --jq` syntax check now runs before the keyed emit plan is removed, so a re-run with an invalid or empty `--jq` value no longer breaks a live gate round (#4437)
+- A PR that brings hook changes from the default branch into another base branch is no longer refused with `operator_path_commit` (#4474)
+- A local git replace ref or graft can no longer bypass the operator path check of a merge (#4474)
+- The type check baseline test now reads the complete `tsc` output, so CI no longer fails at random on a cut-off error list (#4483)
+- The stop guard and 12 scripts, such as `init-phase.mjs`, do their work when started through a symlinked path, where they exited 0 and did nothing (#4487)
+- The Copilot review withdraw tool checks every review thread page, not only the first 100 threads (#4488)
+- The Copilot watch sees new activity on a PR with more than 100 reviews, comments or review threads (#4488)
+- The execution record of a watch cycle counts the `gh` calls of the Copilot watch (#4488)
+- The execution record of a Codex watch cycle names `codex`, not `pi` (#4488)
+- Commands that skip fenced code, such as `dev-loops loop spec-lint` and loop startup, keep a fence open on a line that mixes backticks and tildes (#4490)
 
 ## 1.2.0
 

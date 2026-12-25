@@ -261,6 +261,13 @@ test("normalizeSteeringState preserves existing arrays", () => {
 });
 
 
+test("normalizeSteeringState names the index of an invalid resultHistory entry", () => {
+  assert.throws(
+    () => normalizeSteeringState({ runId: "run-1", resultHistory: [{}] }),
+    { message: "resultHistory[0] entry requires a non-empty eventId" },
+  );
+});
+
 test("normalizeSteeringState rejects malformed persisted event entries", () => {
   assert.throws(
     () => normalizeSteeringState({

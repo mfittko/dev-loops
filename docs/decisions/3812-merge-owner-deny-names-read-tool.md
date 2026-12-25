@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-04 ([issue 3812](https://github.com/mfittko/dev-loops/issues/3812)). Amends [3727](3727-merge-owner-deny-matches-shell-words.md) for the denial text.
+Superseded by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md) — 2026-12-25 ([issue 4533](https://github.com/mfittko/dev-loops/issues/4533))
 
 Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): the compliant form text is `read merge-pr.mjs with the Read tool; only the main session runs it`.
 

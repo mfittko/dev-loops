@@ -15,7 +15,7 @@ import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mjs";
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { normalizeCheckBucket } from "./ready-for-review.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
 Optional/manual recovery tool for an already non-draft PR when you want to
@@ -287,6 +287,11 @@ async function main() {
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   try {

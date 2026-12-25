@@ -84,18 +84,6 @@ function surfaceFiles(repoRoot) {
   ];
 }
 
-// `.claude/skills/<name>/SKILL.md` is a generated mirror of
-// `skills/<name>/SKILL.md` (scripts/claude/generate-claude-assets.mjs) that
-// intentionally does NOT bundle the skill's sibling `scripts/` dir. A
-// relative `scripts/...` reference copied into the mirror resolves against
-// the ORIGINAL skill directory it was generated from, same as the source.
-function effectiveCitingDir(repoRoot, absSurfaceFile) {
-  const relPosix = path.relative(repoRoot, absSurfaceFile).split(path.sep).join("/");
-  const mirrorMatch = relPosix.match(/^\.claude\/skills\/([^/]+)\//);
-  if (mirrorMatch) return path.join(repoRoot, "skills", mirrorMatch[1]);
-  return path.dirname(absSurfaceFile);
-}
-
 function collectReferences(repoRoot) {
   const references = [];
   for (const surfaceFile of surfaceFiles(repoRoot)) {
@@ -103,7 +91,7 @@ function collectReferences(repoRoot) {
     const content = fs.readFileSync(surfaceFile, "utf8");
     for (const match of content.matchAll(SCRIPT_REFERENCE_RE)) {
       // `<dev-loops-package-root>/scripts/x.mjs` matches with a leading slash; it names the root-relative script.
-      references.push({ ref: match[0].replace(/^\/(?=scripts\/)/, ""), surfaceFile });
+      references.push({ ref: match[0].replace(/^\/(?=(?:scripts|skills)\/)/, ""), surfaceFile });
     }
   }
   return references;
@@ -111,13 +99,12 @@ function collectReferences(repoRoot) {
 
 // Resolves a cited `scripts/...mjs` reference to the repo-relative path it
 // actually names: root-relative first (how routed CLI scripts cite each
-// other), then relative to the citing file's effective directory (how a
-// skill cites its own sibling `scripts/` dir). Returns null if neither
+// other), then relative to the citing file's directory. Returns null if neither
 // candidate exists on disk at all (a genuinely dangling reference).
 function resolveReference(repoRoot, ref, surfaceFile) {
   const rootCandidate = ref;
   if (fs.existsSync(path.join(repoRoot, rootCandidate))) return rootCandidate;
-  const localAbs = path.resolve(effectiveCitingDir(repoRoot, surfaceFile), ref);
+  const localAbs = path.resolve(path.dirname(surfaceFile), ref);
   const localCandidate = path.relative(repoRoot, localAbs).split(path.sep).join("/");
   if (fs.existsSync(path.join(repoRoot, localCandidate))) return localCandidate;
   return null;

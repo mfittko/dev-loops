@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
@@ -17,36 +17,6 @@ import {
   uniqueSortedStrings,
   upsertPhaseIndex,
 } from "../src/loop/phase-files.mjs";
-
-function runNode(scriptPath, args = [], options = {}) {
-  return new Promise((resolve) => {
-    const child = spawn((Bun.which("node") ?? "node"), [scriptPath, ...args], {
-      cwd: options.cwd,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-    });
-
-    child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-
-    if (options.stdin) {
-      child.stdin.end(options.stdin);
-    } else {
-      child.stdin.end();
-    }
-
-    child.on("close", (code) => {
-      resolve({ code, stdout, stderr });
-    });
-  });
-}
 
 test("normalizePhaseName validates expected phase format", () => {
   assert.equal(normalizePhaseName("phase-0"), "phase-0");
@@ -215,16 +185,18 @@ test("ensure-phase-files CLI emits stable machine-readable success output", asyn
   const cliPath = fileURLToPath(new URL("../bin/ensure-phase-files.mjs", import.meta.url));
 
   try {
-    const result = await runNode(cliPath, [
+    // The bin must run under Node, not under the Bun test runtime.
+    const result = spawnSync(Bun.which("node") ?? "node", [
+      cliPath,
       "--project-root",
       tempDir,
       "--phase",
       "phase-4",
       "--patch",
       '{"status":"planning","notes":["cli"]}',
-    ]);
+    ], { encoding: "utf8", timeout: 30_000 });
 
-    assert.equal(result.code, 0);
+    assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
 
     const output = JSON.parse(result.stdout);
