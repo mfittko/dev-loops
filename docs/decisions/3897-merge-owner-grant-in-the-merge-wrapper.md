@@ -6,6 +6,8 @@ Accepted — 2026-12-22 ([issue 3897](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 4503](./4503-pi-subagents-091-is-the-supported-version.md): the approval directory guard reads the paths of `subagent` and every `subagent_*` tool.
 
+Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): the Bash name check is no longer a first line before the wrapper.
+
 ## Context
 
 The merge-owner boundary for `scripts/github/merge-pr.mjs` was a Bash hook that reads command text (ADR 3744). A text check cannot see every way a shell names a file: globs, brace words, variables, command substitution, case variants, symlinks and relative paths after `cd`. A review unit used a glob to reach the file on 2026-12-22 (issue 4283). Pi gates only the read-only roles, so a Pi developer or fixer could run the wrapper under any spelling.
