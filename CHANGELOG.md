@@ -2,6 +2,47 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.1
+
+### Added
+
+- `dev-loops queue reorder by-priority` sorts the Next Up column by priority label (#4484)
+- `dev-loops queue resolve-active --next-up` skips In Progress for unattended pickup (#4484)
+- Bare `/loop-auto` sorts Next Up by priority and pulls its head (#4484)
+
+### Changed
+
+- `draft_gate` and `pre_approval_gate` open no thread for a rejected or deferred finding, except a rejected high; the review body lists it (#2903)
+- The gate judge on Pi starts in a fresh context (#2927)
+- The Bash hook allows `decision record` in a title or body; quoted text after `dev-loops`, `dev-loops-run` or `index.mjs` stays denied outside a plain file command with no nested run (#3300)
+- `decision record` refuses `approve-merge`, `adr-allow` and `copilot-disposition` as unknown kinds (#3300)
+- The handoff contract names the exported acceptance and stop rule tables in place of its outdated copies (#4489)
+- The envelope validator, worktree setup and conflict resolver hold each check once, with unchanged behavior (#4489)
+- A run viewer JSON request that names a PR no longer runs the inbox search, and the run inspection loads the repository config one time less (#4491)
+- CI runs the viewer smoke for its harness and WebKit setup changes, and it now runs the UI review drive browser spec (#4491)
+- The shipped configuration defaults hold each shared gate prompt once, and resolved settings are unchanged (#4492)
+
+### Fixed
+
+- `exit-spike --disposition graduate` creates the missing parent directory of `--plan-file` (#2908)
+- Codex workers rerun a WebKit launch that aborts in the workspace sandbox once, with an approval request (#3551)
+- Codex workers give each `npm view` or `pnpm view` lookup a new npm cache directory (#3550)
+- Codex workers collect their test result when the sandbox blocks an optional process listing (#3565)
+- `dev-loops loop runner-coordination` prints an argument error as one JSON object, no longer as a JSON string that holds JSON (#4489)
+- A live steering submit no longer reads the review round metrics from GitHub, which saves six reads (#4489)
+- 26 GitHub-writing commands now reject an invalid `--jq` or `--fields` with exit 2 before any `gh` call, instead of writing first and failing after (#4496)
+- npm installs dev-loops next to Pi `^1.2.0` without a peer conflict, and an install without Pi downloads no Pi package (#4504)
+- dev-loops requires zod `^4.6.6`, which fixes a known memory exhaustion vulnerability (#4504)
+- A merge of the base branch alone no longer closes an accepted gate finding as fixed; the PR needs a commit of its own (#4529)
+- A Claude Code coordinator repeats a timed-out fixer join and pauses only after three timeouts, and no replacement starts while a worker runs (#4530)
+- Subagents can read, search, stage and test files that name the merge script; only the main session can merge (#4533)
+- The judge can run `grep` and `rg` with read-only flags in any order on Claude Code (#4533)
+- A refused `claude` or `pi` command no longer stops a subagent run; the denial names the recovery (#4533)
+- `gate judge-pass` refuses two spellings of one output path before it writes anything (#4538)
+- Helper script commands that the skills name now run in a plugin-only install (#4538)
+- Align the registered tool list of the write check with the edit tools of the harness: Edit, Write and NotebookEdit (#4538)
+- Pre-approval verification refused every dispatch plan the emitter wrote; plans already written now verify again, with no new review round, while the PR head stays unchanged (#4555)
+
 ## 1.3.0
 
 ### Added

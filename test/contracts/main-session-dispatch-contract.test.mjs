@@ -75,3 +75,13 @@ test("initial coordinator dispatch resolves the dev-loop model first (#3133)", (
   }
   assert.match(readNorm("skills/docs/main-agent-contract.md"), /Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch/);
 });
+
+test("bare /loop-auto runs `queue reorder by-priority` then `queue resolve-active --next-up` (#4484)", () => {
+  const text = readNorm("commands/loop-auto.command.md");
+  assert.match(text, /\[issue\]/, "argument-hint must read [issue] (the operator number is optional)");
+  const reorderIdx = text.indexOf("reorder-queue-item.mjs by-priority");
+  const resolveIdx = text.indexOf("resolve-active-board-item.mjs --repo <owner/name> --next-up");
+  assert.ok(reorderIdx >= 0, "must run the by-priority sort");
+  assert.ok(resolveIdx >= 0, "must run resolve-active --next-up");
+  assert.ok(reorderIdx < resolveIdx, "the sort must run before the pickup read");
+});

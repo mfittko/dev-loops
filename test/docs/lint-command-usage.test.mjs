@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { run } from "../../scripts/docs/lint-command-usage.mjs";
+import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { listHelpScripts, run } from "../../scripts/docs/lint-command-usage.mjs";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const GOOD = 'process.stdout.write("Usage: ok.mjs\\n");\n';
@@ -102,6 +104,30 @@ test("exits 1 naming a stale library entry and its recovery", () => {
   assert.equal(code, 1);
   assert.match(output, /scripts\/loop\/gone\.mjs: stale library entry/);
   assert.match(output, /Recovery: remove the entry from LIBRARY_MODULES/);
+});
+
+test("exits 1 on a parser flag that --help does not name, and passes when it does", () => {
+  const source = (usage) => `import { parseArgs } from "node:util";\nparseArgs({ options: { help: { type: "boolean" }, pr: { type: "string" }, project: { type: "string" } }, strict: false });\nprocess.stdout.write(${JSON.stringify(`${usage}\n`)});\n`;
+  const bad = lint(fixture({ "scripts/github/a.mjs": source("Usage: a.mjs --project <p>") }));
+  assert.equal(bad.code, 1, bad.output);
+  assert.match(bad.output, /scripts\/github\/a\.mjs: undocumented-flag: the parser declares --pr and --help does not name it\. Recovery: name the flag in the usage text, or remove it from the parser\./);
+  assert.doesNotMatch(bad.output, /declares --project/);
+  const good = lint(fixture({ "scripts/github/a.mjs": source("Usage: a.mjs --project <p> --pr <n>") }));
+  assert.equal(good.code, 0, good.output);
+});
+
+test("reports no undocumented flag for a script that calls parseArgs and then fails", () => {
+  const source = 'import { parseArgs } from "node:util";\nparseArgs({ options: { pr: { type: "string" } }, strict: false });\nprocess.exitCode = 3;\n';
+  const { output } = lint(fixture({ "scripts/github/a.mjs": source }));
+  assert.match(output, /scripts\/github\/a\.mjs: help-exit:/);
+  assert.doesNotMatch(output, /undocumented-flag/);
+});
+
+test("the sweep runs every routed script", () => {
+  const swept = new Set(listHelpScripts({ root: fileURLToPath(new URL("../../", import.meta.url)) }));
+  const routed = Object.values(SUBCOMMAND_ROUTES).flatMap((subs) => Object.values(subs));
+  assert.ok(routed.length > 0);
+  assert.deepEqual(routed.filter((script) => !swept.has(script)), []);
 });
 
 test("passes on a root whose scripts all answer --help", () => {

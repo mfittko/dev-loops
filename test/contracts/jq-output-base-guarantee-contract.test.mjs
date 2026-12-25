@@ -394,6 +394,48 @@ const MUTATION_WRAPPERS = [
   ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
+  // Each of these mutation wrappers must also refuse a bad --jq or --fields
+  // before its first gh call, not only after the gh write completes.
+  ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
+  ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
+  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
+  ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
+  ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
+  // Needs the confirmed --assign action flag to reach the gh pr edit call
+  // (without --assign/--request-review the command stays in no-op offer mode).
+  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
+  ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
+  ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
+  // verify-fixer-disposition.mjs's main() runs preflightFieldsSpec/preflightJqFilter before
+  // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
+  // fixture is needed here: a bad --jq/--fields never reaches that read.
+  ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
+  ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
+  ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
+  ["projects/ensure-queue-board.mjs", () => ["--repo", "o/n"]],
+  ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
+  ["projects/reconcile-queue.mjs", () => ["--repo", "o/n"]],
+  ["projects/remove-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
+  ["projects/reorder-queue-item.mjs", () => ["by-priority", "--repo", "o/n"]],
+  ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
+  ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
+  ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
+  // Needs --repo (the fixture cwd is not a git checkout, so repo detection
+  // fails before the signal reaches createRemediationIssue/gh) and a
+  // DebtSignalSchema-valid signal shaped into a remediation_item (score >=
+  // ITEM_THRESHOLD with a file path) so the pipeline reaches gh issue create.
+  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json"), "--repo", "o/n"]],
+  // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
+  // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
+  // this row needs no --judge-plan flag or findings/verdict-file fixtures.
+  ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
+  ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
+  // ui-review-submit.mjs's main() runs preflightFieldsSpec/preflightJqFilter before the only
+  // readFileSync of --summary-file, so no summary.md fixture is needed here.
+  ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
 
 for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
@@ -404,7 +446,34 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
         await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
-        const env = { ...process.env, PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`, DEVLOOPS_GH_CALL_MARKER: marker };
+        // A board command resolves --project from .devloops tracker.board.number when
+        // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
+        await writeFile(path.join(fixtureDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 3\n");
+        await writeFile(path.join(fixtureDir, "review.json"), JSON.stringify({ event: "COMMENT", body: "b", headSha: "a".repeat(40) }));
+        // DebtSignalSchema-valid, single critical signal with a file path:
+        // score (20*0.35 + 100*0.40 + 75*0.25 = 65.75 -> 66) >= ITEM_THRESHOLD
+        // and signalCount (1) <= EPIC_SIGNAL_COUNT_THRESHOLD, so it shapes to a
+        // remediation_item and debt-remediate.mjs reaches gh issue create.
+        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{
+          id: "550e8400-e29b-41d4-a716-446655440000",
+          sourceType: "repo_audit",
+          signalKind: "complexity",
+          location: { filePath: "a.js" },
+          severityHint: "critical",
+          timestamp: "2024-06-03T12:00:00Z",
+        }]));
+        // The stub attestation lets a gh call reach the marker; every row must exit 2
+        // before the stub is reached. For verify-fixer-disposition.mjs, judge-pass.mjs and
+        // ui-review-submit.mjs, main's entry function fails at its --fixer-plan file read,
+        // its --judge-plan requirement (verifyJudgeDelivery), or its --summary-file read,
+        // each exiting 1 before the stub, so the exit-2 assertion still detects a missing
+        // preflight for a different reason.
+        const env = {
+          ...process.env,
+          PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`,
+          DEVLOOPS_GH_CALL_MARKER: marker,
+          DEV_LOOPS_GH_STUB: "1",
+        };
         const { code, stderr } = await runNode(path.join(scriptsRoot, relPath), [...buildArgs(fixtureDir), ...extra], { cwd: fixtureDir, env });
         assert.equal(code, 2, stderr);
         assert.equal(existsSync(marker), false, "the preflight must run before the first gh call");
