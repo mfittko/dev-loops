@@ -1176,9 +1176,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // success emit runs after the persist, so guarding here (rather than around
   // each earlier finish call, all of which run before the persist) is the one
   // complete seam.
-  // Every other gate artifact (write-gate-context.mjs) persists pr as a number; flagValue("pr") above
-  // stays a string for --pr validation, so the emit-plan's own pr field is converted here, at the one
-  // point the value is known valid (buildGateContextPath above already parsed it as a positive integer).
+  // Every gate artifact persists pr as a number, like write-gate-context.mjs.
   const payload = { ok: true, gate, headSha, repo, pr: Number(pr), pending: pendingOnly, roundId, count: emitted.length, maxConcurrent, ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? { unitBound } : {}), units: emitted };
   if (preApprovalVerificationId) payload.preApprovalVerificationId = preApprovalVerificationId;
   if (retiredRound) payload.retiredRound = retiredRound;

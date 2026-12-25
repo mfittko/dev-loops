@@ -2502,8 +2502,7 @@ test("draft verification plans both member angles and closes only after fresh co
     "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
     "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
   };
-  // wrong-repo-plan/wrong-pr-plan/wrong-head-plan (AC3): a dispatch plan of another PR, repository, head
-  // or round still refuses — "older-emission" above already covers the round case.
+  // A dispatch plan of another PR, repository, head or round still refuses — "older-emission" above already covers the round case.
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions", "wrong-repo-plan", "wrong-pr-plan", "wrong-head-plan"];
   for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", "string-pr", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const original = root.comments.nodes[0].body;
@@ -2601,12 +2600,11 @@ test("draft verification plans both member angles and closes only after fresh co
       const receipt = JSON.parse(await readSealed(receiptPath));
       await writeFile(path.resolve(repoRoot, buildGateEmitPlanPath({ ...scope, gate: "review" })), JSON.stringify({
         ...scope,
-        // AC3: the plan's own repo/pr/headSha fields (not its file path, which stays at the real
-        // scope so the reader finds it) carry another identity; a string pr at the SAME identity
-        // ("string-pr") still accepts — the one tolerant comparison this fix adds.
+        // The plan's own repo/pr/headSha fields (not its file path, which stays at the real scope so the
+        // reader finds it) carry another identity; a string pr at the same identity ("string-pr") still accepts.
         ...(mode === "wrong-repo-plan" ? { repo: "other/repo" } : {}),
         ...(mode === "wrong-pr-plan" ? { pr: PR + 1 } : {}),
-        ...(mode === "string-pr" ? { pr: String(PR) } : {}),
+        ...(mode === "string-pr" ? { pr: "042" } : {}),
         ...(mode === "wrong-head-plan" ? { headSha: "f".repeat(40) } : {}),
         gate: "review", roundId: mode === "older-emission" ? "newer-round" : evidence.roundIdentity.roundId,
         ...(mode === "standalone-review" ? {} : { preApprovalVerificationId: receipt.id }),
@@ -2645,10 +2643,8 @@ test("draft verification plans both member angles and closes only after fresh co
   }
 });
 
-// AC2 (#4555): verify-pre-approval-acts must accept the "review" gate dispatch
-// plan the real emit-fanout-dispatch.mjs writes. Every earlier test above
-// hand-writes that plan file, which hid the emitter's own string `pr` (fixed
-// alongside this test) from ever reaching this reader.
+// verify-pre-approval-acts must accept the "review" gate dispatch plan the real
+// emit-fanout-dispatch.mjs writes, not only a hand-written fixture.
 test("verify-pre-approval-acts closes a fixed thread using the plan emit-fanout-dispatch.mjs itself wrote", async () => {
   const angle = "threat-model";
   const olderHead = "a".repeat(40);
@@ -2710,8 +2706,8 @@ test("verify-pre-approval-acts closes a fixed thread using the plan emit-fanout-
     assert.equal(emitStatus, 0);
     const planPath = buildGateEmitPlanPath({ ...scope, gate: "review", tmpRoot });
     const dispatchPlan = JSON.parse(await readFile(planPath, "utf8"));
-    // AC1: the real emitter's own plan carries a numeric pr, in the written file.
-    assert.equal(typeof dispatchPlan.pr, "number", "the real emitter writes a numeric pr (AC1)");
+    // The real emitter's own plan carries a numeric pr, in the written file.
+    assert.equal(typeof dispatchPlan.pr, "number", "the real emitter writes a numeric pr");
     const unit = dispatchPlan.units.find((u) => u.angles.includes(angle));
     assert.ok(unit, "the emitted plan carries a unit for the verified angle");
     const ledgerDoc = makeLedger({

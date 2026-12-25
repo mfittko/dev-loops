@@ -727,11 +727,8 @@ async function readVerificationEvidence(target, ledger, repoRoot) {
     .then((texts) => texts.map((text) => JSON.parse(text)))
     .catch((cause) => { throw new Error(error, { cause }); });
   const matches = (artifact) => artifact?.repo === target.repo && artifact.pr === target.pr && artifact.headSha === target.headSha;
-  // The dispatch plan is the one gate artifact an older emitter wrote pr as a string to (now fixed to write a
-  // number); a plan written at the current head stays usable without a new review round, so its pr check alone
-  // compares by value rather than by strict identity. The receipt (write-gate-context.mjs) always wrote pr as a
-  // number, so it keeps the strict check above.
-  const dispatchMatches = (artifact) => artifact?.repo === target.repo && String(artifact.pr) === String(target.pr) && artifact.headSha === target.headSha;
+  // The dispatch plan's pr may be a non-canonical numeric string, so this check alone compares by numeric value.
+  const dispatchMatches = (artifact) => artifact?.repo === target.repo && Number(artifact.pr) === target.pr && artifact.headSha === target.headSha;
   if (!matches(receipt) || !dispatchMatches(dispatch) || dispatch.gate !== "review" || !receipt.id
       || dispatch.preApprovalVerificationId !== receipt.id || dispatch.roundId !== ledger.roundIdentity.roundId
       || receipt.prBodySha256 !== ledger.prBodySha256 || !Array.isArray(receipt.threads) || !Array.isArray(dispatch.units)) {

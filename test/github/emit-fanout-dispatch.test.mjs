@@ -1464,7 +1464,7 @@ test("a successful run persists the keyed emit-plan artifact with the full resul
     );
     assert.equal(result.status, 0, result.stderr);
     const stdoutPayload = JSON.parse(result.stdout);
-    // AC1 (#4555): the type is numeric in the stdout output too, not only the persisted file.
+    // The pr type is numeric in the stdout output too, not only the persisted file.
     assert.equal(typeof stdoutPayload.pr, "number");
     const tmpRoot = path.join(tmpDir, "tmp");
     const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot });
@@ -1473,7 +1473,7 @@ test("a successful run persists the keyed emit-plan artifact with the full resul
     assert.equal(persisted.gate, GATE);
     assert.equal(persisted.headSha, HEAD_SHA);
     assert.equal(persisted.repo, REPO);
-    // AC1 (#4555): the persisted plan's own pr is a number, like every other gate artifact.
+    // The persisted plan's own pr is a number, like every other gate artifact.
     assert.equal(persisted.pr, Number(PR));
     assert.equal(typeof persisted.pr, "number");
     assert.equal(persisted.pending, false);
