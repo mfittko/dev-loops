@@ -315,7 +315,7 @@ this rule by ID.
 `WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`. An edit of the merge wrapper `scripts/github/merge-pr.mjs` follows the same hand-off and commit route.
 
 <!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->
-`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
+`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a dev-loops script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
 Each Bash call may start in another checkout, and the working directory does
 not persist between calls. A standalone `cd <checkout>` call followed by a
 separate `dev-loops-run` call therefore runs the scripts of whichever checkout
@@ -325,6 +325,14 @@ dev-loops source checkout, and runs the script with cwd `<checkout>`. A dispatch
 dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
 [Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
 reviewer-specific rule and cites this one.
+
+The launcher is for dev-loops scripts only. A relative path selects a dev-loops
+script, also when the other repository holds a file with the same name. Run a
+script of another repository through its package script or test runner, with the
+directory option of its package manager in the `=` form, for example
+`pnpm --dir=<checkout> run <name>`. When neither runs the script, add a package
+script if your order covers `package.json`. Otherwise name the missing entry in
+your report and continue.
 
 ## Create or reuse flow
 

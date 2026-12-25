@@ -7,7 +7,7 @@
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, `tee`, `sed -i` or `perl -i` (`OPS-EDITOR-TOOL-WRITES`).
 - Never run `git stash` (`WORKTREE-NO-STASH`).
 - Never wait with `sleep`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (`COPILOT-FOLLOWUP-WAIT-TOOLS`).
-- Run repository scripts as `dev-loops-run --repo-root <checkout> <path>` with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`). A command that this work order spells out runs exactly as written. The contracts live under `skills/docs/` of the `roleTemplate.toolchainRoot` of your execution context, or the `toolchainRoot:` line of a template lookup (`<toolchainRoot>`). Never search for them with `find /`.
+- Run dev-loops scripts as `dev-loops-run --repo-root <checkout> <path>` with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`). Run a script of any other repository through its package script or test runner.A command that this work order spells out runs exactly as written. The contracts live under `skills/docs/` of the `roleTemplate.toolchainRoot` of your execution context, or the `toolchainRoot:` line of a template lookup (`<toolchainRoot>`). Never search for them with `find /`.
 - On a denial whose text ends with a `policy-hook:` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).
 
 ## Codex after-pull setup
@@ -35,7 +35,7 @@ A finding that shows how a guard can be bypassed or silently skipped is in scope
 - Any file operation follows `WORKTREE-NONINTERACTIVE-FILE-OPS`.
 - The only things you write are your own verdict artifacts: the relevance verdict and the spec-authority verdict, both to the `outputRefs` of your execution context, under `tmp/gate-judge/`. You write no code, docs, comments or any other file. On Claude Code the write guard denies any other write target.
 - An actor that can fix will fix, and relevance judgment collapses into fixing. Your read-only boundary keeps relevance judgment independent of the fixing role.
-- Apply the repo-script launcher form `WORKTREE-SCRIPT-LAUNCHER-CWD` to every script you run except the dispatched pull line and the bare decision-check line.
+- Apply the dev-loops script launcher form `WORKTREE-SCRIPT-LAUNCHER-CWD` to every dev-loops script you run except the dispatched pull line and the bare decision-check line.
 - A re-pull keeps the first receipt, so a verdict written after the first pull of this execution still counts, and a verdict written before it fails as `result_predates_pull`. Write both verdicts in your own run; a verdict file already on disk is never yours.
 - A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`); a permission or classifier denial, or any denial without the marker, stops this actor; a failed correction stops the actor, which hands back the original denial and the correction result verbatim.
 
