@@ -464,6 +464,36 @@ test("a word with many brace groups is decided fast and fails closed", async () 
   });
 });
 
+test("the brace limit alone does not deny a segment without a gh token", async () => {
+  await withManagedRepo(async (root) => {
+    const perl = `perl -0pi -e 's/x/${"{a,b}".repeat(30)}/' a.tsx`;
+    const shapes = "\\`{id:string,name:string,count:number}\\` ".repeat(5);
+    for (const command of [
+      perl,
+      `${perl} && gh pr list`,
+      `dev-loops-run scripts/github/edit-issue.mjs --repo o/r --issue 5 --body "${shapes}"`,
+    ]) {
+      const { decision, reason } = bash(root, command, undefined);
+      assert.equal(decision, "allow", `${command}: ${reason}`);
+    }
+    // The same segment with a gh token stays denied.
+    const { decision, reason } = bash(root, `gh pr view ${"{a,b}".repeat(30)}`, undefined);
+    assert.equal(decision, "deny");
+    assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/);
+  });
+});
+
+test("a gh user lookup and a launcher body-file write pass in one command in both orders", async () => {
+  await withManagedRepo(async (root) => {
+    const lookup = "gh api user --jq .login";
+    const write = "dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md";
+    for (const command of [`${lookup} && ${write}`, `${write} && ${lookup}`]) {
+      const { decision, reason } = bash(root, command, undefined);
+      assert.equal(decision, "allow", `${command}: ${reason}`);
+    }
+  });
+});
+
 test("a quoted body-write word inside a command substitution still denies", async () => {
   await withManagedRepo(async (root) => {
     for (const command of [
