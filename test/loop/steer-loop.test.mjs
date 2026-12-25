@@ -676,7 +676,7 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
     const emptyThreads = JSON.stringify({
       data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
     });
-    const { env } = await writeGhStub(dir, [
+    const { env, ghLogPath } = await writeGhStubHelper(dir, [
       {
         assertArgs: ["pr", "view", "55", "--repo", "owner/repo"],
         stdout: JSON.stringify({
@@ -714,7 +714,8 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
         assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],
         stdout: '[]\n',
       },
-    ]);
+    // The stub logs a call past the last entry only when the last entry repeats.
+    ], { logCalls: true, repeatLastOnOverflow: true });
 
     await runSubmit([
       "--repo", "owner/repo",
@@ -737,6 +738,9 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
     assert.match(output.acknowledgement.readbackPath.steeringStatus, /node scripts\/loop\/steer-loop\.mjs status --repo "owner\/repo" --pr "55" --state-file/);
     assert.equal(output.steeringState.queuedEvents.length, 1);
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
+    const ghLog = await readFile(ghLogPath, "utf8");
+    assert.match(ghLog, /requested_reviewers/);
+    assert.doesNotMatch(ghLog, /timeline/);
   });
 });
 
