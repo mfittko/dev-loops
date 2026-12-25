@@ -116,6 +116,13 @@ test("exits 1 on a parser flag that --help does not name, and passes when it doe
   assert.equal(good.code, 0, good.output);
 });
 
+test("reports no undocumented flag for a script that calls parseArgs and then fails", () => {
+  const source = 'import { parseArgs } from "node:util";\nparseArgs({ options: { pr: { type: "string" } }, strict: false });\nprocess.exitCode = 3;\n';
+  const { output } = lint(fixture({ "scripts/github/a.mjs": source }));
+  assert.match(output, /scripts\/github\/a\.mjs: help-exit:/);
+  assert.doesNotMatch(output, /undocumented-flag/);
+});
+
 test("the sweep runs every routed script", () => {
   const swept = new Set(listHelpScripts({ root: fileURLToPath(new URL("../../", import.meta.url)) }));
   const routed = Object.values(SUBCOMMAND_ROUTES).flatMap((subs) => Object.values(subs));

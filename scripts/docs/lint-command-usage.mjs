@@ -88,9 +88,12 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
     if (result.error || result.status !== 0) failures.push(["help-exit", `--help exited ${result.error?.message ?? result.status ?? result.signal}`]);
     else if (!(result.stdout.split("\n")[0] ?? "").startsWith("Usage:")) failures.push(["usage-line", "the first stdout line does not start with `Usage:`"]);
   }
-  const named = new Set((result.stdout ?? "").match(/--[A-Za-z0-9][\w-]*/g));
-  for (const name of new Set(readFileSync(optionLog, "utf8").split("\n"))) {
-    if (name && name !== "help" && !named.has(`--${name}`)) failures.push(["undocumented-flag", `the parser declares --${name} and --help does not name it`, "Recovery: name the flag in the usage text, or remove it from the parser."]);
+  // A failed run prints no full help text, so its flags are not comparable.
+  if (!result.error && result.status === 0) {
+    const named = new Set(result.stdout.match(/--[A-Za-z0-9][\w-]*/g));
+    for (const name of new Set(readFileSync(optionLog, "utf8").split("\n"))) {
+      if (name && name !== "help" && !named.has(`--${name}`)) failures.push(["undocumented-flag", `the parser declares --${name} and --help does not name it`, "Recovery: name the flag in the usage text, or remove it from the parser."]);
+    }
   }
   if (readFileSync(ghLog, "utf8").trim()) failures.push(["gh-call", "--help called `gh`"]);
   if (gitStatus(root) !== before) failures.push(["git-status", "--help changed `git status --porcelain`"]);
