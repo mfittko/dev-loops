@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([PR 3703](https://github.com/mfittko/dev-loops/pull/3703)): the code of this record is deleted (operator decision of 2026-12-24, [issue 4495](https://github.com/mfittko/dev-loops/issues/4495)).
+
 Accepted — 2026-10-15 ([implementation commit](https://github.com/mfittko/dev-loops/commit/3bd692da0cfd9d12d16ae102a82886bc8e602357)) <!-- secret-scan:allow public implementation commit URL, verified Git object; not a credential -->
 
 ## Context

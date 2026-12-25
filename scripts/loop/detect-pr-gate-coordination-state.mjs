@@ -1105,8 +1105,8 @@ async function countUnresolvedGateThreadsOf(payloads, runtime) {
 const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
 
 // GATE-EXEC-THREAD-DISPOSITION: true when at least one gate-authored thread is open and every one is a judge-act code thread whose
-// recording round ran at a head other than the current head, read from the ledgers of the gate whose round the route runs (the
-// same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
+// recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
+// the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
 // but whose verdict is not yet posted does not block the route, so the poster can enter the gate.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-09-21 ([PR 2326](https://github.com/mfittko/dev-loops/pull/2326)); verification ownership superseded by [0105](0105-targeted-validation-and-full-run-authority.md), while the tracked-file edit boundary remains operative
+Accepted — 2026-09-21 ([PR 2326](https://github.com/mfittko/dev-loops/pull/2326))
+
+Amended by [0105](./0105-targeted-validation-and-full-run-authority.md): verification ownership. Workers run targeted checks, and a local full-repository run goes only through `dev-loops gate resolve-validation`. The tracked-file edit boundary stays in force.
 
 ## Context
 

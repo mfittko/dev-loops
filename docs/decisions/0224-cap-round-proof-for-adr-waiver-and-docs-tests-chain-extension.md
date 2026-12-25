@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+Superseded by [ADR 0324](./0324-draft-cap-two-and-scoped-draft-exit.md) — 2026-11-30 ([PR 3698](https://github.com/mfittko/dev-loops/pull/3698)), slice 2 of issue 3461: the code of this record is deleted.
 
 Accepted, 2026-11-01 ([issue 3010](https://github.com/mfittko/dev-loops/issues/3010)).
 
