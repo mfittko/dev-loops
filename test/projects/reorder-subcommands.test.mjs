@@ -742,13 +742,21 @@ describe("queue reorder by-priority — sort (#4484)", () => {
     // re-resolves it by number (#4484 pre-PR finding 1) it has moved to
     // another column — the shared mixed-Status-column guard in
     // executeReorder must still fire before any write.
+    let mutationCalls = 0;
+    const child = byPriorityRunChild({ items, refStatusOverrides: { I1: "In Progress" } });
+    const counting = async (...a) => {
+      const q = a[1].find((x) => x.startsWith("query=")) ?? "";
+      if (q.includes("updateProjectV2ItemPosition")) mutationCalls += 1;
+      return child(...a);
+    };
     const { code, err } = await runReorderCliCaptured(
       ["by-priority", "--repo", "o/r", "--project", "7"],
-      byPriorityRunChild({ items, refStatusOverrides: { I1: "In Progress" } }),
+      counting,
     );
     assert.equal(code, 1);
     const parsed = JSON.parse(err);
     assert.equal(parsed.code, "INVALID_MIXED_STATUS");
+    assert.equal(mutationCalls, 0);
   });
 
   it("a second run after a completed sort records zero position mutations", async () => {
