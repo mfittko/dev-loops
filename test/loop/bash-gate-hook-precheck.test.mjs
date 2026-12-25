@@ -309,6 +309,8 @@ test("non-body writes and reads remain allowed", async () => {
       "gh api graphql -F query=@q.graphql",
       // The brace limit alone denies nothing in a segment without a `gh` token.
       `perl -0pi -e 's/x/${"{a,b}".repeat(30)}/' a.tsx`,
+      // A `gh` read in another segment does not bring the limit back.
+      `perl -0pi -e 's/x/${"{a,b}".repeat(30)}/' a.tsx && gh pr list`,
       `dev-loops-run scripts/github/edit-issue.mjs --repo o/r --issue 5 --body "${"\\`{id:string,name:string,count:number}\\` ".repeat(5)}"`,
       "gh api user --jq .login && dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md",
       "dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md && gh api user --jq .login",
@@ -449,11 +451,14 @@ test("a word with many brace groups is decided fast and fails closed", async () 
       `echo ${"{a,b}".repeat(30)}; git stash`,
       `gh api repos/o/r/issues/5/comments -f body='${json}'`,
       `gh pr ed{it,x}${"{,}".repeat(7)} 5 --body x`,
+      // No readable `gh`: strings nested past the depth bound deny on their own.
+      `eval "${DEEP_STRING.replace(/[\\"$`]/g, "\\$&")}"`,
     ]) {
       const started = Date.now();
       const { decision, reason } = bash(root, command, undefined);
       assert.equal(decision, "deny", command);
       if (command.startsWith("gh api")) assert.match(reason, /^OPERATOR-OWNED-LINE/, command);
+      if (command.startsWith("eval ")) assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/, command);
       if (command.startsWith("gh pr ed{")) assert.match(reason, /launcher command read it/, "an over-cap deny names a usable exit");
       assert.ok(Date.now() - started < 10000, `${command.slice(0, 40)} must decide quickly`);
     }
