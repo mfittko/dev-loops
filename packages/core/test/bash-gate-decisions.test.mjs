@@ -850,10 +850,23 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
-test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+test("a redirection, a -- word or a trailing slash beside the literal recorder words keeps the recorder deny", () => {
   for (const command of [
     "dev-loops-run cli/index.mjs 2>&1 decision record",
+    "dev-loops-run cli/index.mjs 2> err.log decision record",
+    "dev-loops >out 2>&1 decision record",
     "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+    "node cli/index.mjs/ decision record",
+    "node cli/index.mjs/. decision record",
+    "node cli/index.mjs>out decision record",
+    "node cli/index.mjs<in decision record",
+    "node cli/index.mjs>> out decision record",
+    "node cli/index.mjs&>out decision record",
+    "dev-loops>out decision record",
+    "npm exec dev-loops -- decision record",
+    "node cli/index.mjs > -- decision record",
+    "dev-loops decision record>out",
+    "node scripts/github/record-operator-decision.mjs>out",
   ]) {
     for (const role of [null, "developer"]) {
       const decision = decideBashGateDeny({ ...BASE, role, command });
@@ -1319,6 +1332,21 @@ test("the nested-run matcher is case-sensitive", () => {
 test("a read-only grep that quotes launcher words passes for every actor", () => {
   const command = `grep -n "dev-loops-run\\|node scripts\\|cli/index.mjs" skills/docs/x.md`;
   for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, role ?? "main");
+});
+
+test("`decision record` that does not directly follow a launcher or entrypoint word is no recorder spelling", () => {
+  for (const command of [
+    `dev-loops-run cli/index.mjs issue create --title "ADR: decision record for X"`,
+    `dev-loops issue create --title "decision record"`,
+    "node /w/cli/index.mjs pr create --body-file b.md decision record",
+    "dev-loops-run scripts/x.mjs --note decision record",
+    `dev-loops-run cli/index.mjs issue create --body "run decision record later"`,
+  ]) {
+    assert.equal(classifyDecisionRecorderCommand(command), null, command);
+    for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, command);
+  }
+  // Adjacency is judged at every position, so an earlier mention does not hide a later call in the same segment.
+  assert.ok(classifyDecisionRecorderCommand("echo decision record dev-loops decision record"));
 });
 
 test("an inline-code runner command is not classified as the recorder", () => {
