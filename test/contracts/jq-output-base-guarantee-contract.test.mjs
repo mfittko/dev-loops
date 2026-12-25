@@ -466,10 +466,12 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         // refuses an unstubbed gh call in test mode; the stub attestation skips both so
         // most unfixed commands reach the stub and set the marker. For
         // verify-fixer-disposition.mjs, judge-pass.mjs and ui-review-submit.mjs, main's
-        // own argument parsing fails on the missing --fixer-plan/--judge-plan/--summary-file
-        // fixture before either the fix or the stub is reached, so the marker assertion
-        // passes on an unfixed main for a different reason: the exit-2 assertion still
-        // detects the gap (a file-read or argument error exits 1, not 2).
+        // entry function fails at its --fixer-plan file read, its --judge-plan requirement
+        // (verifyJudgeDelivery), or its --summary-file read, each exiting 1, before either
+        // the fix or the stub is reached, so the marker assertion passes on an unfixed main
+        // for a different reason: the exit-2 assertion still detects the gap. (On main,
+        // verify-fixer-disposition.mjs --fields already exits 2, reaching its own existing
+        // check before the --fixer-plan read.)
         const env = {
           ...process.env,
           PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`,
