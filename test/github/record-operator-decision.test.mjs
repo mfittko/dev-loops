@@ -171,12 +171,18 @@ test("Pi (no CLAUDECODE=1) refuses with harness_without_permission_prompt; Claud
   });
 });
 
-test("parse: the other three kinds are not yet supported; unknown kinds and a missing number fail", () => {
+test("parse: unknown kinds, the three dropped kinds included, and a missing number fail", async () => {
   const base = ["--repo", "o/n", "--target", "pr", "7", "--operator-answer-file", "a", "--body-file", "b"];
-  for (const kind of ["approve-merge", "adr-allow", "copilot-disposition"]) {
-    assert.throws(() => parseRecordCliArgs([...base, "--kind", kind]), /not yet supported/);
+  const stub = makeGhStub(live({ state: "OPEN", headRefOid: HEAD }));
+  for (const kind of ["approve-merge", "adr-allow", "copilot-disposition", "bogus"]) {
+    assert.throws(() => parseRecordCliArgs([...base, "--kind", kind]), /--kind must be one of accept, exempt, defer; got/);
+    const refused = await recordDecision({ ...parseRecordCliArgs([...base, "--kind", "accept"]), kind }, { env: CLAUDE, run: stub.run });
+    assert.equal(refused.reason, "kind_unsupported");
+    const err = [];
+    assert.equal(await runCli([...base, "--kind", kind], { env: CLAUDE, stdout: { write: () => {} }, stderr: { write: (s) => err.push(s) } }), 1);
+    assert.match(err.join(""), /--kind must be one of accept, exempt, defer; got/);
   }
-  assert.throws(() => parseRecordCliArgs([...base, "--kind", "bogus"]), /--kind must be/);
+  assert.equal(stub.calls.length, 0);
   assert.throws(() => parseRecordCliArgs(["--repo", "o/n", "--target", "pr", "--kind", "accept", "--operator-answer-file", "a", "--body-file", "b"]), /requires/);
   assert.equal(parseRecordCliArgs([...base, "--kind", "accept"]).number, 7);
 });
