@@ -307,7 +307,7 @@ Config is validated at runtime by Zod schemas (`packages/core/src/config/config.
 
 Current Phase 3+ contract:
 - Node runtime floor: `>=24` (from `package.json`)
-- Pi host expectations are documented from current peer dependencies rather than a tested pinned Pi version range
+- the supported Pi and `pi-subagents` versions are listed under [Requirements](../README.md#requirements) in the root `README.md`
 - the extension is source-loaded from `./extension/index.ts` through `package.json` `pi.extensions`
 - the package exposes `skills` through `package.json` `pi.skills` for install-based global skill loading
 - the shell CLI is exposed through `package.json` `bin.dev-loops`
