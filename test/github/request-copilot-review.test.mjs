@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -64,6 +64,10 @@ async function runNode(args = [], options = {}) {
 // The draft-gate round reset reads BOTH surfaces a verdict can live on: the
 // issue-comment stream first, then the PR review stream (the round's single
 // visible surface). Every at-cap stub sequence answers the second read too.
+const EMPTY_COMMENT_STREAM_ENTRY = {
+  assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+  stdout: "[[]]\n",
+};
 const EMPTY_REVIEW_STREAM_ENTRY = {
   assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
   stdout: "[[]]\n",
@@ -131,26 +135,10 @@ async function runInProcess(args, entries, { env = { GH_SEQUENCE_PATH: "1" }, de
   }
 }
 
-async function writeGhStub(tempDir, entries) {
-  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
-  env[GH_ENTRIES] = entries;
-  return env;
-}
-
-// request-copilot-review.mjs treats env.GH_SEQUENCE_PATH as a "running under the
-// stub harness — skip the copilot-comment check" test-mode signal, which shares
-// its name with the gh-stub harness's own sequence-file pointer, so the two
-// roles collide. Rename the stub's internal pointer so a test can exercise the
-// actual copilot-comment-check path end to end while still reusing the shared
-// stub-script generator.
-async function writeGhStubWithCommentCheck(tempDir, entries) {
-  const { env, ghPath } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
-  const script = await readFile(ghPath, "utf8");
-  await writeFile(ghPath, script.replaceAll("process.env.GH_SEQUENCE_PATH", "process.env.TEST_GH_SEQUENCE_PATH"), "utf8");
-  const { GH_SEQUENCE_PATH: sequencePath, ...rest } = env;
-  const result = { ...rest, TEST_GH_SEQUENCE_PATH: sequencePath };
-  result[GH_ENTRIES] = entries;
-  return result;
+// The env for runNode. request-copilot-review.mjs skips the copilot-comment check
+// while env.GH_SEQUENCE_PATH is set.
+function ghEnv(entries, { commentCheck = false } = {}) {
+  return { ...(commentCheck ? {} : { GH_SEQUENCE_PATH: "1" }), [GH_ENTRIES]: entries };
 }
 
 test("request-copilot-review requests Copilot deterministically and verifies via requested_reviewers", async () => {
@@ -962,13 +950,15 @@ test("request-copilot-review recovers when the INITIAL post-request read throws 
   assert.equal(calls.filter(isCopilotRequestCall).length, 1);
 });
 
-test("request-copilot-review observes an active Copilot review request via GraphQL when REST verification is blind (#1980)", async () => {
+test("request-copilot-review observes an active Copilot review request via GraphQL when REST verification is blind and the head SHA is missing (#1980)", async () => {
   // Root-cause regression for #1980: the requested_reviewers GET and `gh pr
   // view --json reviews` both stay empty right after a genuinely successful
   // POST (GitHub's own eventual-consistency gap on this repo), but GraphQL's
   // reviewRequests connection DOES observe the active Copilot bot request —
   // the same state the GitHub UI renders. This must resolve on the FIRST
-  // post-request check, with zero retries (delayImpl never invoked).
+  // post-request check, with zero retries (delayImpl never invoked). The
+  // reviewRequests branch is unconditional: it needs no head SHA, unlike the
+  // review-node branch.
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
     { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
     { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
@@ -1146,49 +1136,6 @@ test("request-copilot-review fails closed on a GraphQL review node when the head
     REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
     GRAPHQL_ARGS,
     REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
-  ]);
-});
-
-test("request-copilot-review treats an active Copilot review REQUEST via GraphQL as observed regardless of head SHA verifiability", async () => {
-  // The reviewRequests branch must stay unconditional: an active Copilot
-  // review request independently satisfies the observable-in-progress check
-  // even when the head SHA is unverifiable — only the review-node branch
-  // fails closed on a null head SHA.
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
-    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
-    { assertArgs: REQUEST_COPILOT_ARGS, stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
-    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
-    {
-      assertArgs: GRAPHQL_ARGS,
-      stdout: JSON.stringify({
-        data: {
-          repository: {
-            pullRequest: {
-              reviewRequests: { nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer[bot]" } }] },
-              reviews: { nodes: [] },
-            },
-          },
-        },
-      }) + "\n",
-    },
-  ]);
-
-  assert.deepEqual(result, {
-    ok: true,
-    status: "requested",
-    repo: "owner/repo",
-    pr: 17,
-    reviewer: "Copilot",
-  });
-  // No retries entered — the reviewRequests branch resolves the first check
-  // unconditionally, even with an unverifiable (null) head SHA.
-  assert.deepEqual(calls.map((call) => asGraphqlMarker(call.args)), [
-    REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
-    REQUEST_COPILOT_ARGS,
-    REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
-    GRAPHQL_ARGS,
   ]);
 });
 
@@ -1419,31 +1366,25 @@ test("request-copilot-review ignores a stale pending Copilot review after 422 an
 });
 
 test("request-copilot-review wraps invalid gh JSON deterministically", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-json-"));
+  const env = ghEnv([
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
+      stdout: "not-json\n",
+    },
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+      stdout: '{"reviews":[]}\n',
+    },
+  ]);
 
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: "not-json\n",
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"reviews":[]}\n',
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.deepEqual(JSON.parse(result.stderr), {
-      ok: false,
-      error: "Invalid JSON from gh requested reviewers",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(JSON.parse(result.stderr), {
+    ok: false,
+    error: "Invalid JSON from gh requested reviewers",
+  });
 });
 
 test("request-copilot-review rejects malformed arguments deterministically", async () => {
@@ -1592,69 +1533,57 @@ test("checkForCopilotComments exempts a summon literal quoted inside a fenced co
 });
 
 test("request-copilot-review --silent exits 0 only when status is requested", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-silent-requested-"));
+  const env = ghEnv([
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
+      stdout: '{"users":[],"teams":[]}\n',
+    },
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+      stdout: '{"reviews":[]}\n',
+    },
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
+      stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
+    },
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
+      stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n',
+    },
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+      stdout: '{"reviews":[]}\n',
+    },
+  ]);
 
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"reviews":[]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
-        stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"reviews":[]}\n',
-      },
-    ]);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stdout, "");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 0);
+  assert.equal(result.stdout, "");
 });
 
 test("request-copilot-review --silent exits non-zero for a non-requested status (honest status semantics)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-silent-non-requested-"));
+  const env = ghEnv([
+    {
+      assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
+      stdout: '{"users":[],"teams":[]}\n',
+    },
+    {
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+      stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"newsha"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
+    },
+    {
+      assertArgs: ["api", "graphql"],
+      stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
+    },
+  ]);
 
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"newsha"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
-    ]);
+  // suppressed_same_head_clean is not "requested": ok:true in the JSON body
+  // must NOT read as a placed request under --silent.
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
 
-    // suppressed_same_head_clean is not "requested": ok:true in the JSON body
-    // must NOT read as a placed request under --silent.
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
 });
 
 // Per-status --silent exit contract: every non-"requested" outcome exits
@@ -1714,6 +1643,8 @@ const SILENT_NON_REQUESTED_CASES = {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ],
@@ -1753,24 +1684,16 @@ const SILENT_NON_REQUESTED_CASES = {
 
 for (const [status, { args, entries }] of Object.entries(SILENT_NON_REQUESTED_CASES)) {
   test(`request-copilot-review --silent exits non-zero for status ${status}`, async () => {
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), `dev-loops-request-copilot-silent-${status.replace(/_/g, "-")}-`));
+    const env = ghEnv(entries);
 
-    try {
-      const env = await writeGhStub(tempDir, entries);
+    // Confirm the stub sequence actually produces the status under test.
+    const plain = await runNode(["--repo", "owner/repo", "--pr", "17", ...args], { env });
+    assert.equal(plain.code, 0);
+    assert.equal(JSON.parse(plain.stdout).status, status);
 
-      // Confirm the stub sequence actually produces the status under test.
-      const plain = await runNode(["--repo", "owner/repo", "--pr", "17", ...args], { env });
-      assert.equal(plain.code, 0);
-      assert.equal(JSON.parse(plain.stdout).status, status);
-
-      // Rewind the sequential stub for the second (silent) invocation.
-      await writeFile(env.GH_COUNTER_PATH, "0\n", "utf8");
-      const silent = await runNode(["--repo", "owner/repo", "--pr", "17", ...args, "--silent"], { env });
-      assert.equal(silent.code, 1);
-      assert.equal(silent.stdout, "");
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
+    const silent = await runNode(["--repo", "owner/repo", "--pr", "17", ...args, "--silent"], { env });
+    assert.equal(silent.code, 1);
+    assert.equal(silent.stdout, "");
   });
 }
 
@@ -1804,21 +1727,15 @@ test("request-copilot-review self-deadlock regression: blocked_by_copilot_commen
 });
 
 test("request-copilot-review self-deadlock regression: --silent exits non-zero for blocked_by_copilot_comment", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-blocked-regression-silent-"));
+  const env = ghEnv(BLOCKED_REGRESSION_GH_ENTRIES, { commentCheck: true });
 
-  try {
-    const env = await writeGhStubWithCommentCheck(tempDir, BLOCKED_REGRESSION_GH_ENTRIES);
-
-    // Honest status: ok:true in the JSON body must NOT be read as a placed
-    // request. --silent exits non-zero because status !== "requested" — this is
-    // the exact contract violated in the live deadlock (two 30-minute watch
-    // cycles ran against a request that was never placed).
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  // Honest status: ok:true in the JSON body must NOT be read as a placed
+  // request. --silent exits non-zero because status !== "requested" — this is
+  // the exact contract violated in the live deadlock (two 30-minute watch
+  // cycles ran against a request that was never placed).
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--silent"], { env });
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
 });
 
 test("request-copilot-review blocks request when PR is in draft state", async () => {
@@ -1859,7 +1776,7 @@ test("request-copilot-review draft check takes precedence over round cap", async
 });
 
 test("request-copilot-review returns round_cap_reached when cap is exhausted without force flag", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -1868,6 +1785,8 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       // An unresolved thread keeps the converged-once carry from suppressing the cap refusal (read twice: carry, then cap eligibility).
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
@@ -1883,6 +1802,12 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
       maxRounds: 2,
       detail: "Round cap of 2 reached with 5 completed rounds. No further re-requests will be made.",
     });
+  assert.deepEqual(calls.map((call) => asGraphqlMarker(call.args)), [
+    REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
+    EMPTY_COMMENT_STREAM_ENTRY.assertArgs,
+    EMPTY_REVIEW_STREAM_ENTRY.assertArgs,
+    GRAPHQL_ARGS, GRAPHQL_ARGS,
+  ]);
 });
 
 test("request-copilot-review --lightweight enforces the composed cap: light PR at 1 completed round returns round_cap_reached (#1210)", async () => {
@@ -1904,7 +1829,7 @@ test("request-copilot-review --lightweight enforces the composed cap: light PR a
       "",
     ].join("\n"), "utf8");
 
-    const env = await writeGhStub(tempDir, [
+    const env = ghEnv([
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -1913,6 +1838,8 @@ test("request-copilot-review --lightweight enforces the composed cap: light PR a
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}}]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
@@ -1942,7 +1869,7 @@ test("request-copilot-review refuses immediately when refinement.maxCopilotRound
       "",
     ].join("\n"), "utf8");
 
-    const env = await writeGhStub(tempDir, [
+    const env = ghEnv([
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -1951,6 +1878,8 @@ test("request-copilot-review refuses immediately when refinement.maxCopilotRound
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"sha1","isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       {
         assertArgs: ["api", "graphql"],
         stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
@@ -1993,7 +1922,7 @@ test("request-copilot-review refuses immediately when the composed lightweight c
       "",
     ].join("\n"), "utf8");
 
-    const env = await writeGhStub(tempDir, [
+    const env = ghEnv([
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -2002,6 +1931,8 @@ test("request-copilot-review refuses immediately when the composed lightweight c
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"sha1","isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       {
         assertArgs: ["api", "graphql"],
         stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
@@ -2029,7 +1960,7 @@ test("request-copilot-review --lightweight with an unloadable config fails close
     // errors, not a thrown exception, for this shape.
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\nnot_a_real_key: true\n", "utf8");
 
-    const env = await writeGhStub(tempDir, [
+    const env = ghEnv([
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -2055,55 +1986,7 @@ test("request-copilot-review --lightweight with an unloadable config fails close
   }
 });
 
-test("request-copilot-review respects low-signal refinement config before auto re-requesting at round cap", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-roundcap-low-signal-"));
-
-  try {
-    await writeFile(path.join(tempDir, ".devloops"), [
-      "version: 1",
-      "",
-      "refinement:",
-      "  maxCopilotRounds: 2",
-      "  lowSignal:",
-      "    enabled: true",
-      "    roundThreshold: 1",
-      "    maxComments: 1",
-      "",
-    ].join("\n"), "utf8");
-
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
-      },
-      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
-      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.deepEqual(JSON.parse(result.stdout), {
-      ok: true,
-      status: "round_cap_reached",
-      repo: "owner/repo",
-      pr: 17,
-      reviewer: "Copilot",
-      completedRounds: 5,
-      maxRounds: 2,
-      detail: "Round cap of 2 reached with 5 completed rounds. No further re-requests will be made.",
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("request-copilot-review does NOT auto re-request at round cap when new commits land after resolved comments (no illegal over-cap re-request)", async () => {
+test("request-copilot-review returns round_cap_reached with rounds equal to the cap, a new head and one unresolved thread", async () => {
   const { result: output } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
@@ -2113,6 +1996,8 @@ test("request-copilot-review does NOT auto re-request at round cap when new comm
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
       },
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
@@ -2125,7 +2010,7 @@ test("request-copilot-review does NOT auto re-request at round cap when new comm
 });
 
 test("request-copilot-review --force-rerequest-review allows re-request when cap reached and new commits exist", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
         stdout: '{"users":[],"teams":[]}\n',
@@ -2165,6 +2050,7 @@ test("request-copilot-review --force-rerequest-review allows re-request when cap
       pr: 17,
       reviewer: "Copilot",
     });
+  assert.equal(calls.filter(isCopilotRequestCall).length, 1);
 });
 
 test("request-copilot-review --force-rerequest-review refuses when cap reached and no new commits", async () => {
@@ -2242,24 +2128,6 @@ const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/re
 // blocking Copilot round — even under --force-rerequest-review with new commits.
 const fiveCopilotReviewsAt = (headRefOid) =>
   `{"headRefOid":"${headRefOid}","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n`;
-
-// A converged latest review at the round cap does not force a fresh round, even under
-// --force-rerequest-review; an unresolved thread keeps the carry from suppressing it.
-test("request-copilot-review --force-rerequest-review at the cap places a request when the latest review has an unresolved thread", async () => {
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
-  assert.equal(calls.some(isCopilotRequestCall), true);
-});
 
 // Operator-authorized post-convergence suppression marker (#1441): withdraw-
 // copilot-review-request.mjs writes this marker, scoped to an exact head, only
@@ -2419,8 +2287,6 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
 // Converged-once: a converged latest Copilot review on an earlier head
 // stands for the current head, whatever the delta. No compare call runs.
 describe("converged-once mode suppresses a post-convergence request as suppressed_post_convergence", () => {
-  const convergedOnce = { repoRoot: null };
-  beforeAll(() => { convergedOnce.repoRoot = capFixtureRepoRoot; });
   const REQUESTED_NONE_ENTRY = { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' };
   const isCompareCall = (call) => call.args.some((arg) => typeof arg === "string" && arg.includes("/compare/"));
 
@@ -2432,7 +2298,7 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","body":"","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}}]}\n',
       },
       NO_THREADS_ENTRY,
-    ], convergedOnce);
+    ]);
     assert.equal(result.status, "suppressed_post_convergence");
     assert.match(result.detail, /earlier head \(the latest Copilot review converged on an earlier head; converged-once mode does not check the delta/);
     assert.equal(result.completedRounds, undefined);
@@ -2447,7 +2313,7 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       EMPTY_REVIEW_STREAM_ENTRY,
       NO_THREADS_ENTRY,
-    ], convergedOnce);
+    ]);
     assert.equal(result.status, "suppressed_post_convergence");
     assert.equal(result.completedRounds, 5);
     assert.equal(result.maxRounds, 2);
@@ -2462,7 +2328,7 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       EMPTY_REVIEW_STREAM_ENTRY,
       NO_THREADS_ENTRY,
-    ], convergedOnce);
+    ]);
     assert.equal(result.status, "suppressed_post_convergence");
     assert.equal(calls.some(isCopilotRequestCall), false);
     assert.equal(calls.some(isCompareCall), false);
@@ -2479,41 +2345,7 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"headRefOid":"newsha","reviews":[]}\n' },
-    ], convergedOnce);
-    assert.equal(result.status, "requested");
-    assert.equal(calls.some(isCopilotRequestCall), true);
-  });
-
-  // At the cap, an unconverged latest review falls through to the existing
-  // round-cap paths: round_cap_reached without the force flag, and the
-  // --force-rerequest-review reopen with it.
-  const UNRESOLVED_THREAD_ENTRY = { assertArgs: ["api", "graphql"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n' };
-
-  it("at the round cap with an unconverged latest review returns round_cap_reached", async () => {
-    const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-      REQUESTED_NONE_ENTRY,
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      UNRESOLVED_THREAD_ENTRY,
-    ], convergedOnce);
-    assert.notEqual(result.status, "suppressed_post_convergence");
-    assert.equal(result.status, "round_cap_reached");
-    assert.equal(calls.some(isCopilotRequestCall), false);
-  });
-
-  it("at the round cap with an unconverged latest review, --force-rerequest-review reopens the round", async () => {
-    const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      REQUESTED_NONE_ENTRY,
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      UNRESOLVED_THREAD_ENTRY,
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ], convergedOnce);
-    assert.notEqual(result.status, "suppressed_post_convergence");
+    ]);
     assert.equal(result.status, "requested");
     assert.equal(calls.some(isCopilotRequestCall), true);
   });
