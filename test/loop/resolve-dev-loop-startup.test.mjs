@@ -1435,11 +1435,14 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
   }
 });
 
-test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR read fails", () => {
+test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR read fails", async () => {
   const tmp = stampRepoWithOrigin();
   try {
+    const ghStub = await writeGhStubHelper(tmp, [
+      { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
+    ]);
     assert.throws(
-      () => buildAutoResolvedInput({ pr: 999999, cwd: tmp }),
+      () => buildAutoResolvedInput({ pr: 999999, cwd: tmp, env: ghStub.env }),
       /PR #999999 could not be read.*fail closed/,
     );
   } finally {

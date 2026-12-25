@@ -38,8 +38,10 @@ test("an article path is not aliased onto a deck that shares its basename", () =
 
   // A deck basename used for an UNregistered article path must fail closed,
   // not be covered by the deck's registration.
-  const orphan = classifyRenderedArtifactPath("docs/articles/dev-loops-deep-dive-NEW.html");
-  // (sanity: distinct unregistered article)
+  const registeredDeck = classifyRenderedArtifactPath("docs/presentations/finding-the-flow.html");
+  assert.equal(registeredDeck.kind, "deck");
+  assert.equal(registeredDeck.registered, true);
+  const orphan = classifyRenderedArtifactPath("docs/articles/finding-the-flow.html");
   assert.equal(orphan.kind, "article");
   assert.equal(orphan.registered, false);
 });
