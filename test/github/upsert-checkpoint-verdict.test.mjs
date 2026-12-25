@@ -6772,6 +6772,9 @@ test("upsert-checkpoint-verdict refuses a withheld fanout_fanin verdict whose --
     ], { env });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /findings-ledger's provenance is missing mandatory angle\(s\): yagni, pr-description/);
+    // Issue 2526: another fan-in run cannot add an angle no reviewer covered, so the recovery reruns the round.
+    assert.match(result.stderr, /the ledger's provenance must record a per-angle entry for each; run the gate round again with each missing angle in it/);
+    assert.doesNotMatch(result.stderr, /--provenance/);
   }, { prefix: "dev-loops-upsert-withheld-missing-" });
 });
 
@@ -6827,6 +6830,9 @@ test("upsert-checkpoint-verdict fails closed on a withheld fanout_fanin verdict 
     ], { env });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /it is invalid \(provenance must be an object\)/);
+    // Issue 2526: the recovery reruns the round's fan-in and writer steps, never a hand-built provenance.
+    assert.match(result.stderr, /Rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then its gate write-findings-log command, or supply --findings-json\. If the emit plan is gone, run the gate round again\./);
+    assert.doesNotMatch(result.stderr, /--provenance/);
   }, { prefix: "dev-loops-upsert-withheld-no-provenance-" });
 });
 
