@@ -94,6 +94,13 @@ The plugin also ships the loop board, a read-only Claude Code pane over `dev-loo
 
 In the dev-loops source checkout, load the board with a `claude --plugin-dir .claude` session. In that session the checkout hooks and the plugin hooks both run, so each hook runs twice.
 
+The same mod also changes the label of each row in the built-in agent list. The rows show in every session that loads the plugin, without a command. In the dev-loops source checkout that is a `claude --plugin-dir .claude` session. Claude Code keeps drawing the agent name, the state and the running time. A Claude Code version without `AgentRow` shows its own labels. A label shows:
+
+- the PR and short SHA for a dispatch that names them, and otherwise the label of Claude Code;
+- the model, the context use in percent and the last token delta;
+- `ctx-high` at or above 80 % context use;
+- `idle` for a running agent whose last 4 token samples are equal.
+
 The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.
