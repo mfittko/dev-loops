@@ -1272,13 +1272,14 @@ test("a kill by name or pattern is denied for every role, a kill of a known proc
     'pkill -f "gate resolve-validation"', "killall node", "bash -c 'pkill -f x'", "timeout 5 pkill -f x", 'echo "$(pkill -f x)"',
     "pkill -TERM bun", "pkill -P 5558 worker", "pkill -P $(pgrep -f x)", "pkill -P $p", "pkill -v -P 5558",
     "pkill -TERM -P 5558", "(killall)", "env -S 'pkill -f x'", "echo `pkill x`", "PKILL x", "/usr/bin/killall node",
+    "( pkill -f x )", "( pkill -P 5558 worker )", 'pkill -P 5558 ")"',
   ]) {
     for (const role of [null, "developer", "gate-coordinator"]) {
       assert.equal(decideBashGateDeny({ ...BASE, role, command })?.ruleId, "OPS-NO-PATTERN-KILL", `${role}: ${command}`);
     }
   }
   for (const command of [
-    "kill 12345", "kill -TERM 12345 12346", "kill %1", "pkill -P 5558", "(pkill -P 5558)", "command -v pkill", 'rg -n "pkill" docs',
+    "kill 12345", "kill -TERM 12345 12346", "kill %1", "pkill -P 5558", "(pkill -P 5558)", "( pkill -P 5558 )", "command -v pkill", 'rg -n "pkill" docs',
     'git commit -m "no pkill"', "cat > docs/x.md <<'EOF'\npkill -f x\nEOF",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
@@ -1295,6 +1296,7 @@ test("a search whose quoted pattern holds a guarded command after a separator is
     'grep -rn "a;nohup x" docs',
     'git -C /w grep "a|gh pr ready 5" | head -5 | cut -c1-80 > /dev/null',
     `grep ${HIDDEN} f 2>&1 | wc -l`,
+    `grep ${HIDDEN} f | cat`,
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
   }
@@ -1304,7 +1306,7 @@ test("a search whose quoted pattern holds a guarded command after a separator is
 test("a real command next to a search, and quoted text that another command runs, stay visible", () => {
   for (const command of [
     "grep x f | gh pr ready 5", "grep x f; gh pr ready 5", "grep x f && gh pr merge 5", "grep x f; git stash",
-    "bash -c 'grep x f | gh pr ready 5'", `rg --pre ${HIDDEN} y`, `rg -nz ${HIDDEN}`, `git grep -O${HIDDEN} y`, `git grep --open-files-in-pager=${HIDDEN} y`,
+    "bash -c 'grep x f | gh pr ready 5'", `rg --pre ${HIDDEN} y`, `rg --hostname-bin ${HIDDEN} y`, `rg -nz ${HIDDEN}`, `git grep -O${HIDDEN} y`, `git grep --open-files-in-pager=${HIDDEN} y`,
     'grep "$(true; gh pr ready 5)" f', `echo ${HIDDEN} | sh`,
   ]) {
     assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
@@ -1318,6 +1320,7 @@ test("a search whose output can reach a program stays visible to the guards", ()
     `${search} | read l; eval "$l"`, `{ ${search}; } | sh`, `${search} > run.sh`, `${search} | tee run.sh`, `sh <(${search})`,
     `source <(cd /x; ${search})`, `${search} > >(sh)`, `${search} >>(sh)`, `source =(cd /x; ${search})`, `${search} | rg --pre sh x`,
     `x=$(cd /x; ${search} | sh)`,
+    `${search} | cat "$(sh)"`, `${search} | cat \`sh\``, `${search} | cat | head "$(sh)"`, `${search} | cat "$(cat | sh)"`,
   ]) {
     assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
   }
