@@ -17,8 +17,39 @@ import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mj
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mjs";
 
 const SHA = "a".repeat(40);
+
+test("a code span stays intact after escapeProse and then sanitizeCopilotSummonTokens", () => {
+  for (const [input, expected] of [
+    ["\\@copilot `code`", "&#92;`@copilot` `code`"],
+    ["\\\\/copilot-review `code`", "&#92;&#92;`/copilot-review` `code`"],
+    ["`code`@copilot", "`code` `@copilot`"],
+    ["@copilot`code`", "`@copilot` `code`"],
+    ["see /copilot`code`", "see `/copilot` `code`"],
+    // A span that holds a longer backtick run gets a longer delimiter, so the shared sanitizer reads it whole.
+    // The leading word keeps three backticks off the line start, where the sanitizer reads a fence.
+    ["x `a `` @copilot b`", "x ```a `` @copilot b```"],
+    ["x `a``@copilot`", "x ```a``@copilot```"],
+    ["x `a `` b` `c @copilot d`", "x ```a `` b``` `c @copilot d`"],
+    ["x `a `` b` @copilot `c`", "x ```a `` b``` `@copilot` `c`"],
+    ["x `c @copilot d` `a `` b`", "x `c @copilot d` ```a `` b```"],
+    ["x `a `` packages/core/src/github/copilot-helpers.mjs`", "x ```a `` packages/core/src/github/copilot-helpers.mjs```"],
+    // No longer run than the delimiter: unchanged.
+    ...[
+      "``node `x` packages/core/src/github/copilot-helpers.mjs``",
+      "``a `b` @copilot c``",
+    ].map((span) => [span, span]),
+  ]) {
+    assert.equal(sanitizeCopilotSummonTokens(escapeProse(input)), expected, input);
+  }
+});
+
+test("a summary with a longer backtick run does not split a code span in the judge reason on the same line", () => {
+  const line = renderFindingLine({ severity: "low", angle: "perf", summary: "`a `` b`", judgeDisposition: "defer", judgeReason: "`c @copilot d`" });
+  assert.ok(sanitizeCopilotSummonTokens(line).includes("`c @copilot d`"), line);
+});
 const MARKER = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} operator -->`;
 const PHRASES = [
   `approve merge ${SHA}`,

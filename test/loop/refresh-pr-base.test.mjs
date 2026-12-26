@@ -15,7 +15,7 @@ const LOCAL = "dispatch a coordinator for the lane; its base refresh handles the
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr = "boom") => ({ code: 1, stdout: "", stderr });
-const VIEW = { headRefOid: PRE, headRefName: BRANCH, baseRefName: "main", isCrossRepository: false };
+const VIEW = { headRefOid: PRE, headRefName: BRANCH, baseRefName: "main", isCrossRepository: false, state: "OPEN" };
 
 async function run({
   argv = ARGS,
@@ -192,6 +192,23 @@ for (const [name, setup, message] of [
     assert.equal(r.out.recovery, LOCAL);
     assert.equal(r.resolve.length, 0);
     assert.equal(r.pushes.length, 0);
+  });
+}
+
+for (const [state, recovery] of [
+  ["CLOSED", "operator: reopen the PR and run the script again, or stop"],
+  ["MERGED", "stop: a merged PR needs no base refresh"],
+  [undefined, REPEAT],
+]) {
+  test(`a PR in state ${state ?? "missing"} refuses with a recovery before any merge or push`, async () => {
+    const r = await run({ view: { ...VIEW, state } });
+    assert.equal(r.code, 1);
+    assert.equal(r.out.ok, false);
+    assert.match(r.out.error, /not OPEN/);
+    assert.equal(r.out.recovery, recovery);
+    assert.equal(r.resolve.length, 0);
+    assert.equal(r.pushes.length, 0);
+    assert.ok(r.calls[0].args.at(-1).split(",").includes("state"));
   });
 }
 
