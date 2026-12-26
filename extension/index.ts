@@ -161,6 +161,9 @@ async function dispatchDevLoopIntent(ctx: { sendUserMessage?: (message: string) 
 }
 
 export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOverrides = {}) {
+  // Dispatch pointers and templates name dev-loops-run, and Pi puts no package bin on PATH.
+  const launcherDir = fileURLToPath(new URL('../.claude/bin', import.meta.url));
+  process.env.PATH = [launcherDir, ...(process.env.PATH ?? '').split(path.delimiter).filter((dir) => dir && dir !== launcherDir)].join(path.delimiter);
   // The adapter keeps shared commands harness-neutral and exposes the Pi model catalogue.
   const adapter = createPiExtensionAdapter(pi);
   const postMergeUpdateHook = runtimeOverrides.postMergeUpdateHook ?? createPostMergeUpdateHook({ exec: adapter.exec });

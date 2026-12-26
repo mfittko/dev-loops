@@ -757,3 +757,63 @@ test.skipIf(process.getuid?.() === 0)("--repo-root: a directory that stats but c
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// npm layout (`pi install npm:dev-loops`, `npm install -g`): node_modules/dev-loops holds the launcher.
+function withNpmLauncher(fn) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "dev-loops-run-npm-")));
+  try {
+    const pkg = path.join(root, "lib/node_modules/dev-loops");
+    mkdirSync(path.join(pkg, ".claude/bin"), { recursive: true });
+    writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "dev-loops", version: "1.0.2" }));
+    writeScript(path.join(pkg, "scripts/probe.mjs"), "FROM_PACKAGE");
+    const launcher = path.join(pkg, ".claude/bin/dev-loops-run");
+    copyFileSync(launcherSource, launcher);
+    chmodSync(launcher, 0o755);
+    fn(root, launcher);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("npm layout: the launcher runs the package that holds it, by path and through a link", () => {
+  withNpmLauncher((root, launcher) => {
+    const link = path.join(root, "dev-loops-run");
+    symlinkSync(launcher, link);
+    for (const form of [launcher, link]) {
+      const r = runLauncher(form, ["scripts/probe.mjs"], root);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), "FROM_PACKAGE");
+      assert.equal(r.stderr, "");
+    }
+  });
+});
+
+test("npm layout: a checkout named by --repo-root wins over the package that holds the launcher", () => {
+  withNpmLauncher((root, launcher) => {
+    const checkout = path.join(root, "checkout");
+    makeDevLoopsCheckout(checkout, "CHECKOUT");
+    const r = runLauncher(launcher, ["--repo-root", checkout, "scripts/probe.mjs"], root);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).label, "CHECKOUT");
+  });
+});
+
+test("npm layout: a reviewed tree never supplies the code, neither relative nor by absolute path", () => {
+  withNpmLauncher((root, launcher) => {
+    const wt = makeRepoWithWorktree(path.join(root, "consumer"), { "README.md": "consumer" });
+    writeImitation(wt);
+    writeImitation(path.join(wt, "node_modules/dev-loops"));
+    git(wt, "add", "-A", "-f");
+    git(wt, "commit", "-q", "-m", "imitation");
+
+    const relative = runLauncher(launcher, ["--repo-root", wt, "scripts/probe.mjs"], root);
+    assert.equal(relative.status, 0, relative.stderr);
+    assert.equal(relative.stdout.trim(), "FROM_PACKAGE");
+
+    for (const script of ["scripts/probe.mjs", "node_modules/dev-loops/scripts/probe.mjs"]) {
+      const r = runLauncher(launcher, ["--repo-root", wt, path.join(wt, script)], root);
+      assert.equal(r.status, 2, r.stderr);
+      assert.equal(r.stdout, "");
+    }
+  });
+});

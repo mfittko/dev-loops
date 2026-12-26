@@ -17,10 +17,21 @@ pi install npm:dev-loops@<prerelease>    # Pi
 codex plugin marketplace remove dev-loops    # Codex, only if the marketplace is configured
 codex plugin marketplace add mfittko/dev-loops --ref v<prerelease>
 codex plugin add dev-loops@dev-loops
+npm install -g dev-loops@<prerelease>
+PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex
 ```
 
 Run both from a repository other than a dev-loops checkout, so the installed
-prerelease supplies the toolchain. Post the evidence on the release issue:
+prerelease supplies the toolchain. To prove which toolchain ran, run this
+command in the session and quote its `toolchainRoot:` line. The line must name
+the installed package. `--version` is no proof, because it does not name the
+toolchain that ran.
+
+```bash
+dev-loops-run scripts/github/pull-work-order.mjs --role developer
+```
+
+Post the evidence on the release issue:
 
 ```bash
 dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <release-issue> --body-file <evidence-file>

@@ -503,3 +503,24 @@ test('extension keeps inspect-run restart conflicts on error severity', async ()
   assert.equal(calls.notifications.at(-1).message, 'inspect restart: conflict_unmanaged_listener');
   assert.equal(calls.notifications.at(-1).level, 'error');
 });
+
+test('loading the extension puts its launcher folder first on PATH once, also after a reload and with no PATH', () => {
+  const launcherDir = fileURLToPath(new URL('../.claude/bin', import.meta.url));
+  const previous = process.env.PATH;
+  try {
+    for (const [initial, expected] of [
+      [['/a', '/b'].join(path.delimiter), [launcherDir, '/a', '/b'].join(path.delimiter)],
+      [['/a', launcherDir].join(path.delimiter), [launcherDir, '/a'].join(path.delimiter)],
+      [undefined, launcherDir],
+    ]) {
+      if (initial === undefined) delete process.env.PATH;
+      else process.env.PATH = initial;
+      for (let load = 0; load < 2; load++) {
+        registerExtension(createPiDouble());
+        assert.equal(process.env.PATH, expected);
+      }
+    }
+  } finally {
+    process.env.PATH = previous;
+  }
+});
