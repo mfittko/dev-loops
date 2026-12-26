@@ -3,6 +3,8 @@
 # runs one Remote Control server per folder in ~/repos.
 # `tini -g` sends a stop signal to the whole process group. This script and each
 # server loop only set a flag, so the container ends after the last server.
+# A signal between a stop check and the start of the next child misses that child,
+# and the stop time limit then ends the container.
 set -u
 
 stop=0
@@ -12,7 +14,7 @@ pinned="$(node -p 'require("/opt/claude-code/package.json").dependencies["@anthr
 install_dir="${HOME}/.claude-code"
 
 # `npm ci` also succeeds without the program, which is an optional package.
-installed() { [[ "$(claude --version < /dev/null 2> /dev/null)" == "${pinned} (Claude Code)" ]]; }
+installed() { [[ "$(claude --version < /dev/null)" == "${pinned} (Claude Code)" ]]; }
 
 # The second check covers a stop that arrives while `installed` runs.
 until ((stop)) || installed || ((stop)); do

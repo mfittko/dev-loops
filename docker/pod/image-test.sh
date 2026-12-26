@@ -11,8 +11,8 @@ image="${prefix}:local"
 stubs="$(mktemp -d)"
 
 cleanup() {
-  docker ps -aq --filter "name=${prefix}" | xargs -r docker rm -f > /dev/null 2>&1 || true
-  docker volume ls -q --filter "name=${prefix}" | xargs -r docker volume rm > /dev/null 2>&1 || true
+  docker ps -aq --filter "name=${prefix}-" | xargs -r docker rm -f > /dev/null 2>&1 || true
+  docker volume ls -q --filter "name=${prefix}-" |xargs -r docker volume rm > /dev/null 2>&1 || true
   docker rmi "${prefix}:next" "${prefix}:stubs" "${image}" > /dev/null 2>&1 || true
   command rm -rf "${stubs}"
 }
@@ -20,7 +20,7 @@ trap cleanup EXIT
 
 die() {
   echo "Error: $*" >&2
-  docker ps -a --filter "name=${prefix}" --format '{{.Names}}' | while read -r c; do
+  docker ps -a --filter "name=${prefix}-" --format '{{.Names}}' | while read -r c; do
     echo "--- log of ${c}" >&2
     docker logs "${c}" >&2 2>&1 || true
   done
@@ -60,6 +60,8 @@ if [[ "$1" == --version ]]; then
     touch "$HOME/blocked"
     exec /bin/sleep 600
   fi
+  # This stub is on PATH before the install, so it fails as a missing program does.
+  [[ -e "$HOME/.claude-code/node_modules/version" ]] || { echo "claude: command not found" >&2; exit 127; }
   echo "$(cat "$HOME/.claude-code/node_modules/version") (Claude Code)"
   exit 0
 fi
@@ -167,7 +169,11 @@ new_volume tools
 versions="$(in_volume tools 'set -e
   git --version; gh --version; echo "bun $(bun --version)"; node --version; echo "pnpm $(pnpm --version)"
   lsof -v 2>&1; unzip -v; zip -v')" || die "a tool does not run with an empty volume"
-for expected in "gh version $(pin GH_VERSION) " "bun $(pin BUN_VERSION)" "pnpm $(pin PNPM_VERSION)"; do
+# One assignment per pin, because `set -e` ignores a failed substitution in a `for` list.
+gh_version="$(pin GH_VERSION)"
+bun_version="$(pin BUN_VERSION)"
+pnpm_version="$(pin PNPM_VERSION)"
+for expected in "gh version ${gh_version} " "bun ${bun_version}" "pnpm ${pnpm_version}"; do
   [[ "${versions}" == *"${expected}"* ]] || die "expected '${expected}' in: ${versions}"
 done
 ok "all tools run with an empty volume and match the pins"
@@ -213,6 +219,7 @@ for fault in fail-once no-program-once; do
   ready "${fault}"
   [[ "$(installs "${fault}")" == 2 ]] || die "${fault}: expected two installs"
   [[ "$(count "${fault}" '^30$' sleep.log)" == 1 ]] || die "${fault}: the retry did not wait 30 seconds"
+  logged "${fault}" "claude: command not found" || die "${fault}: the log lacks the error of claude --version"
   remove "${fault}"
   ok "${fault}: repaired after 30 seconds"
 done

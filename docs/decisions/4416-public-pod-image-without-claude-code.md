@@ -1,4 +1,4 @@
-# 4416. Publish a public pod image without Claude Code on each push to main
+# 4416. Publish a public pod image without Claude Code when its files change on main
 
 ## Status
 
@@ -16,7 +16,7 @@ The operator wants to run dev-loops with Claude Code on one long-running pod and
 
 ## Consequences
 
-- A push to `main` publishes without a further operator step. The image test and the scan run first. Scan findings do not stop the publication; the job summary shows their number.
-- The publish job builds the image again. The published image is therefore not byte-identical to the tested image.
+- A push to `main` that changes these files publishes without a further operator step. The image test and the scan run first. Scan findings do not stop the publication; the job summary shows their number.
+- The publish job builds the image again. The published image is therefore not byte-identical to the tested image. The job builds arm64 with QEMU emulation, no job tests or scans this second build, and it can contain newer apt packages than the tested image.
 - The first start of a new pod needs access to the npm registry.
 - Pins are updated by hand until a follow-up adds a regular update.
