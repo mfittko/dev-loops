@@ -224,9 +224,84 @@ export function firstShellSegment(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR)[0]?.trim() ?? "";
 }
 
-/** Split a compound shell command into its individual segments. */
-export function shellSegments(command) {
+/** Split at every separator, also inside quotes. The inline-interpreter scan keeps this split. */
+function rawShellSegments(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR).map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Split a compound shell command into its individual segments.
+ * A separator inside a quoted word of a search segment splits nothing (`maskSearchPatterns`).
+ */
+export function shellSegments(command) {
+  const text = command.trim();
+  const view = maskSearchPatterns(text);
+  const out = [];
+  let last = 0;
+  for (const m of view.matchAll(new RegExp(SHELL_SEGMENT_SEPARATOR, "g"))) {
+    out.push(text.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** The filters a search may pipe into: none of them runs its input. */
+const SEARCH_OUTPUT_FILTERS = /^(?:cut|grep|rg|cat|head|tail|wc)$/;
+
+const plainWords = (seg) => seg.words.filter((w) => !w.op).map((w) => w.value);
+
+/** A `grep`, `rg` or `git [-C <dir>] grep` segment, by bare command word, with no option that runs a program. */
+function isSearchSegment(seg) {
+  const words = plainWords(seg);
+  if (words[0] === "grep") return true;
+  if (words[0] === "rg") return !rgRunsProgram(seg) && !words.some((w) => w.startsWith("--hostname-bin"));
+  const at = words[1] === "-C" ? 3 : 1;
+  return words[0] === "git" && words[at] === "grep" && !words.slice(at + 1).some((w) => /^-[A-Za-z0-9]*O|^--op/.test(w));
+}
+
+/**
+ * A redirect that writes a file other than `/dev/null`. A digit or `-` target names a descriptor only behind a bare `>&`
+ * (zsh writes a file for `>>&`, `>&|`, `>&!`). Bash reads `>! /dev/null` as a write to the file `!`.
+ */
+const redirectsToFile = (w) => Boolean(w.op) && w.op.includes(">") && (w.target !== "/dev/null" || w.op.endsWith("!")) && !(/^\d*>&$/.test(w.op) && /^\d+-?$|^-$/.test(w.target));
+
+/** Syntax the tokenizer does not read the way bash does, or that hands the pattern on (`$_`, `${ cmd; }`). */
+const UNMODELLED_SYNTAX = /\\\r?\n|\$\$|\$\{|\$_|<</;
+
+/**
+ * Whether no output in SEGMENTS can reach a program: every pipe leads into a plain text filter, no segment writes a file
+ * other than `/dev/null`, no word is `function`, `coproc` or `case` (the tokenizer does not read `case` patterns), and no
+ * word holds an unquoted `(` besides `$(` (subshell, function, process substitution).
+ */
+function outputStaysText(segments) {
+  return segments.every((seg, i) => {
+    if (writeTargets(seg).some((t) => t !== "/dev/null") || seg.words.some(redirectsToFile)) return false;
+    if (seg.words.some((w) => /^(?:function|coproc|case)$/.test(w.raw) || unquotedText(w.raw).replaceAll("$(", "").includes("("))) return false;
+    const next = segments[i + 1];
+    if (seg.pipedOut && !(next && SEARCH_OUTPUT_FILTERS.test(plainWords(next)[0] ?? "") && !rgRunsProgram(next))) return false;
+    // A substitution in a piped stage inherits the pipe as stdin.
+    if (seg.pipedOut && next.words.some((w) => w.subs.length > 0 || w.raw.includes("`"))) return false;
+    return seg.words.every((w) => w.subs.every((sub) => outputStaysText(sub.segments)));
+  });
+}
+
+/**
+ * COMMAND with the separators inside quoted search words replaced, at unchanged length. A span with `$(` or a backtick stays.
+ * A comment that holds a quote keeps COMMAND: the shell may not read it as a comment (`$[ #a ]`, an array subscript).
+ */
+function maskSearchPatterns(command) {
+  if (!/["']/.test(command) || UNMODELLED_SYNTAX.test(command)) return command;
+  const { segments, spans, comments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete || comments.some((text) => /["']/.test(text)) || !outputStaysText(segments)) return command;
+  const words = segments.filter(isSearchSegment).flatMap((seg) => seg.words).filter((w) => w.subs.length === 0);
+  let out = command;
+  for (const { start, end } of spans) {
+    const span = command.slice(start, end);
+    if (/\$\(|`/.test(span) || !words.some((w) => w.start <= start && end <= w.end)) continue;
+    out = out.slice(0, start) + span.replace(/[|;&\n\r]/g, "_") + out.slice(end);
+  }
+  return out;
 }
 
 /** A run of leading `NAME=value` env assignments. */
@@ -321,9 +396,7 @@ const GIT_GLOBAL_OPTION_RUN =
  */
 export function commandContainsGitStash(command) {
   const re = new RegExp(`^${SHELL_EXEC_PREFIX}git\\s+${GIT_GLOBAL_OPTION_RUN}stash(?!\\s+(?:list|show)(?:\\s|$))(?:\\s|$)`, "i");
-  return command
-    .split(SHELL_SEGMENT_SEPARATOR)
-    .some((segment) => re.test(segment.trim()));
+  return shellSegments(command).some((segment) => re.test(segment));
 }
 
 /** Build the `gh pr <verb>` prefix matcher — delegates to the generic subcmd matcher (DRY). */
@@ -1121,9 +1194,11 @@ function directScriptWord(head, args) {
     else return head !== "bun" || /[./]/.test(args[j]) ? args[j] : undefined;
   }
 }
-/** Unquoted `(` count minus unquoted `)` count of a raw word. Quoted and escaped characters are data, so they never count as parens. */
+/** A raw word without its quoted and escaped characters, which are data. */
+const unquotedText = (raw) => raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
+/** Unquoted `(` count minus unquoted `)` count of a raw word. */
 const parenDelta = (raw) => {
-  const bare = raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
+  const bare = unquotedText(raw);
   return bare.split("(").length - bare.split(")").length;
 };
 
@@ -1378,8 +1453,29 @@ export function commandNamesMergeScript(command) {
  * @param {string} command @returns {boolean}
  */
 export function commandRunsHarnessCli(command) {
+  return commandRunsWord(command, (ws) => /^(?:claude|pi)$/i.test(baseName(ws[0])));
+}
+
+/**
+ * OPS-NO-PATTERN-KILL: whether the command runs `killall`, or `pkill` in any form but `pkill -P <literal pid>`.
+ * shortcut: the same command-word walk as `commandRunsHarnessCli`; `xargs kill`, `kill $(pgrep ...)` and `find -exec` are left to the rule text.
+ * @param {string} command @returns {boolean}
+ */
+export function commandKillsByPattern(command) {
+  return commandRunsWord(command, (all) => {
+    const ws = all.filter((w) => !/^\)+$/.test(w.raw)); // `( pkill -P 1 )`: the subshell close is no argument
+    const name = baseName(ws[0]).replace(/\)+$/, "").toLowerCase();
+    if (name === "killall") return true;
+    return name === "pkill" && !(ws.length === 3 && ws[1].value === "-P" && /^\d+\)*$/.test(ws[2].value));
+  });
+}
+
+const baseName = (w) => w?.value.split("/").pop() ?? "";
+
+/** Whether TEST accepts the words (from the command word on) of any command that COMMAND runs. */
+function commandRunsWord(command, test) {
   const tok = tokenizeShellCommand(command);
-  const base = (w) => w?.value.split("/").pop() ?? "";
+  const base = baseName;
   // The command words from the head on, launchers skipped. `env -S <text>` yields `split`, the command text it runs.
   const headOf = (words) => {
     const { ws } = resolveCommandHead(words);
@@ -1402,7 +1498,7 @@ export function commandRunsHarnessCli(command) {
   const walk = (segments) => segments.some((seg) => {
     const { ws, split } = headOf(seg.words);
     const head = base(ws[0]);
-    if (/^(?:claude|pi)$/i.test(head) || (split && commandRunsHarnessCli(split))) return true;
+    if ((ws[0] && test(ws)) || (split && commandRunsWord(split, test))) return true;
     // Only these receivers run a payload word; `git -C <dir>` and `tar -czf` look like exec flags and do not.
     // A shell name anywhere counts, because an unlisted wrapper (`caffeinate`, `find -exec`) can hand it the payload.
     // `git -x` runs a command only under `rebase` (`git clean -x` does not).
@@ -1411,9 +1507,9 @@ export function commandRunsHarnessCli(command) {
       ws[0]?.value.startsWith("$") || /^(?:su|script|flock|eval|watch|trap)$/.test(head) ||
       (head === "git" && (has(/^--exec(?:=.*)?$/) || (has(/^-x$/) && has(/^rebase$/))));
     return seg.words.some((w, k) =>
-      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value.replace(/^--exec=/, ""))) || walk(w.subs.flatMap((sub) => sub.segments)));
+      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsWord(w.value.replace(/^--exec=/, ""), test)) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
-  return tok.ticks.some((t) => commandRunsHarnessCli(t.slice(1, -1))) || walk(tok.segments);
+  return tok.ticks.some((t) => commandRunsWord(t.slice(1, -1), test)) || walk(tok.segments);
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
@@ -2150,9 +2246,9 @@ export function commandContainsDetachedWaitTool(command) {
 
   // (1) Unconditional detach-wrapper ban — no wait/probe-family requirement.
   const hasDetachWrapper = shellSegments(view).some((segment) => {
-    // `nohup`/`disown` only detach when they head a command (segment start, or right after a
-    // shell operator) — a bare mention (`cat nohup.out`, `echo "nohup banned"`) is not a detach.
-    if (/(?:^|[;&|])\s*(?:nohup|disown)\b/.test(segment)) return true;
+    // `nohup`/`disown` only detach when they head a command. The segments are already split at every
+    // shell operator, so a bare mention (`cat nohup.out`, a quoted search pattern) is not a detach.
+    if (/^(?:nohup|disown)\b/.test(segment)) return true;
     if (/^tmux\s+new-session\b/i.test(segment)) return true;
     if (/^screen\s+-dm/i.test(segment)) return true;
     return false;
@@ -2347,8 +2443,8 @@ function inertQuoteSegment(tok, s) {
  */
 function interpreterScanParts(command) {
   const tok = tokenizeShellCommand(command);
-  if (tok.incomplete) return { segments: shellSegments(command), nested: [] };
-  const segments = tok.segments.filter((s) => s.words.length).flatMap((s) => { const text = command.slice(s.words[0].start, s.words.at(-1).end); return inertQuoteSegment(tok, s) ? [text] : shellSegments(text); });
+  if (tok.incomplete) return { segments: rawShellSegments(command), nested: [] };
+  const segments = tok.segments.filter((s) => s.words.length).flatMap((s) => { const text = command.slice(s.words[0].start, s.words.at(-1).end); return inertQuoteSegment(tok, s) ? [text] : rawShellSegments(text); });
   const nested = [];
   const bodies = (segs) => segs.forEach((seg) => { seg.heredocs.forEach((h) => nested.push(h.body)); seg.words.forEach((w) => w.subs.forEach((sub) => bodies(sub.segments))); }); // the substitution slices cut quoted-delimiter bodies out, so read every heredoc body from the token tree
   bodies(tok.segments);
@@ -2527,7 +2623,8 @@ export function commandContainsCodeVerificationEntrypoint(command) {
  */
 export function classifyDecisionRecorderCommand(command) {
   const continued = /\\\r?\n/.test(command);
-  const segments = shellSegments(command.replace(/\\\r?\n/g, ""));
+  // A joined text keeps the raw split: bash joins no lines after a comment or an escaped backslash, so the quotes may differ.
+  const segments = (continued ? rawShellSegments : shellSegments)(command.replace(/\\\r?\n/g, ""));
   let found = null;
   for (const segment of segments) {
     const stripped = [stripLeadingWrappers(segment), stripLeadingWrappers(segment, LAUNCHER_FLAG_TARGETS)];
