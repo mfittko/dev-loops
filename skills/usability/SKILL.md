@@ -28,9 +28,10 @@ Give each persona to one fresh general-purpose subagent of the harness, or to a 
 
 The tester input is the content of its `briefPath`, followed by these run facts and no task hint:
 
+- Take the two builds in the order that the tester input names. It puts the baseline first for each tester at an even position of the persona list (the second, the fourth and so on).
 - Provision the candidate build: `node <dev-loops-package-root>/cli/index.mjs loop usability-provision --repo-root <checkout> (--pr <n> | --branch <name>) --out <runDir>/<persona>-candidate.json`.
-- After the pass, remove it: `node <dev-loops-package-root>/cli/index.mjs loop ui-review-teardown --repo-root <checkout> --provision-result <that file> --confirm`.
-- Then do the same for the baseline with `--branch <baseline branch>` and `<persona>-baseline.json`, and remove it too. The baseline is the PR base, or the default branch for a branch target without a PR. A stopped provision run also needs the teardown.
+- Provision the baseline build with the same command, `--branch <baseline branch>` and `<persona>-baseline.json`. The baseline is the PR base, or the default branch for a branch target without a PR.
+- After the pass on a build, remove it before you provision the next one: `node <dev-loops-package-root>/cli/index.mjs loop ui-review-teardown --repo-root <checkout> --provision-result <that file> --confirm`. A stopped provision run also needs the teardown.
 - If the candidate or the baseline cannot be provisioned, stop the study and report the recovery. Never fill in ratings for a build that did not run.
 - For the action `fresh profile`, the profile directory is `<worktreePath>/tmp/usability-profile`, with `worktreePath` from the provision result.
 - Put each `axeSkipReason` that `close()` returns into `environmentNotes`.

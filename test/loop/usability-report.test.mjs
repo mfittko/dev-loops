@@ -111,6 +111,18 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.notEqual(again.runDir, run.runDir);
 });
 
+test("testers at an even persona position run the baseline build first, the same on a rerun", async () => {
+  const repoRoot = tempRepo(RECIPE);
+  const orders = async (personas) => {
+    const run = await writeTesterBriefs({ repoRoot, flow: "checkout", goals: ["Buy one book"], personas });
+    return run.personas.map((p) => readFileSync(p.briefPath, "utf8").match(/Run every goal on the (candidate|baseline) build first and on the (candidate|baseline) build second/u).slice(1).join(">"));
+  };
+  const expected = ["candidate>baseline", "baseline>candidate", "candidate>baseline"];
+  assert.deepEqual(await orders(3), expected);
+  assert.deepEqual(await orders(3), expected);
+  assert.deepEqual(await orders(1), ["candidate>baseline"]);
+});
+
 test("write refuses a report that breaks the schema and writes nothing", async () => {
   const run = await writeTesterBriefs({ repoRoot: tempRepo(RECIPE), flow: "checkout", goals: ["Buy one book", "Get a receipt"] });
   const input = path.join(run.runDir, "returned.json");
