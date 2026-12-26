@@ -124,6 +124,9 @@ test("the brief, tester and judge inputs hold every rule ID", async () => {
   assert.doesNotMatch(judgeBrief, /Rate the consumer-app rules/u);
   assert.match(judgeBrief, /the testers rate them\./u);
   for (const p of run.personas) assert.ok(judgeBrief.includes(p.reportPath));
+  assert.match(judgeBrief, /\(phone, viewport 390x844\)/u);
+  assert.match(judgeBrief, /\(desktop, viewport 1280x800\)/u);
+  assert.match(judgeBrief, /pass the viewport of a tester that reported the finding as `viewport`/u);
   rmSync(run.personas[1].reportPath);
   assert.throws(() => writeJudgeBrief({ runDir: run.runDir }), (err) => /run brief again/u.test(err.recovery));
 });

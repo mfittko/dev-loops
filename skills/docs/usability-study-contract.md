@@ -28,7 +28,7 @@ Each captured state is a viewport screenshot, never a full-page shot. Visibility
 
 `dev-loops-run --repo-root <checkout> scripts/loop/usability-report.mjs brief --repo-root <checkout> --flow <name> --goal <text>` creates a new run directory under `<checkout>/tmp/usability/`. It holds `run-summary.json` and one tester input per persona. A tester input holds the persona, the goals, the rule catalog, the action words, the declared stubs and the report shape. It never holds the steps of a flow recipe.
 
-The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
+The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. The persona id `judge` is reserved, and `brief` refuses a selection that holds it until the entry is renamed. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
 
 The action words are `reload`, `new tab`, `relaunch` and `fresh profile`. Each tester runs the goals on the candidate build and on the baseline build, the base branch.
 
