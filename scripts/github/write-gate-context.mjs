@@ -4437,7 +4437,7 @@ export async function main(
     } else {
       const shown = freshness.newerCommits.slice(0, 5).join("; ");
       const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
-      throw new Error(`${freshness.error}: origin/${freshness.base} has ${freshness.newerCommits.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles.join(", ") || "none"}. ${freshness.remedy}`);
+      throw Object.assign(new Error(`${freshness.error}: origin/${freshness.base} has ${freshness.newerCommits.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles.join(", ") || "none"}. ${freshness.remedy}`), { recovery: freshness.recovery });
     }
     // GATE-EXEC-CAP-BRAKES: a draft_gate or pre_approval_gate round past the cap is the scoped final round, or refuses with the policy reason. The findings ledger is main-anchored.
     if (options.gate === "draft_gate" || options.gate === "pre_approval_gate") {
