@@ -1465,7 +1465,7 @@
     {
       "id": "MAIN-AGENT-BASE-REFRESH-WORKER",
       "enforcement": "agent",
-      "enforcementNote": "Agent discipline across harnesses; the orchestrator routes a lone base_not_integrated to a developer refresh order."
+      "enforcementNote": "Agent discipline across harnesses; the orchestrator routes base_not_integrated, alone or with only the operator_path_commit hook diff question, to a developer refresh order."
     },
     {
       "id": "WORKTREE-WRONG-CHECKOUT-GUARD",
