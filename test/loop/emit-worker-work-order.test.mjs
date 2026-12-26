@@ -202,10 +202,35 @@ test("worker emission resolves the referenced spec and pins the same projection 
       await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), templateDigest: "mismatch" }));
       assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch", "two matching receipts still need the emitted digest");
       await writeFile(templateReceipt, JSON.stringify(template));
-      for (const materializationHash of [undefined, "mismatch"]) {
-        await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash }));
-        assert.equal(JSON.parse((await verify()).stdout).reason, "materialization_mismatch");
+      const executionDir = path.dirname(order.requiredReads[0].path);
+      const contextFile = path.join(executionDir, "context.md");
+      const context = await readFile(contextFile, "utf8");
+      const refused = async () => {
+        const { reason, recovery } = JSON.parse((await verify()).stdout);
+        assert.deepEqual({ reason, recovery }, { reason: "materialization_mismatch", recovery: "re-emit the context with its emitter, then dispatch the new pointer" });
+      };
+      for (const hash of [undefined, "mismatch"]) {
+        await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash: hash }));
+        await refused();
       }
+      // A context another renderer text produced, as the pull of that time stored and receipted it.
+      const older = context.replace("# Worker execution context", "# Older renderer text");
+      assert.notEqual(older, context);
+      await writeFile(contextFile, older);
+      await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash: materializationHash(older) }));
+      assert.equal((await verify()).code, 0);
+      await writeFile(contextReceipt, contextText);
+      await refused(); // context.md changed after the pull
+      await rm(contextFile);
+      await refused();
+      await writeFile(contextFile, context);
+      const planFile = path.join(path.dirname(executionDir), "current.json");
+      const planText = await readFile(planFile, "utf8");
+      const plan = JSON.parse(planText);
+      plan.workOrder.target.checkout = path.join(cwd, "elsewhere");
+      await writeFile(planFile, JSON.stringify(plan));
+      await refused();
+      await writeFile(planFile, planText);
       await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), workOrderDigest: "mismatch" }));
       assert.equal(JSON.parse((await verify()).stdout).reason, "digest_mismatch");
       await rm(contextReceipt);
