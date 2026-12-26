@@ -73,7 +73,7 @@ export function resolveOperatorPathRefusal({ base, head, repoRoot, repo, pr, app
     const diffFile = path.join(mainCheckoutOf(repoRoot), hookDiffPath(digest));
     writeProposalDiffFile({ diffFile, diffBytes: bytes });
     const ask = `ask the operator \`${buildHookDiffQuestion({ repo, pr, digest })}\` with ${HOOK_DIFF_OPTIONS_TEXT}, in its own AskUserQuestion call, and tell the operator to open ${diffFile} first; after a Yes, run the merge wrapper again; after a No, report the blocker and do not ask again (HOOK-DIFF-ASK-APPROVAL). ${CLAUDE_SESSION_GRANT_ROUTE}`;
-    const keylessExit = keyless ? ". On this host without the hook key, a fresh operator approval of the merge at this head or patch-id also satisfies this check; a standing authorization does not" : "";
+    const keylessExit = keyless ? `. On this host without the hook key, a fresh operator approval of the merge at this head or patch-id also satisfies this check: an APPROVED review by the operator on head ${head}, or an operator comment \`approve merge ${head}\`; a standing authorization does not` : "";
     const keyExit = grant.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} After the key fix, run the merge wrapper again. For the hook diff, do not ask the merge approval question; ` : "";
     return {
       reason: `${listed}; diff file ${diffFile}; no signed approval of this hook diff${grant.keyProblem ? ` can be read (${grant.keyProblem})` : ""}`,

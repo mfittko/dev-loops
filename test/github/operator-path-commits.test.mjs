@@ -264,6 +264,7 @@ test("without the hook key a fresh operator approval at the head or patch-id pas
   const head = repo.git("rev-parse", "HEAD");
   const patchId = "a".repeat(40);
   assert.match(repo.check().recovery, /without the hook key, a fresh operator approval/);
+  assert.ok(repo.check().recovery.includes(`an APPROVED review by the operator on head ${head}, or an operator comment \`approve merge ${head}\``));
   assert.equal(repo.check({ approval: operatorApproval(`approve merge ${head}`) }), null);
   assert.equal(repo.check({ approval: { ...operatorApproval(`approve merge ${"b".repeat(40)} patch-id ${patchId}`), currentPatchId: patchId } }), null);
   assert.ok(repo.check({ approval: { approvedBy: "op" } }));
@@ -322,6 +323,7 @@ test("the hook records nothing and names the recovery for every other outcome", 
   const diffFile = diffFileOf(repo, refusal);
   assert.match(answer(repo, question, "No"), /declined[\s\S]*Do not ask again/);
   assert.match(answer(repo, question, "Maybe"), /not exactly "Yes"[\s\S]*--check/);
+  assert.match(answer(repo, question, "No, fix the matcher first"), /If the operator declined, report the decline and do not ask again/);
   assert.match(answer(repo, question, "Yes", { options: [options[0], { label: "No", description: "Later" }] }), /not exactly "Yes"/);
   assert.match(answer(repo, `${question} `, "Yes"), /does not equal the hook diff template/);
   writeFileSync(diffFile, "changed");
