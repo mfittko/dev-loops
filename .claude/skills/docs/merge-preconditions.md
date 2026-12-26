@@ -167,7 +167,7 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   `<patchId>` equals the current patch-id also satisfies it, so a base-only head change (a base merge) keeps the approval (ADR 0279).
   On a machine that holds the hook key, a comment counts only with its harness record (`MERGE-ASK-APPROVAL`), so the operator answers the approval question instead of typing the line.
   The only supported source of the id is the `approveMergeLine` that `merge-pr --check` prints. The id is the
-  first token of `git patch-id --verbatim` over a diff with pinned git options (the exact command is in ADR 0279).
+  first token of `git patch-id --verbatim` over a diff with pinned git options (the exact command is in ADR 0279; the diff also pins `core.precomposeunicode=false`).
   Whitespace and binary changes count. A change to the added or removed lines or to their three context lines changes the id.
   When the head does not contain the base, the wrapper computes no patch-id and only a
   head match counts. A review approval stays head-only. The result reports
