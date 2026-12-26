@@ -29,6 +29,11 @@ export function selectStudyPersonas(personas, shippedPersonas, limit) {
   if (!first) throw new Error(`the shipped refinement.personas list has no ${FIRST_TIME_USER_ID}`);
   const ordered = [first, ...personas.filter((p) => !isFirstTime(p))];
   const count = limit ?? ordered.length;
+  // The judge records its costs, captures and provision files under the name `judge`.
+  if (ordered.slice(0, count).some((p) => p.id === "judge")) {
+    const recovery = 'rename the "judge" entry in refinement.personas and run brief again';
+    throw Object.assign(new Error(`the persona id "judge" is taken by the judge. Recovery: ${recovery}`), { recovery });
+  }
   return {
     personas: ordered.slice(0, count).map((p) => ({ ...p, viewport: VIEWPORTS[p.device] })),
     personasNotRun: ordered.slice(count).map((p) => p.id),
@@ -146,11 +151,20 @@ function reportSchema({ persona, taskCount, keys, ruleIds }) {
   });
 }
 
+/** The parsed value, or a throw that names every failing field. */
+export function parseOrThrow(schema, value, what, recovery) {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const issues = result.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+  throw Object.assign(new Error(`${what} does not match the schema: ${issues}. Recovery: ${recovery}`), { recovery });
+}
+
 /** The parsed report, or a throw that names every failing field. */
 export function parseTesterReport(report, { persona, taskCount, catalog }) {
-  const result = reportSchema({ persona, taskCount, keys: rubricKeys(catalog), ruleIds: judgeCitationIds(catalog) }).safeParse(report);
-  if (result.success) return result.data;
-  const recovery = "have the tester return the report again with these fields fixed, then run write again";
-  const issues = result.error.issues.map((i) => `${i.path.join(".") || "<report>"}: ${i.message}`).join("; ");
-  throw Object.assign(new Error(`the report of ${persona} does not match the schema: ${issues}. Recovery: ${recovery}`), { recovery });
+  return parseOrThrow(
+    reportSchema({ persona, taskCount, keys: rubricKeys(catalog), ruleIds: judgeCitationIds(catalog) }),
+    report,
+    `the report of ${persona}`,
+    "have the tester return the report again with these fields fixed, then run write again",
+  );
 }

@@ -185,7 +185,7 @@ flowchart LR
   le --> AQ["add-queue-item.mjs"]
   le -->|"freeform text"| CI["create-issue.mjs"] --> GR
   lst --> SH["gh, git and subagent checks"]
-  lus --> US["skill usability"] --> UR["loop usability-report"]
+  lus --> US["skill usability"] --> UR["loop usability-report"] --> UJ["loop usability-judge"]
 ```
 
 <a id="d106"></a>
