@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newToasts, register, renderBoard } from "../../.claude/hooks/loop-board.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 
 const hooksDir = path.resolve(fileURLToPath(new URL("../../.claude/hooks/", import.meta.url)));
 const ROOT = "/work/repo";
@@ -56,6 +57,17 @@ test("renderBoard renders a plain message for a rejected, failed, ok:false or un
   assert.deepEqual(renderBoard(ran({ ok: false, error: "no origin" }), ROOT), ["loop board failed: no origin", REMEDY]);
   assert.deepEqual(renderBoard({ exitCode: 0, stdout: "not json", stderr: "" }, ROOT), ["loop board failed: unreadable output", REMEDY]);
   assert.deepEqual(renderBoard(ran({ ok: true }), ROOT), ["loop board failed: unreadable output", REMEDY]);
+});
+
+test("renderBoard shows the error of the first {ok:false} stderr line on a non-zero exit", () => {
+  const stderr = `warning: slow\n${formatCliError(new Error("no origin remote"))}\n`;
+  assert.deepEqual(renderBoard({ exitCode: 1, stdout: "", stderr }, ROOT), ["loop board failed: exit 1: no origin remote", REMEDY]);
+});
+
+test("renderBoard reports a null unit or operator action as unreadable output", () => {
+  for (const board of [boardOf([null]), boardOf([], [null])]) {
+    assert.deepEqual(renderBoard(ran(board), ROOT), ["loop board failed: unreadable output", REMEDY]);
+  }
 });
 
 test("newToasts fires once per (pr, action, headSha)", () => {
@@ -144,6 +156,87 @@ test("running /loop-board twice keeps one live timer", async () => {
   await mod.run();
   await mod.run();
   assert.deepEqual(session.timers.map((timer) => timer.cancelled), [true, false]);
+});
+
+const STOPPED = ["Loop board stopped. Run /loop-board to start it."];
+// A process call that stays pending until the test settles it.
+function deferredRuns() {
+  const settle = [];
+  return { settle, result: () => new Promise((resolve) => settle.push(resolve)) };
+}
+
+test("the command, pane and invalidate calls carry their arguments", async () => {
+  const session = stubSession(async () => ran(boardOf([])));
+  const mod = await load(session);
+  assert.deepEqual(mod.paneLines(), ["Run /loop-board to load the loop board."]);
+  await mod.run();
+  assert.deepEqual(names(session.calls, "command.register"), [["command.register", {
+    name: "loop-board", description: "Show the dev-loops loop board.", argumentHint: "[off]", immediate: true,
+  }]]);
+  assert.deepEqual(names(session.calls, "ui.open"), [["ui.open", { id: "loop-board", title: "Loop board" }]]);
+  assert.deepEqual([...new Set(names(session.calls, "ui.invalidate").map(([, arg]) => arg))], ["ui.render"]);
+});
+
+test("/loop-board sets the loading text until the first refresh returns", async () => {
+  const { result } = deferredRuns();
+  const mod = await load(stubSession(result));
+  await mod.run();
+  assert.deepEqual(mod.paneLines(), ["Loading the loop board..."]);
+});
+
+test("a refresh that returns after /loop-board off writes no pane and no toast", async () => {
+  const { settle, result } = deferredRuns();
+  const session = stubSession(result);
+  const mod = await load(session);
+  await mod.run();
+  await mod.run("off");
+  settle[0](ran(boardOf([unit(7)], [action(7)])));
+  await flush();
+  assert.deepEqual(mod.paneLines(), STOPPED);
+  assert.deepEqual(toastsOf(session), []);
+});
+
+test("a refresh superseded by a new /loop-board writes no pane and no toast", async () => {
+  const { settle, result } = deferredRuns();
+  const session = stubSession(result);
+  const mod = await load(session);
+  await mod.run();
+  await mod.run();
+  settle[1](ran(boardOf([])));
+  await flush();
+  settle[0](ran(boardOf([unit(7)], [action(7)])));
+  await flush();
+  assert.equal(mod.paneLines()[0], "No live or recent units.");
+  assert.deepEqual(toastsOf(session), []);
+});
+
+test("a rejected ui.open keeps the old timer", async () => {
+  const session = stubSession(async () => ran(boardOf([])));
+  const mod = await load(session);
+  await mod.run();
+  session.$.ui.open = async () => {
+    throw new Error("no pane");
+  };
+  await assert.rejects(mod.run(), /no pane/);
+  assert.deepEqual(session.timers.map((timer) => timer.cancelled), [false]);
+});
+
+test("overlapping /loop-board runs leave one live timer", async () => {
+  const session = stubSession(async () => ran(boardOf([])));
+  const mod = await load(session);
+  await Promise.all([mod.run(), mod.run()]);
+  assert.deepEqual(session.timers.map((timer) => timer.cancelled), [true, false]);
+});
+
+test("a rejected session.root shows the error and a placeholder remedy without a process call", async () => {
+  const session = stubSession(async () => ran(boardOf([])));
+  session.$.session.root = async () => {
+    throw new Error("no session root");
+  };
+  const mod = await load(session);
+  await mod.run();
+  assert.deepEqual(mod.paneLines(), ["loop board failed: no session root", REMEDY.replace(ROOT, "<repo root>")]);
+  assert.equal(names(session.calls, "process.run").length, 0);
 });
 
 test("the mod calls only its one process call and command, UI and clock calls", async () => {
