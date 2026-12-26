@@ -12,6 +12,8 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # The environment allows only `v*` tags, and npm trusts this environment alone.
+    environment: npm
     permissions:
       contents: read
       id-token: write
