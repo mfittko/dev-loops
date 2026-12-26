@@ -171,6 +171,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/spec-context.mjs` | Not a gate decision: default tracker adapter |
 | `scripts/loop/ui-review-drive.mjs` | Not a gate decision: no recipe drives nothing |
 | `scripts/loop/ui-review-provision.mjs` | Not a gate decision: UI review recipe |
+| `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
 | `scripts/loop/ui-review-teardown.mjs` | Not a gate decision: UI review recipe |
 | `scripts/loop/usability-driver.mjs` | Not a gate decision: a tester login without a recipe stops the drive |
 | `scripts/loop/visual-grill-capture.mjs` | Not a gate decision: capture recipe |
