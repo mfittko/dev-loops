@@ -17,6 +17,7 @@ ci:
 
 gates:
   # v2 line only: docs/decisions/2995-v2-line-raises-pr-size-limit.md.
+  # Decide this again before integration/v2 merges into main.
   size:
     tiers:
       default:

@@ -1454,8 +1454,8 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
 // origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
 test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
   await withTempDir(async (tempDir) => {
-    // Over the default softLoc (400), so both callers must report escalate.
-    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(450) }] });
+    // Over the shipped softLoc and the v2 line's 2000, so both callers must report escalate.
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(2050) }] });
     const baseSha = runGitFixture(tempDir, ["rev-parse", `${baseBranch}~1`]);
     await writeFile(path.join(tempDir, ".devloops"), await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"), "utf8");
     // The suite stubs git on PATH; the real evaluator needs the real git.
