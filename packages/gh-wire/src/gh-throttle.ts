@@ -46,7 +46,7 @@ export interface SlotOptions {
   staleLockMs?: number;
 }
 
-export interface TakeGhSlotOptions extends Partial<SlotOptions> {
+export interface TakeGhSlotOptions extends Omit<Partial<SlotOptions>, "root"> {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   execFile?: ExecFile;

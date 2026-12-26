@@ -133,6 +133,9 @@ test("a script with a direct import of the package is reported", () => {
     'export * from "../../packages/gh-wire/src/index.ts";',
   ]) assert.equal(directImports(script, source).length, 1, source);
   assert.equal(directImports(path.join(ROOT, "extension", "x.ts"), 'import type { RepoSlug } from "@dev-loops/gh-wire";').length, 1);
+  // The slot script exemption covers only the `new URL` form in the release approval check.
+  assert.equal(directImports(script, 'const url = new URL("../../packages/gh-wire/src/gh-throttle-slot.ts", import.meta.url);').length, 1);
+  assert.equal(directImports(path.join(ROOT, "scripts", "release", "verify-release-approval.mjs"), 'import "../../packages/gh-wire/src/gh-throttle-slot.ts";').length, 1);
   assert.deepEqual(directImports(script, 'import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";'), []);
 });
 

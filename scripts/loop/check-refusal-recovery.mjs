@@ -26,7 +26,7 @@ function* walk(dir) {
     if (e.name === "node_modules" || e.name === "vendor") continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else if (/\.(?:mjs|ts)$/.test(e.name) &&!e.name.includes(".test.")) yield p;
+    else if (/\.(?:mjs|ts)$/.test(e.name) && !e.name.includes(".test.")) yield p;
   }
 }
 

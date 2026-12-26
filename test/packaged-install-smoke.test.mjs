@@ -110,7 +110,9 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       'console.log("OK " + subpaths.length + " subpaths imported");',
     ].join("\n");
     writeFileSync(probePath, probeSource);
-    const probeOutput = execFileSync("node", [probePath], { cwd: installDir }).toString();
+    // An inherited git location would send the probe's `git init` and slot file to another repository.
+    const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...probeEnv } = process.env;
+    const probeOutput = execFileSync("node", [probePath], { cwd: installDir, env: probeEnv }).toString();
     assert.match(probeOutput, /^OK \d+ subpaths imported/);
 
     // 4. Run the two affected CLIs from the installed tree; both must exit 0.

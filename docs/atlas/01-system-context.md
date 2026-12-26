@@ -316,7 +316,7 @@ flowchart LR
 
 Type: `sequenceDiagram`
 
-The path of one routed command from an agent Bash call to GitHub. The insight: the harness asks the PreToolUse hooks first (the approval guard and the Bash gate), and each returns allow or deny before any script runs. The hooks do not start the launcher; the harness runs the command after an allow. The hooks work using core logic vendored into `.claude/hooks/`, because the hook cannot resolve `@dev-loops/core` from the plugin cache. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/bin/dev-loops-run`, `cli/index.mjs` and `packages/core/src/github/gh.mjs`.
+The path of one routed command from an agent Bash call to GitHub. The insight: the harness asks the PreToolUse hooks first (the approval guard and the Bash gate), and each returns allow or deny before any script runs. The hooks do not start the launcher; the harness runs the command after an allow. The hooks work using core logic vendored into `.claude/hooks/`, because the hook cannot resolve `@dev-loops/core` from the plugin cache. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/bin/dev-loops-run`, `cli/index.mjs` and `packages/gh-wire/src/gh.ts`.
 
 ```mermaid
 sequenceDiagram

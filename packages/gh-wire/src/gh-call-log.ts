@@ -145,14 +145,14 @@ export function execFileSyncRecorded(command: string, args: string[], options?: 
 const execFileAsync = promisify(execFile);
 
 /** Throttled (slot, one secondary-limit or transport backoff) `execFile("gh", args, options)`; each spawn is recorded. Resolves `{ stdout, stderr }`, rethrows the original error. */
-export function ghAsync(args: string[], options: ExecFileOptions & { cwd?: string } = {}): Promise<{ stdout: string; stderr: string }> {
+export function ghAsync(args: string[], options: Omit<ExecFileOptions, "encoding"> & { cwd?: string; encoding?: BufferEncoding } = {}): Promise<{ stdout: string; stderr: string }> {
   return withSecondaryLimitBackoff(async () => {
     await takeGhSlot({ env: options.env, cwd: options.cwd });
     const started = Date.now();
     try {
       const out = await execFileAsync("gh", args, options);
       recordGhCall(args, { durationMs: Date.now() - started, status: 0 });
-      // The default encoding is utf8; a caller that asks for buffers is not typed for.
+      // The options admit only string encodings; the default is utf8.
       return out as { stdout: string; stderr: string };
     } catch (err: any) {
       recordGhCall(args, { durationMs: Date.now() - started, status: typeof err?.code === "number" ? err.code : 1, stderr: err?.stderr ?? null });
