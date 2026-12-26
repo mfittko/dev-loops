@@ -39,6 +39,7 @@ test("a list of 6 entries runs all 6, and a list without first-time-user gets th
   assert.equal(own.personas[0].brief, shipped.find((p) => p.id === "first-time-user").brief);
   assert.deepEqual(ids(selectStudyPersonas([], shipped)), ["first-time-user"]);
   assert.throws(() => selectStudyPersonas([], []), /shipped refinement\.personas/u);
+  assert.throws(() => selectStudyPersonas([persona("judge")], shipped), (err) => /rename [^]*refinement\.personas[^]*run brief again/u.test(err.recovery) && err.message.includes(err.recovery));
 });
 
 test("an N below the list length lowers the count and names the rest; an N above adds none", async () => {

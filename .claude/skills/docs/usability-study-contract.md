@@ -1,6 +1,6 @@
 # Usability study contract
 
-Canonical owner of the prose of the usability study rule catalog and of its provision, drive, tester and report stages.
+Canonical owner of the prose of the usability study rule catalog, of its provision, drive, tester, report and judge stages, and of the redesign spike hold point.
 
 ## Provision
 
@@ -28,7 +28,7 @@ Each captured state is a viewport screenshot, never a full-page shot. Visibility
 
 `dev-loops-run --repo-root <checkout> scripts/loop/usability-report.mjs brief --repo-root <checkout> --flow <name> --goal <text>` creates a new run directory under `<checkout>/tmp/usability/`. It holds `run-summary.json` and one tester input per persona. A tester input holds the persona, the goals, the rule catalog, the action words, the declared stubs and the report shape. It never holds the steps of a flow recipe.
 
-The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
+The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. The persona id `judge` is reserved, and `brief` refuses a selection that holds it until the entry is renamed. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
 
 The action words are `reload`, `new tab`, `relaunch` and `fresh profile`. Each tester runs the goals on the candidate build and on the baseline build, the base branch.
 
@@ -41,11 +41,37 @@ The tester returns its report, and `scripts/loop/usability-report.mjs write --ru
 
 `friction`, `hesitations` and `worked` describe the candidate build. A problem of the baseline build goes into the baseline `reason` of its task. When the tester finds no way to a goal on the baseline build, the baseline `outcome` and each baseline rating of that task are `fail` with the reason 'found no way to this goal on the baseline'. Every hesitation, misreading and annoyance goes into `friction` with a severity. `hesitations` only lists the places where the tester stopped to think.
 
+## Judge
+
+One judge fans in. `dev-loops-run --repo-root <checkout> scripts/loop/usability-judge.mjs brief --run-dir <p>` writes `judge-brief.md`. It holds the goals, the rule catalog, the path of each tester report and the output shape. A missing or invalid tester report stops it.
+
+The judge returns one JSON object:
+
+- `findings`: each with `id`, `description`, `severity`, `testers` (persona ids), a catalog `rule` ID or a named `heuristic`, `state` (`confirmed`, `plausible` or `rejected`), `disputed`, `reason`, and `confirmedBy`, `screenshot` and `recheck` where they apply. A confirmed finding says how it was confirmed: `screenshot` or `recheck`. The judge re-checks each disputed blocker or major finding in the running app. Without a `recheck` text the output is refused. A disputed minor finding stays `plausible`.
+- `clusters`: each with `id`, `title`, `findings` and one `route`. Every confirmed or plausible finding is in exactly one cluster. The route ranks the clusters by severity, then tester count, then id.
+- `tasks`: per goal, `comparison` of `better`, `equal` or `worse` against the baseline, and `reason`.
+
+A `route` has one `kind`: `existing-issue` (`issue`), `extend-issue` (`issue`, `extension`), `new-issue` (`title`, `draft`, `nonGoals`), `redesign-spike` (`reason`) or `deferred` (`reason`). A `redesign-spike` cluster holds a confirmed finding. The study files no issue.
+
+## Run summary
+
+`dev-loops-run --repo-root <checkout> scripts/loop/usability-judge.mjs write --repo-root <checkout> --run-dir <p> --input <p> --costs <p> (--pr <n> | --branch <name>)` validates the judge output, writes `judge.json` with the ranked clusters and completes `run-summary.json`. The costs file holds `tokens` and wall time in `seconds` for each persona and for `judge`. `tokens` is `null` when the harness reports no count. The summary adds `judgePath`, `costs`, `spikePath`, `hold` and `axeSkipped`. `axeSkipped` names each capture under `captures/` whose axe run was skipped, with its reason.
+
+## Redesign spike and hold point
+
+When a cluster routes to `redesign-spike`, `write` seeds `spike.md` in the run directory from the confirmed findings of those clusters, with the `Question`, `Approach` and `Findings` sections of the [spike mode contract](spike-mode-contract.md). A second `write` keeps an existing spike file and refuses one that lacks these sections. A second `write` also keeps the `set: true` entries that an earlier `write` recorded in `hold`. When the file already has a `Recommendation`, `write` adds no line. When a second output routes no cluster to `redesign-spike`, `hold` names the earlier spike and its line.
+
+With `--pr`, `write` then adds the line `Design spike: <spike file path>` to the body of each issue that the PR closes, or that its `Refs #<n> [slice: <id>]` line names, through `edit-issue.mjs`. The path is relative to the checkout. A study without a linked issue writes no line. `edit-issue.mjs` refuses the body of an issue that is assigned to another person. An unclosed code fence in the issue body hides the line, so `write` does not add it. In these cases `hold` in the run summary says that no hold was set, and `spikePath` names the spike. A failed issue read or edit stops `write`; run it again. Both sides ignore a line inside a code fence.
+
+While an issue body holds that line, `loop startup --issue` refuses to start implementation with the reason `open_design_spike`, also while the issue has an open linked PR. `loop startup --pr` and `--ux-refine` do not read the line. A `local-first` start from phase docs works offline: when the issue body cannot be read, it warns and starts.
+
+To release the hold, complete the Recommendation of the spike, run `exit-spike` with `graduate` or `discard`, remove the line through `edit-issue.mjs` and run startup again. When the spike file is not reachable from the checkout that ran the study or from the one that runs startup, remove the line and record the reason in an issue comment. `exit-spike` makes no GitHub write, so the agent that runs the exit removes the line. The line is a plain agent-written marker and is no operator-owned line.
+
 ## Rule catalog
 
 The data module `packages/core/src/loop/usability-rule-catalog.mjs` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.
 
-The judge stage and the product audit of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) have not shipped yet.
+The product audit of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) has not shipped yet.
 
 A repository extends the catalog with the `usabilityRules` key of `.devloops`. The key holds rules only. Each entry has an `id` (lowercase letters, digits and hyphens) and a `title` that states the rule in one sentence. A config load refuses an `id` that the catalog already holds. The recovery is to rename or remove the named entry. A `usabilityRules` list in a higher config layer replaces the lower list whole. The shipped rules always stay.
 

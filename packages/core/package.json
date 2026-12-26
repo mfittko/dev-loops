@@ -106,6 +106,7 @@
     "./loop/ui-review-drive": "./src/loop/ui-review-drive.mjs",
     "./loop/ui-review-diagnose": "./src/loop/ui-review-diagnose.mjs",
     "./loop/ui-review-report": "./src/loop/ui-review-report.mjs",
+    "./loop/usability-judge": "./src/loop/usability-judge.mjs",
     "./loop/usability-report": "./src/loop/usability-report.mjs",
     "./loop/usability-rule-catalog": "./src/loop/usability-rule-catalog.mjs",
     "./loop/ui-review-teardown": "./src/loop/ui-review-teardown.mjs",
