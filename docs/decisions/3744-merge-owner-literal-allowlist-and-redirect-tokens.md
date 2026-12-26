@@ -10,6 +10,8 @@ Amended by [3600](3600-coordinator-script-runs-outside-sanctioned-roots.md): a `
 
 Amended by [4533](4533-read-refusals-merge-name-check-judge-search-harness-recovery.md): decisions 1, 2 and 6 end.
 
+Amended by [4086](4086-one-hook-diff-approval-per-pr.md): lanes commit merge wrapper edits with their change.
+
 The filename keeps the original slug so that existing links stay valid. The literal-grammar exemption it names is superseded (decision 1).
 
 ## Context

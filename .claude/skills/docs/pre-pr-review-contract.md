@@ -148,7 +148,7 @@ ledger, no gate verdict comment.
 
 ## Gate fix pass
 
-The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). The sources are the gate judge's act list and the thread route, which passes the `capture-review-threads --unresolved --bodies` output for the same repo and PR with `--threads-file` instead of `--act-list-file`, plus `--repo` and `--pr`. External threads are judged first (`EXTERNAL-REVIEW-JUDGE-BEFORE-FIX` in [copilot-pr-followup](../copilot-pr-followup/SKILL.md)), and `--threads-file` takes the judged capture, or the original capture on `judgeSkipped`. With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head.
+The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). The sources are the gate judge's act list and the thread route, which passes the `capture-review-threads --unresolved --bodies` output for the same repo and PR with `--threads-file` instead of `--act-list-file`, plus `--repo` and `--pr`. External threads are judged first (`EXTERNAL-REVIEW-JUDGE-BEFORE-FIX` in [copilot-pr-followup](../copilot-pr-followup/SKILL.md)), and `--threads-file` takes the judged capture, or the original capture on `judgeSkipped`. With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.
 
 A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply with `reply-resolve-review-thread.mjs --disposition rejected|deferred`; that helper refuses only a `fixed` reply, so no full-phase refusal is bypassed. When open threads stay unresolved after those replies, the next step is a full gate round at the unchanged head with the open threads as `--known-findings`.
 
@@ -167,7 +167,7 @@ unresolved gate-authored thread can still block admission to that full round;
 recovery admission remains a tracked gap in the [fix-loop state graph](https://github.com/mfittko/dev-loops/blob/main/docs/fix-loop-state-graph.md).
 No carried disposition is a gate verdict.
 
-After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
+After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). When the fixer's CI wait ends in `ci_pending`, the order ends at the same handoff with `"ciState": "pending"` (ADR 4326). A review-body order writes its disposition handoff and runs
 `verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
 follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written.
 

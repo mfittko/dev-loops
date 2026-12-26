@@ -14,8 +14,9 @@ Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](.
 ## Before hand-back
 
 - Apply `LOCAL-DEV-METRIC-LOOP`, `LOCAL-DEV-SIZE-STOP`, `PRE-PR-SIZE-CHECK` and `PRE-PR-STALE-SURFACE-SWEEP`. Use `WORKTREE-NONINTERACTIVE-FILE-OPS` for copies, moves and deletes, and `OPS-ONE-COMMAND-PER-STEP` for lifecycle commands under Claude Code.
-- Judge the staged-diff scanner's candidates and apply `OPS-STAGED-SECRET-SCAN` under every harness. Apply `WORKTREE-HOOK-FILES-OPERATOR-COMMITS` to any hook file. Omit coauthor trailers on dev-loops lane commits.
+- Judge the staged-diff scanner's candidates and apply `OPS-STAGED-SECRET-SCAN` under every harness. Omit coauthor trailers on dev-loops lane commits.
 - Return the change and rationale, files, verification commands and results, actual commit SHA or no-commit reason, and blockers. The coordinator decides circuit-breaker outcomes.
+- On Claude Code, as the last step before the hand-back, write the JSON object `{ "outcome": "done", "report": "<hand-back text>" }` to `tmp/work-order-executions/<executionIdentity>.handback.json` in the checkout of the order. Use the outcome `blocked` when a blocker stopped the work.
 
 ## Hard limits
 

@@ -33,7 +33,7 @@ export const TEMPLATE_WORKER_RULES = `## Worker rules
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
 - Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
-- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
+- Run dev-loops scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). Run a script of any other repository through its package script or test runner. A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
@@ -72,7 +72,7 @@ export const templatePullLine = (pin, executionIdentity = "<executionIdentity>")
 /** The first required read of a context (ADR 2482): the bound template pull line. An order that pins no template renders nothing. */
 export const renderTemplatePullRead = (pin, executionIdentity) => (pin ? `## First required read
 
-Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context.
+Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context. Run it alone, with no redirect or pipe.
 
 ` : "");
 
@@ -121,10 +121,10 @@ export function assertDispatchAdapter(role, harness) {
   return agent;
 }
 
-/** The harness payload for one dispatch pointer. */
-export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null }) {
+/** The harness payload for one dispatch pointer. `unit` names the PR in the Claude description, which the agent row hook reads. */
+export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null, unit = null }) {
   const agent = assertDispatchAdapter(role, harness);
-  if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} work order`, prompt, ...(model ? { model } : {}) };
+  if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} ${unit ?? "work order"}`, prompt, ...(model ? { model } : {}) };
   if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
@@ -134,8 +134,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
-export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot }) {
-  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model });
+export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot, unit = null }) {
+  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model, unit });
   const keys = Object.keys(expected);
   if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
     throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} ${role} dispatch must be ${JSON.stringify(expected)} unchanged`);
@@ -172,7 +172,7 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
   return "";
 }
 
-// The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission).
+// The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission), and of an emitted worker context whose stored bytes no longer match its receipt or order (materialization_mismatch).
 const REEMIT_RECOVERY = "re-emit the context with its emitter, then dispatch the new pointer";
 
 const defaultTmpRoot = (cwd) => { try { return resolveGateArtifactTmpRoot(cwd); } catch { return "(unresolved)"; } };
@@ -331,6 +331,9 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
  * Acceptance by execution identity (ADR 2482, the coordinator hand-back of ADR 0274): the index entry of `execution` names its
  * ref and digest, and both the context receipt and the template receipt must match. `role` names the registered role of the hand-back.
  * Returns the `verifyPullReceipt` result; an unresolved execution throws a WorkOrderRefusal.
+ * For an emitted worker role the receipt's materializationHash must equal the sha256 of the stored context, and that context must
+ * hold the order's JSON (this binds the absolute paths that workOrderDigest leaves out). The text around the JSON is not rendered
+ * again, so a renderer change after the pull does not refuse the hand-back.
  */
 export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role }) {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
@@ -342,8 +345,11 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
   }
-  if (EMITTED_WORKER_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
-    return { ok: false, reason: "materialization_mismatch", recovery: `pull the context of ${execution} again` };
+  if (EMITTED_WORKER_ROLES.includes(role)) {
+    const context = await readFile(unit.materializationPath).catch(() => null);
+    if (context === null || check.receipt.materializationHash !== materializationHash(context) || !context.includes(JSON.stringify(unit.workOrder, null, 2))) {
+      return { ok: false, reason: "materialization_mismatch", recovery: REEMIT_RECOVERY };
+    }
   }
   if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {
     return { ...check, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };

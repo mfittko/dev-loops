@@ -6,6 +6,8 @@ Accepted, 2026-12-24 ([issue 2715](https://github.com/mfittko/dev-loops/issues/2
 
 Extends [ADR 0060](./0060-immutable-spec-authority.md).
 
+Amended by [4580](./4580-orchestrator-decides-settled-questions.md): under decision 3, an edit that passes the no-effect test needs no operator decision.
+
 ## Context
 
 An agent can edit the acceptance criteria, the completion evidence or the Non-goals of the spec of record while its own PR is open. The next gate round reads the edited text and reports nothing, so the person who approves the merge does not see that the spec moved. Every closed gate round already records its spec digest in the findings log.

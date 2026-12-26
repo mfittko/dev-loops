@@ -10,6 +10,8 @@ Amended by [4213](./4213-operator-round-grant-past-the-cap.md): point 4 gains a 
 
 Amended by [4202](./4202-a-posted-clean-verdict-makes-a-closed-round-clean.md): the clean-round test of the base-merge closure round also reads the posted verdict.
 
+Amended by [4579](./4579-orchestrator-forecast-raise.md): in point 6 the orchestrator raises the forecast line once per PR under a rule, and the operator decides every other growth stop.
+
 Supersedes [ADR 0322](./0322-cap-brakes-and-the-scoped-final-round.md) (as amended by [ADR 0324](./0324-draft-cap-two-and-scoped-draft-exit.md), [ADR 0327](./0327-delete-the-non-convergence-brake.md), [ADR 0329](./0329-direct-focus-file-clears-cap-brake-stops.md), [ADR 0345](./0345-a-question-never-blocks.md) and [ADR 3746](./3746-cap-fix-budget-exempts-adr-records.md)), [ADR 0329](./0329-direct-focus-file-clears-cap-brake-stops.md) and [ADR 3746](./3746-cap-fix-budget-exempts-adr-records.md).
 
 Amends [ADR 0251](./0251-soft-round-cap.md) (as amended by [ADR 0288](./0288-open-act-list-routes-to-the-fixer.md) and [ADR 0345](./0345-a-question-never-blocks.md)) for the "high without `judgeFix`" blocker and the past-cap high, [ADR 0324](./0324-draft-cap-two-and-scoped-draft-exit.md) for the single scoped round, [ADR 0320](./0320-cap-exit-from-the-posted-cap-review.md) (as amended by [ADR 3544](./3544-operator-focus-directive-channel.md) and [ADR 3784](./3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md)) for the clear, and [ADR 0282](./0282-fixer-emit-verdict-carry-ignores-gate-tooling.md) for the sentence "A round after the cap round stays refused".

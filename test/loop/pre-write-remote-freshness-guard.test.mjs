@@ -507,6 +507,7 @@ for (const [name, line, recoverable] of [
       assert.equal(Object.hasOwn(result, "recovery"), recoverable);
       if (recoverable) {
         assert.match(recovery, /^operator: /u);
+        assert.ok(recovery.includes("With this setting, a sandboxed Codex session can also change the Git hooks and the Git configuration of the repository."));
         assert.ok(recovery.includes('sandbox_workspace_write.writable_roots to ["<repo>/.git","<repo>/.git/worktrees/<name>"]'));
       }
     } finally {

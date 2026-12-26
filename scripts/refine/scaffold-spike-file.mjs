@@ -45,13 +45,14 @@ ${JQ_OUTPUT_USAGE}
 
 // Pure builder: question text -> a findings-artifact markdown body carrying the
 // exploration scaffold. Question gets the operator's text; Approach/Findings get
-// non-empty placeholder bodies so the exploration scaffold validates.
-export function buildSpikeScaffold(question) {
+// non-empty placeholder bodies so the exploration scaffold validates. A caller
+// that already holds findings (the usability judge) seeds them.
+export function buildSpikeScaffold(question, findings) {
   const trimmed = String(question ?? "").trim();
   if (trimmed.length === 0) {
     throw Object.assign(new Error("--question must be non-empty"), { code: "INVALID_ARGS" });
   }
-  const bodies = { Question: trimmed, Approach: PLACEHOLDER, Findings: PLACEHOLDER };
+  const bodies = { Question: trimmed, Approach: PLACEHOLDER, Findings: findings || PLACEHOLDER };
   const sections = SPIKE_FILE_EXPLORATION_SECTIONS.map(
     (heading) => `## ${heading}\n\n${bodies[heading]}\n`,
   );
@@ -130,7 +131,7 @@ export async function main(args, { writeFileImpl = writeFile, mkdirImpl = mkdir 
   if (!args.out) {
     throw Object.assign(new Error("--out is required"), { usage: USAGE, code: "INVALID_ARGS" });
   }
-  const body = buildSpikeScaffold(args.question);
+  const body = buildSpikeScaffold(args.question, args.findings);
   const outPath = path.resolve(args.out);
   await mkdirImpl(path.dirname(outPath), { recursive: true });
   // Fail closed on an existing file: the slash-command picks a fresh path and

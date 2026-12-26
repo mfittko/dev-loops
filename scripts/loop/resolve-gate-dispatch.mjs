@@ -31,6 +31,7 @@ Options:
   --full-label                 PR has the ${GATE_FULL_LABEL} label (forces full fan-out)
   --inline-severities <csv>    Comma-separated severities from the inline pass (escalation phase)
   --repo <owner/name>          With --pr and without --full-label, read the live PR label; a failed read counts as labelled.
+                               A live gate:adversarial label resolves the draft gate to full_fanout (reason adversarial_label unless another reason already did)
                                With --pr, an over_threshold result that a grant could lift to inline also reads the operator's light-track grant (keyed hosts only)
   --pr <number>                PR number for the live label and grant reads (requires --repo)
   --help, -h                   Show this help
@@ -130,9 +131,12 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
   try {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
     // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
+    // gate:adversarial forces the draft round to fan out, so the judge sees the second-model findings. A failed read is full_fanout already.
+    let adversarial = false;
     if (!opts.hasFullLabel && opts.repo != null) {
-      const { fullLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, { run: runner });
+      const { fullLabel, secondModelLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, { run: runner });
       opts.hasFullLabel = fullLabel;
+      adversarial = opts.gate === "draft" && secondModelLabel === true;
       if (error) {
         process.stderr.write(
           `[resolve-gate-dispatch] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${error?.message ?? error}); failing closed to full_fanout.\n`,
@@ -191,7 +195,8 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
     // Lazy grant read: only an over-threshold PR with a known repo and number reads it, and only when the lifted predicate (the grant assumed)
     // returns inline. Otherwise the over_threshold decision stands and nothing is read, as before the light track.
     let lightTrack = null;
-    if (decision.reason === "over_threshold" && opts.repo != null
+    if (adversarial && decision.mode !== "full_fanout") decision = { ...decision, mode: "full_fanout", reason: "adversarial_label" };
+    if (!adversarial && decision.reason === "over_threshold" && opts.repo != null
       && resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true }).mode === "inline") {
       lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
       if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });

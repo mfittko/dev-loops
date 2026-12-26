@@ -76,7 +76,10 @@ test("the Pi wave surfaces send a workflow file and name no removed tool", async
 });
 
 test("the join surfaces name the command and the notification join", async () => {
-  assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code gate coordinator and developer: their completion notification is the join signal and is never dismissed as a repeat/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code gate coordinator and docs worker: their completion notification is the join signal and is never dismissed as a repeat/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code developer or quality worker: join through its hand-back file in the same turn, as a fixer \(`COORDINATOR-SINGLE-CHILD-JOIN`\)\./);
+  assert.match(await rule(), /joins the gate coordinator and a docs worker through their completion notification.*The fixer, developer and quality children join under `COORDINATOR-SINGLE-CHILD-JOIN` below, never through the completion notification, except after a `timeout` under `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
+  assert.match(await readRepo("skills/docs/anti-patterns.md"), /completion notification of a gate coordinator or of a docs worker.*third consecutive `timeout` of a full-phase fixer, developer or quality worker join/);
   assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code judge on the `--review` route: a foreground `gate wait-for-units --judge-plan <path>`/);
   assert.match(await readRepo("skills/docs/main-agent-contract.md"), /gate coordinator's completion notification is the join signal for its round and is never dismissed as a repeat/);
   assert.match(await readRepo("skills/docs/anti-patterns.md"), /on Claude Code, one foreground `[^`]*gate wait-for-units` call per wave/);

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-20 ([issue 4221](https://github.com/mfittko/dev-loops/issues/4221)).
+Superseded by [4086](./4086-one-hook-diff-approval-per-pr.md), 2026-12-25 ([operator decision](https://github.com/mfittko/dev-loops/issues/4086#issuecomment-8061067420))
 
 Amends [4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md) for the content of the `Yes` description only. Amends the read-only proposal command of [4002](./4002-ask-dialog-hook-commit.md): `loop hook-commit-proposal --lane` now writes the one diff file. Every other decision of ADR 4092 and ADR 4002 stays in force.
 

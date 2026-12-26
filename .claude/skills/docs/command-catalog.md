@@ -37,7 +37,7 @@ Output filtering:
 - `scripts/github/audit-review-marker-presence.mjs`: ` Usage: audit-review-marker-presence.mjs --repo <owner/name> --pr <number> [--head-sha <sha>] [--findings-ledger <path>] `
 - `scripts/github/capture-review-threads.mjs` (`gate capture-threads`: Capture review threads): ` Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>] `
 - `scripts/github/classify-base-merge-carry.mjs`: ` Usage: classify-base-merge-carry.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <full sha> --head-sha <full sha> --base-ref <ref, e.g. origin/main> [--tmp-root <path>] `
-- `scripts/github/close-gate-findings.mjs` (`gate verify-pre-approval-acts`: Plan or close prior pre-approval code-act threads using fresh draft-head review evidence): ` Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] `
+- `scripts/github/close-gate-findings.mjs` (`gate verify-pre-approval-acts`: Plan or close prior pre-approval code-act threads using fresh draft-head review evidence): ` Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] [--operator-focus-file <path>] `
 - `scripts/github/close-pr.mjs`: ` Usage: close-pr.mjs --repo <owner/name> --pr <n> --reason superseded|replaced|abandoned [--comment-file <path>] [--delete-branch] `
 - `scripts/github/comment-issue.mjs`: ` Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>) `
 - `scripts/github/compose-reviewer-prompt.mjs`: ` Usage: compose-reviewer-prompt.mjs [--help] `
@@ -136,13 +136,12 @@ Output filtering:
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
-- `scripts/loop/hook-commit-proposal.mjs` (`loop hook-commit-proposal`: Print the hook diff proposal and the exact ask question for a lane and write its diff file; --commit &lt;digest> is the operator-only commit route (HOOK-COMMIT-ASK-APPROVAL)): ` Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--commit <digest>] [--jq <filter>] [--silent] `
 - `scripts/loop/info.mjs` (`loop info`: Show read-only issue/PR state summary): ` Usage: loop info --issue <number> | loop info --pr <number> `
 - `scripts/loop/inspect-run-viewer-ci-changes.mjs`: ` Usage: inspect-run-viewer-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/inspect-run-viewer.mjs` (`inspect viewer`: Start inspection viewer): ` Usage: inspect-run-viewer.mjs [--repo <owner/name>] `
 - `scripts/loop/inspect-run.mjs` (`inspect run`: Inspect run state): ` Usage: inspect-run.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/judge-pass.mjs` (`gate judge-pass`: Derive the fixer act list from the judge verdict (fan-in → judge → fixer)): ` Usage: judge-pass.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --findings-file <path> --judge-verdict <path> --judge-plan <path> [--out <act-list-path>] [--ledger-out <path>] [--repo-root <path>] [--tmp-root <path>] [--context-tmp-root <path>] `
-- `scripts/loop/loop-board.mjs` (`loop board`: Print the read-only loop board: live or recent PR units and pending operator actions): ` Usage: loop board [--repo <owner/name>] [--json] `
+- `scripts/loop/loop-board.mjs` (`loop board`: Print the read-only loop board: live or recent open PR units and pending operator actions): ` Usage: loop board [--repo <owner/name>] [--json] `
 - `scripts/loop/match-copilot-threads-to-gate-findings.mjs`: ` Usage: match-copilot-threads-to-gate-findings.mjs --threads <jsonl> --repo <owner/name> [--findings-root <dir>] [--repo-root <dir>] `
 - `scripts/loop/outer-loop.mjs` (`loop outer`: Run outer-loop detection): ` Usage: outer-loop.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/path-exists.mjs` (`loop path-exists`: Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)): ` Usage: path-exists.mjs --path <path> `
@@ -180,6 +179,9 @@ Output filtering:
 - `scripts/loop/ui-review-report.mjs` (`loop ui-review-report`: Post the UI-review findings as a pending PR review): ` Usage: ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>] [options] `
 - `scripts/loop/ui-review-submit.mjs` (`loop ui-review-submit`: Submit the own pending UI review as a Comment review with an adjudicated summary (preview, then --confirmed-preview)): ` Usage: ui-review-submit.mjs --pr <n> --head <sha> --review-id <id> --author <login> --summary-file <p> [--repo <slug>] [--confirmed-preview <sha256>] [--out <p>] `
 - `scripts/loop/ui-review-teardown.mjs` (`loop ui-review-teardown`: Tear down the UI-review worktree/app and emit the side-effect ledger): ` Usage: ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>] `
+- `scripts/loop/usability-judge.mjs` (`loop usability-judge`: Write the usability judge input, validate the judge output and seed a redesign spike): ` Usage: usability-judge.mjs brief --run-dir <p> | usability-judge.mjs write --repo-root <p> --run-dir <p> --input <p> --costs <p> (--pr <n> | --branch <name>) `
+- `scripts/loop/usability-provision.mjs` (`loop usability-provision`: Provision an isolated worktree + app for one usability study tester): ` Usage: usability-provision.mjs --repo-root <p> (--pr <n> | --branch <name>) [--ack-destructive-migration] [--out <p>] `
+- `scripts/loop/usability-report.mjs` (`loop usability-report`: Write the usability tester briefs of a run and validate and write each tester report): ` Usage: usability-report.mjs brief --repo-root <p> --flow <name> --goal <text>... [--personas <n>] [--stub <text>]... | usability-report.mjs write --run-dir <p> --persona <id> --input <p> `
 - `scripts/loop/validate-coordinator-handback.mjs` (`loop validate-handback`: Validate a coordinator hand-back packet before SubagentHandback (exit 1 on refusal)): ` Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity> `
 - `scripts/loop/validate-pr-body-spec.mjs`: ` Usage: validate-pr-body-spec.mjs --repo <owner/name> --pr <number> [--expected-issue <n>] | validate-pr-body-spec.mjs --input <path> [--expected-issue <n>] `
 - `scripts/loop/validation-record.mjs` (`loop validation-record`: Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)): ` Usage: loop validation-record --repo <owner/name> --head-sha <full SHA> --title <PR title> [--timeout <seconds>] [--tmp-root <dir>] `
@@ -229,3 +231,4 @@ Output filtering:
 - `scripts/loop/standing-authorization.mjs`
 - `scripts/loop/ui-designer-review-contract.mjs`
 - `scripts/loop/ui-review-capture.mjs`
+- `scripts/loop/usability-driver.mjs`

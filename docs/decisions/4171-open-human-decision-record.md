@@ -8,6 +8,8 @@ Cites [ADR 0333](./0333-spec-decision-stop-retires-automatically.md) and [ADR 35
 
 Amended by [3056](./3056-partial-spec-decision-rounds-keep-moving.md): decision 2 lets a judged round with a decidable open act item write its log, and a partial round writes the record too.
 
+Amended by [4580](./4580-orchestrator-decides-settled-questions.md): under decision 3, an orchestrator edit that passes the no-effect test can also close the decision.
+
 ## Context
 
 A gate round that stops with `spec_cannot_decide` leaves no findings log and no verdict. A new head starts a fresh round. When its reviewers find nothing, the judge is skipped and the round is clean, so the open decision is lost.

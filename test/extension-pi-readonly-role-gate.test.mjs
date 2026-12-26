@@ -451,6 +451,111 @@ test("reviewer rejects R10: the judge gains no reviewer form", async () => {
   assert.equal((await callAs("judge", "jq '.allPassed' x.json")).block, true);
 });
 
+// Temporary checkouts for the raw-merge guard: `.git` is a directory or, in a linked worktree, a file.
+async function withCheckouts(run) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-raw-merge-"));
+  const make = (name, { git = "dir", config = ".devloops" } = {}) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    if (git === "dir") fs.mkdirSync(path.join(dir, ".git"));
+    if (git === "file") fs.writeFileSync(path.join(dir, ".git"), "gitdir: /elsewhere\n");
+    if (config) fs.writeFileSync(path.join(dir, config), "");
+    return dir;
+  };
+  try {
+    await run({ root, make });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const inDir = (cwd, role, command, toolName = "bash") => toolCallHandler()(
+  { toolName, input: { command } },
+  { cwd, getSystemPrompt: () => (role === undefined ? "base prompt" : tag(role)) },
+);
+
+const RAW_MERGE_MARKER = withHookMarker("RAW-GH-PR-MERGE-BYPASS", "").slice(1);
+
+test("a raw merge in a managed checkout is blocked for the main session and a developer", async () => {
+  await withCheckouts(async ({ make }) => {
+    const repo = make("repo");
+    const cases = [
+      ["bash", "gh pr merge 5"],
+      ["bash", "gh api -X PUT repos/o/r/pulls/5/merge"],
+      ["powershell", "gh pr merge 5"],
+      ["bash", "gh pr merge 5 --repo other/x"],
+      ["bash", "dev-loops loop wait-until -- gh pr merge 5"],
+      ["bash", "dev-loops loop wait-until -- dev-loops loop wait-until -- gh pr merge 5"],
+    ];
+    for (const role of [undefined, "developer"]) {
+      for (const [toolName, command] of cases) {
+        const decision = await inDir(repo, role, command, toolName);
+        assert.equal(decision.block, true, `${role} ${toolName} ${command}`);
+        assert.equal(decision.reason.split("\n").at(-1), RAW_MERGE_MARKER, `${role} ${command}`);
+      }
+    }
+  });
+});
+
+test("the raw-merge refusal names the wrapper, the hand-back and the human merge", async () => {
+  await withCheckouts(async ({ make }) => {
+    const repo = make("repo");
+    for (const command of ["gh pr merge 5", "gh pr merge"]) {
+      const { reason } = await inDir(repo, undefined, command);
+      for (const text of [/scripts\/github\/merge-pr\.mjs/, /hands back the merge-ready evidence/, /autonomy\.humanMergeOnly/]) {
+        assert.match(reason, text, command);
+      }
+      assert.match(reason.split("\n").at(-1), /^stop: escalate; RAW-GH-PR-MERGE-BYPASS; /, command);
+    }
+  });
+});
+
+test("a blocked raw merge leaves no merge-owner grant", async () => {
+  await withCheckouts(async ({ make }) => {
+    fs.rmSync(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, { recursive: true, force: true });
+    const decision = await inDir(make("repo"), undefined, "node scripts/github/merge-pr.mjs --check; gh pr merge 5");
+    assert.equal(decision.block, true);
+    assert.equal(fs.existsSync(path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner")), false);
+  });
+});
+
+test("the nearest checkout of the session directory decides the raw-merge guard", async () => {
+  await withCheckouts(async ({ root, make }) => {
+    const repo = make("repo", { config: ".devloops.yaml" });
+    const sub = path.join(repo, "a", "b");
+    fs.mkdirSync(sub, { recursive: true });
+    const link = path.join(root, "link");
+    fs.symlinkSync(sub, link);
+    for (const cwd of [sub, link, make("worktree", { git: "file" })]) {
+      assert.equal((await inDir(cwd, undefined, "gh pr merge 5")).block, true, cwd);
+    }
+    const nested = make(path.join("repo", "nested"), { config: null });
+    const outside = path.parse(root).root;
+    for (const cwd of [outside, nested]) {
+      assert.deepEqual(await inDir(cwd, undefined, "gh pr merge 5"), { block: false }, cwd);
+    }
+  });
+});
+
+test("a raw merge keeps the reviewer marker and the unmarked judge denial", async () => {
+  await withCheckouts(async ({ make }) => {
+    const repo = make("repo");
+    assertReviewMarker(await inDir(repo, "review", "gh pr merge 5"), REVIEW_MARKER, "review");
+    const judge = await inDir(repo, "judge", "gh pr merge 5");
+    assert.equal(judge.block, true);
+    assert.deepEqual(markerLines(judge.reason), []);
+  });
+});
+
+test("no other Bash-gate rule blocks on Pi in a managed checkout", async () => {
+  await withCheckouts(async ({ make }) => {
+    const repo = make("repo");
+    for (const command of ["gh pr create --fill", "node -e 'x'"]) {
+      assert.deepEqual(await inDir(repo, undefined, command), { block: false }, command);
+    }
+  });
+});
+
 // A read-only child loads the whole extension, so the mutation-capable post-merge hooks must stay
 // inert there: `isMergeCapableCommand` splits shell segments without quote awareness, so the
 // reviewer's allowed read form below is misread as a merge. Without the guard `onToolResult` marks
