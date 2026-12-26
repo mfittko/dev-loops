@@ -36,10 +36,13 @@ describe("decideCapRound (GATE-EXEC-CAP-BRAKES)", () => {
     expect(() => describeCapStop({ reason: "cap_fix_over_budget", numbers: {} })).toThrow();
   });
 
-  test("the growth reason names the focus decision and the forecast edit as two exits", () => {
+  test("the growth reason names the focus decision, the orchestrator raise and the operator-approved raise", () => {
     const text = describeCapStop({ reason: "growth_past_forecast", numbers: { wholeLogicLoc: 721, forecastWloc: 360 } });
     expect(text).toContain("operator focus item whose decision names the act items by fingerprint");
-    expect(text).toContain("forecast line under `## Size forecast`");
+    expect(text).toContain("the orchestrator raises the forecast line under `## Size forecast`");
+    expect(text).toContain("forecast raise rule");
+    expect(text).toContain("the operator approves that raise");
+    expect(text).toContain("(GATE-EXEC-CAP-BRAKES)");
   });
 
   test("the round ceiling reason names the focus decision only", () => {
