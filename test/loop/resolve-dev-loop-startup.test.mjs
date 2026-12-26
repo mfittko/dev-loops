@@ -124,7 +124,11 @@ const linkedPrGraphql = (prNumber) => JSON.stringify({
 const noLinkedPrGraphqlEntry = () => ({ assertArgs: ["api", "graphql"], stdout: NO_LINKED_PR_GRAPHQL });
 // Startup reads the bound issue's sub-issue parent once; `parent` null means no parent.
 const PARENT_QUERY_ARG = `query=${ISSUE_PARENT_QUERY}`;
-const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
+// The design spike check reads the issue body before startup follows a linked PR.
+const bodyEntry = (body = "") => ({ assertArgs: ["issue", "view", "--json", "body"], stdout: JSON.stringify({ body }) });
+const linkedPrEntries = (body) => [{ assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) }, bodyEntry(body)];
+
+const parentEntry = (issue, parent = null) =>({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
   stdout: JSON.stringify({ data: { repository: { issue: { parent } } } }) });
 
 test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
@@ -1511,14 +1515,16 @@ test("buildAutoResolvedInput with local-first tracker source still hits the owne
   }
 });
 
-test("buildAutoResolvedInput with local-first phase-doc source uses local_phase startup state", () => {
+test("buildAutoResolvedInput with local-first phase-doc source uses local_phase startup state", async () => {
   const tmp = stampRepoWithOrigin();
   try {
+    const stub = await writeGhStubHelper(tmp, [bodyEntry()]);
     const result = buildAutoResolvedInput({
       issue: 999999,
       cwd: tmp,
       targetPreference: "prefer_local",
       inputSource: "phase-docs",
+      env: { ...stub.env, ...resolverTestEnv() },
     });
     assert.equal(result.currentState.target.kind, "local_phase");
     assert.equal(result.currentState.target.phase, "issue-999999");
@@ -1855,7 +1861,7 @@ test("3462 AC3: resuming an issue with an open PR reads no grill facts and does 
     await initRepoWithOrigin(tempDir);
     const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
@@ -2006,7 +2012,7 @@ test("4225: --ux-refine refuses an issue that already has an open linked PR", as
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
@@ -2057,7 +2063,7 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
       const prData = { author: { login: author }, state: "OPEN", isDraft: true,
         assignees: [{ login: assignee }], closingIssuesReferences: [{ number: 735 }] };
       const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+        ...linkedPrEntries(),
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
         { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
@@ -2109,7 +2115,7 @@ for (const [label, issue, foreign, check] of [
     const closes = [{ number: 7 }, { number: 42 }];
     const pr = { state: "OPEN", author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closes };
     const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(pr) },
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(pr) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
@@ -2127,7 +2133,7 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
     const own = { assignees: [{ login: "test-viewer" }] };
     const pr = { state: "OPEN", author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closes };
     const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(pr) },
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(pr) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
@@ -2163,7 +2169,7 @@ for (const [label, closes, expected] of [["different issue", [{ number: 900 }], 
     await withTempDir(async (tempDir) => {
       await initRepoWithOrigin(tempDir);
       const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+        ...linkedPrEntries(),
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
           author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closes }) },
       ], { matchMode: "claims" });
@@ -2175,7 +2181,7 @@ for (const [label, closes, expected] of [["different issue", [{ number: 900 }], 
     await withTempDir(async (tempDir) => {
       await initRepoWithOrigin(tempDir);
       const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+        ...linkedPrEntries(),
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
           author: { login: "test-viewer" }, assignees: [], closingIssuesReferences: closes }) },
       ], { matchMode: "claims", logCalls: true });
@@ -2411,7 +2417,7 @@ test("buildAutoResolvedInput detects Copilot authorship from linked PR author", 
     // matching): stub it as assigned to the viewer so the gate passes and the
     // linked-PR authorship path below is reached.
     const ghStub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
@@ -2438,7 +2444,7 @@ test("buildAutoResolvedInput detects external_human authorship from linked PR au
     execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
     execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
     const ghStub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+      ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "some-human-dev" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
@@ -6225,4 +6231,60 @@ test("issue Base branch line: --input cannot set the base", async () => {
     assert.match(nextAction, /ensure-worktree/);
     assert.doesNotMatch(nextAction, /--base/);
   }, { prefix: "resolve-dev-loop-base-line-input-" });
+});
+
+const SPIKE_LINE = "Design spike: tmp/usability/run-x/spike.md";
+const OWN = JSON.stringify({ assignees: [{ login: "test-viewer" }] });
+
+// One issue with a clean grill, with or without the design spike line, and with or without an open linked PR.
+async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"] }) {
+  return withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const body = spike ? `${grilledFacts().body}\n\n${SPIKE_LINE}\n` : grilledFacts().body;
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const stub = await writeGhStubHelper(tempDir, [
+      ...(linkedPr
+        ? [...linkedPrEntries(body), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }]
+        : [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body })]),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN },
+      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNodeHelper(scriptPath, args, { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: "test-run-spike",DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    return { ...result, log: await readFile(stub.ghLogPath, "utf8") };
+  }, { prefix: "resolve-dev-loop-design-spike-" });
+}
+
+for (const linkedPr of [false, true]) {
+  test(`--issue refuses an open design spike and proceeds once the line is removed (open linked PR: ${linkedPr})`, async () => {
+    const held = await spikeHoldStart({ spike: true, linkedPr, args: ["--issue", "735", "--claim"] });
+    assert.equal(held.code, 1, held.stdout);
+    const failure = JSON.parse(held.stderr.trim().split("\n").at(-1));
+    assert.equal(failure.reason, "open_design_spike");
+    assert.deepEqual(failure.detail, { spike: "tmp/usability/run-x/spike.md" });
+    for (const part of [/Complete the Recommendation/u, /exit-spike\.mjs --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
+      /not reachable from this checkout, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
+    assert.doesNotMatch(held.log, /--add-assignee|"pr","view"/u);
+
+    const released = await spikeHoldStart({ spike: false, linkedPr });
+    assert.equal(released.code, 0, released.stderr);
+    assert.equal(JSON.parse(released.stdout).selectedStrategy, linkedPr ? "external_pr_followup" : "local_implementation");
+  });
+}
+
+test("--pr does not read the design spike line", async () => {
+  const result = await spikeHoldStart({ spike: true, linkedPr: true, args: ["--pr", "740"] });
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.log, /"--json","body"/u);
+});
+
+test("a phase-docs start refuses an open design spike and warns when the issue body cannot be read", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const start = (stub) => buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_local", inputSource: "phase-docs", env: { ...stub.env, ...resolverTestEnv() } });
+    const held = await writeGhStubHelper(tempDir, [bodyEntry(SPIKE_LINE)]);
+    assert.throws(() => start(held), /open_design_spike/u);
+    const offline = await writeGhStubHelper(tempDir, [{ assertArgs: ["issue", "view"], exitCode: 1, stderr: "gh: offline\n" }]);
+    assert.match(start(offline).warnings[0], /no open design spike was checked/u);
+  });
 });

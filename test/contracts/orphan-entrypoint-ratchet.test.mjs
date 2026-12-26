@@ -89,7 +89,6 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
   ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
-  ["scripts/refine/scaffold-spike-file.mjs", "standalone — refine-flow spike scaffold step, agent-invoked"],
   ["scripts/release/bump-version.mjs", "standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
 ]);
 

@@ -88,7 +88,7 @@ export function parseUsabilityReportCliArgs(argv) {
   return options;
 }
 
-function writeAtomic(filePath, content) {
+export function writeAtomic(filePath, content) {
   writeFileSync(`${filePath}.tmp`, content, "utf8");
   renameSync(`${filePath}.tmp`, filePath);
 }
@@ -121,7 +121,7 @@ export async function writeTesterBriefs({ repoRoot, flow, goals, personas: limit
   return { ok: true, runDir, summaryPath, flow, personas, personasNotRun: selected.personasNotRun };
 }
 
-function readJson(filePath, recovery) {
+export function readJson(filePath, recovery) {
   try {
     return JSON.parse(readFileSync(filePath, "utf8"));
   } catch (err) {

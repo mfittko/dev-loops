@@ -99,6 +99,7 @@ artifact (read-only: no tracker mutation, no issue/PR number).
 Required (exactly one):
   --issue <n>    Target an issue by number (auto-resolves all state;
                  without an open PR it needs a clean grill: a results comment, a valid AC / DoD matrix (or linked refinement doc), Non-goals, a "## Simplest design" section and a "simplicity-review:" line, else it stops and prints the grill command)
+                 A \`Design spike:\` line in the issue body refuses the start (open_design_spike), except with --ux-refine.
                  On Codex, a routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
   --pr <n>       Target a PR by number (auto-resolves all state)
   --input <path>  Path to a JSON file with canonical-state payload
@@ -504,6 +505,20 @@ function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
   throw startupRefusal("base_branch_line_invalid",
     `issue #${issue} needs at most one \`Base branch:\` line with a plain branch name ([A-Za-z0-9._/-], no leading - or /, no ..); found ${JSON.stringify(values)}. ${recovery}`,
     { values }, recovery);
+}
+// A usability study writes `Design spike: <path>` into an issue body. The line holds implementation until it is removed.
+function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
+  const match = /^Design spike:[ \t]*(.*?)[ \t]*$/m.exec(stripFencedCode(body ?? ""));
+  if (!match) return;
+  const file = match[1];
+  const recovery = `Complete the Recommendation of the spike file, run \`exit-spike.mjs --spike-file ${shellWord(file)} --disposition discard\` (or \`--disposition graduate --plan-file <path>\`), remove the \`Design spike:\` line with \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\`, and run startup again. When the spike file is not reachable from this checkout, remove the line and record the reason in an issue comment.`;
+  throw startupRefusal("open_design_spike",
+    `issue #${issue} has an open design spike (${JSON.stringify(file)}), so implementation does not start. ${recovery}`,
+    { spike: file }, recovery);
+}
+// The issue body for the design spike check. A failed read throws, so the check is never skipped.
+function readIssueBody({ repo, issue, repoRoot, env }) {
+  return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
 }
 // dev-loops-run exists only under the Claude plugin; other harnesses use the registered dev-loops bin.
 function cliLauncher(root, env) {
@@ -999,7 +1014,17 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     const resolvedTargetPreference = targetPreference ?? resolveTargetPreference(repoRoot);
     const resolvedInputSource = normalizeConfigInputSource(inputSource);
     if (!uxRefine && resolvedTargetPreference === "prefer_local" && resolvedInputSource === "phase-docs") {
+      // A phase-docs start works offline, so an unreadable body warns here and holds nothing.
+      let body;
+      const spikeWarnings = [];
+      try {
+        body = readIssueBody({ repo, issue, repoRoot, env });
+      } catch (error) {
+        spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${error?.message ?? error}`);
+      }
+      refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
       return {
+        ...(spikeWarnings.length ? { warnings: spikeWarnings } : {}),
         intent: "start_issue_locally",
         mode: "bounded_handoff",
         targetPreference: resolvedTargetPreference,
@@ -1038,6 +1063,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       throw new Error(`--ux-refine refused: issue #${issue} already has open linked PR #${linkagePayload.prNumber}, and UX refinement runs before implementation. Continue the PR with \`loop startup --pr ${linkagePayload.prNumber}\`.`);
     }
     if (linkagePayload?.hasOpenLinkedPr) {
+      // Checked before the PR route, which never reads the line.
+      refuseOpenDesignSpike(readIssueBody({ repo, issue, repoRoot, env }), { repo, issue, repoRoot, env });
       // The linked PR is found via timeline events; the PR route checks its
       // own closing issue against `expectedIssue` before any claim write.
       return buildAutoResolvedInput({ pr: linkagePayload.prNumber, cwd: repoRoot,
@@ -1077,7 +1104,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${error?.message ?? error}`);
       }
     }
-    // Refuses before any claim write.
+    // Refuses before any claim write. A failed spec-change read leaves the body empty and stops the start above.
+    refuseOpenDesignSpike(issueBody, { repo, issue, repoRoot, env });
     const issueBaseBranch = issueBodyBaseBranch(issueBody, { repo, issue, repoRoot, env });
     // Single-contributor ownership gate: a failed read defaults to an empty
     // assignee list (today's warn+default posture for the READ).
