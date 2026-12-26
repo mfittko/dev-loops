@@ -35,6 +35,7 @@ export const LIBRARY_MODULES = Object.freeze([
   "scripts/loop/standing-authorization.mjs",
   "scripts/loop/ui-designer-review-contract.mjs",
   "scripts/loop/ui-review-capture.mjs",
+  "scripts/loop/usability-driver.mjs",
 ]);
 
 const DEFAULT_TIMEOUT_MS = 30_000;
