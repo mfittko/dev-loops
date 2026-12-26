@@ -295,6 +295,20 @@ for (const [label, failed] of [
   });
 }
 
+test("watch-ci reports a run that finishes between the check-runs read and the check-suites read", async () => {
+  let reads = 0;
+  const routes = checklessRoutes({ stdout: suites(suite("completed")) });
+  routes[1] = {
+    match: ["check-runs"],
+    stdout: () => checkRuns(reads++ === 0 ? [] : [{ status: "completed", conclusion: "failure", name: "lint" }]),
+  };
+  await withGhStub({ routes }, async (env) => {
+    const result = await watch(env, 0);
+    assert.deepEqual(outcome(result), { status: "failure", settled: true, ciStatus: "failure" });
+    assert.equal(result.attempts, 1);
+  });
+});
+
 test("watch-ci settles on the next successful check-suites read after a failed one", async () => {
   let reads = 0;
   const routes = checklessRoutes({ stdout: () => (reads++ === 0 ? "<html>" : suites()) });

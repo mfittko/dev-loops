@@ -507,17 +507,24 @@ export async function watchCiStatus(
     // start empty and later populate expected checks for the SAME head SHA. With
     // the stale baseline names this head would look check-less and wrongly settle
     // none->success; currentNames keeps it pending until the checks report.
-    const state = await fetchHeadCiState(
+    const readState = () => fetchHeadCiState(
       { repo: options.repo, headSha: currentSha, prVisibleCheckNames: currentNames },
       { env, ghCommand, runChild },
     );
+    let state = await readState();
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
     let terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
     // A head about to settle check-less stays pending while a workflow run of it is unfinished.
-    if (terminal === "success" && state.ciStatus === "none"
-      && await hasUnfinishedActionsSuite({ repo: options.repo, headSha: currentSha }, { env, ghCommand, runChild })) {
-      terminal = null;
-      state.ciStatus = "pending";
+    if (terminal === "success" && state.ciStatus === "none") {
+      if (await hasUnfinishedActionsSuite({ repo: options.repo, headSha: currentSha }, { env, ghCommand, runChild })) {
+        terminal = null;
+        state.ciStatus = "pending";
+      } else {
+        // A run can start and finish between the two reads: decide from checks read after the suites.
+        state = await readState();
+        consecutiveNoChecks = state.noChecks ? consecutiveNoChecks : 0;
+        terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+      }
     }
     lastPoll = { ...state, headSha: currentSha };
     if (terminal !== null) {
