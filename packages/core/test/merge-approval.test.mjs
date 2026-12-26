@@ -275,6 +275,12 @@ test("evaluateMergePreconditions: each missing precondition is named individuall
   }
 });
 
+test("evaluateMergePreconditions: BEHIND alone passes mergeable, CONFLICTING with BEHIND still fails it", () => {
+  const failed = (override) => evaluateMergePreconditions(greenFacts(override)).failures.map((f) => f.precondition);
+  assert.ok(!failed({ mergeable: "MERGEABLE", mergeStateStatus: "BEHIND" }).includes("mergeable"));
+  assert.ok(failed({ mergeable: "CONFLICTING", mergeStateStatus: "BEHIND" }).includes("mergeable"));
+});
+
 test("evaluateMergePreconditions: escalated PR with only standing auth is refused", () => {
   const res = evaluateMergePreconditions(greenFacts({ stableRelease: true, standingAuthorized: true }));
   assert.equal(res.ok, false);
