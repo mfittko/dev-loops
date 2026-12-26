@@ -6,6 +6,8 @@ Accepted — 2026-12-14 ([issue 3794](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0093](./0093-post-merge-steps-in-merge-wrapper.md): the Claude post-merge hook it describes no longer exists. The Pi `post-merge-update` hook stays.
 
+Amended by [ADR 3033](./3033-pi-raw-merge-guard.md): a raw merge by an agent no longer runs under Pi.
+
 ## Context
 
 ADR 0093 moved the main-checkout fast-forward, the worktree cleanup and `postMerge.actions` into `scripts/github/merge-pr.mjs`. The wrapper's command does not match `isMergeCapableCommand`, so the Claude PostToolUse `Bash` hook never ran after a sanctioned merge. In a managed repo the Claude bash gate denies every raw `gh pr merge` before it runs (`RAW-GH-PR-MERGE-BYPASS`).

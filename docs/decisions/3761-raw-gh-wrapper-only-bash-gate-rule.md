@@ -10,6 +10,8 @@ Amended by [3826](3826-gh-run-rerun-wrapper-and-named-job-rerun.md): `gh run rer
 
 Amended by [4109](4109-raw-gh-read-allowed-comment-read-denied.md): a raw `gh issue view`, `gh issue list` and `gh pr view` passes unless it prints comment or review text.
 
+Amended by [ADR 3033](3033-pi-raw-merge-guard.md): `RAW-GH-WRAPPER-ONLY` stays Claude-only.
+
 ## Context
 
 `skills/docs/main-agent-contract.md` allows issue reads, edits, creation and closes only through the wrappers in the Sanctioned tooling index. On 2026-12-02 and 2026-12-03 the orchestrator broke that rule with raw `gh issue edit`, `gh issue close`, `gh issue create`, `gh issue view` and `gh pr view`. The policy hooks denied raw comment writes (`OPERATOR-OWNED-LINE`) but no other raw `gh issue` call, so only a retro caught the breach.
