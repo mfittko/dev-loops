@@ -1317,7 +1317,7 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
       for (const [payload, unit] of [[initial.dispatchPayload, plan], [resumed, plan], [replacement.payload, replacement.plan]]) {
         assert.deepEqual(Object.keys(payload).sort(), (harness === "claude" ? ["subagent_type", "description", "model"] : harness === "codex" ? ["task_name", "fork_turns"] : ["agent"]).concat(textKey).sort());
         // A consumer checkout resolves the plugin-namespaced agent; the hooks normalize it to `fixer`.
-        if (harness === "claude") assert.deepEqual([payload.subagent_type, payload.description], ["dev-loops:fixer", "fixer work order"]);
+        if (harness === "claude") assert.deepEqual([payload.subagent_type, payload.description], ["dev-loops:fixer", `fixer PR ${PR} @${head.slice(0, 7)}`]);
         if (harness === "claude") assert.equal(payload.model, "opus"); // zero config: the built-in low tier
         if (harness === "codex") {
           assert.equal(payload.task_name, `fixer_${unit.executionIdentity.replaceAll("-", "_")}`);

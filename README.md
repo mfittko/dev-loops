@@ -94,6 +94,15 @@ The plugin also ships the loop board, a read-only Claude Code pane over `dev-loo
 
 In the dev-loops source checkout, load the board with a `claude --plugin-dir .claude` session. In that session the checkout hooks and the plugin hooks both run, so each hook runs twice.
 
+The plugin also replaces each row of the built-in agent panel through `subagentStatusLine`. A row shows:
+
+- the agent type, with the PR and short SHA for a dispatch that names them, and otherwise the agent description;
+- the model, the context use in percent, the last token delta and the runtime;
+- `ctx-high` at or above 80 % context use;
+- `idle` for a running agent whose last 4 token samples are equal.
+
+To turn the rows off, set your own `subagentStatusLine` in your user `~/.claude/settings.json`, which overrides the plugin default. The command `true` prints nothing, so the built-in rows return: `"subagentStatusLine": { "type": "command", "command": "true" }`.
+
 The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.

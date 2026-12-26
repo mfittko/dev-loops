@@ -121,10 +121,10 @@ export function assertDispatchAdapter(role, harness) {
   return agent;
 }
 
-/** The harness payload for one dispatch pointer. */
-export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null }) {
+/** The harness payload for one dispatch pointer. `unit` names the PR in the Claude description, which the agent row script reads. */
+export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null, unit = null }) {
   const agent = assertDispatchAdapter(role, harness);
-  if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} work order`, prompt, ...(model ? { model } : {}) };
+  if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} ${unit ?? "work order"}`, prompt, ...(model ? { model } : {}) };
   if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
@@ -134,8 +134,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
-export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot }) {
-  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model });
+export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot, unit = null }) {
+  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model, unit });
   const keys = Object.keys(expected);
   if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
     throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} ${role} dispatch must be ${JSON.stringify(expected)} unchanged`);

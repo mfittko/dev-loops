@@ -412,6 +412,23 @@ test("source-checkout Claude payload and Pi bytes stay exact with no Codex boots
   assert.deepEqual(buildCoordinatorDispatchPayload({ harness: "pi", dispatchPrompt: pointer }), { agent: "dev-loop", task: pointer });
 });
 
+test("2890: the Claude coordinator description names the target PR; an issue entry keeps `coordinator work order`", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const [target, description] of [["--pr", "coordinator PR 7"], ["--issue", "coordinator work order"]]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", target, "7", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).dispatchPayload.description, description, target);
+    }
+  });
+});
+
+test("2890: a PR leaves the Pi and Codex coordinator payloads unchanged", () => {
+  const input = { dispatchPrompt: "p", executionIdentity: "c1-abcdef12" };
+  for (const harness of ["pi", "codex"]) {
+    assert.deepEqual(buildCoordinatorDispatchPayload({ ...input, harness, pr: 7 }), buildCoordinatorDispatchPayload({ ...input, harness }));
+  }
+});
+
 test("Codex success selectors and refusal silent semantics remain canonical", async () => {
   await withDirs(async (ctx) => {
     const fields = await runNode(script, ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct", "--fields", "executionIdentity"], { cwd: ctx.dir });
