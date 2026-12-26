@@ -17,6 +17,7 @@
  * and the operator's light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY, `readLightTrackGrant`).
  * Each reader accepts only a record whose signed question parses as its own template.
  * A fourth question, the Copilot body disposition (ADR 3300), posts a marker comment and writes no record.
+ * A fifth question approves the hook diff of a PR (HOOK-DIFF-ASK-APPROVAL, `readHookDiffGrant`) and writes the third record kind.
  * Only node: imports and the shell tokenizer, which the hook bundle vendors next to this file.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -211,6 +212,35 @@ export const hasCopilotDispositionQuestion = (payload) => Array.isArray(payload?
 const namesCopilotDisposition = (text) => typeof text === "string" && /\bcopilot\b[\s-]+body[\s-]+disposition\b/iu.test(text);
 export const classifyCopilotDispositionOutcome = (payload) => classifyKind(payload, parseCopilotDispositionQuestion, namesCopilotDisposition, COPILOT_OPTION_DESCRIPTIONS);
 
+/** The hook diff question as the docs and refusals print it, and its fixed options. */
+export const HOOK_DIFF_QUESTION_TEMPLATE = "Approve hook diff of <owner/name> PR #<n> in tmp/hook-diffs/<64-hex>.diff?";
+export const HOOK_DIFF_OPTIONS_TEXT = "the options `Yes` (description `Approve this hook diff`) and `No` (description `Do not approve`), single select, with no other option field";
+
+/** The diff file of a hook diff, below the main checkout and named by the sha256 of its bytes. */
+export const hookDiffPath = (digest) => `tmp/hook-diffs/${digest}.diff`;
+
+/** The one question that approves the hook diff of one PR. It binds the content through `digest` and no head, so a commit on other paths keeps the approval. */
+export function buildHookDiffQuestion({ repo, pr, digest }) {
+  return `Approve hook diff of ${repo} PR #${pr} in ${hookDiffPath(digest)}?`;
+}
+
+/** Parse the bound facts out of a hook diff question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR and a 64-hex digest. */
+export function parseHookDiffQuestion(text) {
+  const m = typeof text === "string" ? /^Approve hook diff of ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) PR #(\d+) in tmp\/hook-diffs\/([0-9a-f]{64})\.diff\?$/u.exec(text) : null;
+  if (!m) return null;
+  const facts = { repo: m[1], pr: Number(m[2]), digest: m[3], headSha: null, patchId: null };
+  if (!Number.isSafeInteger(facts.pr) || facts.pr <= 0 || facts.repo.split("/").some((s) => s === "." || s === "..")) return null;
+  // The rebuilt text must equal the input: a leading zero or any other spelling of a number records nothing.
+  return text === buildHookDiffQuestion(facts) ? facts : null;
+}
+
+/** True when the payload carries a hook diff question, whatever the answer. */
+export const hasHookDiffQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseHookDiffQuestion(q?.question) !== null);
+
+// A question that opens like the hook diff question in any wording; it only triggers feedback, never a record.
+const namesHookDiff = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\bhook[ -]diff\b/iu.test(text);
+export const classifyHookDiffOutcome = (payload) => classifyKind(payload, parseHookDiffQuestion, namesHookDiff, HOOK_DIFF_OPTION_DESCRIPTIONS);
+
 /** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */
 export function buildCopilotDispositionComment({ reviewId, headSha }) {
   return `Operator disposition for Copilot review ${reviewId} at head ${headSha}, answered Yes in the ask dialog.\n<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
@@ -246,6 +276,7 @@ const OPTION_DESCRIPTIONS = { Yes: "Approve this merge", No: "Do not merge" };
 const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" };
 const LIGHT_TRACK_OPTION_DESCRIPTIONS = { Yes: "Approve the light track", No: "Do not approve" };
 const COPILOT_OPTION_DESCRIPTIONS = { Yes: "Record the operator disposition", No: "Do not record" };
+const HOOK_DIFF_OPTION_DESCRIPTIONS = { Yes: "Approve this hook diff", No: "Do not approve" };
 const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
 const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
   const o = q?.options;
@@ -280,6 +311,9 @@ export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuesti
 
 /** The yes answer to one light-track question. `headSha` and `patchId` are null. @returns {{ repo, targetType, pr, headSha, patchId, question, answer }|null} */
 export const extractYesLightTrack = (payload) => extractYes(payload, parseLightTrackQuestion, LIGHT_TRACK_OPTION_DESCRIPTIONS);
+
+/** The yes answer to one hook diff question. `headSha` and `patchId` are null. @returns {{ repo, pr, digest, headSha, patchId, question, answer }|null} */
+export const extractYesHookDiff = (payload) => extractYes(payload, parseHookDiffQuestion, HOOK_DIFF_OPTION_DESCRIPTIONS);
 
 /** The yes answer to one Copilot disposition question. @returns {{ repo, pr, reviewId, headSha, question, answer }|null} */
 export const extractYesCopilotDisposition = (payload) => extractYes(payload, parseCopilotDispositionQuestion, COPILOT_OPTION_DESCRIPTIONS);
@@ -434,6 +468,19 @@ export function readLightTrackGrant({ repo, targetType, number }, env = process.
   return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
     const facts = parseLightTrackQuestion(record.question);
     return facts !== null && facts.repo.toLowerCase() === want.repo && facts.targetType === want.targetType && facts.pr === want.pr;
+  });
+}
+
+/**
+ * Whether this machine holds a signed approval of one PR's hook diff (HOOK-DIFF-ASK-APPROVAL). The signed question must parse as the hook
+ * diff question for exactly this repo (case-insensitive), PR and digest. Keyless and unusable-key outcomes are those of `readRoundGrant`.
+ * @returns {{ granted: boolean, keyProblem: string|null }}
+ */
+export function readHookDiffGrant({ repo, pr, digest }, env = process.env) {
+  const want = { repo: String(repo).toLowerCase(), pr: Number(pr), digest };
+  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
+    const facts = parseHookDiffQuestion(record.question);
+    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.pr === want.pr && facts.digest === want.digest;
   });
 }
 

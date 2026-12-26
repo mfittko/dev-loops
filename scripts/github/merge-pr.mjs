@@ -99,7 +99,9 @@ Required:
 
 Optional:
   --check                      Read-only mode. Runs the full precondition set, never
-                               merges, comments or writes, and prints JSON with
+                               merges or comments, writes only the hook diff file
+                               of operator_path_commit under tmp/hook-diffs/, and
+                               prints JSON with
                                mergeClass (drain|escalated|null), approvalPath
                                (standing_authorization | human_review |
                                comment_marker; null with mergeClass null when the
@@ -199,11 +201,14 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   with secretlint. It refuses on any hit (file, line, rule) or when the scan
   fails. Exits: remove and rotate the credential, or add a same-line
   "secret-scan:allow <reason>" marker for a public value.
-  operator_path_commit reuses that fetch. It refuses when a non-merge commit of
-  origin/<base>..<head> changes this script or a .claude/hooks/ path without the
-  operator hook commit subject, when such a path in origin/<base>...<head> is in
-  no commit with that subject, or when git cannot evaluate it. The refusal
-  carries the recovery.
+  operator_path_commit reuses that fetch. It passes when origin/<base>...<head>
+  changes neither this script nor a .claude/hooks/ path, when a signed hook diff
+  record holds the sha256 of that diff (HOOK-DIFF-ASK-APPROVAL), or, on a
+  machine without the hook key, when a fresh operator approval of the merge
+  exists (a standing authorization does not count). Otherwise it writes the
+  diff to <main checkout>/tmp/hook-diffs/<sha256>.diff, also under --check,
+  and refuses; it also refuses a diff with a control or invisible format
+  character and a git failure. The refusal carries the recovery.
   copilot_convergence refuses a current-head Copilot "Changes recommended" (🟡)
   or unrecognized non-approval disposition (🔵 "Needs a closer look" is
   conductor-overridable; unresolved threads still gate it). A trusted
@@ -1328,6 +1333,12 @@ export async function mergePr(options, runtime = {}) {
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
 
+  // The check writes the hook diff file, also under --check; the approval facts serve only a host without the hook key.
+  const operatorPathArgs = {
+    base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot, repo: options.repo, pr: Number(options.pr), env,
+    approval: { approvedBy: options.humanApprovedBy, currentPatchId, reviews: submittedReviews, comments: askApproval.comments },
+  };
+
   if (options.check) {
     // Read-only: the same remaining steps run, and every failure is collected instead of stopping at the first.
     // The sentinel approver is not a failure: the report names the approval path instead.
@@ -1346,7 +1357,7 @@ export async function mergePr(options, runtime = {}) {
       if (adrCheckReason !== null) checkFailures.push({ precondition: "adr_tripwire", reason: adrCheckReason });
       const secretCheckReason = await resolveSecretScanRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, readMergeDiff });
       if (secretCheckReason !== null) checkFailures.push({ precondition: "secret_scan", reason: secretCheckReason });
-      const operatorPathCheck = checkOperatorPathCommits({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot });
+      const operatorPathCheck = checkOperatorPathCommits(operatorPathArgs);
       if (operatorPathCheck !== null) checkFailures.push({ precondition: "operator_path_commit", reason: `${operatorPathCheck.reason}; ${operatorPathCheck.recovery}` });
       const ancestryCheckReason = resolveBaseNotIntegratedRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, isAncestor });
       if (ancestryCheckReason !== null) checkFailures.push({ precondition: "base_not_integrated", reason: ancestryCheckReason });
@@ -1426,7 +1437,7 @@ export async function mergePr(options, runtime = {}) {
     throw error;
   }
 
-  const operatorPathRefusal = checkOperatorPathCommits({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot });
+  const operatorPathRefusal = checkOperatorPathCommits(operatorPathArgs);
   if (operatorPathRefusal !== null) {
     const { reason, recovery } = operatorPathRefusal;
     const error = new Error(`Merge preconditions not satisfied: operator_path_commit (${reason}; ${recovery})`);

@@ -9,14 +9,15 @@
  * A yes to the round-grant question (GATE-EXEC-CAP-BRAKES) writes the same kind of signed record and posts nothing.
  * A yes to the light-track question (GATE-EXEC-PROPORTIONALITY) writes the same kind of signed record for an open target and posts one `approve light-track` audit comment on it.
  * A yes to the Copilot disposition question (COPILOT-STATE-BODY-DISPOSITION-RECORD, ADR 3300) posts the `operator` marker comment and writes no record.
+ * A yes to the hook diff question (HOOK-DIFF-ASK-APPROVAL) writes the same kind of signed record, only while the named diff file of the main checkout hashes to its digest, and posts nothing.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { readHookInput } from "./_hook-io.mjs";
-import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
-import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, extractYesCopilotDisposition, classifyCopilotDispositionOutcome, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
+import { extractYesHookDiff, classifyHookDiffOutcome, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, extractYesCopilotDisposition, classifyCopilotDispositionOutcome, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -44,13 +45,27 @@ function assertLightTrackTarget({ repo, targetType, pr }) {
   if (state !== "open") throw new Error(`${repo} ${targetType} #${pr} is not open`);
   if ((isPr === "true") !== (targetType === "PR")) throw new Error(`#${pr} in ${repo} is ${isPr === "true" ? "a PR, not an issue" : "an issue, not a PR"}`);
 }
-// HOOK-COMMIT-ASK-APPROVAL (ADR 4002): a yes to the hook commit question commits the approved hook diff.
-if (hasHookCommitQuestion(input)) {
-  let outcome;
-  try { outcome = hookCommitOutcome(input, { mainCheckout: resolveMainCheckout(process.env.CLAUDE_PROJECT_DIR || process.cwd()) }); } catch (error) {
-    outcome = `HOOK-COMMIT-ASK-APPROVAL: nothing committed (${error?.message ?? error}). Run the proposal again from the main checkout.`;
+const hookDiff = extractYesHookDiff(input);
+const hookDiffOutcome = classifyHookDiffOutcome(input);
+const HOOK_DIFF_ASK_AGAIN = `Run the merge wrapper again with --check and ask the printed question \`${HOOK_DIFF_QUESTION_TEMPLATE}\` once, with ${HOOK_DIFF_OPTIONS_TEXT}.`;
+
+/** Throw unless the diff file of the main checkout hashes to the digest of the question: the operator read that file. */
+function assertHookDiffFile(digest) {
+  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(), env: gitEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, encoding: "utf8" }).trim();
+  const file = path.join(path.dirname(commonDir), hookDiffPath(digest));
+  if (createHash("sha256").update(readFileSync(file)).digest("hex") !== digest) throw new Error(`${file} does not hash to the digest in its name`);
+}
+
+if (hookDiff) {
+  // HOOK-DIFF-ASK-APPROVAL: the signed record is the only record. No comment is posted and no record id is printed.
+  try {
+    assertHookDiffFile(hookDiff.digest);
+    writeApprovalRecord({ approval: hookDiff, session: input?.session_id ?? null }, process.env);
+    tell(`HOOK-DIFF-ASK-APPROVAL: recorded the yes answer for the hook diff of ${hookDiff.repo}#${hookDiff.pr}. Run the merge wrapper again.`);
+  } catch (error) {
+    tell(`HOOK-DIFF-ASK-APPROVAL: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For the hook diff, do not ask the merge approval question. ` : ""}${HOOK_DIFF_ASK_AGAIN}`);
   }
-  tell(outcome);
 } else if (grant) {
   // GATE-EXEC-CAP-BRAKES: the signed record is the only record of a round grant. No comment is posted and no record id is printed.
   try {
@@ -95,6 +110,14 @@ if (hasHookCommitQuestion(input)) {
   } catch (error) {
     tell(`MERGE-ASK-APPROVAL: could not record or post the approval (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : ASK_APPROVAL_RECOVERY}`);
   }
+} else if (hookDiffOutcome !== null) {
+  const reasons = {
+    declined: "the operator declined the hook diff, so the merge stays blocked. Do not ask again; report the blocker and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the hook diff question, so asking again cannot help",
+    near_miss: `the question does not equal the hook diff template. If the operator declined, report the decline and do not ask again. ${HOOK_DIFF_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a hook diff question whose options are exactly Yes and No (single select). ${HOOK_DIFF_ASK_AGAIN}`,
+  };
+  tell(`HOOK-DIFF-ASK-APPROVAL: nothing recorded: ${reasons[hookDiffOutcome]}.`);
 } else if (grantOutcome !== null) {
   const reasons = {
     declined: "the operator declined the grant, so the round stays refused. Do not ask again; report the decline and wait for the operator",
