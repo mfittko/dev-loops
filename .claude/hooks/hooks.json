@@ -69,5 +69,6 @@
         ]
       }
     ]
-  }
+  },
+  "modules": ["./loop-board.mjs"]
 }

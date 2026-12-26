@@ -177,6 +177,10 @@ The availability checks use the selected packaged project file only if its real 
 The preflight refuses with `unsupported_child_tools` when the selected file lists tools absent from `pi.getAllTools()`, naming the file and missing tools. When `subagent_reply` is missing, the refusal adds that dev-loops needs pi-subagents 0.91.0 or later and names the install command. It refuses before the child starts with `model_not_enabled` when the dispatch `model` override (or the rendered `model:` pin if the override is unset or blank) cannot resolve against `ctx.modelRegistry.getAvailable()`. Inheritance passes without a lookup. Matching honors exact IDs, provider qualification, the session provider for ambiguous bare IDs, and pi-subagents' separator, case, and date normalization. The check tries a literal ID before removing a recognized thinking suffix; an unknown suffix stays part of the ID. The full catalogue identifies provider prefixes even when a provider is unavailable; neither `enabledModels` nor `ctx.scopedModels` determines availability. To recover, enable the missing tools or model provider in Pi, use an available provider-qualified model, or correct the packaged allowlist or `.devloops` model pin and re-render.
 <!-- /pi-only -->
 
+## Recorded Claude-only additive surfaces
+
+- Loop board mod (`.claude/hooks/loop-board.mjs`, declared under `modules` in `.claude/hooks/hooks.json`): a Claude Code pane and toasts behind the `loop-board` slash command. Claude-only and additive. It projects the output of the harness-agnostic `loop board` command and changes no Pi behavior. Pi has no equivalent UI.
+
 ## Non-goals
 
 - No new or expanded CI matrix: `bun run verify` (which CI runs on every pull request) already covers `test:assets`, `test:extension`, `test:scripts`, `test:core`, `test:docs`, and `test:dev-loop`. Only `bun run smoke:headless` stays manual/local-only.
