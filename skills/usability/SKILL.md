@@ -36,7 +36,7 @@ The tester input is the content of its `briefPath`, followed by these run facts 
 - Drive with `openUsabilityTester`, imported from the driver path that the tester input names into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass. When `getUserMedia` is a declared stub, pass `stubMedia: true`. Keep one driver process open for the whole pass of a build and give it one step at a time, so that you can read each screenshot before the next step. Opening the driver again counts as the action `relaunch`.
 - For the action `new tab`, open a tab with `page.context().newPage()`, load the URL and call `capture(name, tab)`.
 
-When a tester ends before it removed a build, run the same teardown command for each of its provision result files whose build is still up, before another tester starts. Give a replacement tester new `--out` file names, for example `<persona>-candidate-2.json`.
+When a tester ends before it removed a build, first stop the driver process of that tester if it still runs. Then run the same teardown command for each of its provision result files whose build is still up, before another tester starts. Give a replacement tester new `--out` file names, for example `<persona>-candidate-2.json`.
 
 ## 4. Reports
 

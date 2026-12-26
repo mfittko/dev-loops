@@ -92,9 +92,9 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.doesNotMatch(first, /secret-recipe-step|captureZoom200/u);
   assert.match(desktop, /captureZoom200/u);
   assert.match(first, /- Learn the app only through the browser\. Do not read its source, its \.devloops, the PR or the diff\./u);
-  assert.match(first, /Put each one that has a severity into friction, and use hesitations for short notes without a severity\./u);
+  assert.match(first, /Put every one into friction with a severity, and use hesitations only to list the places where you stopped to think\./u);
   assert.match(first, /friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason/u);
-  assert.match(first, /When the baseline build has no such flow, set the baseline outcome and each baseline rating of that task to fail with the reason 'the baseline has no such flow'\./u);
+  assert.match(first, /When you find no way to a goal on the baseline build, set the baseline outcome and each baseline rating of that task to fail with the reason 'found no way to this goal on the baseline'\./u);
   for (const pattern of [/export of `([^`]+usability-driver\.mjs)`/u, /is in `([^`]+usability-study-contract\.md)`/u]) {
     const file = first.match(pattern)?.[1];
     assert.ok(file && path.isAbsolute(file) && existsSync(file), `${pattern} names an existing absolute path`);
