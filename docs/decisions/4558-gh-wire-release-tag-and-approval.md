@@ -21,4 +21,4 @@ Amends [0032](./0032-tag-driven-release-prerelease-channels.md) for the release 
 
 The two packages release independently, and an approval names exactly one of them. `approve release gh-wire v<version>` is an operator-owned line ([ADR 0258](./0258-operator-owned-line-registry.md)). The operator publishes the first version by hand and adds the trusted publisher, as the [release runbook](../../skills/docs/release-runbook.md#gh-wire-releases) describes. The allowed branch `integration/v2` needs a new decision or removal after the v2 cutover.
 
-The checks run inside the release workflow. Who may create a release tag is a setting of the repository and is outside this record.
+A tag push runs the workflow file of the tagged commit, so the approval and branch checks depend on who may create a release tag. The repository ruleset release tags lets only repository admins create, move or delete v* and gh-wire-v* tags. The checks need this ruleset to stay active.

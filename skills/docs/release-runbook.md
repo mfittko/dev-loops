@@ -253,7 +253,7 @@ Then add the trusted publisher on npmjs.com, in the package settings: GitHub Act
 1. In a PR, set `version` in `packages/gh-wire/package.json`, add a `## <version>` section to `packages/gh-wire/CHANGELOG.md` and run `bun install` to update `bun.lock`. When the version is outside the root `devDependencies` range of `@dev-loops/gh-wire`, update that range and its test in `test/gh-wire-source-import.test.mjs`. There is no bump script.
 2. Merge the PR: into `main` for a stable version, into `main` or `integration/v2` for a prerelease.
 3. For a stable version, the operator posts `approve release gh-wire v<version>` after the merge and before the tag push.
-4. Tag the merge commit with its full SHA and push the tag:
+4. Tag the merge commit with its full SHA and push the tag. Only a repository admin can push the tag.
 
    ```bash
    git tag -a gh-wire-v<version> -m gh-wire-v<version> <sha>
@@ -262,7 +262,7 @@ Then add the trusted publisher on npmjs.com, in the package settings: GitHub Act
 
 The job `check` verifies the tag version and branch, the approval and the changelog section, then builds, packs, tests and uploads one file. The job `publish` publishes that file with provenance under the dist-tag of the version and creates the GitHub release with `--latest=false` (and `--prerelease` for a prerelease), so the newest dev-loops release keeps the "Latest" mark.
 
-A failed run is started again from the Actions page (the workflow has no `workflow_dispatch`). A second run skips a version that is already on npm and a release that already exists. After a missing approval, post the comment and run the failed job again. After a missing changelog section or an invalid version, merge the fix, delete the tag and tag the new merge commit.
+A failed run is started again from the Actions page (the workflow has no `workflow_dispatch`). A second run skips a version that is already on npm and a release that already exists. After a missing approval, post the comment and run the failed job again. After a missing changelog section or an invalid version, merge the fix, delete the tag and tag the new merge commit. For a stable version, the operator posts a new `approve release gh-wire v<version>` comment after the fix merges and before the new tag push.
 
 ## Post-release recurring steps
 
