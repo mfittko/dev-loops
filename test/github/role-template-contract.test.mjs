@@ -462,7 +462,7 @@ test("the coordinator template inlines the coordinator-scoped dev-loop skill rul
     "DEV-LOOP-RESUME-CHECKPOINT": "5. The outer-loop checkpoint",
     "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
     "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
-    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",
+    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.",
     "DEV-LOOP-BOUNDED-WATCH": "the PreToolUse Bash-gate denies it.",
     "DEV-LOOP-PROBE-TIMEOUT-CEILING": "Run `reissue` unchanged in the foreground until the wait settles.",
     "DEV-LOOP-FOREGROUND-PROBE": "Run the probe in the foreground.",
