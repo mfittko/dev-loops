@@ -530,7 +530,7 @@ test("the nearest checkout of the session directory decides the raw-merge guard"
       assert.equal((await inDir(cwd, undefined, "gh pr merge 5")).block, true, cwd);
     }
     const nested = make(path.join("repo", "nested"), { config: null });
-    const outside = make("plain", { git: null });
+    const outside = path.parse(root).root;
     for (const cwd of [outside, nested]) {
       assert.deepEqual(await inDir(cwd, undefined, "gh pr merge 5"), { block: false }, cwd);
     }
