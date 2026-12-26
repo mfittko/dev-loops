@@ -79,9 +79,22 @@ for (const [name, source, code] of [
   test(`the build stops on ${name} and writes no package`, () => {
     const dir = copyPackage(`broken-${code.source}`);
     writeFileSync(path.join(dir, "src", "broken.ts"), source);
+    mkdirSync(path.join(dir, "dist"));
+    writeFileSync(path.join(dir, "dist", "stale.js"), "");
     const result = run("node", [BUILD, dir]);
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, code);
     assert.ok(!existsSync(path.join(dir, "dist")));
   }, 120_000);
 }
+
+test("an empty directory argument or a directory without src deletes no foreign dist folder", () => {
+  const dir = path.join(tmp, "foreign");
+  const kept = path.join(dir, "dist", "kept.js");
+  mkdirSync(path.dirname(kept), { recursive: true });
+  writeFileSync(kept, "");
+  assert.notEqual(run("node", [BUILD, dir]).status, 0);
+  assert.ok(existsSync(kept), "a directory without src");
+  ok(run("node", [BUILD, ""], dir));
+  assert.ok(existsSync(kept), "an empty argument builds the package of the script");
+}, 120_000);

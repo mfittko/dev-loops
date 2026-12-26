@@ -14,6 +14,10 @@ test("the gh-wire job is conditional on the changes output and runs the package 
   assert.match(job("gh-wire"), /run: bun run test:gh-wire$/m);
 });
 
+test("the changed-file list keeps the source path of a rename", () => {
+  assert.match(job("changes"), /git -c core\.quotePath=false diff --no-renames --name-only "\$BASE_SHA" "\$HEAD_SHA" > /);
+});
+
 test("verify passes a successful or skipped gh-wire job and fails a failed or cancelled one", () => {
   assert.match(job("verify"), /needs: \[[^\]]*\bgh-wire\b[^\]]*\]/);
   const line = job("verify").split("\n").find((l) => l.includes("needs.gh-wire.result"));

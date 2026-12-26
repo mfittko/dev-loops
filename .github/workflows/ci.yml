@@ -51,7 +51,7 @@ jobs:
 
       # Browser smoke triggers. A change to a rendered HTML artifact must run its
       # fit/render smoke so the UI-e2e gate has a satisfiable CI signal.
-      # No usable diff base → force all three (fail-safe).
+      # No usable diff base → force every conditional job (fail-safe).
       - name: Determine which browser smokes are required
         id: smoke-scope
         env:
@@ -68,7 +68,7 @@ jobs:
             echo "No usable diff base detected; forcing viewer, deck and article smoke and the gh-wire job."
             exit 0
           fi
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
+          git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
           GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/inspect-run-viewer-ci-changes.mjs .inspect-run-viewer-changed-files.txt
           GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mjs .inspect-run-viewer-changed-files.txt
 

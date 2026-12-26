@@ -6,14 +6,14 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const packageDir = path.resolve(process.argv[2] ?? import.meta.dirname);
-const dist = path.join(packageDir, "dist");
-rmSync(dist, { recursive: true, force: true });
-
+const packageDir = path.resolve(process.argv[2] || import.meta.dirname);
+// Read src before the delete, so a wrong directory throws and keeps its dist.
 const sources = readdirSync(path.join(packageDir, "src"), { recursive: true })
   .filter((file) => file.endsWith(".ts"))
   .sort()
   .map((file) => path.join("src", file));
+const dist = path.join(packageDir, "dist");
+rmSync(dist, { recursive: true, force: true });
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 const result = spawnSync(process.execPath, [
   tsc,
