@@ -10,7 +10,7 @@ import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 const hooksDir = path.resolve(fileURLToPath(new URL("../../.claude/hooks/", import.meta.url)));
 const ROOT = "/work/my repo";
 const PLUGIN = "/plug";
-const REMEDY = `run node "${PLUGIN}/bin/dev-loops-run" --repo-root "${ROOT}" cli/index.mjs loop board --json in a terminal to see the failure`;
+const REMEDY = `run node '${PLUGIN}/bin/dev-loops-run' --repo-root '${ROOT}' cli/index.mjs loop board --json in a terminal to see the failure`;
 
 const unit = (pr, headSha = "aaaaaaa") => ({
   pr,
@@ -59,6 +59,13 @@ test("renderBoard renders a plain message for a rejected, failed, ok:false or un
   assert.deepEqual(renderBoard(ran({ ok: false, error: "no origin" }), ROOT, PLUGIN), ["loop board failed: no origin", REMEDY]);
   assert.deepEqual(renderBoard({ exitCode: 0, stdout: "not json", stderr: "" }, ROOT, PLUGIN), ["loop board failed: unreadable output", REMEDY]);
   assert.deepEqual(renderBoard(ran({ ok: true }), ROOT, PLUGIN), ["loop board failed: unreadable output", REMEDY]);
+});
+
+test("the failure remedy single-quotes a root with a $ and a single quote", () => {
+  assert.equal(
+    renderBoard({ rejected: "boom" }, "/work/$team/it's", PLUGIN)[1],
+    REMEDY.replace(`'${ROOT}'`, () => `'/work/$team/it'\\''s'`),
+  );
 });
 
 test("renderBoard shows the error of the first {ok:false} stderr line on a non-zero exit", () => {
