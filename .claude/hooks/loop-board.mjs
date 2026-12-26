@@ -8,6 +8,8 @@ const TIMEOUT_MS = 90_000; // below PERIOD_MS, above the 30 s default: one gate 
 // Board text is external data: keep one line and drop terminal control characters.
 const clean = (value) => String(value ?? "-").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 const firstLine = (value) => clean(String(value ?? "").trim().split(/\r?\n/)[0]);
+// POSIX single quotes: the pasted remedy expands nothing in a path.
+const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 
 // The CLI prints `{ ok: false, error }` on stderr, possibly after warning lines.
 function stderrError(stderr) {
@@ -56,7 +58,7 @@ const actionText = ({ pr, action, detail }) => `PR ${clean(pr)}: ${clean(action)
 export function renderBoard(outcome, root, pluginRoot) {
   const { board, failure } = readBoard(outcome);
   if (!board) {
-    return [`loop board failed: ${failure}`, `run node "${pluginRoot}/bin/dev-loops-run" --repo-root "${root}" cli/index.mjs loop board --json in a terminal to see the failure`];
+    return [`loop board failed: ${failure}`, `run node ${quote(`${pluginRoot}/bin/dev-loops-run`)} --repo-root ${quote(root)} cli/index.mjs loop board --json in a terminal to see the failure`];
   }
   return [
     ...(board.units.length ? board.units.map(unitRow) : ["No live or recent units."]),
