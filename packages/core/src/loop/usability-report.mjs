@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { judgeCitationIds, testerRubricRules } from "./usability-rule-catalog.mjs";
 
-export const FIRST_TIME_USER_ID = "first-time-user";
+const FIRST_TIME_USER_ID = "first-time-user";
 
 const VIEWPORTS = Object.freeze({
   phone: Object.freeze({ width: 390, height: 844 }),
@@ -88,9 +88,9 @@ export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, 
     "",
     "- Learn the app only through the browser. Do not read its source, its .devloops, the PR or the diff.",
     `- Drive the browser with \`openUsabilityTester\`, the export of \`${driverPath}\`.`,
-    "- Report every hesitation, misreading and annoyance with a severity. Never praise or soften.",
+    "- Report every hesitation, misreading and annoyance. Put each one that has a severity into friction, and use hesitations for short notes without a severity. Never praise or soften.",
     "- Read your own screenshot before each decision. A visibility claim rests on a viewport screenshot.",
-    "- Run every goal on the candidate build and on the baseline build, and compare them.",
+    "- Run every goal on the candidate build and on the baseline build, and compare them. friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason of its task.",
     "- Use synthetic credentials only.",
     ...(zoomChecks ? ["- Also capture the main screens with captureZoom200 and captureRootFont200."] : []),
     "",

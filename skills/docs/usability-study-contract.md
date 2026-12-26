@@ -39,6 +39,8 @@ The tester returns its report, and `scripts/loop/usability-report.mjs write --ru
 - `friction`: each with `severity` (`blocker`, `major` or `minor`), `description`, `quote` (exact UI text), `screenshot`, `environmentOnly`, and a catalog `rule` ID or a named `heuristic`.
 - `hesitations`, `worked` and `environmentNotes`.
 
+`friction`, `hesitations` and `worked` describe the candidate build. A problem of the baseline build goes into the baseline `reason` of its task. A hesitation, misreading or annoyance that has a severity goes into `friction`. `hesitations` holds short notes without a severity.
+
 ## Rule catalog
 
 The data module `packages/core/src/loop/usability-rule-catalog.mjs` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.

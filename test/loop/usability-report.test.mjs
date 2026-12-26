@@ -69,7 +69,7 @@ const report = (id) => ({
   persona: id,
   outcome: "fail",
   tasks: [1, 2].map((task) => ({ task, outcome: "fail", rubric: rubric(), baseline: { outcome: "pass", rubric: rubric(), comparison: "worse", reason: "slower" } })),
-  friction: [{ severity: "major", description: "no status", quote: "Pay", screenshot: "/shots/1.png", rule: "shop-rule", environmentOnly: false }],
+  friction: [{ severity: "major", description: "no status", quote: "Pay", screenshot: "/shots/1.png", rule: "shop-rule", environmentOnly: false }, { severity: "minor", description: "hidden total", quote: "Cart", screenshot: "/shots/2.png", heuristic: "visibility of system status", environmentOnly: false }],
   hesitations: ["which button"],
   worked: [],
   environmentNotes: [],
@@ -92,6 +92,8 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.doesNotMatch(first, /secret-recipe-step|captureZoom200/u);
   assert.match(desktop, /captureZoom200/u);
   assert.match(first, /- Learn the app only through the browser\. Do not read its source, its \.devloops, the PR or the diff\./u);
+  assert.match(first, /Put each one that has a severity into friction, and use hesitations for short notes without a severity\./u);
+  assert.match(first, /friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason/u);
   for (const pattern of [/export of `([^`]+usability-driver\.mjs)`/u, /is in `([^`]+usability-study-contract\.md)`/u]) {
     const file = first.match(pattern)?.[1];
     assert.ok(file && path.isAbsolute(file) && existsSync(file), `${pattern} names an existing absolute path`);
@@ -133,7 +135,7 @@ test("write refuses a report that breaks the schema and writes nothing", async (
   writeFileSync(input, "not json");
   assert.throws(() => writeTesterReport({ runDir: run.runDir, persona: id, input }), (err) => /run write again/u.test(err.recovery));
   assert.throws(() => writeTesterReport({ runDir: run.runDir, persona: "../x", input }), /is not in this run/u);
-  assert.throws(() => writeTesterReport({ runDir: tmpdir(), persona: id, input }), (err) => /runDir that brief printed/u.test(err.recovery));
+  assert.throws(() => writeTesterReport({ runDir: tempRepo(), persona: id, input }), (err) => /runDir that brief printed/u.test(err.recovery));
   assert.equal(existsSync(run.personas[0].reportPath), false);
 });
 

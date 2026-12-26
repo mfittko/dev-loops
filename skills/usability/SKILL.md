@@ -36,6 +36,8 @@ The tester input is the content of its `briefPath`, followed by these run facts 
 - Drive with `openUsabilityTester`, imported from the driver path that the tester input names into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass.
 - For the action `new tab`, open a tab with `page.context().newPage()`, load the URL and call `capture(name, tab)`.
 
+When a tester ends before it removed a build, run the same teardown command for each of its provision result files whose build is still up, before another tester starts. Give a replacement tester new `--out` file names, for example `<persona>-candidate-2.json`.
+
 ## 4. Reports
 
 Save the JSON object that the tester returns to a file under `<runDir>`, then run:
