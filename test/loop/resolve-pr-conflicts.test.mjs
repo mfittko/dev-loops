@@ -754,7 +754,7 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
   };
   const resolveWith = (workDir, regenerateLockfile) => resolvePrConflicts(
     { repoRoot: workDir, base: "main", verify: false, push: false },
-    { env: GIT_ENV, regenerateLockfile },
+    { env: GIT_ENV, regenerateLockfile, installDeps: () => ({ ok: true }) },
   );
 
   test("resolves a lockfile-only conflict: base side checked out, mapped command run at the root, merge committed", async () => {
