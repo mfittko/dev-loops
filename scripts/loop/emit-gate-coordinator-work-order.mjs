@@ -15,8 +15,10 @@ import { parsePrNumber } from "../_cli-primitives.mjs";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
+import { viewPr } from "../github/view-pr.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 
 const ROLE = "gate-coordinator";
 const GATES = ["draft_gate", "pre_approval_gate", "review"];
@@ -25,6 +27,7 @@ const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> -
 Emit the gate-coordinator context of one gate round and its exact dispatch payload. Run it from the review-target checkout.
 The context holds repo, PR, gate and head; the operator focus file is a pinned required read. Dispatch dispatchPayload unchanged.
 --angles takes a JSON array of review-angle names, only with --gate review: the verify-prior-pre-approval-acts round stores the plan's angles in the context.
+A pre_approval_gate round at a head that does not contain origin/<PR base> refuses with base_stale_integrate_first.
 Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
 
 ${JQ_OUTPUT_USAGE}`;
@@ -84,7 +87,7 @@ registerWorkOrderRole(ROLE, {
   validate: (order) => order.operation === "round" && order.roleTemplate?.role === ROLE ? null : "gate-coordinator context must authorize a round and pin its role template",
 });
 
-export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, stdout = process.stdout, stderr = process.stderr } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
@@ -109,6 +112,15 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       angles = parseAngles(values.angles);
     }
     const checkout = await realpath(resolveRepoRoot(cwd));
+    // Before the first write. Only pre_approval_gate needs the base in its head (ADR 0326).
+    if (values.gate === "pre_approval_gate") {
+      const { pr: { baseRefName } } = await viewPr({ repo, pr, fields: "baseRefName" }, { env, run });
+      if (!baseRefName) throw refuse("base_unresolved", `PR #${pr} in ${repo} reports no baseRefName`);
+      const freshness = await checkBaseFreshness({ base: baseRefName, head, cwd: checkout, env, trusted: true });
+      if (freshness.error === "base_stale_integrate_first") {
+        throw new WorkOrderRefusal(freshness.error, `head ${head} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH)`, false, freshness.recovery);
+      }
+    }
     const tmpRoot = path.join(checkout, "tmp");
     const requiredReads = [];
     if (values["operator-focus-file"] !== undefined) {
