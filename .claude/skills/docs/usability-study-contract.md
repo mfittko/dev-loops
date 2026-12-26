@@ -1,6 +1,26 @@
 # Usability study contract
 
-Canonical owner of the prose of the usability study rule catalog.
+Canonical owner of the prose of the usability study rule catalog and of its provision and drive stages.
+
+## Provision
+
+`dev-loops-run --repo-root <checkout> scripts/loop/usability-provision.mjs --repo-root <checkout> (--pr <n> | --branch <name>)` provisions one tester. Each run creates a new worktree `tmp/worktrees/dev-loops/usability-<id>`, pins it to the PR head or to the branch head on origin, and boots the app with the `uiReview.run` recipe. A branch that origin does not have is refused. Push it first.
+
+Testers share no data set. The recipe must keep the review database inside the worktree and set `uiReview.run.rowTeardown.withWorktree: true`. Without it the run stops before migration and boot, and its `recovery` names the fix. Testers run one after another.
+
+Pass `--out <file>` to each run, with a new file every time. The driver and the teardown read it. Remove each tester before the next one starts:
+
+`dev-loops-run --repo-root <checkout> scripts/loop/ui-review-teardown.mjs --repo-root <checkout> --provision-result <file> --confirm`
+
+A stopped run also leaves a worktree. It needs the same teardown.
+
+## Drive
+
+The library `scripts/loop/usability-driver.mjs` exports `openUsabilityTester`. Before a browser opens, it checks that the start URL has the origin of the provisioned ready URL. A mismatch stops the drive and names the provisioned URL as the recovery. Redirects that the app starts are allowed. `login()` stops when `uiReview.login.loginUrl` does not have the origin of the provisioned ready URL. A login page on that origin may redirect to another origin.
+
+Each tester has a persistent WebKit profile in `<worktree>/tmp/usability-profile`. A storage preflight writes and reads a 5 MiB IndexedDB Blob. A refused write or a full quota stops the drive with a clear message.
+
+Each captured state is a viewport screenshot, never a full-page shot. Visibility claims rest on these screenshots. Each state also holds the `ui-review` artifacts, with the axe result in `axe.json`, and an accessibility snapshot in `aria.txt`. `aria.txt` holds typed input values in plain text, passwords included, so testers and the `uiReview.login` recipe use synthetic credentials only. When axe does not run, `axe.json` holds the reason, and the entry of that state in the `captures` list of `close()` holds it as `axeSkipReason`.
 
 ## Rule catalog
 

@@ -180,6 +180,7 @@ Output filtering:
 - `scripts/loop/ui-review-report.mjs` (`loop ui-review-report`: Post the UI-review findings as a pending PR review): ` Usage: ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>] [options] `
 - `scripts/loop/ui-review-submit.mjs` (`loop ui-review-submit`: Submit the own pending UI review as a Comment review with an adjudicated summary (preview, then --confirmed-preview)): ` Usage: ui-review-submit.mjs --pr <n> --head <sha> --review-id <id> --author <login> --summary-file <p> [--repo <slug>] [--confirmed-preview <sha256>] [--out <p>] `
 - `scripts/loop/ui-review-teardown.mjs` (`loop ui-review-teardown`: Tear down the UI-review worktree/app and emit the side-effect ledger): ` Usage: ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>] `
+- `scripts/loop/usability-provision.mjs` (`loop usability-provision`: Provision an isolated worktree + app for one usability study tester): ` Usage: usability-provision.mjs --repo-root <p> (--pr <n> | --branch <name>) [--ack-destructive-migration] [--out <p>] `
 - `scripts/loop/validate-coordinator-handback.mjs` (`loop validate-handback`: Validate a coordinator hand-back packet before SubagentHandback (exit 1 on refusal)): ` Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity> `
 - `scripts/loop/validate-pr-body-spec.mjs`: ` Usage: validate-pr-body-spec.mjs --repo <owner/name> --pr <number> [--expected-issue <n>] | validate-pr-body-spec.mjs --input <path> [--expected-issue <n>] `
 - `scripts/loop/validation-record.mjs` (`loop validation-record`: Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)): ` Usage: loop validation-record --repo <owner/name> --head-sha <full SHA> --title <PR title> [--timeout <seconds>] [--tmp-root <dir>] `
@@ -229,3 +230,4 @@ Output filtering:
 - `scripts/loop/standing-authorization.mjs`
 - `scripts/loop/ui-designer-review-contract.mjs`
 - `scripts/loop/ui-review-capture.mjs`
+- `scripts/loop/usability-driver.mjs`
