@@ -6878,7 +6878,7 @@ test("a low-only round with an operator-deferred medium names the converged post
   assert.match(result.agentRemedy.command, /--operator-focus-file .*--converged-json /);
 });
 
-for (const [label, earlierRounds] of [["round 1", 0], ["the last round before the ceiling", 5]]) {
+for (const [label, earlierRounds] of [["round 1", 0], ["the last round before the ceiling", 3]]) {
   test(`low-only draft round at ${label} with a delivered fix names the converged post and forbids run_draft_gate`, async () => {
     const { reviewed, head, result } = await detectLowOnly({ earlierRounds });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
