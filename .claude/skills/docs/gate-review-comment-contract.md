@@ -26,7 +26,7 @@ Gate-review verdicts expose the gate, reviewed head, result and currency in the 
 `GATE-COMMENT-SINGLE-SURFACE`: A gate round produces exactly ONE new visible surface: a single PR
 review of type COMMENT, posted by `upsert-checkpoint-verdict.mjs`. Its body carries the required
 verdict fields below. With `--findings-ledger`, the same review also carries the round's
-findings: locatable ones as its inline comments, the rest body-filed in full in the body list.
+findings: the locatable ones that may open a thread (`GATE-COMMENT-INLINE-SEVERITY-FLOOR`) as its inline comments, the rest in the body.
 Each finding carries an invisible fingerprint+disposition marker that `GATE-EXEC-FINDING-THREADS`
 reads back for cross-round suppression and deferral tracking
 ([Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
@@ -37,7 +37,7 @@ ADR 0247, `GATE-REVIEW-COMMENT-TRUST`; it names counts and author logins, never 
 the batched deferral comment (`<!-- dev-loops:deferred-summary -->`) that `judge-pass.mjs` and
 `close-gate-findings.mjs` post for a round's deferred findings, at most one per tool run, on the
 linked spec issue (ADR 0092, `GATE-EXEC-DEFERRAL-RECORD`) on lifecycle gates; the standalone `review` gate posts no deferral comment on any target (`REVIEW-GATE-JUDGE-PHASE`). When the target is the PR itself no
-deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a stamped thread by its thread marker plus resolving reply.
+deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a finding without a thread by its visible body entry and marker, a stamped thread by its thread marker plus resolving reply.
 
 <!-- rule: GATE-COMMENT-SUPERSEDE-OUTDATED -->
 `GATE-COMMENT-SUPERSEDE-OUTDATED`: When a new `draft_gate` (resp. `pre_approval_gate`) verdict
@@ -51,11 +51,11 @@ post. Minimizing collapses and never deletes.
 
 The body's per-angle breakdown has up to THREE TRACKS, rendered at TOP LEVEL, NEVER as a markdown
 table. The third, folded, track is disposition-gated (`GATE-COMMENT-INLINE-SEVERITY-FLOOR` below):
-1. **Locatable findings** (each carried by its own inline PR review comment, or by one merged comment per `GATE-COMMENT-INLINE-LAYOUT`) are never
+1. **Locatable findings with a thread** (each carried by its own inline PR review comment, or by one merged comment per `GATE-COMMENT-INLINE-LAYOUT`) are never
    enumerated per-finding in the body. The body states only one aggregate `**Inline findings:**`
    line: the count, a severity breakdown (leading emoji per the legend below, with the severity
    word), and the distinct touched angle names, pointing the reader to the inline comments.
-2. **Non-locatable (body-only) findings** render in full, each as its own plain bulleted list
+2. **Body-only findings** (visible and without a thread) render in full, each as its own plain bulleted list
    item (never a table row), findings-first and severity-ordered, with a leading severity emoji
    marker (🔴 high · 🟠 medium · 🟡 low · ⚪ nit · 🔵 question, alongside the severity word), the
    finding's summary, its `file:line` linked to the blob at the reviewed head SHA when known, and
@@ -69,12 +69,14 @@ table. The third, folded, track is disposition-gated (`GATE-COMMENT-INLINE-SEVER
 `GATE-COMMENT-INLINE-SEVERITY-FLOOR` (#2263, #2722): the judge's verdict decides what the verdict
 body shows. A finding is VISIBLE (it takes the inline or body-only track) when the judge disposed
 it `act`, whatever its severity, or when its severity is in `gates.<gate>.blockCleanOnFindingSeverities`,
-whatever its disposition, because it blocks `clean`. A finding with no judge disposition (a round
+whatever its disposition, because it blocks `clean`. A deferred `medium` is visible, and so is a
+rejected finding of the angles `threat-model`, `renderer-security` and `input-validation` at every
+severity (ADR 2903; a review for a human author keeps the rules of ADR 3911). A finding with no judge disposition (a round
 without a judge) keeps the severity rule: it is visible when it ranks at or above
 `gates.<gate>.inlineSeverityFloor`. The floor's valid values are `medium` (default), `low`, `nit`.
 The severity rank order is high, question, medium, low, nit. A `question` NEVER folds at any
 floor, so the operator sees it; a judge-deferred question closes through a `close-gate-findings` rerun
-(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
+(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, opens an inline thread on a create only when the judge disposed it `act` or did not judge it. One exception applies to `draft_gate` and `pre_approval_gate`: a rejected `high` opens a thread, which stays open until the operator decides. An update cannot add inline comments. A visible finding without a thread is listed in the body. Every other finding without a thread FOLDS into the
 verdict body's one `Details` block, grouped by disposition: `Deferred (N)`, `Rejected (N)` and
 `Not judged (N)`. Each folded entry renders as a `file:line`-prefixed (when known)
 severity/angle/summary bullet plus its own INVISIBLE fingerprint marker (`disposition=deferred` only on a folded entry the judge disposed `defer`; Rejected and Not judged markers carry no `disposition` field, and neither does a folded `high`, possible only when `blockCleanOnFindingSeverities` excludes `high`, like a body-filed `high` marker) at
@@ -86,7 +88,7 @@ track (an inline thread when locatable, a visible body entry otherwise). A folde
 NO gate-authored review thread and never enters `unresolvedGateThreadCount`
 (`GATE-EXEC-FINDING-THREADS`,
 [Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
-Lowering `inlineSeverityFloor` changes the no-disposition visibility rule and which locatable findings keep an inline thread on a create. The config schema rejects an
+Lowering `inlineSeverityFloor` changes the no-disposition visibility rule and which locatable `act` or unjudged findings open an inline thread on a create. The config schema rejects an
 out-of-vocabulary value, including `"high"`. An unrecognized severity fails OPEN (visible), whatever the judge disposition.
 `blockCleanOnFindingSeverities` semantics are unaffected: the verdict is computed upstream from the
 ledger, never from which track a finding renders on.
@@ -96,15 +98,14 @@ visible findings and before the gate-evidence note. It holds the folded groups a
 `**Clean (N):**` angle roster, and renders only when it has content. No other collapsed block
 renders in the verdict body (remaining gate blocker items render as a visible list). The visible
 part holds the gate name, `Reviewed head SHA`, the verdict, the findings summary line, the visible
-findings and `Next action`. `Next action` derives from the visible set: with no `act` finding, no
-blocking-severity finding, no other visible finding (a `question`, an unrecognized severity, or an unjudged finding at or above the floor) and no gate blocker, it never reads `stay draft and fix`; it reads
-`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
+findings and `Next action`. `Next action` derives from the findings that somebody still has to fix: a visible finding that the judge accepted or did not judge, or a visible `high`. All findings of the round count, also those an earlier round posted. Without such a finding, without an open act item and without a gate blocker, `Next action` never reads `stay draft and fix`; it reads
+`rerun gate`. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
 inside one HTML comment (`<!--` and `-->` on their own lines, one field per line) so the posted body
 carries both values and the reader does not see them.
 
 Every clean (zero-finding) angle is collapsed into one comma-joined `**Clean (N):**`
 line inside the `Details` block, never a list/table row. A finding's full text always lives in EXACTLY ONE reader-reachable
-carrier — its own inline review comment (locatable) or its own body-list bullet (non-locatable, or folded under `Details`) —
+carrier — its own inline review comment (a finding with a thread) or its own body-list bullet (every other finding, folded under `Details` or visible) —
 never both, never neither, and never only the on-disk disposition ledger. The human mode (`GATE-REVIEW-SUBMIT-MODES`) adds a third exception: its visible list shows one line per cluster for body-only findings whose full text sits in the collapsed block (the first sentence of the cluster's judgeTitle, else of the primary member's summary; a question item shows its whole text), and the cut remainder of a capped inline field lives only in the ledger. The two other exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
 over-long round SHORTENS a body-only finding's rendered text rather than degrading it to an
 omitted-count/ledger pointer. Both tracks render at TOP LEVEL, never through the
@@ -156,7 +157,7 @@ inline surface.
 7. Apply the deslop style at write time, per the
    [A/B contrast removal step](./ab-contrast-deslop-step.md).
 8. On the `review` gate, a reviewer on an angle other than `gate-evidence` reports no finding about the review run itself: its validation evidence, a stale base or a suite that did not run. The standalone review does not dispatch the `gate-evidence` angle, so no reviewer on this gate reports a gap in the validation record. The `gate-evidence` filter (ADR 3905) stays for a finding that arrives anyway.
-9. On the `review` gate, give a fix that replaces only the anchored line as exactly one fenced code block that holds the replacement. For a bot author the mechanical layout shows that block as one code span on the `**Fix:**` line.
+9. On the `review` gate, give a fix that replaces only the anchored line as exactly one fenced code block that holds the replacement. For a bot author the mechanical layout shows that block as one code span on the `**Fix:**` line. A recommendation that is only one fenced code block holds the exact replacement text of the anchored line, because the human mode commits it as a one-click suggestion; an illustrative snippet follows a fix sentence.
 
 The renderer bounds each field (`GATE-COMMENT-INLINE-LAYOUT`). A filler-phrase lint flags reviewer
 filler and never rewrites it.
@@ -287,20 +288,23 @@ with any `--submit` other than `pending`, `comment` or `approve`, with an empty 
 no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
 refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
 counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
-counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
-`pre_approval_gate` keep their inline rules.
+counts as `act`). A `defer` or `reject` finding is listed in the report body. For `draft_gate` and
+`pre_approval_gate`, `GATE-COMMENT-INLINE-SEVERITY-FLOOR` states which finding takes the inline track.
 On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
 On the `review` gate, a `findings_present` round left with no finding after the `gate-evidence` filter posts as `clean`, from a ledger or from `--findings-json`, including when only clean angle sections remain; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
 The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).
 A `review` post lists each earlier item (the ledger's `priorItems`, not-addressed items first) in an `Earlier items` block with its status (shown as "addressed", "still open" or "not checked"; the ledger and `openEarlierItems` keep `addressed`, `not_addressed` and `not_checked`) and names the previous commit (`followUpFromHead`). The poster returns the items that are not `addressed` in the result field `openEarlierItems`, present only when at least one exists.
 
+The preview of a `--gate review` call also returns `previewComments`, a list of `{ path, line, body }`. When the call would create a review, the list holds the rendered inline comments that the create request sends. When the call would submit or rewrite the caller's own same-head pending draft, the list holds every inline comment of that draft, from the paginated comments read; `line` is absent when GitHub returns none, and a failed read fails the preview. A `discard` preview, and a preview over the caller's own submitted review, have no `previewComments`. `previewSha256` covers the mode and the body only; the body's `dev-loops:review-ledger` line carries the ledger's `loggedAt`, so an amended ledger changes the hash of a review that the call would create.
+An operator changes a fact or a word of a finding with `write-gate-findings-log.mjs --gate review --amend-text <path>` (ADR 3157), then reruns `--submit pending`, which replaces the draft. The writer changes the text of the named findings and the judge text of their clusters, keeps the sealed original as `<ledger>.original-<12 hex>`, records the change in `amendments`, sets a new `loggedAt` and reseals. `gate verify-pre-approval-acts` refuses an amended ledger.
+
 A `--gate review --submit pending` result that leaves a pending draft (`created`, `updated` by the pending opener, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
 `submitCommand` always carries `--require-pending` (`--gate review` only, refused at parse time on any other gate): with it the "no own same-head pending review draft" refusal fires without `--human-opener-file`, so a stale command never creates a second review.
 The poster reads the PR author once per `--gate review --submit pending` run, before the body and the inline comments render. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
 On that same pending run, for a human author or a failed read, the review takes the human mode (ADR 3911). `draft_gate`, `pre_approval_gate`, a bot author and every other submit mode keep the mechanical format and the header-first inline layout, and the Phase 4 submit mode does not change a comment already posted.
-Each inline comment of the human mode keeps its agent-facing data in a hidden `<!-- -->` block that holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early) and in the finding markers. The visible text is paragraph 1, a blank line and paragraph 2. Paragraph 1 opens with a severity label, the severity dot and the bold severity word (`🔴 **High (blocking):**` for `high`, `🟠 **Medium:**` for `medium`, `🟡 **Low:**` for `low`, `⚪ **Nit:**` for `nit`, `🔵 **Question:**` for `question`; a summary that starts with `blocking:`, `suggestion:`, `nit:` or `question:` loses it first), and holds the problem and the failing case as sentences. The dot is the severity emoji of the collapsed block, from one shared map, and the label is the only emoji of the visible part. An unknown severity keeps `**Problem:**` inline and `**note:**` in a list. A comment shows the judge's problem and fix (`judgeDetail` and `judgeFix`) in place of the reviewer's text when every member of the comment carries the same cluster and a judge disposition and no other inline comment of the round holds a finding of that cluster. Such a comment renders the judge's problem once and adds no sentence per further member. In every other case it keeps each reviewer's text. The failing case and a `suggestion` block stay the reviewer's. A failing case that holds a line break is a visible fenced block after paragraph 1; a one-line failing case stays a sentence. Paragraph 2 holds `**Suggested fix:**` and the fix as a plain sentence, or a `suggestion` block when the finding is line-anchored and its recommendation is exactly one fenced code block. A merged comment adds each further member's problem and fix as plain sentences with no angle label, on the `**Suggested fix:**` line before the primary's `suggestion` block, which still renders. The comment has no `file:line` line, no other emoji, no other bold label and no collapsed content, and a text cut at its field cap is not rendered (the ledger keeps it).
+Each inline comment of the human mode keeps its agent-facing data in a hidden `<!-- -->` block that holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early) and in the finding markers. The visible text is paragraph 1, a blank line and paragraph 2. Paragraph 1 opens with a severity label, the severity dot and the bold severity word (`🔴 **High (blocking):**` for `high`, `🟠 **Medium:**` for `medium`, `🟡 **Low:**` for `low`, `⚪ **Nit:**` for `nit`, `🔵 **Question:**` for `question`; a summary that starts with `blocking:`, `suggestion:`, `nit:` or `question:` loses it first), and holds the problem and the failing case as sentences. The dot is the severity emoji of the collapsed block, from one shared map, and the label is the only emoji of the visible part. An unknown severity keeps `**Problem:**` inline and `**note:**` in a list. A comment shows the judge's problem and fix (`judgeDetail` and `judgeFix`) in place of the reviewer's text when every member of the comment carries the same cluster and a judge disposition and no other inline comment of the round holds a finding of that cluster. Such a comment renders the judge's problem once and adds no sentence per further member. In every other case it keeps each reviewer's text. The failing case and a `suggestion` block stay the reviewer's. A failing case that holds a line break is a visible fenced block after paragraph 1; a one-line failing case stays a sentence. Paragraph 2 holds `**Suggested fix:**` and the fix as a plain sentence, or a `suggestion` block when the finding is line-anchored and its recommendation is exactly one fenced code block. A merged comment adds each further member's problem as a plain sentence with no angle label in paragraph 1 and its fix as a plain sentence on the `**Suggested fix:**` line before the primary's `suggestion` block, which still renders. The comment has no `file:line` line, no other emoji, no other bold label and no collapsed content, and a text cut at its field cap is not rendered (the ledger keeps it).
 The body of the human mode is the opener (when one exists), the hidden line `<!-- dev-loops:human-review -->`, the list "A few more things" (every finding without an inline comment that the judge disposed `act` or left unjudged), the list "Later, not for this PR" (judge `defer`) and the one collapsed `dev-loops review details` block at the end. Each list holds one item per judge cluster (findings of the same integer `clusterId`; an unclustered finding groups by its fingerprint), and a cluster that has an inline comment has no item. Each list item is one line: the severity label, the first sentence of the cluster's `judgeTitle` (the summary when the cluster has none) and a link to its file and line at the reviewed head when the finding names a file. The item takes its label, text and link from the highest-severity member of the cluster (the first member on a tie). The item of a `question` finding holds its whole text (the `judgeTitle`, else the summary), cut at the problem cap by the sentence cut of the inline comment. A `question` finding that `judge-pass` moved from `act` to `defer` (its `judgeReason` equals the `question_defer` reason that `judge-pass` writes, `QUESTION_DEFER_REASON` in `gate-fanin.mjs`) is listed under "A few more things". A `question` finding that the judge deferred itself stays under "Later, not for this PR". A judge-rejected finding renders no text in the visible part. The block holds the mechanical body, with every rejected finding listed with its judge reason in its `Rejected` group (the vocabulary guard reads only the visible part): the gate header, head SHA, verdict, judge spec, the clean-angle roster, every marker and the `Next action` line. A pending opener or a Phase 4 submit keeps the body from the boundary line on and replaces only the opener, so a re-run never repeats it.
-The vocabulary guard refuses, before the preview and before any GitHub write, a human-mode inline comment, body or body with an opener whose visible text holds the words `judge`, `act`, `defer`, `reject`, `cluster`, `round`, `floor`, `unjudged`, `ledger` or `gate`, an angle name of the review angle pool in a label form (in parentheses or directly before a colon), or a rule id of `skills/docs/required-rules.json`. It scans the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations. The refusal names the matched text. Its `recovery` is to edit the opener file for a hit in the opener, or to reword the finding, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending` for a hit in finding text. The poster scans only the rendered comment and detects no source. When a refused comment shows the judge's wording (`judgeDetail`, `judgeFix`), the refusal names the matched text and both recoveries in one message: reword the finding, or reword the judge's detail and fix text, whichever holds the word, then rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`. A word in judge text that the comment does not show (a text past the problem cap, or a fix replaced by a `suggestion` block) refuses nothing. For a hit in the kept human part of an existing same-head pending draft, the recovery is to run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then reword the finding, rewrite the ledger, rerun `--submit pending` and rerun the opener.
+The vocabulary guard refuses, before the preview and before any GitHub write, a human-mode inline comment, body or body with an opener whose visible text holds the words `judge`, `act`, `defer`, `reject`, `cluster`, `round`, `floor`, `unjudged`, `ledger` or `gate`, an angle name of the review angle pool in a label form (in parentheses or directly before a colon), or a rule id of `skills/docs/required-rules.json`. It scans the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations. The refusal names the matched text. Its `recovery` is to edit the opener file for a hit in the opener, or to run `write-gate-findings-log.mjs --amend-text` and rerun `--submit pending` for a hit in finding text or judge text (`judgeDetail`, `judgeFix`). A refusal of an inline comment names the fingerprint of each finding in that comment. The poster scans only the rendered comment and detects no source. A word in judge text that the comment does not show (a text past the problem cap, or a fix replaced by a `suggestion` block) refuses nothing. For a hit in the kept human part of an existing same-head pending draft, the recovery is to run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then rerun `--submit pending` and rerun the opener. When the ledger itself holds the word, that rerun refuses and names `--amend-text`.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,
@@ -344,7 +348,7 @@ This section owns only the comment-visible ledger path per gate:
 
 Each gate's review angles are defined in the project config (`gates.draft.angles` and `gates.preApproval.angles` in `.pi/dev-loop/defaults.yaml`). A reviewer resolves each angle's authoritative persona, focus prompt, and model from the fully merged config with `dev-loops-run cli/index.mjs gate resolve-role --gate <draft_gate|pre_approval_gate> --angle <name>` — never by reading `packages/core/src/config/extension-defaults.yaml` directly, which carries only the shipped default and misses a consumer repo's `.devloops` override. Use the returned payload only on exit 0; a nonzero exit means stop and treat the angle as blocked. The owning definition of this rule is the Persona mapping bullet under [Pre-approval gate contract](../copilot-pr-followup/SKILL.md#pre-approval-gate-contract) in `skills/copilot-pr-followup/SKILL.md`. Consumer repos may override an angle's persona/prompt via its own `gates.<gate>.angles[]` entry in their config.
 
-Resolve angles at runtime with `resolveGateAngles(config, "draft")` and `resolveGateAngles(config, "preApproval")` from `@dev-loops/core/config`. Do not hardcode angle names in skill procedures or review prompts.
+A gate round's angle set is the `resolvedAngles` of its gate-context bundle; `scripts/github/write-gate-context.mjs` selects it. Do not hardcode angle names in skill procedures or review prompts.
 
 | Gate | Boundary it governs | Review angles | What a clean comment authorizes | What it does **not** authorize |
 |---|---|---|---|---|
@@ -397,11 +401,11 @@ machine, reads absent size evidence as "human approval required", never as a sil
 
 ## Optional converged field
 
-A `draft_gate` comment updated by the body-only converged post of `GATE-EXEC-NO-DEAD-END` renders one more line
+A `draft_gate` comment updated by a converged post of `GATE-EXEC-NO-DEAD-END` (body-only or low-only) renders one more line
 beyond `GATE-COMMENT-REQUIRED-FIELDS`: `**Converged:** fixer <sha> delta sha256:<digest>`. The
-`<sha>` is the full fixer commit and the digest is the sha256 of the body-only post record.
-The line appears only on a `clean` `draft_gate` comment, and it marks the one case where `clean`
-stands over open judge act items: the `GATE-EXEC-NO-DEAD-END` body-only post below, ADR 0271, valid at any `draft_gate` round up to the cap and at cap 0, ADR 0332. A body without the line reads back as absent
+`<sha>` is the full fixer commit and the digest is the sha256 of the post record.
+The line appears only on a `clean` `draft_gate` comment, and it marks the two cases where `clean`
+stands over open judge act items: the `GATE-EXEC-NO-DEAD-END` body-only post below (ADR 0271, valid at any `draft_gate` round up to the cap and at cap 0, ADR 0332) and the `GATE-EXEC-NO-DEAD-END` low-only post (ADR 4532, valid at every `draft_gate` round number). A body without the line reads back as absent
 (unchanged). A present line that does not match the format reads back as malformed, and
 `buildPreMergeGateCheck` fails closed on it. Gate coordination treats a valid line as the
 `draft_gate` marker of the fixer commit's head. The marker also carries from the fixer commit to a later base merge that the full base-merge carry classifier accepts (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`). The line is not merge evidence: merge still needs a
@@ -411,6 +415,8 @@ A body-only round (`GATE-EXEC-NO-DEAD-END`, ADR 0271, ADR 0332) renders the same
 the fixer commit equal to the PR head, or to a commit that a later base merge carries from under the full base-merge carry classifier (`fixerEmitCarryAccepts`, ADR 0294; see
 `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` for the converged carry origin); its digest is the sha256 of the body-only evidence (the reviewed and
 live PR-body digests and the act list).
+
+A low-only post (`GATE-EXEC-NO-DEAD-END`, ADR 4532) renders the same line at the reviewed head with the fixer commit of the delivered fix; its digest covers the fixer commit and the accepted findings.
 
 ## Verdict definitions
 
@@ -422,7 +428,7 @@ with the fixed meaning below:
 
 | Verdict | Meaning |
 |---|---|
-| `clean` | A fully judged round (every finding carries a judge disposition) has an empty judge act list, whatever the severities; a round with an unjudged finding keeps the fan-in verdict, so no finding at a `blockCleanOnFindingSeverities` severity may remain. The `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) is the one exception |
+| `clean` | A fully judged round (every finding carries a judge disposition) has an empty judge act list, whatever the severities; a round with an unjudged finding keeps the fan-in verdict, so no finding at a `blockCleanOnFindingSeverities` severity may remain. The `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) is one exception. The low-only draft exit of `GATE-EXEC-NO-DEAD-END` is the other: its `clean` means the draft exit and is no proof that a reviewer checked the fix |
 | `findings_present` | A fully judged round has a non-empty judge act list; a round with an unjudged finding has an issue at a blocking severity or a non-empty act list; fixes are required before the gate boundary can be crossed |
 | `blocked` | The gate could not complete or a hard blocker prevented a verdict |
 
@@ -444,15 +450,15 @@ Enforcement at write time and post time:
   ([Gate judge rules](./gate-judge-contract.md#phase-35--judge-relevance-disposition-1525)).
   After a judge pass the log's `overallVerdict` and `verdict` are `findings_present` whenever the
   judge act list is non-empty (`blocked` stays `blocked`), so a verdict derived from the log is
-  `findings_present`. The body-only post of `GATE-EXEC-NO-DEAD-END` still posts `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
+  `findings_present`. The body-only post and the low-only post of `GATE-EXEC-NO-DEAD-END` still post `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
   while a `j<id>/judge-verdict.json` exists for the round (a judge emitted before the round's
   fan-out emit plan, or one emitted at or before a judge execution that a live or retained same-head ledger
   already stamps as a completed `roundIdentity.judgeExecution`, belongs to an earlier same-head round and is ignored, ADR 0275).
 - `upsert-checkpoint-verdict.mjs` composes the ledger's `overallVerdict` with its open judge act
   items (ADR 0089) for the same head and gate (#1616), so a non-empty act list yields
-  `findings_present` (except the `GATE-EXEC-NO-DEAD-END` body-only post, for a fully judged round only). A fully judged round takes its verdict from the act list alone, and a round with an unjudged finding keeps the ledger `overallVerdict`. It derives the verdict by default (passing no `--verdict` is valid),
+  `findings_present` (except the `GATE-EXEC-NO-DEAD-END` body-only and low-only posts, for a fully judged round only). A fully judged round takes its verdict from the act list alone, and a round with an unjudged finding keeps the ledger `overallVerdict`. It derives the verdict by default (passing no `--verdict` is valid),
   accepts a matching explicit value, and refuses a contradiction citing this rule. A ledger
-  without `overallVerdict` still refuses an explicit `clean` while its act list is not empty, except the `GATE-EXEC-NO-DEAD-END` body-only post.
+  without `overallVerdict` still refuses an explicit `clean` while its act list is not empty, except the `GATE-EXEC-NO-DEAD-END` body-only and low-only posts.
 - The act list for a verdict post comes from judge-enriched data: the ledger written with
   `--judge-verdict`, or a judge-enriched `--findings-json` (its open act items also yield
   `findings_present` over a ledger). A durable log written before the judge pass carries no
@@ -502,7 +508,7 @@ satisfies the gate.
 
 <!-- rule: GATE-COMMENT-DRAFT-REQUIREMENTS -->
 `GATE-COMMENT-DRAFT-REQUIREMENTS`: The PR MUST NOT leave draft unless a visible, current-head
-`clean` `draft_gate` checkpoint verdict comment exists, per the rules below. Exception: the `GATE-EXEC-NO-DEAD-END` body-only post lets the converged `draft_gate` comment at head A that names the fixer commit stand as the comment for the fixer head, and for a later base merge that the full base-merge carry classifier accepts from it (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
+`clean` `draft_gate` checkpoint verdict comment exists, per the rules below. Exception: a `GATE-EXEC-NO-DEAD-END` converged post (body-only or low-only) lets the converged `draft_gate` comment at head A that names the fixer commit stand as the comment for the fixer head, and for a later base merge that the full base-merge carry classifier accepts from it (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
 
 **One-time transition boundary.** `draft_gate` records exactly one decision point: the
 draft → ready-for-review transition. Once a clean `draft_gate` comment exists on the PR and the
@@ -512,16 +518,20 @@ follow-up relies on normal review/fix loops and the recurring per-head `pre_appr
 - **Skip rule:** skip the draft gate entirely only when a clean `draft_gate` comment exists on
   the PR (any head) AND the PR has already left draft. Do not re-post it on later heads.
 - While the PR is still draft, a checkpoint verdict comment for an older head SHA does not
-  satisfy the current head. A new head requires a new current-head `draft_gate` comment, except that the converged comment of the `GATE-EXEC-NO-DEAD-END` body-only post at head A satisfies the fixer commit head it names and a later base-merge head carried from it (`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
+  satisfy the current head. A new head requires a new current-head `draft_gate` comment, except that the converged comment of a `GATE-EXEC-NO-DEAD-END` converged post (body-only or low-only) at head A satisfies the fixer commit head it names and a later base-merge head carried from it (`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
 - When the `draft_gate` runs (while the PR is still draft and no clean evidence exists
   for the current head), the PR MUST receive a visible checkpoint verdict comment.
 - If the `draft_gate` verdict is `findings_present` or `blocked`, the comment MUST
   state that the PR stays draft and fixes are required before retrying. Exception: when the
-  visible set has no `act` finding, no visible finding (including any visible suppressed finding
-  from an earlier round) and no gate blocker, `Next action` reads `rerun gate` per
+  round has no visible finding that is accepted, not judged or `high` (findings an earlier round
+  posted count), no open act item and no gate blocker, `Next action` reads `rerun gate` per
   `GATE-COMMENT-INLINE-SEVERITY-FLOOR`.
 - After the PR leaves draft, existing clean `draft_gate` evidence remains valid as a
   one-time transition record. Later head changes do not invalidate this record.
+- A `draft_gate` body with a round header carries `<!-- dev-loops:round-started <loggedAt> -->`
+  on the line directly after the header marker, when the round's gate context is readable. The
+  Copilot round reset counts from the earlier of this value and the verdict post, and from the
+  post when the line is absent.
 - If a PR is already non-draft and no clean `draft_gate` evidence exists at all (no
   valid checkpoint verdict comment was ever posted), automation MUST fail closed and reconcile
   that missing draft-stage evidence before continuing.

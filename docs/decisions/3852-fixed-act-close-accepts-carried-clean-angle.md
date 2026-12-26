@@ -8,6 +8,10 @@ Amends [ADR 3651](./3651-close-gate-threads-after-a-fix-pass.md) for the fresh-r
 
 Amended by [ADR 3998](./3998-verify-prior-pre-approval-acts-on-draft.md): prior pre-approval code-act threads can be verified on a draft.
 
+Amended by [ADR 4532](./4532-low-only-draft-round-exits-with-the-converged-post.md): the low-only draft exit closes accepted low and nit threads without a later review round.
+
+Amended by [ADR 4529](./4529-fixed-act-close-needs-a-pr-commit.md): a different head alone is not enough, and the close also reads git for a PR commit after the act head (decision 6).
+
 ## Context
 
 ADR 3651 keeps the fresh-round condition of the fixed-act close: the current round must have reviewed the thread's angle fresh. A `findings_present` verdict post runs no close. The clean round is the only round whose verdict post runs the close.

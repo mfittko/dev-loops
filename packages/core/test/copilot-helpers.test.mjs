@@ -422,12 +422,7 @@ test("summarizeGateReviewCommentMarkers filters by headSha when provided", () =>
 
 test("summarizeCopilotReviews identifies submitted reviews on the current head", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "CHANGES_REQUESTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-    },
+    copilotReview({ state: "CHANGES_REQUESTED", commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z" }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -452,19 +447,8 @@ test("summarizeCopilotReviews ignores non-Copilot reviews", () => {
 });
 
 test("summarizeCopilotReviews exposes only post-reset reviews to downstream evaluators", () => {
-  const beforeReset = {
-    author: { login: "copilot-pull-request-reviewer" },
-    state: "COMMENTED",
-    commit: { oid: "abc1234" },
-    body: "### 🟡 Changes recommended",
-    submittedAt: "2026-05-30T10:00:00Z",
-  };
-  const afterReset = {
-    author: { login: "copilot-pull-request-reviewer" },
-    state: "COMMENTED",
-    commit: { oid: "def5678" },
-    submittedAt: "2026-06-01T10:00:00Z",
-  };
+  const beforeReset = copilotReview({ commit: { oid: "abc1234" }, body: "### 🟡 Changes recommended", submittedAt: "2026-05-30T10:00:00Z" });
+  const afterReset = copilotReview({ commit: { oid: "def5678" }, submittedAt: "2026-06-01T10:00:00Z" });
   const result = summarizeCopilotReviews([beforeReset, afterReset], {
     headSha: "abc1234",
     draftGateResetAtMs: Date.parse("2026-05-31T20:00:00Z"),
@@ -474,196 +458,55 @@ test("summarizeCopilotReviews exposes only post-reset reviews to downstream eval
   assert.equal(result.hasBodyFindingOnCurrentHead, false);
 });
 
-test("copilotReviewBodySignalsChanges: COMMENTED with a 'Changes recommended' body is a finding", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟡 Changes recommended\n\nSome finding text."),
-    true,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: COMMENTED with an 'Approval recommended' body is clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟢 Approval recommended\n\nLooks good."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: COMMENTED with an empty body is clean", () => {
-  assert.equal(copilotReviewBodySignalsChanges("COMMENTED", ""), false);
-  assert.equal(copilotReviewBodySignalsChanges("COMMENTED", null), false);
-});
-
-test("copilotReviewBodySignalsChanges: COMMENTED with only a generic footer is clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "You can request another Copilot review once you've made changes."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: CHANGES_REQUESTED is always a finding regardless of body", () => {
-  assert.equal(copilotReviewBodySignalsChanges("CHANGES_REQUESTED", ""), true);
-  assert.equal(copilotReviewBodySignalsChanges("CHANGES_REQUESTED", null), true);
-  assert.equal(copilotReviewBodySignalsChanges("CHANGES_REQUESTED", "### 🟢 Approval recommended"), true);
-});
-
-test("copilotReviewBodySignalsChanges: APPROVED is never a finding", () => {
-  assert.equal(copilotReviewBodySignalsChanges("APPROVED", "### 🟡 Changes recommended"), false);
-});
-
-test("copilotReviewBodySignalsChanges: a body stating 'No changes recommended' is clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "No changes recommended. Looks good."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: markdown emphasis between 'No' and 'changes recommended' still reads clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "No **changes recommended**. Looks good."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: 🟡 is authoritative even alongside a 'no ... changes' phrase", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges(
-      "COMMENTED",
-      "### 🟡 Changes recommended\n\nno further changes recommended for the other file.",
-    ),
-    true,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: underscore-emphasis 'No _changes recommended_' still reads clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "No _changes recommended_. Looks good."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: 🟡 is authoritative alongside the word 'no' elsewhere in the body", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟡 Changes recommended\n\nno issues elsewhere though."),
-    true,
-  );
-});
-
 // Real captured `ccr-overview-v2` bodies, one per disposition. These back the
 // text-matching (not emoji-keyed) contract for all three Copilot dispositions.
 const OVERVIEW_FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "copilot-overview");
 const readOverviewFixture = (name) => readFileSync(join(OVERVIEW_FIXTURE_DIR, name), "utf8");
 
-test("copilotReviewBodySignalsChanges: captured 🔵 'Needs a closer look' overview signals changes (non-approval)", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", readOverviewFixture("needs-a-closer-look.md")),
-    true,
-  );
-});
+const { CHANGES_RECOMMENDED: CHANGES, NEEDS_CLOSER_LOOK: CLOSER, UNRECOGNIZED, CLEAN, NONE } = COPILOT_DISPOSITION;
 
-test("copilotReviewBodySignalsChanges: captured 🟡 'Changes recommended' overview signals changes", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", readOverviewFixture("changes-recommended.md")),
-    true,
-  );
-});
+// [row name, state, body, disposition, signalsChanges]; both expected columns are written by hand.
+for (const [name, state, body, disposition, signalsChanges] of [
+  ["changes header", "COMMENTED", "### 🟡 Changes recommended\n\nSome finding text.", CHANGES, true],
+  ["approval header", "COMMENTED", "### 🟢 Approval recommended\n\nLooks good.", CLEAN, false],
+  ["empty body", "COMMENTED", "", NONE, false],
+  ["null body", "COMMENTED", null, NONE, false],
+  ["generic footer only", "COMMENTED", "You can request another Copilot review once you've made changes.", NONE, false],
+  ["changes requested, empty body", "CHANGES_REQUESTED", "", CHANGES, true],
+  ["changes requested, null body", "CHANGES_REQUESTED", null, CHANGES, true],
+  ["changes requested, approval header", "CHANGES_REQUESTED", "### 🟢 Approval recommended", CHANGES, true],
+  ["approved, changes header", "APPROVED", "### 🟡 Changes recommended", NONE, false],
+  ["'No changes recommended'", "COMMENTED", "No changes recommended. Looks good.", NONE, false],
+  ["'No' with bold phrase", "COMMENTED", "No **changes recommended**. Looks good.", NONE, false],
+  ["'No' with underscore phrase", "COMMENTED", "No _changes recommended_. Looks good.", NONE, false],
+  ["header beside a 'no ... changes' phrase", "COMMENTED", "### 🟡 Changes recommended\n\nno further changes recommended for the other file.", CHANGES, true],
+  ["header beside the word 'no'", "COMMENTED", "### 🟡 Changes recommended\n\nno issues elsewhere though.", CHANGES, true],
+  ["captured needs-a-closer-look overview", "COMMENTED", readOverviewFixture("needs-a-closer-look.md"), CLOSER, true],
+  ["captured changes-recommended overview", "COMMENTED", readOverviewFixture("changes-recommended.md"), CHANGES, true],
+  ["captured approval-recommended overview", "COMMENTED", readOverviewFixture("approval-recommended.md"), CLEAN, false],
+  ["changes header without glyph", "COMMENTED", "### Changes recommended\n\nA finding without the glyph.", CHANGES, true],
+  ["changes header with glyph", "COMMENTED", "### 🟡 Changes recommended\n\nA finding with the glyph.", CHANGES, true],
+  ["approval header without glyph", "COMMENTED", "### Approval recommended\n\nLooks good.", CLEAN, false],
+  ["phrase quoted below an approval header", "COMMENTED", "<!-- ccr-overview-v2 -->\n## Copilot review overview\n\n### 🟢 Approval recommended\n\nNo changes recommended and no closer look needed here.", CLEAN, false],
+  ["unrecognized overview header", "COMMENTED", "<!-- ccr-overview-v2 -->\n## Copilot review overview\n\n### 🟣 Deferred to a domain expert\n\nSome future disposition we do not map yet.", UNRECOGNIZED, true],
+  ["unrecognized header with text", "COMMENTED", "### 🟣 Deferred to a domain expert\n\nfuture header", UNRECOGNIZED, true],
+  ["unrecognized header alone", "COMMENTED", "### 🟣 Deferred to a domain expert", UNRECOGNIZED, true],
+]) {
+  test(`Copilot review body disposition: ${name}`, () => {
+    assert.equal(classifyCopilotReviewBodyDisposition(state, body), disposition);
+    assert.equal(copilotReviewBodySignalsChanges(state, body), signalsChanges);
+  });
+}
 
-test("copilotReviewBodySignalsChanges: captured 🟢 'Approval recommended' overview is clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", readOverviewFixture("approval-recommended.md")),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: 'Changes recommended' is text-matched with the emoji absent", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### Changes recommended\n\nA finding without the glyph."),
-    true,
-  );
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟡 Changes recommended\n\nA finding with the glyph."),
-    true,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: 'Approval recommended' is clean with the emoji absent", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### Approval recommended\n\nLooks good."),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: a disposition phrase quoted outside the header never false-positives", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges(
-      "COMMENTED",
-      "<!-- ccr-overview-v2 -->\n## Copilot review overview\n\n### 🟢 Approval recommended\n\nNo changes recommended and no closer look needed here.",
-    ),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: an unrecognized disposition header fails closed (unresolved feedback)", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges(
-      "COMMENTED",
-      "<!-- ccr-overview-v2 -->\n## Copilot review overview\n\n### 🟣 Deferred to a domain expert\n\nSome future disposition we do not map yet.",
-    ),
-    true,
-  );
-});
-
-test("classifyCopilotReviewBodyDisposition: distinguishes 🟡, 🔵, 🟢, unrecognized, and none", () => {
-  assert.equal(
-    classifyCopilotReviewBodyDisposition("COMMENTED", readOverviewFixture("changes-recommended.md")),
-    COPILOT_DISPOSITION.CHANGES_RECOMMENDED,
-  );
-  assert.equal(
-    classifyCopilotReviewBodyDisposition("COMMENTED", readOverviewFixture("needs-a-closer-look.md")),
-    COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK,
-  );
-  assert.equal(
-    classifyCopilotReviewBodyDisposition("COMMENTED", readOverviewFixture("approval-recommended.md")),
-    COPILOT_DISPOSITION.CLEAN,
-  );
-  assert.equal(
-    classifyCopilotReviewBodyDisposition("COMMENTED", "### 🟣 Deferred to a domain expert\n\nfuture header"),
-    COPILOT_DISPOSITION.UNRECOGNIZED,
-  );
-  assert.equal(classifyCopilotReviewBodyDisposition("COMMENTED", ""), COPILOT_DISPOSITION.NONE);
-  assert.equal(classifyCopilotReviewBodyDisposition("APPROVED", "### 🟡 Changes recommended"), COPILOT_DISPOSITION.NONE);
-  // A human-style CHANGES_REQUESTED is always actionable regardless of body.
-  assert.equal(classifyCopilotReviewBodyDisposition("CHANGES_REQUESTED", ""), COPILOT_DISPOSITION.CHANGES_RECOMMENDED);
-});
-
-test("classifyCopilotReviewBodyDisposition: signalsChanges agrees with the classification (no drift)", () => {
-  // The boolean loop-block signal is derived from the same classification the
-  // merge-convergence precondition reads, so the two can never diverge.
-  for (const [state, body] of [
-    ["COMMENTED", readOverviewFixture("changes-recommended.md")],
-    ["COMMENTED", readOverviewFixture("needs-a-closer-look.md")],
-    ["COMMENTED", readOverviewFixture("approval-recommended.md")],
-    ["COMMENTED", "### 🟣 Deferred to a domain expert"],
-    ["COMMENTED", ""],
-    ["APPROVED", "### 🟡 Changes recommended"],
-    ["CHANGES_REQUESTED", ""],
-  ]) {
-    const disposition = classifyCopilotReviewBodyDisposition(state, body);
-    const expected = disposition === COPILOT_DISPOSITION.CHANGES_RECOMMENDED
-      || disposition === COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK
-      || disposition === COPILOT_DISPOSITION.UNRECOGNIZED;
-    assert.equal(copilotReviewBodySignalsChanges(state, body), expected, `${disposition} disagreed with signalsChanges`);
-  }
+const copilotReview = (fields) => ({
+  author: { login: "copilot-pull-request-reviewer" },
+  state: "COMMENTED",
+  ...fields,
 });
 
 test("summarizeCopilotReviews sets hasBodyFindingOnCurrentHead true for a current-head 🟡 COMMENTED review", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-      body: "### 🟡 Changes recommended\n\nSome finding text.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟡 Changes recommended\n\nSome finding text." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -672,13 +515,7 @@ test("summarizeCopilotReviews sets hasBodyFindingOnCurrentHead true for a curren
 
 test("summarizeCopilotReviews sets hasBodyFindingOnCurrentHead false for a current-head 🟢 COMMENTED review", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-      body: "### 🟢 Approval recommended\n\nLooks good.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟢 Approval recommended\n\nLooks good." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -687,20 +524,8 @@ test("summarizeCopilotReviews sets hasBodyFindingOnCurrentHead false for a curre
 
 test("summarizeCopilotReviews: a later clean review on the same head supersedes an earlier finding", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-      body: "### 🟡 Changes recommended\n\nSome finding text.",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-11T00:00:00Z",
-      body: "### 🟢 Approval recommended\n\nLooks good now.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟡 Changes recommended\n\nSome finding text." }),
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-11T00:00:00Z", body: "### 🟢 Approval recommended\n\nLooks good now." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -709,20 +534,8 @@ test("summarizeCopilotReviews: a later clean review on the same head supersedes 
 
 test("summarizeCopilotReviews: a later finding on the same head supersedes an earlier clean review", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-      body: "### 🟢 Approval recommended\n\nLooks good.",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-11T00:00:00Z",
-      body: "### 🟡 Changes recommended\n\nA new finding.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟢 Approval recommended\n\nLooks good." }),
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-11T00:00:00Z", body: "### 🟡 Changes recommended\n\nA new finding." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -730,20 +543,8 @@ test("summarizeCopilotReviews: a later finding on the same head supersedes an ea
 });
 
 test("summarizeCopilotReviews: equal-timestamp reviews on the same head fail toward surfacing regardless of order", () => {
-  const clean = {
-    author: { login: "copilot-pull-request-reviewer" },
-    state: "COMMENTED",
-    commit: { oid: "abc1234" },
-    submittedAt: "2024-01-10T00:00:00Z",
-    body: "### 🟢 Approval recommended\n\nLooks good.",
-  };
-  const finding = {
-    author: { login: "copilot-pull-request-reviewer" },
-    state: "COMMENTED",
-    commit: { oid: "abc1234" },
-    submittedAt: "2024-01-10T00:00:00Z",
-    body: "### 🟡 Changes recommended\n\nSame-second finding.",
-  };
+  const clean = copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟢 Approval recommended\n\nLooks good." });
+  const finding = copilotReview({ commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟡 Changes recommended\n\nSame-second finding." });
 
   assert.equal(summarizeCopilotReviews([finding, clean], { headSha: "abc1234" }).hasBodyFindingOnCurrentHead, true);
   assert.equal(summarizeCopilotReviews([clean, finding], { headSha: "abc1234" }).hasBodyFindingOnCurrentHead, true);
@@ -751,13 +552,7 @@ test("summarizeCopilotReviews: equal-timestamp reviews on the same head fail tow
 
 test("summarizeCopilotReviews: a null-timestamp current-head finding still surfaces (fail toward surfacing)", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submittedAt: null,
-      body: "### 🟡 Changes recommended\n\nSome finding text.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submittedAt: null, body: "### 🟡 Changes recommended\n\nSome finding text." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -766,13 +561,7 @@ test("summarizeCopilotReviews: a null-timestamp current-head finding still surfa
 
 test("summarizeCopilotReviews: a DISMISSED current-head review is never a body finding", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "DISMISSED",
-      commit: { oid: "abc1234" },
-      submittedAt: "2024-01-10T00:00:00Z",
-      body: "### 🟡 Changes recommended\n\nDismissed.",
-    },
+    copilotReview({ state: "DISMISSED", commit: { oid: "abc1234" }, submittedAt: "2024-01-10T00:00:00Z", body: "### 🟡 Changes recommended\n\nDismissed." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -781,20 +570,8 @@ test("summarizeCopilotReviews: a DISMISSED current-head review is never a body f
 
 test("summarizeCopilotReviews: snake_case submitted_at feeds latest-wins supersession", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submitted_at: "2024-01-10T00:00:00Z",
-      body: "### 🟡 Changes recommended\n\nSome finding text.",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "abc1234" },
-      submitted_at: "2024-01-11T00:00:00Z",
-      body: "### 🟢 Approval recommended\n\nLooks good now.",
-    },
+    copilotReview({ commit: { oid: "abc1234" }, submitted_at: "2024-01-10T00:00:00Z", body: "### 🟡 Changes recommended\n\nSome finding text." }),
+    copilotReview({ commit: { oid: "abc1234" }, submitted_at: "2024-01-11T00:00:00Z", body: "### 🟢 Approval recommended\n\nLooks good now." }),
   ];
 
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
@@ -903,24 +680,9 @@ test("parseGateReviewCommentMarkerBody parses labeled fields without the header 
 
 test("summarizeCopilotReviews filters reviews before draftGateResetAtMs", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "aaa1111" },
-      submittedAt: "2024-01-08T00:00:00Z",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "bbb2222" },
-      submittedAt: "2024-01-10T00:00:00Z",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "ccc3333" },
-      submittedAt: "2024-01-12T00:00:00Z",
-    },
+    copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2024-01-08T00:00:00Z" }),
+    copilotReview({ commit: { oid: "bbb2222" }, submittedAt: "2024-01-10T00:00:00Z" }),
+    copilotReview({ commit: { oid: "ccc3333" }, submittedAt: "2024-01-12T00:00:00Z" }),
   ];
 
   // Reset at 2024-01-09: only reviews after this time count
@@ -939,18 +701,8 @@ test("summarizeCopilotReviews filters reviews before draftGateResetAtMs", () => 
 
 test("summarizeCopilotReviews returns zero rounds when all reviews are before draftGateResetAtMs", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "aaa1111" },
-      submittedAt: "2024-01-05T00:00:00Z",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "bbb2222" },
-      submittedAt: "2024-01-06T00:00:00Z",
-    },
+    copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2024-01-05T00:00:00Z" }),
+    copilotReview({ commit: { oid: "bbb2222" }, submittedAt: "2024-01-06T00:00:00Z" }),
   ];
 
   // Reset at 2024-01-10: no reviews after this time
@@ -968,18 +720,8 @@ test("summarizeCopilotReviews returns zero rounds when all reviews are before dr
 
 test("summarizeCopilotReviews with null/undefined draftGateResetAtMs behaves same as before (backward compat)", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "aaa1111" },
-      submittedAt: "2024-01-08T00:00:00Z",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "bbb2222" },
-      submittedAt: "2024-01-10T00:00:00Z",
-    },
+    copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2024-01-08T00:00:00Z" }),
+    copilotReview({ commit: { oid: "bbb2222" }, submittedAt: "2024-01-10T00:00:00Z" }),
   ];
 
   const resultNull = summarizeCopilotReviews(reviews, {
@@ -990,23 +732,12 @@ test("summarizeCopilotReviews with null/undefined draftGateResetAtMs behaves sam
 
   assert.equal(resultNull.completedCopilotReviewRounds, 2);
   assert.equal(resultUndefined.completedCopilotReviewRounds, 2);
-  assert.equal(resultNull.completedCopilotReviewRounds, resultUndefined.completedCopilotReviewRounds);
 });
 
 test("summarizeCopilotReviews excludes reviews with exactly draftGateResetAtMs timestamp", () => {
   const reviews = [
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "aaa1111" },
-      submittedAt: "2024-01-10T00:00:00Z",
-    },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "bbb2222" },
-      submittedAt: "2024-01-10T00:00:01Z",
-    },
+    copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2024-01-10T00:00:00Z" }),
+    copilotReview({ commit: { oid: "bbb2222" }, submittedAt: "2024-01-10T00:00:01Z" }),
   ];
 
   // Reset at exactly 2024-01-10T00:00:00Z — the first review is at same time, excluded
@@ -1027,12 +758,7 @@ test("summarizeCopilotReviews draftGateResetAtMs does not affect non-Copilot rev
       commit: { oid: "aaa1111" },
       submittedAt: "2024-01-10T00:00:00Z",
     },
-    {
-      author: { login: "copilot-pull-request-reviewer" },
-      state: "COMMENTED",
-      commit: { oid: "bbb2222" },
-      submittedAt: "2024-01-12T00:00:00Z",
-    },
+    copilotReview({ commit: { oid: "bbb2222" }, submittedAt: "2024-01-12T00:00:00Z" }),
   ];
 
   const resetAtMs = Date.parse("2024-01-11T00:00:00Z");
@@ -1081,14 +807,14 @@ test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-
   // Six Copilot rounds; a clean draft_gate re-passed on an earlier head at 20:00Z.
   // Both scripts apply the same reset, so only the three post-reset rounds count,
   // including the one submitted on the gate head itself.
-  const gateHeadReview = { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "aaa1111" }, submittedAt: "2026-05-31T20:30:00Z" };
+  const gateHeadReview = copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2026-05-31T20:30:00Z" });
   const reviews = [
-    { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h1" }, submittedAt: "2026-05-31T18:00:00Z" },
-    { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h2" }, submittedAt: "2026-05-31T19:00:00Z" },
-    { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h3" }, submittedAt: "2026-05-31T19:30:00Z" },
+    copilotReview({ commit: { oid: "h1" }, submittedAt: "2026-05-31T18:00:00Z" }),
+    copilotReview({ commit: { oid: "h2" }, submittedAt: "2026-05-31T19:00:00Z" }),
+    copilotReview({ commit: { oid: "h3" }, submittedAt: "2026-05-31T19:30:00Z" }),
     gateHeadReview,
-    { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h4" }, submittedAt: "2026-05-31T21:00:00Z" },
-    { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "def56789abcdef" }, submittedAt: "2026-05-31T22:00:00Z" },
+    copilotReview({ commit: { oid: "h4" }, submittedAt: "2026-05-31T21:00:00Z" }),
+    copilotReview({ commit: { oid: "def56789abcdef" }, submittedAt: "2026-05-31T22:00:00Z" }),
   ];
   const draftGate = { verdict: "clean", headSha: "aaa1111", updatedAt: "2026-05-31T20:00:00Z" };
   const currentHeadSha = "def56789abcdef";
@@ -1101,6 +827,51 @@ test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-
   assert.ok(reset.effectiveCopilotReviews.includes(gateHeadReview));
   assert.equal(raw.completedCopilotReviewRounds, 6);
   assert.equal(reset.completedCopilotReviewRounds, 3);
+});
+
+const draftGateVerdict = ({ id, updatedAt, roundStartedAt, findings = "none" }) => ({
+  id,
+  updated_at: updatedAt,
+  body: [
+    "### Gate review: `draft_gate`",
+    "<!-- dev-loops:gate-findings-review draft_gate aaa1111 round=1 -->",
+    ...(roundStartedAt ? [`<!-- dev-loops:round-started ${roundStartedAt} -->`] : []),
+    "",
+    "**Reviewed head SHA:** `aaa1111`",
+    "**Verdict:** clean",
+    `**Findings summary:** ${findings}`,
+    "**Next action:** mark ready for review",
+  ].join("\n"),
+});
+
+test("a Copilot review on the gate head between round start and verdict post survives the head move and counts", () => {
+  const inRound = copilotReview({ commit: { oid: "aaa1111" }, submittedAt: "2026-05-31T19:30:00Z" });
+  const { draft_gate: draftGate } = summarizeGateReviewComments([draftGateVerdict({ id: 1, updatedAt: "2026-05-31T20:00:00Z", roundStartedAt: "2026-05-31T19:00:00.000Z" })]);
+  const result = summarizeCopilotReviews([inRound], { headSha: "def5678", draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha: "def5678" }) });
+  assert.deepEqual(result.effectiveCopilotReviews, [inRound]);
+  assert.equal(result.completedCopilotReviewRounds, 1);
+});
+
+test("roundStartedAt is read only from the line directly after the draft_gate header marker", () => {
+  const quoted = "see\n<!-- dev-loops:gate-findings-review draft_gate aaa1111 round=1 -->\n<!-- dev-loops:round-started 2020-01-01T00:00:00Z -->";
+  const comments = [draftGateVerdict({ id: 1, updatedAt: "2026-05-31T20:00:00Z", findings: quoted })];
+  assert.equal(summarizeGateReviewComments(comments).draft_gate.roundStartedAt, null);
+  assert.equal(summarizeGateReviewCommentMarkers(comments).draft_gate.roundStartedAt, null);
+});
+
+test("resolveDraftGateRoundResetMs falls back to updatedAt without a parseable roundStartedAt, and never moves past updatedAt", () => {
+  const base = { verdict: "clean", headSha: "aaa1111", updatedAt: "2026-05-31T20:00:00Z" };
+  for (const roundStartedAt of [undefined, null, "", "T:.", "2026-05-31T21:00:00Z"]) {
+    assert.equal(resolveDraftGateRoundResetMs({ draftGate: { ...base, roundStartedAt }, currentHeadSha: "def5678" }), Date.parse(base.updatedAt), String(roundStartedAt));
+  }
+});
+
+test("the newest draft_gate post's own round-started line, or its absence, sets the boundary", () => {
+  const { draft_gate: draftGate } = summarizeGateReviewComments([
+    draftGateVerdict({ id: 1, updatedAt: "2026-05-31T18:00:00Z", roundStartedAt: "2026-05-31T17:00:00Z" }),
+    draftGateVerdict({ id: 2, updatedAt: "2026-05-31T20:00:00Z" }),
+  ]);
+  assert.equal(resolveDraftGateRoundResetMs({ draftGate, currentHeadSha: "def5678" }), Date.parse("2026-05-31T20:00:00Z"));
 });
 
 test("sanitizeCopilotSummonTokens wraps bare @copilot and /copilot* tokens in backticks", () => {
@@ -1302,14 +1073,12 @@ test("classifyCopilotReviewBodyDisposition: other headerless bodies keep none", 
 });
 
 test("summarizeCopilotReviews: a current-head error review is present but is no submitted review or round", () => {
-  const reviews = [{
+  const reviews = [copilotReview({
     id: "R_err",
-    author: { login: "copilot-pull-request-reviewer" },
-    state: "COMMENTED",
     body: readOverviewFixture("review-error.md"),
     commit: { oid: "abc1234" },
     submittedAt: "2024-01-10T00:00:00Z",
-  }];
+  })];
   const result = summarizeCopilotReviews(reviews, { headSha: "abc1234" });
   assert.equal(result.copilotReviewPresent, true);
   assert.deepEqual(result.copilotReviewIds, ["R_err"]);

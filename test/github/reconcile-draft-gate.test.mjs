@@ -112,6 +112,26 @@ test("parseReconcileDraftGateCliArgs rejects unknown arguments", () => {
 });
 
 
+test("reconcile-draft-gate refuses a failed reviews read with a recovery and writes nothing", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reconcile-draft-gate-reviews-read-"));
+  try {
+    const calls = [];
+    const runChild = async (command, args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: '{"headRefOid":"abc123456789"}\n', stderr: "" };
+      if (args.some((arg) => arg.includes("/comments"))) return { code: 0, stdout: "[]\n", stderr: "" };
+      return { code: 1, stdout: "", stderr: "HTTP 502\n" };
+    };
+    await assert.rejects(
+      () => reconcileDraftGate({ repo: "owner/repo", pr: 17 }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir, runChild }),
+      (err) => /reviews read failed/.test(err.message) && /rerun .*reconcile-draft-gate\.mjs --repo owner\/repo --pr 17/.test(err.recovery),
+    );
+    assert.deepEqual(calls.filter((call) => /^pr (ready|checks)|graphql|--method|-X /.test(call)), []);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("reconcile-draft-gate --help describes the script as optional manual recovery", async () => {
   const result = await runNode(["--help"]);
 
@@ -156,6 +176,49 @@ test("reconcile-draft-gate fails closed when visible draft_gate evidence already
     assert.equal(result.stdout, "");
     assert.match(JSON.parse(result.stderr).error, /already has a visible draft_gate comment/i);
     assert.equal(await readGhCallCount(tempDir), 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile-draft-gate writes nothing when the viewer lookup fails and a NONE bot verdict is hidden", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reconcile-draft-gate-viewer-lookup-"));
+
+  try {
+    const { runChild, calls } = makeGhMock([
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
+        stdout: '{"headRefOid":"abc123456789"}\n',
+      },
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `${JSON.stringify([[{
+          id: 101,
+          user: { login: "gate-bot", type: "Bot" },
+          author_association: "NONE",
+          html_url: "https://github.com/owner/repo/pull/17#issuecomment-101",
+          updated_at: "2026-06-02T10:00:00Z",
+          body: draftGateComment({ verdict: "needs_changes" }),
+        }]])}\n`,
+      },
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
+        stdout: "[]\n",
+      },
+      { assertArgs: ["api", "user"], stderr: "HTTP 403\n", exitCode: 1 },
+    ]);
+
+    await assert.rejects(
+      () => reconcileDraftGate(
+        { repo: "owner/repo", pr: 17 },
+        { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir, runChild },
+      ),
+      (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery),
+    );
+    // The viewer lookup is the last gh call: no CI read, draft conversion, post or ready mutation.
+    const ghCalls = calls.filter(({ command }) => command === "gh");
+    assert.equal(ghCalls.length, 4);
+    assert.deepEqual(ghCalls.at(-1).args, ["api", "user"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

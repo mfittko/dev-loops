@@ -38,6 +38,7 @@ import {
   isVisibleFinding,
   renderInlineCommentBody,
   resolveGateRound,
+  resolveTrustedEvidencePredicate,
   unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -48,6 +49,7 @@ import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-g
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { applyJudgeDispositions } from "@dev-loops/core/loop/gate-fanin";
+import { rejectFindingConflicts } from "@dev-loops/core/loop/spec-authority";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -349,6 +351,7 @@ test("a finding line and an inline comment header for each tool-written judge re
   const closing = { severity: "medium", angle: "docs", summary: "wording", judgeDisposition: "act", judgeFix: "Replace `Closes #10` with `Refs #10`." };
   rejectClosingRefRemoval([closing], [10]);
   const cases = {
+    finding_conflicts: rejectFindingConflicts([judged("medium", {})], [0])[0],
     closing_ref_kept: closing,
     operator_reject: judged("medium", { operatorRejected: ["fp-old"] }),
     operator_defer: judged("medium", { operatorDeferred: ["fp-old"] }),
@@ -471,7 +474,8 @@ test("isVisibleFinding: act and blocking severities are visible whatever the flo
   const v = { floor: "medium", blockingSeverities: ["high"] };
   assert.equal(isVisibleFinding({ severity: "low", judgeDisposition: "act" }, v), true);
   assert.equal(isVisibleFinding({ severity: "high", judgeDisposition: "reject" }, v), true);
-  assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "defer" }, v), false);
+  assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "defer" }, v), true);
+  assert.equal(isVisibleFinding({ severity: "low", judgeDisposition: "defer" }, v), false);
   assert.equal(isVisibleFinding({ severity: "medium", judgeDisposition: "reject" }, v), false);
   assert.equal(isVisibleFinding({ severity: "low" }, v), false);
   assert.equal(isVisibleFinding({ severity: "medium" }, v), true);
@@ -480,6 +484,17 @@ test("isVisibleFinding: act and blocking severities are visible whatever the flo
     assert.equal(isVisibleFinding({ severity: "question", judgeDisposition }, v), true);
     assert.equal(isVisibleFinding({ severity: "bogus", judgeDisposition }, v), true);
   }
+});
+
+test("isVisibleFinding: a rejected finding of threat-model, renderer-security or input-validation is visible at every severity, also in a delta chunk", () => {
+  const v = { floor: "medium", blockingSeverities: ["high"] };
+  for (const angle of ["threat-model", "renderer-security", "input-validation", "threat-model-delta-at-abc1234", "Threat-Model"]) {
+    for (const severity of ["low", "nit", "medium"]) {
+      assert.equal(isVisibleFinding({ severity, angle, judgeDisposition: "reject" }, v), true, `${angle} ${severity}`);
+    }
+  }
+  assert.equal(isVisibleFinding({ severity: "low", angle: "correctness", judgeDisposition: "reject" }, v), false);
+  assert.equal(isVisibleFinding({ severity: "low", angle: "threat-model", judgeDisposition: "defer" }, v), false);
 });
 
 test("renderVerdictDetailsBlock: a Deferred marker stamps followUpIssueNumber, else the PR", () => {
@@ -1521,7 +1536,7 @@ test("commentDeferredFindings release: a last slice (no Non-goals reopen line na
     assert.deepEqual(result.closingRelationship, {
       issue: 77,
       released: false,
-      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue",
+      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr records the deferred findings on the milestone's release issue",
       recovery: null,
     });
   }
@@ -1785,4 +1800,27 @@ test("readGateFindingsLedger rejects a sealed findings log edited outside the wr
     await writeFile(ledgerPath, JSON.stringify({ ...VALID_LEDGER, verdict: "clean" }), "utf8");
     await assert.rejects(() => readGateFindingsLedger(ledgerPath), (err) => err.code === OUT_OF_BAND_WRITE && err.file === ledgerPath);
   });
+});
+
+const NONE_BOT_COMMENT = { user: { login: "gate-bot", type: "Bot" }, author_association: "NONE", body: "x" };
+
+test("resolveTrustedEvidencePredicate with requireViewer refuses a failed viewer lookup with viewer_lookup_failed", async () => {
+  const runChild = async () => ({ code: 1, stdout: "", stderr: "HTTP 403" });
+  await assert.rejects(
+    () => resolveTrustedEvidencePredicate([NONE_BOT_COMMENT], { env: {}, ghCommand: "gh", runChild, requireViewer: true }),
+    (err) => err.code === "viewer_lookup_failed" && Boolean(err.recovery) && err.cause instanceof Error
+      && err.message.startsWith("Viewer lookup failed") && err.message.includes(err.cause.message),
+  );
+});
+
+test("resolveTrustedEvidencePredicate with requireViewer makes no viewer lookup when every candidate is trusted by association", async () => {
+  const calls = [];
+  const runChild = async (_cmd, args) => {
+    calls.push(args);
+    return { code: 1, stdout: "", stderr: "HTTP 403" };
+  };
+  const owner = { user: { login: "maintainer", type: "User" }, author_association: "OWNER", body: "x" };
+  const isTrusted = await resolveTrustedEvidencePredicate([owner], { env: {}, ghCommand: "gh", runChild, requireViewer: true });
+  assert.equal(isTrusted(owner), true);
+  assert.deepEqual(calls, []);
 });

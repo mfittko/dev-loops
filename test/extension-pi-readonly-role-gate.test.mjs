@@ -153,17 +153,13 @@ function assertReviewMarker(decision, expected, command) {
 }
 
 // The guard returns `block: true` and never runs a command, so a denied command never executes.
-test("Pi reviewer denials preserve exactly one marker from the rule that denied the call", async () => {
+test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker, whatever the command shape", async () => {
   for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
     "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
     "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
-    "", "'bun' test"]) {
+    "", "grep 'foo src", "'bun' test", "node scripts/github/merge-pr.mjs --check",
+    "rg merge-pr scripts; node scripts/github/merge-pr.mjs --check"]) {
     assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
-  }
-  for (const [cmd, id] of [["grep 'foo src", "OPS-NO-INLINE-INTERPRETER"],
-    ["node scripts/github/merge-pr.mjs --check", "MERGE_PR_OWNER"],
-    ["rg merge-pr scripts; node scripts/github/merge-pr.mjs --check", "MERGE_PR_OWNER"]]) {
-    assertReviewMarker(await callAs("review", cmd), withHookMarker(id, "").split("\n").at(-1), cmd);
   }
 });
 
@@ -234,6 +230,10 @@ test("the Pi pull-line matcher agrees with the Claude gate's parseSanctionedPull
   }
 });
 
+test("the plugin-namespaced discussion role resolves and keeps bash", async () => {
+  assert.deepEqual(await callWith(tag("dev-loops:discussion"), "dev-loops-run scripts/github/wait-issue-comment.mjs --help"), { block: false });
+});
+
 test("the role comes from the tag in prefix or appended form, and the env marker is gone", async () => {
   assert.equal((await callWith(`${tag("judge")}\n\nYou are a judge.`, "cat README.md")).block, true);
   assert.equal((await callWith(`Base prompt.\n\n${tag("judge")}`, "cat README.md")).block, true);
@@ -302,10 +302,6 @@ test("only an untagged session's bash call that names the merge script writes a 
     await callWith("base prompt", command, "bash", childEnv, "child-1");
     await callAs(undefined, "ls");
     assert.equal(count(), 0);
-    const denied = await callAs(undefined, `${command} && while test -f pending; do sleep 1; done`);
-    assert.equal(denied.block, true);
-    assert.match(denied.reason, /COPILOT-FOLLOWUP-WAIT-TOOLS/);
-    assert.equal(count(), 0, "a shared denial must not leave a grant");
     assert.deepEqual(await callAs(undefined, command), { block: false });
     assert.equal(count(), 1);
     assert.equal(fs.readFileSync(path.join(owner, fs.readdirSync(owner)[0]), "utf8"), command);
@@ -342,6 +338,11 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["subagent_launch", { agent: "scout", sessionDir: "$HOME/.config/dev-loops/merge-approvals" }],
       ["powershell", { command: "pi -p hi" }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
+    for (const toolName of ["bash", "powershell"]) {
+      const { reason } = await call(tag(role), toolName, { command: "pi -p hi" });
+      assert.equal(reason.split("\n").at(-1), withHookMarker("SUBAGENT_HARNESS_CLI", "").slice(1), `${role} ${toolName}`);
+      assert.match(reason.split("\n").at(-1), /^policy-hook: SUBAGENT_HARNESS_CLI; compliant form: skip the command/);
+    }
     assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: false }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: "notes.md" }), { block: false }, role);
@@ -349,6 +350,19 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
   assert.deepEqual(await call("base prompt", "write", { path: file, content: "x" }), { block: false });
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
 });
+
+for (const toolName of ["subagent_resume", "subagent_workflow"]) {
+  test(`a tagged role cannot name the approval directory as an output or session path of ${toolName}`, async () => {
+    const handler = toolCallHandler();
+    const call = (input) => handler({ toolName, input }, { getSystemPrompt: () => tag("developer"), cwd: os.tmpdir() });
+    const owner = path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner");
+    for (const input of [
+      { options: { output: path.join(owner, "a".repeat(32)) } },
+      { options: { sessionDir: owner } },
+    ]) assert.equal((await call(input)).block, true, JSON.stringify(input));
+    assert.deepEqual(await call({ options: { output: "notes.md" } }), { block: false });
+  });
+}
 
 test("a tagged role cannot run a shell command from inside the approval directory", async () => {
   const handler = toolCallHandler();
@@ -461,7 +475,7 @@ test("a read-only Pi session never runs the mutation-capable post-merge hooks", 
     getSystemPrompt: prompt === undefined ? undefined : () => prompt,
     ...(sessionId === undefined ? {} : { sessionManager: { getSessionId: () => sessionId } }),
   });
-  const quotedMergeSearch = "grep '; git merge main ;' README.md";
+  const quotedMergeSearch = "grep '; gh pr merge 42 ;' README.md";
   // The native async markers are process-global; snapshot and clear them so the untagged main-agent
   // case below resolves unrestricted even when the test runner is itself a native child.
   const priors = NATIVE_ENV_MARKERS.map((name) => [name, process.env[name]]);

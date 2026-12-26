@@ -93,12 +93,15 @@ function isPlaywrightItselfAbsent(err) {
 
 // No headless option: every caller launches headless, and a knob for a value
 // that never varies is one more thing to keep tested. Add it when a headed
-// caller exists.
+// caller exists. With `userDataDir` the result is a persistent context (profile
+// kept on disk) instead of a browser.
 // @playwright/test loads from the reviewed worktree, never from the dev-loops
 // install (same root defaultRunAxe uses for @axe-core/playwright).
 export async function launchWebkit({
   repoRoot = process.cwd(),
   importPlaywright = () => createRequire(path.resolve(repoRoot, "package.json"))("@playwright/test"),
+  userDataDir,
+  contextOptions,
 } = {}) {
   let playwright;
   try {
@@ -118,7 +121,9 @@ export async function launchWebkit({
     throw new Error(PLAYWRIGHT_MISSING_MESSAGE);
   }
   try {
-    return await webkit.launch({ headless: true });
+    return userDataDir
+      ? await webkit.launchPersistentContext(userDataDir, { ...contextOptions, headless: true })
+      : await webkit.launch({ headless: true });
   } catch (err) {
     // Match ONLY the missing-binary error. Playwright's missing-host-libraries
     // failure also contains the words "playwright install" (it instructs `npx
@@ -343,6 +348,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     reviewHint: metadata.reviewHint ?? null,
   };
 
+  const ref = (filePath) => ({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
   const stateArtifact = {
     schemaVersion: 5,
     artifactType: 'named-ui-state',
@@ -358,31 +364,11 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     testTitle: testInfo?.title ?? null,
     testFile: testInfo?.file ?? null,
     artifacts: {
-      screenshot: {
-        fileName: path.basename(paths.screenshotPath),
-        relativePath: path.basename(paths.screenshotPath),
-        path: paths.screenshotPath,
-      },
-      state: {
-        fileName: path.basename(paths.statePath),
-        relativePath: path.basename(paths.statePath),
-        path: paths.statePath,
-      },
-      snapshot: {
-        fileName: path.basename(paths.snapshotPath),
-        relativePath: path.basename(paths.snapshotPath),
-        path: paths.snapshotPath,
-      },
-      axe: {
-        fileName: path.basename(paths.axePath),
-        relativePath: path.basename(paths.axePath),
-        path: paths.axePath,
-      },
-      console: {
-        fileName: path.basename(paths.consolePath),
-        relativePath: path.basename(paths.consolePath),
-        path: paths.consolePath,
-      },
+      screenshot: ref(paths.screenshotPath),
+      state: ref(paths.statePath),
+      snapshot: ref(paths.snapshotPath),
+      axe: ref(paths.axePath),
+      console: ref(paths.consolePath),
     },
     metadata: normalizedMetadata,
   };

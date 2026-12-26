@@ -53,7 +53,7 @@ export default defineConfig({
     // listener + server-log tail both catch it.
     {
       name: "ui-review-drive",
-      testMatch: ["ui-review-drive.spec.mjs"],
+      testMatch: ["ui-review-drive.spec.mjs", "usability-driver.spec.mjs"],
       outputDir: "test-results/ui-smoke/ui-review-drive",
       use: { browserName: "webkit" },
     },

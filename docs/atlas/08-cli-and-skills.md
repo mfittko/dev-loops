@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 ## CLI, skills and commands
 
-dev-loops exposes one npm binary, `dev-loops`, whose entry `cli/index.mjs` is a thin router (`package.json` `bin`). A few top-level actions (`help`, `status`, `doctor`, `gates`, `hide`, and the `inspect` viewer lifecycle) run in-process through `executeDevLoopsCommand` in `lib/dev-loops-core.mjs`. Every other call is a `<namespace> <subcommand>` pair that the static table `SUBCOMMAND_ROUTES` maps to one script under `scripts/`, which then runs as a child `node` process. On top of the CLI sit 11 slash commands in `commands/` (`ls commands | wc -l`), 8 skills in `skills/` plus the shared `skills/docs` folder (`ls skills | wc -l` prints 9, and one entry is `docs`), and 9 agent definitions in `agents/` (`ls agents | wc -l`). `skills/docs` holds 48 files (`ls skills/docs | wc -l`): 47 Markdown contracts (`ls skills/docs/*.md | wc -l`) and `required-rules.json`. The source files call `node <dev-loops-package-root>/cli/index.mjs`. The generator `scripts/claude/generate-claude-assets.mjs` rewrites that call to the `dev-loops-run` launcher form for the Claude Code plugin copies under `.claude/`. The diagrams below follow a request from the operator's slash command down to the script that does the work, and then cover the local inspect-run viewer.
+dev-loops exposes one npm binary, `dev-loops`, whose entry `cli/index.mjs` is a thin router (`package.json` `bin`). A few top-level actions (`help`, `status`, `doctor`, `gates`, `hide`, and the `inspect` viewer lifecycle) run in-process through `executeDevLoopsCommand` in `lib/dev-loops-core.mjs`. Every other call is a `<namespace> <subcommand>` pair that the static table `SUBCOMMAND_ROUTES` maps to one script under `scripts/`, which then runs as a child `node` process. On top of the CLI sit 11 slash commands in `commands/` (`ls commands | wc -l`), 8 skills in `skills/` plus the shared `skills/docs` folder (`ls skills | wc -l` prints 9, and one entry is `docs`), and 10 agent definitions in `agents/` (`ls agents/*.agent.md | wc -l`). `skills/docs` holds 48 files (`ls skills/docs | wc -l`): 47 Markdown contracts (`ls skills/docs/*.md | wc -l`) and `required-rules.json`. The source files call `node <dev-loops-package-root>/cli/index.mjs`. The generator `scripts/claude/generate-claude-assets.mjs` rewrites that call to the `dev-loops-run` launcher form for the Claude Code plugin copies under `.claude/`. The diagrams below follow a request from the operator's slash command down to the script that does the work, and then cover the local inspect-run viewer.
 
 <a id="d100"></a>
 
@@ -152,7 +152,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Where each of the 11 slash commands lands. Five commands hand a public intent to the `dev-loop` skill. Only `/loop-start`, `/loop-auto` and `/loop-continue` first run `gate resolve-role --role dev-loop --harness claude` in the main session to choose the coordinator model. `/loop-continue` without an argument first picks the target with `resolve-active-board-item.mjs`. `/loop-start-spike` scaffolds a findings file and runs the startup resolver with `--spike`. The other commands go straight to a narrower skill, a CLI subcommand, or a `scripts/` wrapper, and `/loop-status` runs only shell checks. Derived from `commands/*.command.md` (generated as `.claude/commands/*.md`).
+Where each of the 12 slash commands lands. Five commands hand a public intent to the `dev-loop` skill. Only `/loop-start`, `/loop-auto` and `/loop-continue` first run `gate resolve-role --role dev-loop --harness claude` in the main session to choose the coordinator model. `/loop-continue` without an argument first picks the target with `resolve-active-board-item.mjs`. `/loop-start-spike` scaffolds a findings file and runs the startup resolver with `--spike`. The other commands go straight to a narrower skill, a CLI subcommand, or a `scripts/` wrapper, and `/loop-status` runs only shell checks. Derived from `commands/*.command.md` (generated as `.claude/commands/*.md`).
 
 ```mermaid
 flowchart LR
@@ -168,6 +168,7 @@ flowchart LR
     lq["/loop-queue-status"]
     le["/loop-enqueue"]
     lst["/loop-status"]
+    lus["/loop-usability"]
   end
   RR["gate resolve-role"]
   DL["skill dev-loop"]
@@ -184,6 +185,7 @@ flowchart LR
   le --> AQ["add-queue-item.mjs"]
   le -->|"freeform text"| CI["create-issue.mjs"] --> GR
   lst --> SH["gh, git and subagent checks"]
+  lus --> US["skill usability"] --> UR["loop usability-report"]
 ```
 
 <a id="d106"></a>
@@ -192,7 +194,7 @@ flowchart LR
 
 Type: `mindmap`
 
-The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
+The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill`, `usability` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
 
 ```mermaid
 mindmap
@@ -220,6 +222,7 @@ mindmap
     Standalone
       review
       loop-grill
+      usability
       pi-session-audit
     docs
       48 files

@@ -111,7 +111,7 @@ test("the work order states the judge's allowed search commands and the Read off
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder({ ...(await seed(root)), harness: "codex" });
     const text = await templateText(plan.workOrder);
-    assert.match(text, /Search with read-only `grep -n`, `rg -n`, `git show` and `git diff`/);
+    assert.match(text, /Search with read-only `grep`, `rg`, `git show` and `git diff`/);
     assert.match(text, /`git diff` only as a range such as `origin\/main\.\.\.<headSha>` or two revisions/);
     assert.match(text, /glob characters only inside single quotes/);
     assert.match(text, /Read accepts offset and limit/);
@@ -203,7 +203,9 @@ test("J1: the producer derives the work order from the round's sources, pins the
     for (const flag of ["--brief", "--payload", "--summary-file"]) assert.equal(cli([flag, "x"]).status, 2, `${flag} is not an input`);
     assert.equal(JSON.parse(cli(["--tmp-root", "tmp"]).stdout).ok, true, "the checkout's own tmp root is accepted");
     for (const tmpRoot of ["scripts/tmp", path.join(root, "..", "elsewhere")]) {
-      assert.match(JSON.parse(cli(["--tmp-root", tmpRoot]).stdout).error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      const refused = JSON.parse(cli(["--tmp-root", tmpRoot]).stdout);
+      assert.match(refused.error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
+      assert.match(refused.recovery, /re-run the same emit-judge-work-order\.mjs command without --tmp-root/);
     }
     const ok = JSON.parse(cli([]).stdout);
     assert.equal(ok.ok, true);
@@ -309,7 +311,10 @@ test("J3: the right identity pulls and writes a judge receipt; unknown execution
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).reason, "template_receipt_missing");
     assert.equal(node("scripts/github/pull-work-order.mjs", ["--role", "judge", plan.executionIdentity], root).status, 0);
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).ok, true);
-    assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...plan })).reason, "role_mismatch");
+    const otherRole = await verifyPullReceipt({ receiptTmpRoot, role: "review", ...plan });
+    assert.equal(otherRole.reason, "role_mismatch");
+    assert.match(otherRole.recovery, /rerun this check with the execution identity that the expected role was dispatched with/);
+    assert.doesNotMatch(otherRole.recovery, /pull-work-order/);
     // A malformed payload that still reproduces its digest refuses before adjudication.
     const { requiredReads, ...malformed } = plan.workOrder;
     await writeFile(plan.planPath, JSON.stringify({ ...plan, workOrder: malformed, workOrderDigest: workOrderDigest(malformed) }));
@@ -490,7 +495,7 @@ test("J6: with only the shared transport, a missing local work order refuses by 
     const fresh = await emitJudgeWorkOrder(sources);
     assert.equal(pull(fresh, root).status, 0);
     assert.equal(refusal(pull(plan, root)), "stale_dispatch");
-    assert.equal(JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), fresh.workOrderRef), "utf8")).role, "judge");
+    assert.equal(JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), fresh.workOrderRef, fresh.executionIdentity), "utf8")).role, "judge");
   });
 });
 
@@ -670,7 +675,7 @@ test("operator focus: the round renders before the required reads and is pinned;
     const plainText = await readFile(plain.promptPath, "utf8");
     assert.ok(!plainText.includes("Operator focus") && !("operatorFocus" in plain.workOrder));
     // Absent focus leaves the first required read followed directly by one blank line and the work order.
-    assert.match(plainText, /once and follow the role template it prints together with this context\.\n\n## Work order\n/);
+    assert.match(plainText, /once and follow the role template it prints together with this context\. Run it alone, with no redirect or pipe\.\n\n## Work order\n/);
     const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000001-bbbbbbbb" });
     const text = await readFile(plan.promptPath, "utf8");
     assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Work order"));

@@ -162,75 +162,24 @@ test("resolveGateDispatchMode without versionOnlyManifests returns risk_path_tou
   }
 });
 
-test("the emitted plan carries angles + groups + floors (GATE-EXEC-PROPORTIONALITY, gate-coordinator-owned deterministic plan)", async () => {
+test("a base that moved, merged or not, leaves the measurement on the PR's own changes", async () => {
   const { tmp, fixture } = await makeFixture({
     devloops: LIGHT_DEVLOOPS,
     headFiles: { "docs/note.md": "A trivial docs change.\n" },
   });
   try {
-    const result = runDispatch(fixture);
-    assert.equal(result.mode, "inline");
-    assert.ok(Array.isArray(result.angles));
-    assert.ok(Array.isArray(result.groups));
-    assert.equal(typeof result.floors, "object");
-    assert.equal(result.floors.riskPath, false);
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
-});
-
-test("a risk-path touch forces full_fanout while preserving the configured tier's angle set", async () => {
-  const devloops = `${LIGHT_DEVLOOPS}gates:\n  draft:\n    tiers:\n      - name: docs\n        match:\n          kinds: [docs]\n        angles: [link-check]\n`;
-  // Non-risky control: a docs diff OUTSIDE any risk path matches the "docs"
-  // tier and gets its REDUCED angle set (mandatory pr-description + docs).
-  const control = await makeFixture({ devloops, headFiles: { "docs/note.md": "A tiny doc.\n" } });
-  // Risky case: the SAME docs-classified diff, but under scripts/**/*gate* —
-  // matches the same tier by kind, yet also trips the risk-path floor.
-  const risky = await makeFixture({ devloops, headFiles: { "scripts/loop/gate-note.md": "A tiny doc.\n" } });
-  try {
-    // Non-risky, under-cap, tier-matched diff: no floor fires, so mode may be
-    // "inline" (nothing fires) — only the ANGLE SET (the tier's reduced set)
-    // matters for this comparison, not the mode.
-    const controlResult = runDispatch(control.fixture);
-    const riskyResult = runDispatch(risky.fixture);
-    assert.equal(riskyResult.mode, "full_fanout");
-    assert.equal(riskyResult.reason, "risk_path_touch");
-    // The floor changes dispatch mode, not selection: both diffs keep the
-    // mandatory-complete tier set.
-    assert.deepEqual(new Set(riskyResult.angles), new Set(controlResult.angles));
-  } finally {
-    await rm(control.tmp, { recursive: true, force: true });
-    await rm(risky.tmp, { recursive: true, force: true });
-  }
-});
-
-// KNOWN, bounded range asymmetry (resolve-gate-dispatch.mjs's own doc
-// comment): risk-path/scope facts read the two-dot `base..head` diff while
-// the size-budget outcome reads the shared three-dot `base...head` merge-base
-// diff. When `base` has moved forward independently of `head`, the two
-// ranges genuinely describe different diffs. This must never crash or emit a
-// self-contradictory result — the tool still returns ONE coherent decision
-// even when its own two internal reads disagree on the underlying diff.
-test("a diverged base (base advanced independently of head) still resolves one coherent, non-crashing plan", async () => {
-  const { tmp, fixture } = await makeFixture({
-    devloops: LIGHT_DEVLOOPS,
-    headFiles: { "docs/note.md": "A trivial docs change.\n" },
-  });
-  try {
-    // Advance `base` past its original position with an UNRELATED commit —
-    // the two-dot base..head diff now also reflects base's own drift
-    // reversed, while the three-dot base...head (size-budget) diff does not.
     execSync("git checkout -q base", { cwd: fixture, stdio: "ignore" });
-    await mkdir(path.join(fixture, "unrelated"), { recursive: true });
-    await writeFile(path.join(fixture, "unrelated", "extra.md"), "unrelated base-only content\n");
+    await mkdir(path.join(fixture, "scripts", "security"), { recursive: true });
+    await writeFile(path.join(fixture, "scripts", "security", "drift.mjs"), "export const x = 1;\n");
     execSync("git add . && git commit -qm 'base drifts forward'", { cwd: fixture, stdio: "ignore" });
-    execSync("git checkout -q -", { cwd: fixture, stdio: "ignore" }); // back to head's commit
-
-    const result = runDispatch(fixture);
-    assert.equal(result.ok, true);
-    assert.ok(["inline", "full_fanout"].includes(result.mode));
-    assert.equal(typeof result.reason, "string");
-    assert.ok(Array.isArray(result.angles) || result.angles === null);
+    execSync("git checkout -q main", { cwd: fixture, stdio: "ignore" });
+    const measure = () => {
+      const r = runDispatch(fixture);
+      return [r.scope.filesChanged, r.mode, r.reason];
+    };
+    assert.deepEqual(measure(), [1, "inline", "under_threshold"]);
+    execSync("git merge -q --no-edit base", { cwd: fixture, stdio: "ignore" });
+    assert.deepEqual(measure(), [1, "inline", "under_threshold"]);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -281,19 +230,14 @@ test("a risk-path file plus a changeset fragment still forces full_fanout", asyn
   }
 });
 
-test("diff-class tier matching reads the raw diff, not the light-mode counted scope", async () => {
-  const devloops = `${LIGHT_DEVLOOPS}gates:\n  draft:\n    tiers:\n      - name: docs\n        match:\n          kinds: [docs]\n          maxLines: 5\n        angles: [link-check]\n`;
-  const control = await makeFixture({ devloops, headFiles: { "docs/note.md": "A tiny doc.\n" } });
-  // Counted scope is 1 line (under the tier cap); the raw diff is 11 lines.
-  const mixed = await makeFixture({ devloops, headFiles: { "docs/note.md": "A tiny doc.\n", "changes/1-x.md": "x\n".repeat(10) } });
+test("refs without a merge base resolve scope_detection_failed", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "note\n" } });
   try {
-    const controlResult = runDispatch(control.fixture);
-    const mixedResult = runDispatch(mixed.fixture);
-    assert.deepEqual([mixedResult.scope.linesChanged, mixedResult.scope.rawLinesChanged], [1, 11]);
-    assert.notDeepEqual(new Set(mixedResult.angles), new Set(controlResult.angles));
+    execSync("git checkout -q --orphan unrelated && git commit -qm unrelated", { cwd: fixture, stdio: "ignore" });
+    const result = runDispatch(fixture);
+    assert.deepEqual([result.mode, result.reason, result.scope.ok], ["full_fanout", "scope_detection_failed", false]);
   } finally {
-    await rm(control.tmp, { recursive: true, force: true });
-    await rm(mixed.tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true });
   }
 });
 
@@ -303,7 +247,9 @@ test("the output carries no judge track fields", async () => {
     const out = JSON.parse(execFileSync((Bun.which("node") ?? "node"), [SCRIPT, "--gate", "draft", "--base", "base", "--head", "HEAD"], { cwd: fixture, encoding: "utf8" }).trim());
     assert.equal("track" in out, false);
     assert.equal("trackReason" in out, false);
-    assert.deepEqual(["mode", "reason", "angles", "groups", "floors"].filter((k) => !(k in out)), []);
+    assert.equal("angles" in out, false);
+    assert.equal("groups" in out, false);
+    assert.deepEqual(["mode", "reason", "floors"].filter((k) => !(k in out)), []);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -392,6 +338,23 @@ for (const [title, stub, mode, reason, warning] of [
   });
 }
 
+test("a live gate:adversarial label resolves the draft gate to full_fanout and leaves preApproval unaffected", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
+  try {
+    const args = ["--repo", "o/n", "--pr", "7"];
+    const labelled = labelsStub([{ name: "gate:adversarial" }]);
+    const draft = await runLive(fixture, args, labelled);
+    assert.deepEqual([draft.result.mode, draft.result.reason], ["full_fanout", "adversarial_label"]);
+    const unlabelled = await runLive(fixture, args, labelsStub([]));
+    assert.deepEqual([unlabelled.result.mode, unlabelled.result.reason], ["inline", "under_threshold"]);
+    assert.deepEqual(draft.result.floors, unlabelled.result.floors);
+    const preApproval = await runLive(fixture, [...args, "--gate", "preApproval"], labelled);
+    assert.deepEqual([preApproval.result.mode, preApproval.result.reason], ["inline", "under_threshold"]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test("a lone --repo or --pr is a usage error", async () => {
   const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
   try {
@@ -462,11 +425,11 @@ const ref = (number, repo = "o/n") => ({ number, repository: { name: repo.split(
 const LINKED_ISSUE = { body: "", closingIssuesReferences: [ref(42)], isCrossRepository: false };
 
 /** A runner for the live label read and the PR facts read of the grant. */
-function dispatchStub(facts, calls = []) {
+function dispatchStub(facts, calls = [], labels = []) {
   return async (_command, args) => {
     calls.push(args.join(" "));
     const fields = args[args.indexOf("--json") + 1];
-    return { code: 0, stdout: JSON.stringify(fields === "labels" ? { labels: [] } : facts), stderr: "" };
+    return { code: 0, stdout: JSON.stringify(fields === "labels" ? { labels } : facts), stderr: "" };
   };
 }
 
@@ -551,6 +514,25 @@ for (const [floor, devloops, headFiles, reason, extraArgs] of [
     }
   });
 }
+
+test("gate:adversarial on an over-threshold PR with a light-track grant stays full_fanout and reads no grant", async () => {
+  await withFixture(OVER_FILES, [{ targetType: "issue", pr: 42 }], async ({ fixture, env }) => {
+    const calls = [];
+    const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls, [{ name: "gate:adversarial" }]));
+    assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["full_fanout", "over_threshold", false]);
+    assert.deepEqual(calls.filter((c) => c.includes("closingIssuesReferences")), []);
+  });
+});
+
+test("gate:adversarial together with gate:full resolves full_fanout with reason gate_full_label", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
+  try {
+    const { result } = await runLive(fixture, ["--repo", "o/n", "--pr", "7"], labelsStub([{ name: "gate:adversarial" }, { name: "gate:full" }]));
+    assert.deepEqual([result.mode, result.reason], ["full_fanout", "gate_full_label"]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
 
 test("an under-threshold PR and an over-threshold run without --repo and --pr read no grant", async () => {
   const calls = [];

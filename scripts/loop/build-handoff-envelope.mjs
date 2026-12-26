@@ -96,14 +96,14 @@ export function expectedWorktreeBranchRef(artifact, kind) {
  * checkout — `/work/issue-42` as much as `tmp/worktrees/issue-42` — would name a
  * worktree nested inside itself. Bind the real registered root instead, but only
  * when the git facts agree: `cwd` is inside exactly one registered non-main
- * worktree AND that worktree is on the branch the target owns. Anything else
- * (main checkout, other branch, unregistered cwd, no derivable identity,
+ * worktree AND that worktree is on the branch the target owns (with `allowSlice`,
+ * also a `<branch>-<slice>` branch). Anything else (main checkout, other branch, unregistered cwd, no derivable identity,
  * unparsable registration) returns undefined so today's derivation stands.
  *
  * Root normalization and the longest-match containment rule come from
  * `resolveContainingWorktreeRoot`, so this cannot disagree with the guard.
  */
-export function selectLinkedWorktreeRoot(registrations, cwd, expectedBranchRef) {
+export function selectLinkedWorktreeRoot(registrations, cwd, expectedBranchRef, { allowSlice = false } = {}) {
   if (!Array.isArray(registrations) || registrations.length < 2) return undefined;
   if (typeof cwd !== "string" || cwd.length === 0) return undefined;
   if (typeof expectedBranchRef !== "string" || expectedBranchRef.length === 0) return undefined;
@@ -113,7 +113,9 @@ export function selectLinkedWorktreeRoot(registrations, cwd, expectedBranchRef) 
   const containing = resolveContainingWorktreeRoot(cwd, paths);
   if (containing === null || containing === normalized(paths[0])) return undefined;
   const owners = registrations.filter((entry) => normalized(entry.path) === containing);
-  if (owners.length !== 1 || owners[0].branch !== expectedBranchRef) return undefined;
+  if (owners.length !== 1) return undefined;
+  const branch = owners[0].branch;
+  if (branch !== expectedBranchRef && !(allowSlice && branch?.startsWith(`${expectedBranchRef}-`))) return undefined;
   return containing;
 }
 
@@ -134,7 +136,8 @@ function resolveLocalWorktree(bundle, repoRoot, cwd) {
   if (!expectedBranchRef) return undefined;
   try {
     const entries = listWorktreeEntries(repoRoot, GIT_READ_OPTIONS);
-    const root = selectLinkedWorktreeRoot(entries, cwd, expectedBranchRef);
+    // An issue's slice lane is on `issue-<n>-<slice>`; a local_branch target owns only its exact branch.
+    const root = selectLinkedWorktreeRoot(entries, cwd, expectedBranchRef, { allowSlice: kind !== "local_branch" });
     if (!root) return undefined;
     // The listing already came from THIS repository, so the bound checkout only has to
     // still be one of its worktrees: the same common-dir identity the PR path checks.

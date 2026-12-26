@@ -39,6 +39,9 @@ a Copilot-authored PR.
 <!-- rule: LOCAL-DEV-SIZE-STOP -->
 `LOCAL-DEV-SIZE-STOP`: the developer MUST stop and hand back for scope review when the change touches files outside the planned phase or delivers outcomes beyond it. The planned phase is its stated outcome, its AC rows and, when present, its forecast `files=` list. No fixed LOC number triggers the stop.
 
+<!-- rule: LOCAL-DEV-METRIC-LOOP -->
+`LOCAL-DEV-METRIC-LOOP`: a metric row is an AC / DoD matrix row whose criterion compares a measured value with a number (at most, at least, below, above) and whose evidence cell names the measurement command. After the slice is built, the developer MUST run the command of each metric row. On a miss, the developer attributes the miss to its sources, fixes the largest source inside the planned phase, runs the command again and records the value. The developer repeats this until every metric row holds or a loop stop applies. A pass is one fix and the re-measurement after it, counted over all metric rows together. A loop stop applies when six passes ran, or when the next fix leaves the planned phase (`LOCAL-DEV-SIZE-STOP`), changes a rule, a refusal or a recovery, or weakens what a kept test proves. The developer MUST NOT relax a target. On a stop, the developer returns the stop as a blocker with the stop condition, the first measured value, the value of every pass, each remaining source with the rule or kept test a fix would change, and the two options: relax the target to the measured value, or widen the planned phase. The coordinator raises it as a `scope_departure` question (`MAIN-AGENT-OPERATOR-QUESTION-SCOPE`).
+
 ## The review pass
 
 <!-- rule: PRE-PR-ONE-FRESH-REVIEWER -->
@@ -145,7 +148,7 @@ ledger, no gate verdict comment.
 
 ## Gate fix pass
 
-The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). The sources are the gate judge's act list and the thread route, which passes the `capture-review-threads --unresolved --bodies` output for the same repo and PR with `--threads-file` instead of `--act-list-file`, plus `--repo` and `--pr`. With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head.
+The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). The sources are the gate judge's act list and the thread route, which passes the `capture-review-threads --unresolved --bodies` output for the same repo and PR with `--threads-file` instead of `--act-list-file`, plus `--repo` and `--pr`. External threads are judged first (`EXTERNAL-REVIEW-JUDGE-BEFORE-FIX` in [copilot-pr-followup](../copilot-pr-followup/SKILL.md)), and `--threads-file` takes the judged capture, or the original capture on `judgeSkipped`. With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.
 
 A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply with `reply-resolve-review-thread.mjs --disposition rejected|deferred`; that helper refuses only a `fixed` reply, so no full-phase refusal is bypassed. When open threads stay unresolved after those replies, the next step is a full gate round at the unchanged head with the open threads as `--known-findings`.
 
@@ -164,7 +167,7 @@ unresolved gate-authored thread can still block admission to that full round;
 recovery admission remains a tracked gap in the [fix-loop state graph](https://github.com/mfittko/dev-loops/blob/main/docs/fix-loop-state-graph.md).
 No carried disposition is a gate verdict.
 
-After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
+After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). When the fixer's CI wait ends in `ci_pending`, the order ends at the same handoff with `"ciState": "pending"` (ADR 4326). A review-body order writes its disposition handoff and runs
 `verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
 follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written.
 

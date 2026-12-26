@@ -20,7 +20,7 @@ import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClos
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
 import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
-import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
   parseJsonText,
@@ -30,6 +30,7 @@ import {
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
 } from "../_core-helpers.mjs";
+import { runGitCommand } from "../lib/git-delta.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
@@ -107,8 +108,8 @@ export const isFileableDeferral = isDeferredAtRound;
 // inline is the fail-safe surface — it creates a resolvable thread that blocks
 // gate-close, never silently hidden.
 //
-// A `question` NEVER folds, at any floor: it stays inline and visible so the operator sees it
-// (issue 3723: a question never blocks; its thread leaves through the deferral close).
+// A `question` NEVER folds, at any floor: it stays visible so the operator sees it, and an accepted or
+// unjudged one posts inline (a question never blocks; such a thread leaves through the deferral close).
 // `question` sorts ABOVE `medium` in SEVERITY_ORDER, so the
 // default floor already keeps it inline. The config floor enum is now constrained
 // to <= `medium` (["medium","low","nit"]), so a config-driven floor can no longer
@@ -290,7 +291,7 @@ export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
 // A judge `defer` disposition (judge-pass.mjs's relevance defer) is recorded as ONE
 // batched comment per tool run on the linked spec issue (the configured
 // tracker is GitHub and the PR has exactly one closing issue reference). A PR
-// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, a stamped
+// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, one without a thread by its visible body entry, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
 // issue here.
 
@@ -393,9 +394,9 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
     return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
   }
   const body = before.body;
-  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
+  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr records the deferred findings on the release issue.
   if (!prBodyReopensIssue(body, issue)) {
-    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue`, recovery: null };
+    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr records the deferred findings on the milestone's release issue`, recovery: null };
   }
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
@@ -435,7 +436,7 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
 // otherwise be misread as an already-listed fingerprint and silently drop a
 // deferred finding. Tightening the match can at worst list a duplicate
 // (harmless dup entry), never drop one.
-// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the follow-up issue, ADR 4122).
+// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the release-issue comment, ADR 4122, ADR 4362).
 export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
 
 // The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
@@ -464,7 +465,7 @@ async function fetchDeferralRecord(
  * Post a round's deferred findings as ONE batched comment on the linked spec
  * issue (resolveDeferralCommentTarget); a PR target posts nothing and every entry
  * counts as recorded: a stamped thread by its thread marker (`issue=<pr>`) and resolving reply, a folded
- * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), so a caller's
+ * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), a finding without a thread by its visible body entry and marker, so a caller's
  * `foldedFiled` counts those folded entries again on a rerun. Entries whose fingerprint the target
  * already lists are skipped; nothing is posted when none remain. Returns
  * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
@@ -483,7 +484,7 @@ export async function commentDeferredFindings(
   }
   const { target, fromClosing } = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
   // A PR target needs no comment: a stamped thread is recorded by its thread marker (issue=<pr>)
-  // and resolving reply, a folded entry by its Details marker in the verdict body, so every entry counts as recorded.
+  // and resolving reply, a finding without a thread by its body entry (folded or visible), so every entry counts as recorded.
   if (target === pr) {
     return { issueNumber: target, appendedFingerprints: new Set(entries.map((entry) => entry.fingerprint)) };
   }
@@ -824,15 +825,19 @@ export function buildNonLocatableFindingMarker(finding, { round, issue }) {
 }
 
 // Verdict-body visibility (GATE-COMMENT-INLINE-SEVERITY-FLOOR): a finding the
-// judge disposed `act`, a `question`, an unrecognized severity, or one at a blocking severity, is always visible. A
+// judge disposed `act`, a `question`, an unrecognized severity, one at a blocking severity, a deferred `medium`, or
+// a rejected finding of a safety-floor angle, is always visible. A
 // finding with no judge disposition keeps the severity rule: at or above the
 // inline floor is visible. Every other finding folds into the Details block.
+const SAFETY_FLOOR_ANGLES = ["threat-model", "renderer-security", "input-validation"];
 export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (finding.judgeDisposition === "act") return true;
   const severity = normalizeSeverity(finding.severity);
   // A question never folds (it stays visible; a judge-deferred one closes through the deferral close) and an unrecognized severity fails open.
   if (severity === "question" || !SEVERITY_ORDER.includes(severity)) return true;
   if (blockingSeverities.some((s) => normalizeSeverity(s) === severity)) return true;
+  if (finding.judgeDisposition === "defer" && severity === "medium") return true;
+  if (finding.judgeDisposition === "reject" && SAFETY_FLOOR_ANGLES.includes(baseAngleName(String(finding.angle ?? "")).toLowerCase())) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);
 }
 
@@ -1057,7 +1062,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   ));
   // `provenance` is passed through UNVALIDATED (write-gate-findings-log.mjs
   // validates it at write time via provenanceConsistencyError, only when
-  // written with --provenance); a reader that needs to trust it (e.g.
+  // the keyed fan-in ledger supplies it); a reader that needs to trust it (e.g.
   // upsert-checkpoint-verdict.mjs's withheld-tier mandatory-angle check)
   // re-validates with the same function rather than assuming a hand-edited
   // or shadow ledger is honest.
@@ -1088,6 +1093,8 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     priorItems: normalizePriorItems(parsed.priorItems),
     ...(typeof parsed.followUpFromHead === "string" && parsed.followUpFromHead ? { followUpFromHead: parsed.followUpFromHead } : {}),
+    // The record of --amend-text; its presence disqualifies the ledger as pre-approval closing evidence.
+    ...(parsed.amendments !== undefined ? { amendments: parsed.amendments } : {}),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
     specAuthority: parsed.specAuthority,
@@ -1139,7 +1146,9 @@ export function filterTrustedRoundInputs(items, viewerLogin) {
  * (ADR 0248): trusted by association (maintainer or Copilot) or authored by the
  * authenticated viewer (the gate poster's own identity, which may be a bot).
  * The viewer lookup runs only when an untrusted candidate exists; a failed
- * lookup trusts by association only (fail closed).
+ * lookup trusts by association only. With `runtime.requireViewer`, a failed
+ * lookup throws a `viewer_lookup_failed` refusal instead, for a caller that
+ * treats a missing verdict as permission to write.
  */
 export async function resolveTrustedEvidencePredicate(candidates, runtime) {
   const trustedByAssociation = (c) => isTrustedRestComment(c, { allowCopilot: true });
@@ -1147,7 +1156,13 @@ export async function resolveTrustedEvidencePredicate(candidates, runtime) {
   if (candidates.some((c) => !trustedByAssociation(c))) {
     try {
       viewerLogin = await resolveAuthenticatedLogin(runtime);
-    } catch {
+    } catch (cause) {
+      if (runtime.requireViewer === true) {
+        const error = new Error(`Viewer lookup failed (${cause.message}), so gate evidence posted by the viewer cannot be seen. Refusing to continue.`, { cause });
+        error.code = "viewer_lookup_failed";
+        error.recovery = "make `gh api user` return the login that posts gate verdicts (check it with `gh auth status`; an installation token such as GITHUB_TOKEN cannot read it), then rerun the command";
+        throw error;
+      }
       viewerLogin = null;
     }
   }
@@ -1544,7 +1559,7 @@ let knownRuleIds;
  * Fail-closed vocabulary guard of the human-mode review text (inline comment, body, body with opener).
  * It scans the visible part only: the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations.
  * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
- * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, "judge" (a comment that shows the judge's wording) names the finding and the judge's detail and fix in one message, anything else the finding and its ledger.
+ * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, anything else (finding or judge text) amends the ledger text.
  */
 export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding", where = "" } = {}) {
   // Fenced blocks follow CommonMark: the close is a run of the same character at least as long as the opener, and a backtick opener has no backtick in its info string. An unclosed fence stays visible.
@@ -1581,10 +1596,8 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
   const recovery = source === "opener"
     ? "edit the opener file to reword or remove the term"
     : source === "draft"
-      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
-      : source === "judge"
-        ? "reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs (with that verdict when you reworded it) and rerun --submit pending"
-        : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
+      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), rerun --submit pending and then rerun the opener"
+      : "change the finding text with scripts/github/write-gate-findings-log.mjs --gate review --amend-text <file> (see --help; when no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing) and rerun --submit pending";
   const lineEnd = prose.indexOf("\n", index);
   const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
   throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });
@@ -1758,7 +1771,7 @@ export function crossCheckRoundFromReviewBodies(bodies, gate) {
 // reject-close judge-disposition lookup (findJudgeDispositionForFingerprint,
 // below) — both need the same repo/pr/gate local findings-log directory and
 // filename set, and must never resolve a different one for the same inputs.
-async function listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }) {
+export async function listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }) {
   const samplePath = buildLogPath({ repo, pr, gate, headSha, tmpRoot });
   const dir = path.resolve(repoRoot, path.dirname(samplePath));
   let entries;
@@ -1954,12 +1967,21 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
 }
 
 // GATE-EXEC-THREAD-DISPOSITION: the one prior-act test of the fixed-act close and of the coordinator's route to it. True when the newest
-// ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a head other than `headSha` (a push or a
-// rebase moved the head). Both callers pass the gate whose round runs next. The close passes the angle's review head (the carried head for a
-// carried angle) and also the current head; the coordinator route passes the current head.
+// ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a head other than `headSha`, and the PR has
+// a commit of its own after that head up to `headSha`. A merge of the base branch alone does not count; a rebase rewrites the PR commits, so
+// it does. Throws when git cannot read the range. Both callers pass the gate whose round runs next. The close passes the angle's review head
+// (the carried head for a carried angle) and also the current head; the coordinator route passes the current head.
 export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
   const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
-  return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
+  if (!(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase())) return false;
+  // --first-parent keeps the count on the PR's own line: the commits a base merge brings in sit behind the second parent.
+  const range = `${prior.headSha}..${headSha}`;
+  const counted = await runGitCommand(["rev-list", "--count", "--no-merges", "--first-parent", "--end-of-options", range], { repoRoot, timeout: 30_000 })
+    .catch((error) => ({ code: 1, stderr: error.message }));
+  if (counted.code !== 0) {
+    throw new Error(`cannot read the range ${range} (${counted.stderr.trim() || `exit ${counted.code}`}). Run \`git fetch origin ${prior.headSha} ${headSha}\`, then run the same close again.`);
+  }
+  return Number(counted.stdout.trim()) > 0;
 }
 
 export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, review, round, ...lookup }) {

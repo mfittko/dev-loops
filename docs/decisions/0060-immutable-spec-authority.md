@@ -4,6 +4,12 @@
 
 Accepted — 2026-09-06 ([PR 2007](https://github.com/mfittko/dev-loops/pull/2007))
 
+Amended by [0061](./0061-engage-spec-authority-in-live-conductor.md): the adoption boundary. Every live gate round engages spec authority by default, without an opt-in by the caller.
+
+Amended by [0136](./0136-judge-bash-boundary-allows-decision-check.md): a `valid_compliant` decision without `defectClass` or `siteQuery` fails with the typed error `spec_authority_decision_invalid`.
+
+Amended by [3056](./3056-partial-spec-decision-rounds-keep-moving.md): decision 3 stops the loop only when no decidable open act cluster remains.
+
 ## Context
 
 The review/judge/fixer pipeline did not treat the canonical tracker's Acceptance Criteria, Definition of Done, and Non-goals as immutable authority across review, remediation, and re-entry.

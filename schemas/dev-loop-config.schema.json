@@ -329,11 +329,40 @@
             ],
             "additionalProperties": false
           },
-          "description": "Personas the grill UX study runs, one fresh review agent each; an empty list skips the study."
+          "description": "Personas the grill UX study and the usability study run, one fresh agent each. An empty list skips the grill study, and the usability study then runs only the shipped first-time-user."
+        },
+        "secondModel": {
+          "type": "string",
+          "const": "pi",
+          "description": "Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent."
         }
       },
       "additionalProperties": false,
       "description": "Refinement fan-out and Copilot review-round behavior."
+    },
+    "usabilityRules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Stable rule ID that findings cite."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The rule in one sentence."
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md)."
     },
     "gates": {
       "type": "object",
@@ -510,7 +539,7 @@
               "minimum": 0
             },
             "inlineSeverityFloor": {
-              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". A locatable finding at or above the floor keeps its inline thread on a create. In the verdict body, a judge-act finding and a blocking-severity finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). A \"question\" always posts inline regardless of this floor (it must keep its resolvable thread to block gate-close until answered). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
+              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". On a create, a locatable finding at or above the floor, or visible, opens a thread only when the judge accepted it or did not judge it; in draft_gate and pre_approval_gate a rejected high also opens one. In the verdict body, a judge-act finding, a blocking-severity finding, a question, a deferred medium and a rejected threat-model, renderer-security or input-validation finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding without a thread folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
               "type": "string",
               "enum": [
                 "medium",
@@ -772,7 +801,7 @@
               "minimum": 0
             },
             "inlineSeverityFloor": {
-              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". A locatable finding at or above the floor keeps its inline thread on a create. In the verdict body, a judge-act finding and a blocking-severity finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). A \"question\" always posts inline regardless of this floor (it must keep its resolvable thread to block gate-close until answered). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
+              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". On a create, a locatable finding at or above the floor, or visible, opens a thread only when the judge accepted it or did not judge it; in draft_gate and pre_approval_gate a rejected high also opens one. In the verdict body, a judge-act finding, a blocking-severity finding, a question, a deferred medium and a rejected threat-model, renderer-security or input-validation finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding without a thread folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
               "type": "string",
               "enum": [
                 "medium",
@@ -1034,7 +1063,7 @@
               "minimum": 0
             },
             "inlineSeverityFloor": {
-              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". A locatable finding at or above the floor keeps its inline thread on a create. In the verdict body, a judge-act finding and a blocking-severity finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). A \"question\" always posts inline regardless of this floor (it must keep its resolvable thread to block gate-close until answered). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
+              "description": "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". On a create, a locatable finding at or above the floor, or visible, opens a thread only when the judge accepted it or did not judge it; in draft_gate and pre_approval_gate a rejected high also opens one. In the verdict body, a judge-act finding, a blocking-severity finding, a question, a deferred medium and a rejected threat-model, renderer-security or input-validation finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding without a thread folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads.",
               "type": "string",
               "enum": [
                 "medium",
@@ -1640,6 +1669,11 @@
             "done": {
               "type": "string",
               "minLength": 1
+            },
+            "on_hold": {
+              "type": "string",
+              "minLength": 1,
+              "description": "On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there."
             }
           },
           "additionalProperties": false,
@@ -2142,6 +2176,21 @@
       "properties": {},
       "additionalProperties": false,
       "description": "Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it)."
+    },
+    "decisions": {
+      "type": "object",
+      "properties": {
+        "triggerPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs (* and **), repo-relative with no leading / or ./; use dir/** for a directory. A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Decision-record settings read by the ADR tripwire."
     },
     "trust": {
       "type": "object",

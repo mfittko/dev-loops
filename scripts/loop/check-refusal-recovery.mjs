@@ -8,18 +8,17 @@
  * docs/refusal-recovery-baseline.json. The baseline is a ratchet: a file whose count of
  * sites without `recovery` rises fails the check; the local run rewrites a fallen count, and CI fails until it is committed.
  *
- * Usage: check-refusal-recovery.mjs [--write-baseline | --write-audit | --help]
+ * Usage: check-refusal-recovery.mjs [--write-baseline | --help]
  * shortcut: a `/` starts a regex when the previous token is an operator, open bracket or keyword; upgrade to a parser if a false hit appears.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectCliRun } from "../lib/direct-run.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
 const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src"];
 const BASELINE = "docs/refusal-recovery-baseline.json";
-const AUDIT = "docs/refusal-recovery-audit.md";
-export const AUDIT_TABLE_HEADER = "| Refusal site | recovery |";
 
 function* walk(dir) {
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -194,25 +193,14 @@ export function checkAgainstBaseline(sites, baseline) {
   return errors;
 }
 
-/** Replace the audit table in `doc` with `table`; null when the table header is missing. */
-export function spliceAudit(doc, table) {
-  const at = doc.indexOf(AUDIT_TABLE_HEADER);
-  return at < 0 ? null : `${doc.slice(0, at)}${table}\n`;
-}
-
-function auditTable(sites) {
-  const rows = sites.map((s) => `| \`${s.file}:${s.line}\` | ${s.recovery ? "present" : "MISSING"} |`);
-  return [AUDIT_TABLE_HEADER, "|---|---|", ...rows].join("\n");
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --write-audit | --help]";
+if (isDirectCliRun(import.meta.url)) {
+  const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --help]";
   const args = process.argv.slice(2);
   if (args.includes("--help")) {
     console.log(USAGE);
     process.exit(0);
   }
-  const unknown = args.filter((a) => !["--write-baseline", "--write-audit"].includes(a));
+  const unknown = args.filter((a) => a !== "--write-baseline");
   if (unknown.length) {
     console.error(`unknown argument(s): ${unknown.join(" ")}\n${USAGE}`);
     process.exit(1);
@@ -220,13 +208,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const sites = scanRefusals();
   if (process.argv.includes("--write-baseline")) {
     writeFileSync(join(root, BASELINE), `${JSON.stringify(missingCounts(sites), null, 2)}\n`);
-  } else if (process.argv.includes("--write-audit")) {
-    const next = spliceAudit(readFileSync(join(root, AUDIT), "utf8"), auditTable(sites));
-    if (next === null) {
-      console.error(`${AUDIT}: table header "${AUDIT_TABLE_HEADER}" not found; audit left unchanged`);
-      process.exit(1);
-    }
-    writeFileSync(join(root, AUDIT), next);
   } else {
     const baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
     const errors = checkAgainstBaseline(sites, baseline);

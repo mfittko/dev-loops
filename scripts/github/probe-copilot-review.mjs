@@ -2,7 +2,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, parsePositiveInteger, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { isSanctionedCopilotReviewerLogin, isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
@@ -15,6 +16,8 @@ import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs"
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
+import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
 
 const REMOVED_FLAGS = new Set([
   "--poll-interval-ms",
@@ -34,16 +37,25 @@ One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP
 "timeout" with outcome "pending" and a "reissue" command (carrying the internal --baseline-ids
 and the remaining --timeout); run it. --concise prints the outcome and the reissue line too.
 Output (stdout, JSON):
-  { "ok": true, "status": "changed"|"timeout"|"idle", "repo": "...", "pr": N, "attempts": N,
-    "newComments": [...], "newReviews": [...], "newIssueComments": [...] }
+  { "ok": true, "status": "changed"|"timeout"|"idle"|"no_review_pending", "repo": "...", "pr": N,
+    "attempts": N, "newComments": [...], "newReviews": [...], "newIssueComments": [...] }
 Concise mode:
   --concise, --summary      Human-readable summary: status, attempts, new-activity
                             counts, AND the current round's new Copilot comment bodies.
 ${JQ_OUTPUT_USAGE}
 Activity statuses:
-  changed    Fresh Copilot review activity found (check newComments/newReviews/newIssueComments)
-  timeout    Watch period elapsed with no fresh Copilot activity
-  idle       Zero-timeout (--timeout 0) single check found no change
+  changed           Fresh Copilot review activity found (check newComments/newReviews/newIssueComments)
+  timeout           Watch period elapsed with no fresh Copilot activity
+  idle              Zero-timeout (--timeout 0) single check found no change
+  no_review_pending On the first poll of a multi-poll watch, no Copilot review is outstanding
+                     (no requested_reviewers entry, no PENDING review) and no fresh activity
+                     was found: no review can arrive, so the probe returns at once, with zero
+                     poll delay, instead of spending the rest of --timeout (see the
+                     no_review_pending watch-status bullet in
+                     skills/copilot-pr-followup/SKILL.md). Do not re-enter a wait seam;
+                     refresh canonical handoff state with node <dev-loops-package-root>/cli/index.mjs
+                     loop handoff --repo <owner/name> --pr <number> --watch-status changed, then
+                     follow gate coordination's nextAction.
 Diagnostic output (stderr):
   Progress/heartbeat (during watch, --timeout > 0):
     { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
@@ -63,25 +75,7 @@ const COPILOT_ACTIVITY_QUERY = [
   "query($owner: String!, $name: String!, $pr: Int!) {",
   "  repository(owner: $owner, name: $name) {",
   "    pullRequest(number: $pr) {",
-  "      reviewThreads(first: 100) {",
-  "        nodes {",
-  "          id",
-  "          isResolved",
-  "          comments(first: 100) {",
-  "            nodes {",
-  "              id",
-  "              body",
-  "              authorAssociation",
-  "              viewerDidAuthor",
-  "              author {",
-  "                login",
-  "                __typename",
-  "              }",
-  "            }",
-  "          }",
-  "        }",
-  "      }",
-  "      reviews(first: 100) {",
+  "      reviews(last: 100) {",
   "        nodes {",
   "          id",
   "          body",
@@ -93,7 +87,7 @@ const COPILOT_ACTIVITY_QUERY = [
   "          }",
   "        }",
   "      }",
-  "      comments(first: 100) {",
+  "      comments(last: 100) {",
   "        nodes {",
   "          id",
   "          body",
@@ -207,7 +201,7 @@ export function parseWatchCliArgs(argv) {
 }
 async function fetchGithubCopilotActivityPayload(
   { repo, pr },
-  { env = process.env, ghCommand = "gh" } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
   const { owner, name } = parseRepoSlug(repo);
   const result = await runChild(
@@ -226,10 +220,7 @@ async function fetchGithubCopilotActivityPayload(
     ],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   return parseJsonText(result.stdout);
 }
 function normalizeAuthorLogin(author) {
@@ -253,8 +244,12 @@ function extractCopilotNodes(payload, connection) {
     }))
     .filter((node) => node.id.length > 0);
 }
-function parseCopilotActivity(payload) {
-  const parsedThreads = parseReviewThreads(payload);
+function parseCopilotActivity(payload, threadNodes) {
+  const pullRequest = payload?.data?.repository?.pullRequest;
+  if (!pullRequest || typeof pullRequest !== "object") {
+    throw new Error("The Copilot activity payload holds no pull request");
+  }
+  const parsedThreads = parseReviewThreads(threadNodes);
   const newComments = (parsedThreads?.comments ?? [])
     .filter((comment) => isSanctionedCopilotReviewerLogin(comment.author?.login) && comment.trusted === true)
     .map((comment) => ({
@@ -279,6 +274,27 @@ export function findFreshCopilotActivity(baseline, current) {
     newIssueComments: (current?.issueComments ?? []).filter((comment) => !baselineIssueCommentIds.has(comment.id)),
   };
 }
+// Whether the current head's Copilot review request has already settled: no
+// outstanding formal request, no PENDING review. When true, no further poll
+// can turn up a Copilot review, so the watch can return at once instead of
+// spending its remaining budget. Best-effort: any read failure here is
+// swallowed and reported as "a request may still be outstanding" (false),
+// never short-circuiting on an unverifiable read (fail-closed).
+async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand, runChild }) {
+  try {
+    const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
+    if (result.code !== 0) {
+      return false;
+    }
+    const payload = parseJsonText(result.stdout);
+    const headSha = typeof payload?.headRefOid === "string" ? payload.headRefOid : null;
+    const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha });
+    const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, { env, ghCommand, runChild });
+    return status === "none";
+  } catch {
+    return false;
+  }
+}
 function buildNoChangePayload(status, repo, pr, attempts) {
   return {
     ok: true,
@@ -296,6 +312,7 @@ export async function watchCopilotReview(
   {
     env = process.env,
     ghCommand = "gh",
+    runChild = defaultRunChild,
     delayImpl = delay,
     now = Date.now,
     ensureOwnershipImpl = ensureAsyncRunnerOwnership,
@@ -303,15 +320,45 @@ export async function watchCopilotReview(
   } = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
+  const readActivity = async () => {
+    const target = { repo: options.repo, pr: options.pr };
+    const deps = { env, ghCommand, runChild };
+    const payload = await fetchGithubCopilotActivityPayload(target, deps);
+    return parseCopilotActivity(payload, await fetchGithubReviewThreadsPayload(target, deps));
+  };
   // options.baseline lets a re-issued capped wait keep the first call's baseline, so activity between calls is reported.
-  const baseline = options.baseline ?? parseCopilotActivity(await fetchGithubCopilotActivityPayload(
-    { repo: options.repo, pr: options.pr },
-    { env, ghCommand },
-  ));
+  const baseline = options.baseline ?? await readActivity();
   onBaseline?.(baseline);
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
+  const changedResult = (activity, attempt) => ({
+    ok: true,
+    status: "changed",
+    repo: options.repo,
+    pr: options.pr,
+    attempts: attempt,
+    ...activity,
+  });
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
+    // On the first poll of a multi-poll watch, check whether a Copilot review
+    // can still arrive BEFORE the poll delay: a settled request (no
+    // outstanding request, no PENDING review) means no further poll can turn
+    // up a Copilot review, so read activity at once (zero poll delay) and
+    // return no_review_pending instead of waiting a full poll interval
+    // (see the no_review_pending watch-status bullet in
+    // skills/copilot-pr-followup/SKILL.md). No benefit to this check on the
+    // last attempt or on a single-attempt (--timeout 0 or budget-of-1) watch,
+    // so it runs only here.
+    if (attempt === 1 && attemptBudget > 1 && await resolveNoReviewCanArrive(
+      { repo: options.repo, pr: options.pr },
+      { env, ghCommand, runChild },
+    )) {
+      const activity = findFreshCopilotActivity(baseline, await readActivity());
+      if (activity.newComments.length > 0 || activity.newReviews.length > 0 || activity.newIssueComments.length > 0) {
+        return changedResult(activity, attempt);
+      }
+      return buildNoChangePayload("no_review_pending", options.repo, options.pr, attempt);
+    }
     if (!(options.timeoutMs === 0 && attempt === 1)) {
       const pollDelayMs = buildPollDelayMs(
         watchStartedAtMs,
@@ -343,20 +390,9 @@ export async function watchCopilotReview(
           }),
       });
     }
-    const current = parseCopilotActivity(await fetchGithubCopilotActivityPayload(
-      { repo: options.repo, pr: options.pr },
-      { env, ghCommand },
-    ));
-    const activity = findFreshCopilotActivity(baseline, current);
+    const activity = findFreshCopilotActivity(baseline, await readActivity());
     if (activity.newComments.length > 0 || activity.newReviews.length > 0 || activity.newIssueComments.length > 0) {
-      return {
-        ok: true,
-        status: "changed",
-        repo: options.repo,
-        pr: options.pr,
-        attempts: attempt,
-        ...activity,
-      };
+      return changedResult(activity, attempt);
     }
   }
   const status = options.timeoutMs === 0 ? "idle" : "timeout";

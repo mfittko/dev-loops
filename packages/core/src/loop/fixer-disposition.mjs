@@ -311,7 +311,10 @@ function formatIncompleteReason(incomplete) {
   const parts = incomplete.map((entry) => (
     `${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`} (expected commit ${entry.expectedCommit ?? "unknown"}, failed step: ${entry.failedStep})`
   ));
-  return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. `
+  const remedy = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.FIX_NOT_AFTER_REVIEW)
+    ? "For fix_not_after_review: commit the fix after the reviewed commit, push, rewrite the handoff, run the verifier again. "
+    : "";
+  return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. ${remedy}`
     + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.`;
 }
 
@@ -435,6 +438,13 @@ export const convergedActItemKey = (item) => `${normalizeSeverity(item?.severity
 export const isBlockedActItem = (item) => !["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
 // A security angle is `security`, a prefixed one (`renderer-security`) and any of them with a `-delta-at-<sha>` suffix.
 export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAngleName(String(angle ?? ""))); }
+
+/** A finding the low-only draft exit may take: every severity (cluster severities included) is low or nit, and it is not fail-open. */
+export const isLowOnlyActItem = (item) => item?.failOpen !== true
+  && [item?.severity, ...(Array.isArray(item?.clusterSeverities) ? item.clusterSeverities : [])].every((s) => ["low", "nit"].includes(String(normalizeSeverity(s))));
+
+/** The converged marker of the low-only draft exit (GATE-EXEC-NO-DEAD-END): the fixed head and the act items it closes. */
+export const composeLowOnlyConvergedMarker = ({ fixerCommit, actItems }) => ({ fixerCommit, deltaDigest: sha256Hex({ lowOnly: true, fixerCommit, actList: actItems }) });
 
 /**
  * Body-only round (ADR 0271 as amended by ADR 0332, GATE-EXEC-NO-DEAD-END): a draft_gate round at any round, below the cap or at it, whose open act items are all PR-body items clears with no commit.

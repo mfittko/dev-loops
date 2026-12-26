@@ -176,6 +176,24 @@ test("CLI --base main uses origin/main when local main is stale", async () => {
   }
 });
 
+test("CLI refuses an unsupported --jq filter with exit 2 and writes no gate-context artifact", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  const stderrWrite = process.stderr.write;
+  const priorExitCode = process.exitCode;
+  let err = "";
+  process.stderr.write = (chunk) => { err += String(chunk); return true; };
+  try {
+    await main(["--repo", "owner/repo", "--pr", "65", "--gate", "review", "--head-sha", headSha, "--angles", '["correctness"]', "--jq", "{a:.resolvedAngles}"], { repoRoot, run: stubGhRun });
+    assert.equal(process.exitCode, 2);
+    assert.match(err, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    assert.equal(existsSync(path.join(repoRoot, buildGateContextPath({ repo: "owner/repo", pr: 65, gate: "review", headSha }))), false);
+  } finally {
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode ?? 0;
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // Builds the unified gates.<gate>.angles array (D3: one array-of-objects,
 // string sugar for plain entries) from the old flat angles/mandatoryAngles/
 // excludeAngles lists these fixtures were originally written against, so the
@@ -1505,8 +1523,8 @@ function assertUntriered(artifact, message) {
   assert.ok(artifact.resolvedAngles.includes("docs"), `${message}: expected a non-tier angle (docs) in ${JSON.stringify(artifact.resolvedAngles)}`);
 }
 
-test("CLI derives gate:full from live PR labels: unlabelled PR applies the tier, labelled PR gets the untriered set", async () => {
-  for (const [labels, expectTier] of [[[], true], [[{ name: "gate:full" }], false]]) {
+test("CLI derives gate:full from live PR labels: unlabelled and gate:adversarial PRs apply the tier, gate:full gets the untriered set", async () => {
+  for (const [labels, expectTier] of [[[], true], [[{ name: "gate:adversarial" }], true], [[{ name: "gate:full" }], false]]) {
     const { repoRoot, baseSha, headSha } = await makeDocsOnlyDiffRepo();
     try {
       await writeDraftDevLoops(repoRoot, { tiers: DOCS_TIER });
@@ -2332,7 +2350,7 @@ test("CLI tripwire: the DEFAULT coordination path reuses the pre-flight snapshot
   const options = { repo: "owner/repo", pr: 2 };
   await writePrGateCoordinationSnapshot(options, { coordinationSnapshotRoot: snapshotRoot }, { currentHeadSha: headSha, prData: { isDraft: true }, gateEvidence: { draftGateSatisfied: false } });
   const runWith = async (expectedHeadSha) => {
-    const { runChild, calls } = makeGhMock([], { defaultStdout: "{}\n" });
+    const { runChild, calls } = makeGhMock([]);
     const priorExitCode = process.exitCode;
     const origErr = process.stderr.write;
     const stderrChunks = [];
@@ -8786,7 +8804,7 @@ test("issue 2885: a failed preflight fetch exits 1 with base_fetch_failed, the P
   const { root, clone, headSha } = await makeOriginFixture();
   try {
     let received;
-    const failing = async ({ base }) => { received = base; return { ok: false, error: "base_fetch_failed", base, message: "x" }; };
+    const failing = async ({ base }) => { received = base; return { ok: false, error: "base_fetch_failed", base, message: "x", recovery: "operator: allow it" }; };
     const argv = ["--repo", "owner/repo", "--pr", "72", "--gate", "pre_approval_gate", "--head-sha", headSha, "--base", "origin/main", "--angles", '["correctness"]'];
     const before = process.exitCode;
     const realWrite = process.stderr.write.bind(process.stderr);
@@ -8796,6 +8814,7 @@ test("issue 2885: a failed preflight fetch exits 1 with base_fetch_failed, the P
       await mainImpl(argv, { repoRoot: clone, run: stubGhRun, checkBaseFreshness: failing });
       assert.equal(process.exitCode, 1);
       assert.match(errText, /base_fetch_failed/u);
+      assert.equal(JSON.parse(errText.trim().split("\n").at(-1)).recovery, "operator: allow it");
     } finally {
       process.stderr.write = realWrite;
       process.exitCode = before;
@@ -10257,6 +10276,7 @@ test("readsPrBody derives from the angle config and fails closed for an unknown 
     }
     assert.equal(readsPrBody("not-an-angle", config), true, "an unknown angle reads the body");
     assert.equal(readsPrBody("docs", config), false);
+    assert.equal(readsPrBody("holistic", config), false);
     const override = { gates: { draft: { angles: [{ name: "docs", prompt: "Compare the PR body to the docs." }] } } };
     assert.equal(readsPrBody("docs", override), true, "a config override that names the PR body changes the class");
     assert.equal(readsPrBody("docs", { gates: { draft: { angles: [{ name: "docs", prompt: "Docs.", readsPrBody: true }] } } }), true, "the declared attribute");
@@ -10313,11 +10333,13 @@ test("pre_approval_gate refusal on a ready PR without clean draft_gate evidence 
   }
 });
 
-test("capRoundActList carries remedyKind (#3309)", () => {
+test("capRoundActList carries remedyKind (#3309) and leaves a pending human decision out, as actFingerprintSet does", () => {
   const A = "a".repeat(40);
   const base = { severity: "medium", angle: "correctness", judgeDisposition: "act", clusterId: 0 };
-  const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }];
+  const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }, { ...base, clusterId: 2, summary: "undecidable", files: ["src/c.mjs"], pendingHumanDecision: true }];
   const list = capRoundActList(findings, A);
+  assert.deepEqual(list.map((e) => e.summary), ["code claim", "body claim"]);
+  assert.equal(actFingerprintSet({ findings, headSha: A }).length, 2);
   assert.equal(list.find((e) => e.summary === "body claim").remedyKind, "pr_body");
 });
 
@@ -11081,7 +11103,7 @@ test("the recovery of a refusal from round cap+4 on leads with the spent focus f
   }
 });
 
-// Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round, so it never trips the round cap or the fix budget.
+// Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round, so it never trips the round cap.
 test("resolveScopedFinalRound runs a body-only rerun as a full round past the cap, and refuses the same state when the PR body is unchanged", async () => {
   const { repoRoot, headSha } = await makeBaseDiffRepo();
   try {
@@ -11262,7 +11284,7 @@ test("a draft_gate merge-only head does not count toward the cap, whatever its r
   }
 });
 
-// Issue 3630: a merge-only range is a forced round even when the merge of the base conflicts, and a conflicted merge has no fix budget.
+// Issue 3630: a merge-only range is a forced round even when the merge of the base conflicts.
 async function conflictedBaseMergeRepo({ mainLines = 1 } = {}) {
   const fixture = await makeBaseDiffRepo();
   const { repoRoot, baseSha, headSha } = fixture;

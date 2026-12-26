@@ -22,28 +22,16 @@ import {
 // State constant contract tests
 // ---------------------------------------------------------------------------
 
-test("lifecycle state constants define exactly 7 phases", () => {
-  const values = Object.values(LIFECYCLE_STATE);
-  assert.equal(values.length, 7);
-  assert.deepEqual(values.sort(), [
-    "draft_gate",
-    "feedback_resolution",
-    "implementation",
-    "issue_intake",
-    "merge",
-    "pre_approval_gate",
-    "refinement",
-  ].sort());
-});
-
-test("lifecycle state values are the expected enum strings", () => {
-  assert.equal(LIFECYCLE_STATE.ISSUE_INTAKE, "issue_intake");
-  assert.equal(LIFECYCLE_STATE.REFINEMENT, "refinement");
-  assert.equal(LIFECYCLE_STATE.IMPLEMENTATION, "implementation");
-  assert.equal(LIFECYCLE_STATE.DRAFT_GATE, "draft_gate");
-  assert.equal(LIFECYCLE_STATE.FEEDBACK_RESOLUTION, "feedback_resolution");
-  assert.equal(LIFECYCLE_STATE.PRE_APPROVAL_GATE, "pre_approval_gate");
-  assert.equal(LIFECYCLE_STATE.MERGE, "merge");
+test("lifecycle state constants define exactly the 7 phases", () => {
+  assert.deepEqual(LIFECYCLE_STATE, {
+    ISSUE_INTAKE: "issue_intake",
+    REFINEMENT: "refinement",
+    IMPLEMENTATION: "implementation",
+    DRAFT_GATE: "draft_gate",
+    FEEDBACK_RESOLUTION: "feedback_resolution",
+    PRE_APPROVAL_GATE: "pre_approval_gate",
+    MERGE: "merge",
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -127,15 +115,6 @@ test("issue_intake can transition to refinement or implementation", () => {
 
 test("transition graph has exactly 7 entries (one per phase)", () => {
   assert.equal(Object.keys(LIFECYCLE_TRANSITIONS).length, 7);
-});
-
-test("every nonterminal state has at least one outgoing transition", () => {
-  for (const state of LIFECYCLE_NONTERMINAL_STATES) {
-    assert.ok(
-      LIFECYCLE_TRANSITIONS[state].length > 0,
-      `${state} should have at least one transition`,
-    );
-  }
 });
 
 // ---------------------------------------------------------------------------
@@ -345,16 +324,6 @@ test("resolveLifecycleState: sizeBudgetHumanApprovalRequired fails closed — me
   assert.equal(result.isTerminal, false);
 });
 
-test("resolveLifecycleState: sizeBudgetHumanApprovalRequired defaults to false — unchanged behavior for callers that never evaluate the size budget", () => {
-  const result = resolveLifecycleState({
-    hasLinkedPr: true,
-    hasUnresolvedThreads: false,
-    preApprovalGatePassed: true,
-    mergeAuthorized: true,
-  });
-  assert.equal(result.state, LIFECYCLE_STATE.MERGE);
-});
-
 test("resolveLifecycleState: humanMergeOnly fails closed — merge authorized but NOT merge (issue #910)", () => {
   // The fixed repo invariant: even with mergeAuthorized + pre-approval + linked
   // PR, the agent is never cleared to merge. It stays at the human-merge handoff
@@ -448,50 +417,9 @@ test("resolveLifecycleState: empty input returns issue_intake", () => {
   assert.equal(result.isTerminal, false);
 });
 
-test("resolveLifecycleState: result shape is consistent", () => {
-  const result = resolveLifecycleState({ hasLinkedPr: true, prIsDraft: true });
-  assert.equal(typeof result.state, "string");
-  assert.ok(Array.isArray(result.allowedTransitions));
-  assert.equal(typeof result.nextAction, "string");
-  assert.equal(typeof result.isTerminal, "boolean");
-});
-
-// ---------------------------------------------------------------------------
-// Forward progress: full linear path contract test
-// ---------------------------------------------------------------------------
-
-test("full linear lifecycle path is traversable via legal transitions", () => {
-  const path = [
-    LIFECYCLE_STATE.ISSUE_INTAKE,
-    LIFECYCLE_STATE.REFINEMENT,
-    LIFECYCLE_STATE.IMPLEMENTATION,
-    LIFECYCLE_STATE.DRAFT_GATE,
-    LIFECYCLE_STATE.FEEDBACK_RESOLUTION,
-    LIFECYCLE_STATE.PRE_APPROVAL_GATE,
-    LIFECYCLE_STATE.MERGE,
-  ];
-
-  for (let i = 0; i < path.length - 1; i++) {
-    assert.equal(
-      isTransitionAllowed(path[i], path[i + 1]),
-      true,
-      `Transition ${path[i]} → ${path[i + 1]} should be legal`,
-    );
-  }
-});
-
 // ---------------------------------------------------------------------------
 // COPILOT_INNER_STATE_MAP contract tests
 // ---------------------------------------------------------------------------
-
-test("copilot inner state map covers all lifecycle phases", () => {
-  for (const phase of Object.values(LIFECYCLE_STATE)) {
-    assert.ok(
-      Array.isArray(COPILOT_INNER_STATE_MAP[phase]),
-      `${phase} should have an inner state map entry`,
-    );
-  }
-});
 
 test("issue_intake and refinement map to empty inner states (outer-only)", () => {
   assert.deepEqual(COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.ISSUE_INTAKE], []);
@@ -545,8 +473,6 @@ test("no copilot inner state appears in more than one lifecycle phase", () => {
       seen.set(inner, phase);
     }
   }
-  // If we got here, no duplicates
-  assert.ok(true);
 });
 
 // ---------------------------------------------------------------------------

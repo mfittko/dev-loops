@@ -71,8 +71,11 @@ function createActivityPayload({ threads = [], reviews = [], issueComments = [] 
   };
 }
 
+// One activity read is two gh calls: the activity query, then the review-thread query.
+const activityRead = (payload) => Array(2).fill({ stdout: JSON.stringify(payload) + "\n" });
+
 async function writeGhStub(tempDir, entries) {
-  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true, defaultStdout: "null\n" });
+  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
   return env;
 }
 
@@ -114,13 +117,77 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
   }
 });
 
+test("probe-copilot-review returns no_review_pending at once (zero poll delay) when no Copilot review can arrive", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-no-review-pending-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // Strict (no repeat-on-overflow): a 7th gh call (a third activity read)
+    // would starve this stub and fail the test, proving none occurred.
+    const { env } = await writeGhStubHelper(tempDir, [
+      ...activityRead(emptyActivity), // baseline
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [], teams: [] }) + "\n" }, // request-status requested_reviewers read: none outstanding
+      ...activityRead(emptyActivity), // activity read (no delay before it): no change
+    ]);
+    let clock = 0;
+    const delayImpl = async (ms) => { clock += ms; };
+    const now = () => clock;
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh", delayImpl, now });
+    assert.equal(result.status, "no_review_pending");
+    assert.equal(result.attempts, 1);
+    // Zero poll delay: the request-status check runs before any wait, so a
+    // settled request returns at once with no clock advance.
+    assert.equal(clock, 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review still watches and returns changed or timeout with an outstanding Copilot request", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-outstanding-request-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    const env = await writeGhStub(tempDir, [
+      ...activityRead(emptyActivity), // baseline
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] }) + "\n" }, // outstanding request
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review keeps watching to timeout when the request-status read fails (fail-closed)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-request-status-failure-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // A non-zero gh exit on the request-status head/review read must not be
+    // treated as "no review can arrive": resolveNoReviewCanArrive swallows
+    // the failure and returns false, so the watch keeps polling to timeout.
+    const env = await writeGhStub(tempDir, [
+      ...activityRead(emptyActivity), // baseline
+      { stdout: "", exitCode: 1 }, // request-status head/review read: fails
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("probe-copilot-review returns timeout after bounded polling with no fresh Copilot activity", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-timeout-"));
   try {
     const payload = createActivityPayload();
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(payload) + "\n" },
-      { stdout: JSON.stringify(payload) + "\n" },
+      ...activityRead(payload),
+      ...activityRead(payload),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -141,8 +208,8 @@ test("probe-copilot-review returns changed for fresh Copilot review-thread comme
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 5 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "changed");
@@ -161,8 +228,8 @@ test("probe-copilot-review returns changed for fresh Copilot review summaries", 
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 5 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "changed");
@@ -181,8 +248,8 @@ test("probe-copilot-review returns changed for fresh Copilot issue comments", as
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 5 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "changed");
@@ -203,8 +270,8 @@ test("probe-copilot-review ignores fresh non-Copilot activity", async () => {
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -224,8 +291,8 @@ test("probe-copilot-review ignores lookalike non-Copilot logins", async () => {
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -247,8 +314,8 @@ test("probe-copilot-review excludes untrusted Copilot-named review and conversat
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1000 }, { env, ghCommand: "gh" });
     const text = formatProbeConcise(result);
@@ -307,8 +374,8 @@ test("probe-copilot-review ignores an untrusted copilot-x review-thread comment 
   const changed = createActivityPayload({ threads: [createThread("c-1", "copilot-x", "INJECTED thread text", "User")] });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -330,8 +397,8 @@ test("probe-copilot-review ignores a trusted (MEMBER) copilot-x review, issue co
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -352,8 +419,8 @@ test("probe-copilot-review drops a Copilot-login User thread comment and a sanct
   });
   try {
     const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(baseline) + "\n" },
-      { stdout: JSON.stringify(changed) + "\n" },
+      ...activityRead(baseline),
+      ...activityRead(changed),
     ]);
     const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 1 }, { env, ghCommand: "gh" });
     assert.equal(result.status, "timeout");
@@ -461,6 +528,51 @@ test("probe-copilot-review parses --timeout in seconds", () => {
   assert.equal(parseWatchCliArgs([...base, "--timeout", "0"]).timeoutMs, 0);
   assert.equal(parseWatchCliArgs([...base, "--timeout", "0.1"]).timeoutMs, 100);
   assert.equal(parseWatchCliArgs([...base, "--timeout", "60"]).timeoutMs, 60_000);
+});
+
+test("probe-copilot-review returns changed for a new Copilot comment in a thread of the second page", async () => {
+  const first = createThread("c-1", "reviewer", "Please add a test.");
+  const second = createThread("c-2", "reviewer", "Older thread on page two.");
+  const fresh = createThread("c-3", "copilot-pull-request-reviewer[bot]", "New reply on page two.", "Bot");
+  const page = (nodes, pageInfo) => ({ data: { repository: { pullRequest: { reviewThreads: { pageInfo, nodes } } } } });
+  let secondPageReads = 0;
+  const runChild = async (_command, args) => {
+    const has = (text) => args.some((arg) => arg.includes(text));
+    let payload = createActivityPayload();
+    if (has("reviewThreads(first: 100, after: $after)")) {
+      payload = has("after=p2")
+        ? page([{ ...second, comments: { nodes: [...second.comments.nodes, ...(secondPageReads++ > 0 ? fresh.comments.nodes : [])] } }], { hasNextPage: false, endCursor: null })
+        : page([first], { hasNextPage: true, endCursor: "p2" });
+    }
+    return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
+  };
+  const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
+  assert.equal(result.status, "changed");
+  assert.deepEqual(result.newComments.map((comment) => comment.id), ["c-3"]);
+});
+
+test("probe-copilot-review activity query asks for the newest 100 reviews and comments", async () => {
+  const queries = [];
+  const runChild = async (_command, args) => {
+    queries.push(args.find((arg) => arg.startsWith("query=")));
+    return { code: 0, stdout: JSON.stringify(createActivityPayload()), stderr: "" };
+  };
+  await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
+  assert.match(queries[0], /reviews\(last: 100\)/);
+  assert.match(queries[0], /comments\(last: 100\)/);
+});
+
+test("probe-copilot-review fails when the activity read holds no pull request", async () => {
+  for (const activity of [{}, { data: { repository: { pullRequest: null } } }]) {
+    const runChild = async (_command, args) => {
+      const isThreadRead = args.some((arg) => arg.includes("reviewThreads(first: 100, after: $after)"));
+      return { code: 0, stdout: JSON.stringify(isThreadRead ? createActivityPayload() : activity), stderr: "" };
+    };
+    await assert.rejects(
+      watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild }),
+      /holds no pull request/,
+    );
+  }
 });
 
 

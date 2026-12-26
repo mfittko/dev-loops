@@ -652,6 +652,13 @@ test("planReconcile: a live claim, or a column other than In Progress, leaves th
   assert.equal(unchanged, 3);
 });
 
+test("planReconcile: an open On hold card whose PR has no live claim stays in place", () => {
+  const items = [{ itemId: "P_hold", issueNumber: null, prNumber: 1, status: "On hold" }];
+  const { moves, unchanged } = planReconcile(items, new Map([["P_hold", OPEN_PR_NO_CLAIM]]), DEFAULT_STATE_COLUMN_NAMES);
+  assert.deepEqual(moves, []);
+  assert.equal(unchanged, 1);
+});
+
 test("planReconcile: an open card with no Status moves to the park column; a closed one moves to Done", () => {
   const items = [
     { itemId: "I_open", issueNumber: 1, prNumber: null, status: null },

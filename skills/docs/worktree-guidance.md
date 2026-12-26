@@ -14,8 +14,11 @@ post-merge cleanup (`cleanup-worktree.mjs`).
 `WORKTREE-CANONICAL-PATH`: Loop-owned worktrees MUST live at the namespaced path
 `tmp/worktrees/dev-loops/<kind>-<number>` — e.g. `tmp/worktrees/dev-loops/issue-909`,
 `tmp/worktrees/dev-loops/pr-908` — with **no branch suffix**, so the path is
-recomputable from the issue/PR number alone. `resolveWorktreePath({ repoRoot, kind,
-number })` in `packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
+recomputable from the issue/PR number alone. Work with no issue or PR uses
+`tmp/worktrees/dev-loops/<slug>`, where the slug matches
+`^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
+number })` or `resolveWorktreePath({ repoRoot, slug })` in
+`packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff
@@ -53,9 +56,11 @@ different branch at the path is reported as a conflict, never clobbered), then
 provisions it (below) in the same step:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) \
+node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
   [--branch <name>] [--base <ref, default the repo's auto-detected default branch>]
 ```
+
+Use `--slug <name>` for work with no issue or PR. The default branch is `<name>`.
 
 With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
 uses it as the branch. A lookup failure (including an origin that names no GitHub
@@ -88,7 +93,7 @@ and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branc
 commits of its own, a branch whose same-named remote branch has commits the base lacks,
 or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
 is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
-a hard error. When a `bun.lock` exists, a newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
+a hard error. When a `bun.lock` or `pnpm-lock.yaml` exists, a newly created worktree first runs a frozen install inside it (`WORKTREE-DEPS-ISOLATED`) and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of the lockfile (`bun.lock`, else `pnpm-lock.yaml`), the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
 (`{ ok, installed, refreshed, skipped, defaultBranches?, reason? }`),
@@ -132,7 +137,7 @@ worktree:
   — provisioning never aborts init. Idempotent on worktree reuse.
 - **Opt-in:** empty/absent by default; no baked-in file list.
 - In a dev-loops checkout (`package.json` name `dev-loops` plus `agents/`), provisioning also renders `.pi/agents` from the worktree's own `agents/` and reports a `mode: "render"` action that the summary does not count. It skips the render, with a `mode: "skip"` action, when the branch still tracks `.pi/agents` (decision record 0173).
-- **Not for `node_modules`:** `ensure-worktree` installs them via `bun install --frozen-lockfile --ignore-scripts` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
+- **Not for `node_modules`:** `ensure-worktree` installs them from `bun.lock` or `pnpm-lock.yaml` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
 
 Run manually with:
 
@@ -220,14 +225,14 @@ elsewhere refuses the install) — see `installCommitMsgGuard` in
 
 <!-- rule: WORKTREE-WRONG-CHECKOUT-GUARD -->
 `WORKTREE-WRONG-CHECKOUT-GUARD`: under the Claude harness, the PreToolUse
-`Edit`/`Write` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
+`Edit`/`Write`/`NotebookEdit` hook (`.claude/hooks/pre-tool-use-write-guard.mjs`, deciding via
 `decideWorktreeCheckoutGuard`) refuses a file mutation that would land on the
 MAIN checkout while a worktree cycle is active. The "active worktree" is the
 one CONTAINING the call context's `cwd`. A write is refused when cwd sits inside
 a listed worktree and the target resolves to a non-gitignored file in the main
 checkout (`git check-ignore`, so a new untracked source file is caught too); the
 refusal names the worktree-local path to use instead. This guard is ALWAYS ON:
-it runs in-process on every `Edit`/`Write` and needs no hook install. It is the
+it runs in-process on every `Edit`/`Write`/`NotebookEdit` and needs no hook install. It is the
 tool-call-time counterpart to the commit-time
 `pre-commit-branch-guard.mjs --block-main-checkout` check.
 
@@ -299,7 +304,7 @@ guard has documented no-op paths; addressing the tree explicitly does not.
 ## Agent shell commands
 
 <!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->
-`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
+`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Inspect these files only through permitted native read tools. A subagent may read, search and test the merge wrapper and never runs it, `--check` included. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
 An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
 forms. An interactive prompt hangs an agent shell. The `command` prefix skips
@@ -307,10 +312,10 @@ the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
 this rule by ID.
 
 <!-- rule: WORKTREE-HOOK-FILES-OPERATOR-COMMITS -->
-`WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
+`WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`. An edit of the merge wrapper `scripts/github/merge-pr.mjs` follows the same hand-off and commit route.
 
 <!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->
-`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
+`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a dev-loops script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
 Each Bash call may start in another checkout, and the working directory does
 not persist between calls. A standalone `cd <checkout>` call followed by a
 separate `dev-loops-run` call therefore runs the scripts of whichever checkout
@@ -320,6 +325,14 @@ dev-loops source checkout, and runs the script with cwd `<checkout>`. A dispatch
 dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
 [Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
 reviewer-specific rule and cites this one.
+
+The launcher is for dev-loops scripts only. A relative path selects a dev-loops
+script, also when the other repository holds a file with the same name. Run a
+script of another repository through its package script or test runner, with the
+directory option of its package manager in the `=` form, for example
+`pnpm --dir=<checkout> run <name>`. When neither runs the script, add a package
+script if your order covers `package.json`. Otherwise name the missing entry in
+your report and continue.
 
 ## Create or reuse flow
 
@@ -350,8 +363,10 @@ branch's commits.
 <!-- rule: WORKTREE-DEPS-ISOLATED -->
 `WORKTREE-DEPS-ISOLATED`: A worktree's dependencies MUST NOT be assumed present
 or valid from the main checkout's `node_modules`; run the repository-pinned
-Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts` inside the worktree whenever
-it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). The install passes `--ignore-scripts`, so this install runs no lifecycle script of PR content on the operator's machine. If the frozen install reports manifest/`bun.lock` drift,
+frozen install inside the worktree whenever it needs dependencies. With a `bun.lock` that is the
+Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts`. With a `pnpm-lock.yaml` and no
+`bun.lock` it is `CI=true COREPACK_ENV_FILE=0 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile`,
+plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its own. `ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`. The install passes `--ignore-scripts` (and for pnpm `--ignore-pnpmfile`), so this install runs no lifecycle script or `.pnpmfile.cjs` of PR content on the operator's machine. A repository that needs its `.pnpmfile.cjs` or a workspace build has a manual step: the lane runs it in the worktree after `ensure-worktree`. If the frozen install reports manifest/lockfile drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
 `scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
 resolve to that checkout's own `packages/core` (walking up from the checkout root like
@@ -413,6 +428,49 @@ before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatc
 out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref. `loop validation-record` still refuses at a stale head.
 Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewed PR head against `origin/<PR base>`. A `pre_approval_gate` run refuses with `base_stale_integrate_first`, `base_fetch_failed` or `base_head_unresolved`, writing no artifact. A `draft_gate` run refuses with `base_fetch_failed` or `base_head_unresolved` and records `base_stale_integrate_first` in `baseFreshness` and continues. A `review` run records any non-current status in `baseFreshness` and continues. An unreadable PR base (`base_unresolved`) refuses on every gate.
 
+## Lanes on a base branch other than the default branch
+
+`<M>` is the main checkout and `<W>` the issue worktree. The commands use the base `integration/v2`.
+
+The issue names its base with one body line ``Base branch: `integration/v2` ``. Text after the closing backtick is allowed. The value may also read `origin/<branch>`; startup removes the prefix. `loop startup --issue <n>` then prints `ensure-worktree` with `--base origin/integration/v2`; the line wins over `workflow.baseBranch`. Every line that starts with `Base branch:` counts, except inside a fenced code block. Two such lines, a value without backticks, or a name outside `[A-Za-z0-9._/-]` (or with a leading `-` or `/`, or `..`) stop startup with `base_branch_line_invalid`.
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs loop startup --issue <n>
+dev-loops-run --repo-root <M> cli/index.mjs loop ensure-worktree --repo-root <M> --issue <n> --base origin/integration/v2
+dev-loops-run --repo-root <W> cli/index.mjs loop startup --issue <n> --claim
+dev-loops-run --repo-root <W> cli/index.mjs loop pre-pr-review --scan --base origin/integration/v2 --body-file <body.md> --issue <n>
+dev-loops-run --repo-root <W> cli/index.mjs pr create --repo <owner/name> --base integration/v2 --head issue-<n> --issue <n> --title "<title>" --body-file <body.md>
+dev-loops-run --repo-root <W> cli/index.mjs loop startup --pr <pr> --claim
+```
+
+- The PR body names the issue with one line `Refs #<n> [slice: <id>]` and has no closing keyword. The issue matrix needs a `Slice` column that holds the id, also with one slice, else the checklist step refuses with `SLICE_UNRESOLVED`.
+- The `pre-pr-review` record run (with `--verdict`) takes the same `--base` as the scan.
+- Gates, base refresh and merge use the same commands as for the default branch, because they read the base from the PR. The exception is `scripts/github/resolve-angle-carry-forward.mjs`: it reads `workflow.baseBranch` from the `.devloops` of the PR head, or uses the default branch without that setting. Before the first lane starts, the `.devloops` of the base branch must set `workflow.baseBranch` to that branch (here `integration/v2`).
+- Run the first startup of an issue from the main checkout. A checkout with `workflow.baseBranch` prints that base also for an issue that belongs on the default branch.
+- Restart a lane that has an open PR with `loop startup --pr <pr> --claim`. `loop startup --issue <n>` does not find a `Refs` PR.
+
+After the merge, check that the PR is merged into `integration/v2`. Then close the issue; the next startup or `queue reconcile` moves its card to Done:
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs issue edit --repo <owner/name> --issue <n> --state closed --reason completed
+```
+
+### Synchronization from the default branch
+
+Synchronize when a slice needs a change from `main`, and otherwise once per day in the morning.
+
+```sh
+dev-loops-run --repo-root <M> cli/index.mjs loop ensure-worktree --repo-root <M> --slug <name> --base origin/integration/v2
+dev-loops-run --repo-root <W> scripts/loop/resolve-pr-conflicts.mjs --base main --json
+dev-loops-run --repo-root <W> cli/index.mjs pr create --repo <owner/name> --base integration/v2 --head <name> --issue <issue> --title "<title>" --body-file <body.md>
+```
+
+- The PR needs an issue whose matrix has a row for its slice id. Use one standing synchronization issue with rows for the slice id `sync`.
+- Run the `pre-pr-review` scan and its record run (with `--verdict`) with the same `--base origin/integration/v2`.
+- An issue-less PR is no alternative: `loop startup --lightweight` refuses a change above the light-mode limits.
+- Merge with `--method merge`. The default squash drops the ancestry, and the next synchronization then repeats the same conflicts.
+- The size budget and the reviewers get the diff `origin/integration/v2...HEAD`. It holds every `main` change since the last synchronization.
+
 ## Fallback when worktrees are unavailable
 
 <!-- rule: WORKTREE-FALLBACK -->
@@ -425,5 +483,5 @@ exception path that MUST NOT become the normal default for mutating local work.
 
 - No Windows symlink support (a `mode: link` entry assumes POSIX).
 - No default provisioning file list — provisioning is opt-in per repo.
-- Not a `node_modules` mirroring mechanism — deps belong to a frozen Bun install in the worktree.
+- Not a `node_modules` mirroring mechanism — deps belong to a frozen install in the worktree.
 - No expansion of this guidance into a second backlog or planning system.

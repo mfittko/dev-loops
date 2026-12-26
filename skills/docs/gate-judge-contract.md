@@ -24,8 +24,14 @@ the place to act on it. This is the relevance axis; it is distinct from and comp
 to the ledger `disposition`, which fan-in leaves `unjudged` (the judge is the only
 authority for a disposition).
 
+**Second-model findings (ADR 4177):** on `draft_gate`, the emitter pins a completed
+`second-model-<headSha>.json` result as a `second-model` read and names one cluster per finding in
+`secondModelClusterIds`. The reviewer severity is advisory: the judge sets `severity` on the
+disposition of each of these clusters, and a disposition without one fails closed.
+
 **Zero-finding skip (ADR 0302):** when `emit-judge-work-order.mjs` returns `judgeSkipped` (a
-well-formed ledger with zero findings and no pinned `copilot-body-feedback` read), the round has
+well-formed ledger with zero findings, no pinned `copilot-body-feedback` read and no second-model
+finding), the round has
 nothing to dispose. The gate coordinator dispatches no judge, runs no `judge-pass`, and writes the
 durable log with `write-gate-findings-log.mjs` without `--judge-verdict` and without `--ledger-out`.
 This is the same rule as `REVIEW-GATE-JUDGE-PHASE` on the review gate. A skipped round has no
@@ -53,7 +59,7 @@ A slice PR's reopen line lives in the PR body Non-goals when the spec comes from
 When the gate context's `scope.acceptanceCriteria` is exactly `#<n>`, the producer reads the comments of that same-repository issue after the zero-finding skip check and pins the latest `🔬 Grill / refinement results` comment from an OWNER, MEMBER, COLLABORATOR or the viewer as a `grill-results` read, written to `<roundId>/grill-results.md`. A `trust.reviewers` login never sources it (ADR 0290). The read is absent for any other scope value and for an issue with no such comment. Unreadable comments refuse as `grill_results_unreadable`: rerun the producer at the same head once GitHub is reachable, or rebuild the round context with `write-gate-context.mjs` for a deleted, transferred or inaccessible issue, and drop or correct `--acceptance-criteria` when the caller supplied it. A comment posted after the emission changes nothing until the next emission.
 Write the `--operator-focus-file` JSON only when the operator supplied round context for the judge (`GATE-EXEC-OPERATOR-FOCUS`).
 
-Without `--prior-verdict`, the producer derives the prior verdicts from the closed prior-round ledgers (ADR 4138). It reads every `clean` or `findings_present` ledger of this gate at a head other than `--head-sha`, retained rounds included, oldest first, as `gate prior-heads` does. For each ledger whose `roundIdentity.judgeExecution` is a `j<ms>-<hex>` id, it pins `<tmp>/gate-judge/<repo-slug>/pr-<N>/<gate>-<ledgerHead>/<judgeExecution>/judge-verdict.json` from the first listed checkout whose `tmp` holds it. A ledger with a `null` `judgeExecution` (an unjudged or `judgeSkipped` round) pins nothing, and the gate's first round pins no prior read and does not refuse. An unreadable prior ledger refuses, names its file and carries an `operator:` `recovery` that names the ledger directory and deletes or edits nothing: the operator runs `scripts/github/quarantine-gate-findings-log.mjs --prev-head <head>` for a live ledger with invalid JSON, or passes `--prior-verdict` as below. For an unreadable ledger that quarantine does not move, the operator passes the first file that exists: a `judge-verdict.json` under `gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/`, the ledger file itself when it is valid JSON, or `gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json`. A named verdict that no listed checkout holds refuses with `prior_verdict_unresolvable`, writes no plan, names the ledger and carries an `operator:` `recovery`: `--prior-verdict` replaces the whole derivation, so the operator passes one per prior ledger that stamps a `judgeExecution`, with `gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json` under the `tmp` of the checkout that holds it, or the ledger file itself when that verdict no longer exists. A ledger with no `judgeExecution` needs none. Both `operator:` recoveries end with the carrier: the orchestrator writes the approved `--prior-verdict` paths into the `round` text of the operator focus file together with the `--gate` and `--head-sha` of the refused run, and the gate coordinator passes exactly those paths at step 11 only when both values equal those of its run. The paths apply to that run only: a later head derives the paths again, or refuses and needs a new, complete list. The derivation runs after the zero-finding skip, so a round with no findings and no pinned Copilot body skips even when a prior ledger or verdict is missing or unreadable. An explicit `--prior-verdict` is validated before the skip. Any `--prior-verdict` replaces the derivation completely. A pinned `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it, as a `prior-spec-authority-verdict` required read, when that file exists.
+Without `--prior-verdict`, the producer derives the prior verdicts from the closed prior-round ledgers (ADR 4138). It reads every `clean` or `findings_present` ledger of this gate at a head other than `--head-sha`, retained rounds included, oldest first, as `gate prior-heads` does. For each ledger whose `roundIdentity.judgeExecution` is a `j<ms>-<hex>` id, it pins `<tmp>/gate-judge/<repo-slug>/pr-<N>/<gate>-<ledgerHead>/<judgeExecution>/judge-verdict.json` from the first listed checkout whose `tmp` holds it. A ledger with a `null` `judgeExecution` (an unjudged or `judgeSkipped` round) pins nothing, and the gate's first round pins no prior read and does not refuse. An unreadable prior ledger refuses, names its file and carries an `operator:` `recovery` that names the ledger directory and deletes or edits nothing: the operator runs `scripts/github/quarantine-gate-findings-log.mjs --prev-head <head>` for a live ledger with invalid JSON, or passes `--prior-verdict` as below. For an unreadable ledger that quarantine does not move, the operator passes the first file that exists: a `judge-verdict.json` under `gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/`, the ledger file itself when it is valid JSON, or `gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json`. A named verdict that no listed checkout holds refuses with `prior_verdict_unresolvable`, writes no plan, names the ledger and carries an `operator:` `recovery`: `--prior-verdict` replaces the whole derivation, so the operator passes one per prior ledger that stamps a `judgeExecution`, with `gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json` under the `tmp` of the checkout that holds it, or the ledger file itself when that verdict no longer exists. A ledger with no `judgeExecution` needs none. Both `operator:` recoveries end with the carrier: the orchestrator writes the approved `--prior-verdict` paths into the `round` text of the operator focus file together with the `--gate` and `--head-sha` of the refused run, and the gate coordinator passes exactly those paths at step 11 only when both values equal those of its run. The paths apply to that run only: a later head derives the paths again, or refuses and needs a new, complete list. The derivation runs after the zero-finding skip, so a round with no findings and no pinned Copilot body and no second-model finding skips even when a prior ledger or verdict is missing or unreadable. An explicit `--prior-verdict` is validated before the skip. Any `--prior-verdict` replaces the derivation completely. A pinned `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it, as a `prior-spec-authority-verdict` required read, when that file exists.
 
 The work order derives the gate round itself, from this gate's local findings-log ledgers plus the current head (the `resolveGateRound` computation that `close-gate-findings.mjs` uses, without the PR verdict surfaces), because the round must exist before the judge runs. Pass `--round <n>` only to override that derived value. The work order carries it as the judge input for the medium fix window. A value that is not a positive integer without a sign or prefix refuses as `invalid_round`.
 
@@ -95,7 +101,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   a `nit` cluster member per `GATE-EXEC-LOW-ROUND-FLOOR`); the fixer addresses it. A medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names is never `act`; it takes `defer` (`DESIGN-SIMPLEST-FIRST`). Severity is an INPUT to the judgment, never an auto-gate:
   the judge adjudicates EVERY finding on its merits, and `GATE-EXEC-LOW-ROUND-FLOOR` bounds a cluster of only `low` and `nit` members.
 - `defer` — real but belongs in a follow-up, which includes a medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names (`DESIGN-SIMPLEST-FIRST`); MUST carry a `followUpDraft` (soft-cap contract):
-  the draft is the durable ledger record, and `judge-pass`'s batched deferral comment on a linked spec issue target (a PR target posts no comment; the verdict body's Details marker in the Deferred group records a folded finding, and the thread marker plus resolving reply a stamped thread)
+  the draft is the durable ledger record, and `judge-pass`'s batched deferral comment on a linked spec issue target (a PR target posts no comment; the verdict body's Details marker in the Deferred group records a folded finding, the visible body entry and its marker a finding without a thread, and the thread marker plus resolving reply a stamped thread)
   records the deferral (`GATE-EXEC-DEFERRAL-RECORD`). The defer bar is high (net-reduction policy): a `nit` MUST NOT get
   a verdict `disposition` of `defer` (merged into the ledger as `judgeDisposition`;
   `GATE-EXEC-LOW-ROUND-FLOOR` decides `act` or `reject` for an all-nit cluster, and the resolved thread note
@@ -108,10 +114,13 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   deferred finding only when the finding is a blocker (`MAIN-AGENT-FILING-BLOCKER-ONLY` in the
   [main-agent contract](main-agent-contract.md)).
 - `reject` — out-of-scope against a named non-goal or scope boundary, or below the defer
-  bar; this PR is not the place, and a follow-up is not warranted.
+  bar; this PR is not the place, and a follow-up is not warranted. In a gate round, never in
+  thread mode, a same-defect copy of a kept finding is also a valid `reject`; the rule is in the
+  judge role template (`agents/templates/judge.md`).
 - `rationale` MUST name the criterion, non-goal, scope boundary, or defer-bar test the
   disposition turns on (a below-the-bar reject names the bar it failed, never a fabricated
-  non-goal).
+  non-goal). In a gate round, never in thread mode, the `rationale` of a rejected same-defect copy
+  may name the kept finding instead.
 - `scopeDrift.verdict` is the PR-as-a-whole scope-drift verdict, distinct from the
   per-finding dispositions.
 
@@ -184,10 +193,14 @@ node <dev-loops-package-root>/cli/index.mjs gate judge-pass --repo <owner/name> 
   --out tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json --ledger-out <enriched-ledger-path> \
   --spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict <spec-authority-verdict-path> \
   [--prior-approvals <prior-approvals-path> --approvals-out <approvals-out-path>] \
-  [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>]
+  [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>] \
+  > <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json &&
+jq -c '{counts, scopeDrift, overridden, questions}' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
 ```
 
-The gate coordinator writes the durable findings log after `judge-pass`, or directly without `--judge-verdict` on a judge-skipped zero-finding round. After `judge-pass` it runs `dev-loops-run scripts/github/write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <current_head_sha> --findings-file <judge-pass --ledger-out> --judge-verdict <verdict-path> --spec-authority <identity-path>`, so the log carries the coerced dispositions and `upsert-checkpoint-verdict.mjs` accepts it without a rewrite. Omit `--execution-mode`: the writer derives it from the keyed emit plan. If the context bundle was relocated with `--tmp-root`, also pass that root as `--context-tmp-root` to both `judge-pass` and the writer. A `fanout_fanin` `draft_gate` or `pre_approval_gate` write without `--judge-verdict` refuses `judge_verdict_required` while the round has a judge plan with no verdict yet.
+On exit 1, run `jq -r '.humanDecisionRequired' <checkout>/tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json`; when it prints `true`, stop at the human spec decision instead of re-running the judge.
+
+The gate coordinator writes the durable findings log after `judge-pass`, or directly without `--judge-verdict` on a judge-skipped zero-finding round. After `judge-pass` it runs `dev-loops-run scripts/github/write-gate-findings-log.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <current_head_sha> --findings-file <judge-pass --ledger-out> --judge-verdict <verdict-path> --spec-authority <identity-path>`, so the log carries the coerced dispositions and `upsert-checkpoint-verdict.mjs` accepts it without a rewrite. judge-pass seals that file (`<ledger-out>.seal`, ADR 0204) and stamps its `judgeExecution`; the writer refuses changed sealed bytes (`gate_artifact_out_of_band_write`) and a stamp from another execution than the verdict (`ledger_out_execution_mismatch`). Omit `--execution-mode`: the writer derives it from the keyed emit plan. If the context bundle was relocated with `--tmp-root`, also pass that root as `--context-tmp-root` to both `judge-pass` and the writer. A `fanout_fanin` `draft_gate` or `pre_approval_gate` write without `--judge-verdict` refuses `judge_verdict_required` while the round has a judge plan with no verdict yet.
 
 The conductor hands the act list — never the full unfiltered ledger —
 to the fixer pass (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`). If `judge-pass` fails closed (stale
@@ -202,7 +215,7 @@ comment on the deferral comment target via `commentDeferredFindings`
 (`scripts/github/_gate-finding-surface.mjs`). The target is the PR's linked spec issue when
 `tracker.provider` resolves to `github` and the PR has exactly one closing issue reference (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N);
 otherwise it is the PR itself, and a PR target posts no comment (a folded finding is recorded by its Details
-marker in the Deferred group, which carries `issue=<pr>`; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
+marker in the Deferred group, which carries `issue=<pr>`; a finding without a thread by its visible body entry and marker; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
 other than GitHub. The comment goes through the sanctioned `commentIssue` from
 `@dev-loops/core/github/issue-ops`, never a raw `gh` call. `close-gate-findings.mjs`'s own
 judge-defer pass routes through the SAME `commentDeferredFindings`, so both paths
@@ -211,8 +224,8 @@ the target's number (a PR number is a valid deferral target; a PR target gets no
 link nor a follow-up draft, only its `fingerprint` and rationale (the one-line audit entry).
 Re-running `judge-pass` for the same round reads the target's existing comments first and does
 not append a fingerprint the target already lists. A thread whose finding the judge disposes
-`act` is never defer-closed; it stays open until the fixed-act, evidence-only or PR-body act close
-resolves it or a judge rerun changes the disposition (see `GATE-EXEC-THREAD-DISPOSITION`).
+`act` is never defer-closed; it stays open until the fixed-act, evidence-only or PR-body act close,
+or the converged close of `GATE-EXEC-NO-DEAD-END`, resolves it or a judge rerun changes the disposition (see `GATE-EXEC-THREAD-DISPOSITION`).
 
 <!-- rule: GATE-EXEC-JUDGE-AUTHORITY-SPLIT -->
 `GATE-EXEC-JUDGE-AUTHORITY-SPLIT`: The judge owns **relevance** (is this finding for this
@@ -239,10 +252,8 @@ wired the judge phase), the findings stay `unjudged`, and the fixer never derive
 `GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH` (parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`): When a stable release tag or an npm publish is due, the operator owns the decision and records it per the release runbook (the `approve release v<version>` record), and no agent pushes a stable tag or publishes without that record. The judge cannot decide this because a release is an irreversible external act that the release runbook assigns to a human, and the judge reviews a PR head, not a registry state. ADR 0188 records this rule.
 
 <!-- rule: GATE-EXEC-JUDGE-NOT-FRESH -->
-`GATE-EXEC-JUDGE-NOT-FRESH`: The judge is the one actor that must NOT be fresh-context per
-round. Reviewer fresh-context isolation (`GATE-EXEC-BUILD-ONCE-SEED`) is unchanged — the
-judge is a separate agent dispatched after fan-in, not a reviewer. The judge is the
-designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
+`GATE-EXEC-JUDGE-NOT-FRESH`: The judge starts in a fresh context by default on every harness. The ID names its memory, which is not fresh.
+The judge is the designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
 than implicit: `emit-judge-work-order.mjs` derives the prior-round judge verdict artifacts from the closed prior-round ledgers (or takes them as `--prior-verdict`) and pins them as hash-bound required
 reads of the work order. A prior `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it when that file exists. A prior-round ledger that is passed as `--prior-verdict` is a pinned required read; every other prior-round ledger is reachable only through the work order's
 widening rule.
@@ -263,7 +274,7 @@ the repo's registered rules (`skills/docs/required-rules.json`). A clustered act
 (`fingerprint` plus its text fields); the fixer runs each sibling `siteQuery` and covers its sites in the item's record,
 and the act list carries the entries. The fixer fixes every site the
 query returns, or records a skip reason for each skipped site (`returnedSites[]` and `sites[]`).
-The full fixer disposition carries `siteCoverage[]` keyed by act-item fingerprint. The verifier checks each site coverage record a handoff carries and refuses no act item for a missing record. CI failure orders report only `{ headSha }` after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
+The full fixer disposition carries `siteCoverage[]` keyed by act-item fingerprint. The verifier checks each site coverage record a handoff carries and refuses no act item for a missing record. CI failure orders report only `{ headSha }` (with `"ciState": "pending"` while CI is pending) after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
 non-empty `noSitesReason` in place of `returnedSites[]`. A doc_lag item needs a fixed or skipped
 site for every `statedSurfaces[]` entry. A matcher item needs one
 `input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a

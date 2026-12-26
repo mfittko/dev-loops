@@ -3,12 +3,16 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
+import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
+import { runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "./_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
 import "./emit-coordinator-work-order.mjs"; // registers the coordinator role adapter that names the work order's target
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>
 The hand-back is accepted only with both matching receipts of the coordinator work order (ADR 2482, ADR 0274): the context receipt and the role template receipt of --execution, the identity the coordinator pulled. A missing receipt refuses with its name (receipt_missing, template_receipt_missing, template_receipt_mismatch, template_not_pinned) and a recovery that names the pull or the re-emission; a missing --execution refuses as execution_required. A work order that targets a pull request refuses a packet that names another pull request (execution_target_mismatch).
@@ -17,10 +21,61 @@ A verdictRefusal needs nextAction "fix_ci_failure".
 A pre-PR decision stop omits both pr and head and sets a non-empty status other than gate_round_end, fix_pass_end and gate_verdict_posted.
 Optional: status, and routineBoundaries (the gate-round and fix-pass ends this run already crossed; missing counts as 0). A round-boundary packet (status gate_round_end, fix_pass_end, gate_verdict_posted or none) with a routine nextAction refuses as routine_boundary below 3 routine boundaries.
 Optional: openQuestions, an array of {question, scope} where scope is one of ${OPERATOR_QUESTION_SCOPES.join(", ")}. A value that is not such an array, an empty question or an unlisted scope refuses as question_not_operator_scope; the coordinator answers any other question itself.
-Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope and routine_boundary]}, or {ok:false, error} for a usage error or unreadable packet.
+Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
+Every accepted packet writes one stderr line: \`handback: accepted nextAction=<nextAction> packet=<path>\`.
+Board: with queue.statusColumns.on_hold set in .devloops and a board configured, an accepted packet with nextAction await_final_human_approval or report_blocked, or with a non-empty openQuestions, moves the work-order target item from In Progress to that column (a PR target: its closing issue, else the PR). A card in another column stays. The move has a 20 s budget. A failed move writes one stderr line \`handback: board move of item <n> to "<column>" failed: <reason>\` and never changes stdout or the exit code.
 
 ${JQ_OUTPUT_USAGE}`;
+
+const PARK_NEXT_ACTIONS = ["await_final_human_approval", "report_blocked"];
+const BOARD_BUDGET_MS = 20000;
+
+/** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */
+async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
+  let item = target?.issue ?? target?.pr;
+  if (item == null) return;
+  let column;
+  let timer;
+  let failure;
+  try {
+    const root = resolveRepoRoot(cwd);
+    const { columnNames, error } = loadStateColumnMap(root);
+    if (error) {
+      // An unreadable config hides the configured name, so the line names the default.
+      column = "On hold";
+      throw new Error(`config read/parse error: ${error}`);
+    }
+    column = columnNames.on_hold;
+    if (!column || !loadBoardConfig(root).enabled) return;
+    assertGithubWriteStubbedInTestMode(runChild, "handback board move", { env });
+    // One deadline for the whole move: every gh child gets the time left, none starts after it.
+    const deadline = Date.now() + budgetMs;
+    const run = (command, args, childEnv, stdinText, opts) => {
+      if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
+      // remainingMs also bounds the gh throttle slot wait and the backoff sleep.
+      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, remainingMs: () => deadline - Date.now() });
+    };
+    const move = async () => {
+      const { repo } = target;
+      if (target.issue == null) {
+        const view = await run("gh", ["pr", "view", String(target.pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
+        if (view.code !== 0) throw new Error(view.stderr?.trim() || `gh exit code ${view.code}`);
+        item = selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr;
+      }
+      // expectedColumn: only a card that sits in In Progress is parked.
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS] });
+      return moved.skipped ? moved.reason : null;
+    };
+    const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
+    failure = await Promise.race([move(), expired]);
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (failure) stderr.write(`handback: board move of item ${item} to "${column}" failed: ${failure.replace(/\s+/gu, " ")}\n`);
+}
 
 /** Both receipts of the coordinator execution (the shared acceptance of the protocol), as a `{ ok }` or `{ ok: false, reason, recovery }` result. */
 async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
@@ -33,15 +88,19 @@ async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
   }
 }
 
-export async function runCli({ argv = process.argv.slice(2), stdout = process.stdout, stderr = process.stderr, verifyReceipts = verifyCoordinatorReceipts } = {}) {
+export async function runCli({ argv = process.argv.slice(2), stdout = process.stdout, stderr = process.stderr, verifyReceipts = verifyCoordinatorReceipts, cwd = process.cwd(), env = process.env, runChild, boardBudgetMs = BOARD_BUDGET_MS } = {}) {
   let result;
   let values = {};
+  let accepted = null;
   try {
     ({ values } = parseArgs({ args: argv, options: { packet: { type: "string" }, execution: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS } }));
     if (values.help) {
       stdout.write(`${USAGE}\n`);
       return 0;
     }
+    // A refused output filter exits before any read or board move.
+    const refused = preflightJqFilter(values.jq, { stderr }) ?? preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr });
+    if (refused !== undefined) return refused;
     if (!values.packet) {
       stderr.write(`${USAGE}\n`);
       result = { ok: false, error: "--packet is required" };
@@ -49,7 +108,7 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
       const packet = JSON.parse(await readFile(values.packet, "utf8"));
       result = validateCoordinatorHandback(packet);
       if (result.ok && !values.execution) {
-        result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with the identity of your coordinator work order pull" };
+        result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
       } else if (result.ok) {
         const check = await verifyReceipts(values.execution);
         if (!check.ok) result = { ok: false, refusal: check.reason, message: `the coordinator execution ${values.execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
@@ -57,12 +116,20 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
         else if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
           result = { ok: false, refusal: "execution_target_mismatch", message: `the coordinator execution ${values.execution} targets pull request ${check.target.pr}, but the packet names pull request ${packet.pr}`, recovery: `write the packet of the unit that ran ${values.execution}, or run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>\` with the identity of the coordinator work order that targeted pull request ${packet.pr}` };
         }
+        if (result.ok) accepted = { packet, target: check.target };
       }
     }
   } catch (err) {
     result = { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
   const code = emitResult(result, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
+  if (accepted) {
+    const { packet, target } = accepted;
+    stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${values.packet.replace(/[\r\n]+/gu, " ")}\n`);
+    if (PARK_NEXT_ACTIONS.includes(packet.nextAction) || packet.openQuestions?.length > 0) {
+      await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
+    }
+  }
   // A refused packet never exits 0, whatever the output flags select.
   return code === 0 && result.ok === false ? 1 : code;
 }

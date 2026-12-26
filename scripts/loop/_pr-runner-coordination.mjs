@@ -95,22 +95,19 @@ const coordinationRootCache = new Map();
 /**
  * Resolve the single stable coordination root for a checkout, independent of CWD.
  *
- * `git rev-parse --git-common-dir` yields the shared git dir that is identical for
- * a repo and all its linked worktrees, so its parent is the one main-checkout root
- * that a worktree runner and a repo-root detector both anchor to — eliminating the
- * split-copy false-stale stall where each read a different `.pi/runner-coordination`
- * file. Falls back to the canonicalized (realpath'd) `cwd` when git is
- * unavailable or the dir is not a checkout, so symlinked and realpath'd
- * spellings of the same non-git dir still converge on one coordination path.
+ * Walks up from `cwd` to the first `.git` entry and starts no git process. A
+ * `.git` directory marks the root. A `.git` file of a linked worktree points at
+ * `<main>/.git/worktrees/<name>`, so its root is the main checkout. A worktree
+ * runner and a repo-root detector then read one `.pi/runner-coordination` file,
+ * which prevents the split-copy false-stale stall. Without a `.git` entry the root
+ * is the canonicalized (realpath'd) `cwd`.
  *
- * `cwd` is realpath'd once at entry: git returns a relative `--git-common-dir` from
- * a main checkout but an already-realpath'd absolute one from a linked worktree, so
- * resolving against a symlinked cwd (e.g. macOS /tmp -> /private/tmp) would make the
- * two sides compute different roots for the same physical repo. Canonicalizing first
- * makes both sides converge, and doubles as the cache key so symlink-variant cwd
- * spellings share one cache entry. Cached per canonical cwd for the process.
+ * `cwd` is realpath'd once at entry: a linked worktree's `.git` file holds a
+ * realpath'd path, so a symlinked cwd (e.g. macOS /tmp -> /private/tmp) would
+ * give a second root for the same repo. The canonical path is also the cache key.
+ * Cached per canonical cwd for the process.
  */
-function resolveRepoCoordinationRoot(cwd) {
+export function resolveRepoCoordinationRoot(cwd) {
   let canonicalCwd = cwd;
   try {
     canonicalCwd = fs.realpathSync(cwd);
@@ -326,6 +323,18 @@ export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(
     state: normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr }),
   };
 }
+// The normalized target of one ownership call, spread into its refusals.
+function resolveRunnerTarget({ repo, pr, runId, filePath, cwd }) {
+  const normalizedRepo = normalizeRepoSlug(repo);
+  const normalizedPr = normalizePr(pr);
+  return {
+    repo: normalizedRepo,
+    pr: normalizedPr,
+    runId: normalizeRunId(runId),
+    filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
+  };
+}
+
 export async function claimRunnerOwnership({
   repo,
   pr,
@@ -338,9 +347,8 @@ export async function claimRunnerOwnership({
   expectPreviousClaim = null,
   maxAgeMs,
 } = {}) {
-  const normalizedRepo = normalizeRepoSlug(repo);
-  const normalizedPr = normalizePr(pr);
-  const normalizedRunId = normalizeRunId(runId);
+  const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
+  const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   // Normalized once, like every other run-id input: an absent, null or padded
   // expectation behaves like the rest of this module rather than refusing raw.
   const expectedPreviousRunId = normalizeRunId(expectPreviousRunId);
@@ -353,12 +361,9 @@ export async function claimRunnerOwnership({
     : normalizeClaimGeneration(expectPreviousClaim);
   if (normalizedRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: null,
       activeRun: null,
-      filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
       message: "Runner coordination claim requires a non-empty run id.",
     });
   }
@@ -371,12 +376,9 @@ export async function claimRunnerOwnership({
   // guards below.
   if (expectPreviousRunId !== null && expectPreviousRunId !== undefined && expectedPreviousRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
       message: "Runner coordination requires a non-empty expectPreviousRunId when one is supplied.",
     });
   }
@@ -386,16 +388,12 @@ export async function claimRunnerOwnership({
   // the caller never sent, so it refuses as malformed instead.
   if (expectPreviousClaim !== null && expectPreviousClaim !== undefined && !isClaimGeneration(expectPreviousClaim)) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
       message: "Runner coordination requires an expectPreviousClaim object carrying claimedAt and updatedAt when one is supplied.",
     });
   }
-  const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
   return withRunnerStateFileLock(resolvedPath, async () => {
     const raw = await loadRunnerStateFile(resolvedPath);
     const state = raw === null
@@ -452,12 +450,9 @@ export async function claimRunnerOwnership({
     }
     if (mode !== "takeover") {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: `PR ${normalizedRepo}#${normalizedPr} is already owned by run ${activeRun.runId}. Claim failed closed.${ownerVerdictSuffix(state, normalizedRepo, normalizedPr, normalizedRunId, { now, maxAgeMs })}`,
       });
@@ -467,12 +462,9 @@ export async function claimRunnerOwnership({
     // was not the one observed.
     if (expectedPreviousRunId !== null && activeRun.runId !== expectedPreviousRunId) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: `PR ${normalizedRepo}#${normalizedPr} is owned by ${activeRun.runId}, not the displaced run ${expectedPreviousRunId}. Takeover failed closed.`,
       });
@@ -485,12 +477,9 @@ export async function claimRunnerOwnership({
     if (expectedPreviousClaim !== null
       && (activeRun.claimedAt !== expectedPreviousClaim.claimedAt || activeRun.updatedAt !== expectedPreviousClaim.updatedAt)) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: `PR ${normalizedRepo}#${normalizedPr} is owned by a claim of run ${activeRun.runId} that changed after the stale read (claimed ${JSON.stringify(activeRun.claimedAt)}, updated ${JSON.stringify(activeRun.updatedAt)}). Takeover failed closed.`,
       });
@@ -552,18 +541,13 @@ export async function assertRunnerOwnership({
   now = new Date().toISOString(),
   maxAgeMs,
 } = {}) {
-  const normalizedRepo = normalizeRepoSlug(repo);
-  const normalizedPr = normalizePr(pr);
-  const normalizedRunId = normalizeRunId(runId);
-  const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
+  const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
+  const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: null,
       activeRun: null,
-      filePath: resolvedPath,
       message: "Runner coordination ownership check requires a non-empty run id.",
     });
   }
@@ -582,12 +566,9 @@ export async function assertRunnerOwnership({
       };
     }
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: resolvedPath,
       message: `PR ${normalizedRepo}#${normalizedPr} has no runner ownership record for async run ${normalizedRunId}.`,
     });
   }
@@ -607,12 +588,9 @@ export async function assertRunnerOwnership({
       };
     }
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: resolvedPath,
       message: `PR ${normalizedRepo}#${normalizedPr} has no active runner ownership record for async run ${normalizedRunId}.`,
     });
   }
@@ -630,12 +608,9 @@ export async function assertRunnerOwnership({
         // Ownership changed hands between the lockless read above and acquiring
         // the lock (a concurrent takeover) — don't write; report the new owner.
         return buildConflict({
+          ...target,
           error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-          repo: normalizedRepo,
-          pr: normalizedPr,
-          runId: normalizedRunId,
           activeRun: lockedState?.activeRun ?? null,
-          filePath: resolvedPath,
           exitSignals: lockedState?.exitSignals ?? [],
           message: lockedState?.activeRun?.runId
             ? `PR ${normalizedRepo}#${normalizedPr} is now owned by run ${lockedState.activeRun.runId}; run ${normalizedRunId} must stop.${ownerVerdictSuffix(lockedState, normalizedRepo, normalizedPr, normalizedRunId, { now, maxAgeMs })}`
@@ -665,16 +640,11 @@ export async function assertRunnerOwnership({
     });
   }
   return buildConflict({
+    ...target,
     error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-    repo: normalizedRepo,
-    pr: normalizedPr,
-    runId: normalizedRunId,
     activeRun: state.activeRun,
-    filePath: resolvedPath,
     exitSignals: state.exitSignals,
-    message: state.activeRun?.runId
-      ? `PR ${normalizedRepo}#${normalizedPr} is now owned by run ${state.activeRun.runId}; run ${normalizedRunId} must stop.${ownerVerdictSuffix(state, normalizedRepo, normalizedPr, normalizedRunId, { now, maxAgeMs })}`
-      : `PR ${normalizedRepo}#${normalizedPr} no longer has an active runner ownership record; run ${normalizedRunId} must stop.`,
+    message: `PR ${normalizedRepo}#${normalizedPr} is now owned by run ${state.activeRun.runId}; run ${normalizedRunId} must stop.${ownerVerdictSuffix(state, normalizedRepo, normalizedPr, normalizedRunId, { now, maxAgeMs })}`,
   });
 }
 /**
@@ -704,41 +674,30 @@ export async function recordWatchClaim({
   filePath = null,
   now = new Date().toISOString(),
 } = {}) {
-  const normalizedRepo = normalizeRepoSlug(repo);
-  const normalizedPr = normalizePr(pr);
-  const normalizedRunId = normalizeRunId(runId);
-  const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
+  const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
+  const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: null,
       activeRun: null,
-      filePath: resolvedPath,
       message: "Recording a watch claim requires a non-empty run id.",
     });
   }
   const normalizedHead = typeof head === "string" ? head.trim() : "";
   if (normalizedHead.length === 0) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.WATCH_HEAD_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: resolvedPath,
       message: "Recording a watch claim requires a non-empty head.",
     });
   }
   if (!WATCH_KINDS.includes(waitKind)) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.WATCH_KIND_INVALID,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
       activeRun: null,
-      filePath: resolvedPath,
       message: `Watch claim waitKind must be one of ${WATCH_KINDS.join(", ")}, got ${JSON.stringify(waitKind)}.`,
     });
   }
@@ -746,24 +705,18 @@ export async function recordWatchClaim({
     const raw = await loadRunnerStateFile(resolvedPath);
     if (raw === null) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun: null,
-        filePath: resolvedPath,
         message: `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} has no runner coordination record.`,
       });
     }
     const state = normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (state.activeRun === null || state.activeRun.runId !== normalizedRunId) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun: state.activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
           ? `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} is owned by ${state.activeRun.runId}, not ${normalizedRunId}.`
@@ -803,21 +756,16 @@ export async function releaseRunnerOwnership({
   filePath = null,
   now = new Date().toISOString(),
 } = {}) {
-  const normalizedRepo = normalizeRepoSlug(repo);
-  const normalizedPr = normalizePr(pr);
-  const normalizedRunId = normalizeRunId(runId);
+  const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
+  const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: null,
       activeRun: null,
-      filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
       message: "Runner coordination release requires a non-empty run id.",
     });
   }
-  const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
   return withRunnerStateFileLock(resolvedPath, async () => {
     const raw = await loadRunnerStateFile(resolvedPath);
     if (raw === null) {
@@ -835,12 +783,9 @@ export async function releaseRunnerOwnership({
     const state = normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (state.activeRun?.runId !== normalizedRunId) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun: state.activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
           ? `Cannot release PR ${normalizedRepo}#${normalizedPr}: active owner is ${state.activeRun.runId}, not ${normalizedRunId}.`
@@ -931,43 +876,32 @@ export async function recordExitSignalForRunner({
   now = new Date().toISOString(),
   requireActiveOwner = true,
 } = {}) {
-  const normalizedRepo = normalizeRepoSlug(repo);
-  const normalizedPr = normalizePr(pr);
-  const normalizedRunId = normalizeRunId(runId);
+  const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
+  const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
     return buildConflict({
+      ...target,
       error: RUNNER_OWNERSHIP_ERROR.RUN_ID_REQUIRED,
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: null,
       activeRun: null,
-      filePath: filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd),
       message: "Recording an exit signal requires a non-empty run id.",
     });
   }
-  const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
   return withRunnerStateFileLock(resolvedPath, async () => {
     const raw = await loadRunnerStateFile(resolvedPath);
     if (raw === null) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun: null,
-        filePath: resolvedPath,
         message: `Cannot record exit signal: PR ${normalizedRepo}#${normalizedPr} has no runner coordination record.`,
       });
     }
     const state = normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (requireActiveOwner && (state.activeRun === null || state.activeRun.runId !== normalizedRunId)) {
       return buildConflict({
+        ...target,
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
         activeRun: state.activeRun,
-        filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
           ? `Cannot record exit signal: PR ${normalizedRepo}#${normalizedPr} is owned by ${state.activeRun.runId}, not ${normalizedRunId}.`

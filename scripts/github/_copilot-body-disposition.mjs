@@ -25,6 +25,7 @@ import {
   COPILOT_DISPOSITION,
   isCopilotErrorReview,
 } from "@dev-loops/core/github/copilot-helpers";
+import { buildCopilotDispositionQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { isSanctionedCopilotReviewerLogin, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { createHash } from "node:crypto";
@@ -35,6 +36,7 @@ import path from "node:path";
 import { isCommitContainedByHead } from "./_commit-containment.mjs";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
@@ -216,6 +218,8 @@ export async function resolveCopilotBodyDisposition({ repo, pr, headSha, reviewI
 // The exact operator marker line for a review, and the angle-result-shaped
 // finding the judge adjudicates for a body-only Copilot review.
 const markerLineFor = (reviewId, headSha) => `<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
+// The ask-dialog question that posts that marker line (ADR 3300).
+const questionFor = (repo, pr, reviewId, headSha) => (reviewId ? buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) : null);
 export function buildJudgeFinding(review) {
   const text = typeof review?.body === "string" ? review.body.trim() : "";
   const firstLine = text.split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
@@ -307,13 +311,13 @@ export function reviewHasOwnThread(reviewThreads, reviewId) {
  * `dispositionRequired` names the exit when either flag is set: the review a
  * copilot-body-disposition record must name (`reviewId`, null for an
  * ambiguous tie that no record can clear), its commit, the reason, an optional
- * `reasonCode` and the nullable `markerLine`. It is null when neither flag is
+ * `reasonCode`, the nullable `markerLine` and the nullable ask-dialog `question`. It is null when neither flag is
  * set. Gate coordination reads it as a non-blocking advisory per
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE; the loop detector, request tool and merge
  * path still block on the flags. `judgeFinding` is the finding routed to the
  * judge, or null.
  *
- * @returns {Promise<{ copilotBodyFeedbackUnresolved: boolean, copilotPriorHeadBodyFeedbackUnresolved: boolean, bodyDisposition: object|null, dispositionRequired: { reviewId: string|null, reviewCommitSha: string|null, reason: string, reasonCode?: string, markerLine: string|null }|null, judgeFinding: object|null }>}
+ * @returns {Promise<{ copilotBodyFeedbackUnresolved: boolean, copilotPriorHeadBodyFeedbackUnresolved: boolean, bodyDisposition: object|null, dispositionRequired: { reviewId: string|null, reviewCommitSha: string|null, reason: string, reasonCode?: string, markerLine: string|null, question: string|null }|null, judgeFinding: object|null }>}
  */
 export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, reviewSummary, reviewThreads }, runtime = {}) {
   const settled = { copilotBodyFeedbackUnresolved: false, copilotPriorHeadBodyFeedbackUnresolved: false, bodyDisposition: null, dispositionRequired: null, judgeFinding: null };
@@ -348,6 +352,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
             : "two or more tied current-head Copilot reviews carry body feedback, so no single copilot-body-disposition record can clear it",
           ...(record.reasonCode ? { reasonCode: record.reasonCode, reason: record.reason } : {}),
           markerLine: currentReviewId ? markerLineFor(currentReviewId, headSha) : null,
+          question: questionFor(repo, pr, currentReviewId, headSha),
         },
         judgeFinding,
       };
@@ -366,6 +371,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
         reviewCommitSha,
         reason: "two or more tied latest Copilot reviews carry body-only feedback, so no single copilot-body-disposition record can clear it",
         markerLine: null,
+        question: null,
       },
       // Every tied blocking body reaches the judge: no marker can clear a tie.
       judgeFinding: { angle: COPILOT_BODY_ANGLE, findings: blockingReviews.flatMap((r) => buildJudgeFinding(r).findings) },
@@ -387,6 +393,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
         reason: "the latest Copilot review, on an earlier head, carries body-only feedback with no trusted copilot-body-disposition record",
         ...(record.reasonCode ? { reasonCode: record.reasonCode, reason: record.reason } : {}),
         markerLine: reviewId ? markerLineFor(reviewId, headSha) : null,
+        question: questionFor(repo, pr, reviewId, headSha),
       },
       judgeFinding: buildJudgeFinding(review),
     };
@@ -412,6 +419,38 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
 }
 
 /**
+ * The findings the judge disposes: the findings read, the pinned Copilot body cluster, then one cluster per pinned
+ * second-model finding (ADR 4177). A work order that pins neither leaves `findings` unchanged.
+ * A second-model finding carries its location in the summary and no `line`: it has no perAngle row, so no later round could close an inline thread of it.
+ */
+export async function withPinnedJudgeClusters(findings, order) {
+  const withBody = await withPinnedCopilotBodyCluster(findings, order);
+  const ids = order?.secondModelClusterIds;
+  if (!ids) return withBody;
+  const pinned = order.requiredReads?.find((read) => read?.kind === "second-model");
+  const refuse = (why) => new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
+  if (!pinned) throw refuse("the judge work order names secondModelClusterIds but pins no second-model read");
+  if (withBody.length !== ids[0]) throw refuse(`the findings input gives ${withBody.length} findings before the second-model clusters but the work order pinned them at ${ids[0]}`);
+  const bytes = await readFile(pinned.path).catch((error) => {
+    if (error?.code === "ENOENT") throw refuse(`${pinned.path} is gone`);
+    throw error;
+  });
+  if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw refuse(`${pinned.path} changed since the judge work order pinned it`);
+  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, line, summary, ...finding }, i) => ({
+    angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, summary: line === undefined ? summary : `${summary} (${finding.file}:${line})`, failingCase: trigger, clusterId: ids[i],
+  }))];
+}
+
+/**
+ * The severity of an act item before a failOpen promotion (ADR 0188), which the verdict raise reads. For a second-model
+ * finding it is the severity the judge set; `fallback` covers a finding with no input severity.
+ */
+export function severityBeforePromotion(input, judgeVerdict, fallback) {
+  if (input?.reportedSeverity === undefined) return input?.severity ?? fallback;
+  return normalizeSeverity(judgeVerdict.dispositions.find((d) => d?.index === input.clusterId)?.severity);
+}
+
+/**
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE: the verdict the ledger persists once the judge acted on the Copilot body cluster.
  * A `clean` fan-in verdict rises to `findings_present` when an acted Copilot finding has a blocking severity.
  * Shared by judge-pass and the findings-log writer so the two ledgers of one round carry one verdict.
@@ -421,10 +460,11 @@ export function raiseVerdictForActedCopilotBlock(verdict, actedCopilotSeverities
 }
 
 /**
- * Spec-authority covers the findings read only: drop a decision the judge keyed at the pinned Copilot body cluster
- * (the Copilot cluster keeps its relevance disposition). A work order with no pinned read leaves the verdict unchanged.
+ * Spec-authority covers the findings read only: drop a decision the judge keyed at an appended cluster, the pinned Copilot
+ * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
 export function withoutCopilotBodyDecision(verdict, order) {
-  if (!order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") || !Array.isArray(verdict?.decisions)) return verdict;
-  return { ...verdict, decisions: verdict.decisions.filter((d) => d?.index !== order.copilotBodyClusterId) };
+  const appended = [...(order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+  if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
+  return { ...verdict, decisions: verdict.decisions.filter((d) => !appended.includes(d?.index)) };
 }

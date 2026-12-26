@@ -177,6 +177,7 @@ test("issue 3868: a clean draft_gate marker with open gate threads names the sam
   assert.match(result.agentRemedy.summary, /judged findings log of this head for the draft_gate \(written by write-gate-findings-log with --judge-verdict\)/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
   assert.match(result.reason, /report blocked for an operator decision/);
+  assert.match(result.reason, /threads order/);
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
@@ -280,6 +281,7 @@ test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate
   assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
+  assert.match(result.reason, /the repost leaves open goes to the fixer in a threads order/);
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
@@ -4648,12 +4650,50 @@ function draftAt({ clean, ...extra }) {
   });
 }
 
-test("early surface: blocking tripwire and size budget stay advisory without clean draft evidence", () => {
+test("early surface: a tripwire block stops the next draft_gate round, combined with a size block, without clean draft evidence", () => {
   const result = draftAt({ clean: false, adrTripwire: ADR_BLOCK, sizeBudget: SIZE_BLOCK });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE]);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
   assert.equal(result.adrTripwire.outcome, "block");
   assert.deepEqual(result.adrTripwire.remedies, ADR_TRIPWIRE_REMEDIES);
   assert.equal(result.sizeBudget.outcome, "block");
+  assert.match(result.reason, /decision record/u);
+  assert.match(result.reason, /adr-tripwire:allow/u);
+});
+
+test("early surface: a tripwire block alone stops the next draft_gate round and names the recovery remedies", () => {
+  const result = draftAt({ clean: false, adrTripwire: ADR_BLOCK });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE]);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+  assert.match(result.reason, /decision record/u);
+  assert.match(result.reason, /adr-tripwire:allow/u);
+});
+
+test("early surface: a tripwire pass without clean draft evidence routes to run_draft_gate again", () => {
+  const result = draftAt({ clean: false, adrTripwire: { ...ADR_BLOCK, outcome: "pass", satisfiedBy: "decision_record", remedies: [] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+});
+
+test("early surface: a size budget block alone stays advisory without clean draft evidence", () => {
+  const result = draftAt({ clean: false, sizeBudget: SIZE_BLOCK });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.equal(result.sizeBudget.outcome, "block");
+});
+
+test("early surface: an unknown tripwire outcome alone stays advisory without clean draft evidence", () => {
+  const result = draftAt({ clean: false, adrTripwire: { outcome: "unknown", satisfiedBy: null, triggers: [], reasons: [], remedies: [] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.equal(result.adrTripwire.outcome, "unknown");
+});
+
+test("early surface: a tripwire block leaves every other draft route unchanged, for example wait_for_ci", () => {
+  const result = draftAt({ clean: false, adrTripwire: ADR_BLOCK, ciStatus: "pending" });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.equal(result.adrTripwire.outcome, "block");
 });
 
 test("early surface: tripwire block at the ready boundary resolves through the operator", () => {
@@ -5260,7 +5300,7 @@ test("#3373: the reply_resolve_review_threads reason names the routed clean-post
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
     assert.match(result.reason, /resolved by the close that the same-head clean gate verdict repost runs/);
     assert.match(result.reason, /disposed it act with a pr_body remedy after the PR-body edit is applied/);
-    assert.match(result.reason, /closed by the close of the next clean gate verdict post at a newer head/);
+    assert.match(result.reason, /closed by the close of the next clean gate verdict post after a new PR commit, and until then it goes to the fixer in a threads order/);
     assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close/);
     assert.doesNotMatch(result.reason, /close-gate-findings/);
   }

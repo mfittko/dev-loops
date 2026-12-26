@@ -572,16 +572,25 @@ function deriveCwd(bundle, options = {}) {
 export const WORKTREE_NAMESPACE = "tmp/worktrees/dev-loops";
 
 /**
- * Resolve the canonical, namespaced worktree path for an issue/PR. Sole source
- * of truth shared by create, provision, and cleanup. No branch suffix, so the
- * path is recomputable from the issue/PR number alone.
+ * Resolve the canonical, namespaced worktree path for an issue/PR or a slug.
+ * Sole source of truth shared by create, provision, and cleanup. No branch
+ * suffix, so the path is recomputable from the issue/PR number or slug alone.
  *
- * @param {{ repoRoot: string, kind: "issue"|"pr", number: number }} args
- * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<kind>-<number>`
+ * @param {{ repoRoot: string, kind?: "issue"|"pr", number?: number, slug?: string }} args
+ * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<slug or kind-number>`
  */
-export function resolveWorktreePath({ repoRoot, kind, number } = {}) {
+export function resolveWorktreePath({ repoRoot, kind, number, slug } = {}) {
   const root = trimmedOrNull(repoRoot);
   if (!root) throw new Error("resolveWorktreePath: repoRoot is required and must be a non-empty string");
+  if (slug !== undefined) {
+    // No "/" and no leading ".", so a slug cannot leave the namespace.
+    if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
+      const error = new Error(`resolveWorktreePath: invalid slug "${slug}"`);
+      error.recovery = "Rerun with a slug that matches ^[A-Za-z0-9][A-Za-z0-9._-]*$";
+      throw error;
+    }
+    return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, slug);
+  }
   const k = typeof kind === "string" ? kind.trim().toLowerCase() : "";
   if (k !== DEV_LOOP_TARGET_KIND.ISSUE && k !== DEV_LOOP_TARGET_KIND.PR) {
     throw new Error(`resolveWorktreePath: kind must be "issue" or "pr", got "${kind}"`);
@@ -1141,18 +1150,24 @@ export function validateHandoffEnvelope(envelope) {
     }
   }
 
+  // `keys()` includes the holes of a sparse list, so a hole counts as a bad entry.
+  const badIndices = (list, isValid) => [...list.keys()].filter((i) => !isValid(list[i]));
+  const requireEnum = (field, allowed) => {
+    const got = envelope[field];
+    if (got === undefined || got === null) {
+      errors.push({ field, reason: "must be present", got });
+    } else if (!allowed.includes(got)) {
+      errors.push({ field, reason: `must be one of: ${allowed.join(", ")}`, got });
+    }
+  };
+
   // ----- requiredReads -----
   if (!Array.isArray(envelope.requiredReads)) {
     errors.push({ field: "requiredReads", reason: "must be an array", got: envelope.requiredReads });
   } else if (envelope.requiredReads.length === 0) {
     warnings.push({ field: "requiredReads", reason: "array is empty — no files to load" });
   } else {
-    const bad = [];
-    for (let i = 0; i < envelope.requiredReads.length; i++) {
-      if (typeof envelope.requiredReads[i] !== "string" || !envelope.requiredReads[i].trim()) {
-        bad.push(i);
-      }
-    }
+    const bad = badIndices(envelope.requiredReads, (r) => typeof r === "string" && r.trim());
     if (bad.length > 0) {
       errors.push({
         field: "requiredReads",
@@ -1172,15 +1187,10 @@ export function validateHandoffEnvelope(envelope) {
       errors.push({ field: "acceptance.criteria", reason: "must not be empty", got: envelope.acceptance.criteria });
     } else {
       const VALID_SEVERITIES = ["required", "recommended"];
-      const bad = [];
-      for (let i = 0; i < envelope.acceptance.criteria.length; i++) {
-        const c = envelope.acceptance.criteria[i];
-        if (!c || typeof c !== "object" || typeof c.id !== "string" || !c.id.trim() ||
-            typeof c.must !== "string" || !c.must.trim() ||
-            typeof c.severity !== "string" || !VALID_SEVERITIES.includes(c.severity)) {
-          bad.push(i);
-        }
-      }
+      const bad = badIndices(envelope.acceptance.criteria, (c) =>
+        c && typeof c === "object" && typeof c.id === "string" && c.id.trim() &&
+        typeof c.must === "string" && c.must.trim() &&
+        typeof c.severity === "string" && VALID_SEVERITIES.includes(c.severity));
       if (bad.length > 0) {
         errors.push({
           field: "acceptance.criteria",
@@ -1195,12 +1205,7 @@ export function validateHandoffEnvelope(envelope) {
   if (!Array.isArray(envelope.stopRules)) {
     errors.push({ field: "stopRules", reason: "must be an array", got: envelope.stopRules });
   } else {
-    const bad = [];
-    for (let i = 0; i < envelope.stopRules.length; i++) {
-      if (typeof envelope.stopRules[i] !== "string") {
-        bad.push(i);
-      }
-    }
+    const bad = badIndices(envelope.stopRules, (r) => typeof r === "string");
     if (bad.length > 0) {
       errors.push({
         field: "stopRules",
@@ -1210,50 +1215,10 @@ export function validateHandoffEnvelope(envelope) {
     }
   }
 
-  // ----- executionMode (required field) -----
-  if (envelope.executionMode === undefined || envelope.executionMode === null) {
-    errors.push({
-      field: "executionMode",
-      reason: "must be present",
-      got: envelope.executionMode,
-    });
-  } else if (!VALID_EXECUTION_MODES.includes(envelope.executionMode)) {
-    errors.push({
-      field: "executionMode",
-      reason: `must be one of: ${VALID_EXECUTION_MODES.join(", ")}`,
-      got: envelope.executionMode,
-    });
-  }
-
-  // ----- asyncStartMode (required field) -----
-  if (envelope.asyncStartMode === undefined || envelope.asyncStartMode === null) {
-    errors.push({
-      field: "asyncStartMode",
-      reason: "must be present",
-      got: envelope.asyncStartMode,
-    });
-  } else if (!VALID_ASYNC_START_MODES.includes(envelope.asyncStartMode)) {
-    errors.push({
-      field: "asyncStartMode",
-      reason: `must be one of: ${VALID_ASYNC_START_MODES.join(", ")}`,
-      got: envelope.asyncStartMode,
-    });
-  }
-
-  // ----- asyncStartEffective (required field; the harness-resolved posture) -----
-  if (envelope.asyncStartEffective === undefined || envelope.asyncStartEffective === null) {
-    errors.push({
-      field: "asyncStartEffective",
-      reason: "must be present",
-      got: envelope.asyncStartEffective,
-    });
-  } else if (!VALID_ASYNC_START_MODES.includes(envelope.asyncStartEffective)) {
-    errors.push({
-      field: "asyncStartEffective",
-      reason: `must be one of: ${VALID_ASYNC_START_MODES.join(", ")}`,
-      got: envelope.asyncStartEffective,
-    });
-  }
+  // ----- required enum fields; asyncStartEffective is the harness-resolved posture -----
+  requireEnum("executionMode", VALID_EXECUTION_MODES);
+  requireEnum("asyncStartMode", VALID_ASYNC_START_MODES);
+  requireEnum("asyncStartEffective", VALID_ASYNC_START_MODES);
 
   // ----- retrospectiveFindings (optional, advisory) -----
   if (envelope.retrospectiveFindings !== undefined && envelope.retrospectiveFindings !== null) {

@@ -6,6 +6,8 @@ Accepted, 2026-12-20 ([issue 4137](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 4122](./4122-last-slice-pr-closes-and-files-deferral-follow-up.md) for decision 4 only: the bullets the follow-up step takes. [ADR 4242](./4242-merge-pr-follow-up-skips-operator-rejected-findings.md) stays in force. Every other decision of ADR 4122 stays in force.
 
+Amended by [ADR 4362](./4362-merge-pr-records-deferrals-on-the-release-issue.md): the Consequences recovery for a late record is to drop the bullet in the combined release retrospective.
+
 ## Context
 
 A gate finding that was deferred and then fixed before the merge stays listed as deferred. The follow-up step copies it into the follow-up issue as open work. The operator focus file of ADR 4242 is local to one PR's session and has no decision for a fixed finding, so a later closing slice PR files the bullet again. Matching later findings by fingerprint fails too: PR 4111 raised the same gap under new fingerprints.

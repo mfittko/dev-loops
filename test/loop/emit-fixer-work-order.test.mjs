@@ -23,6 +23,8 @@ import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
+import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
@@ -209,7 +211,7 @@ test("capture preserves genuine full delivery before replacement without grantin
     const tmp = path.join(root, "tmp");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(old.workOrder.outputRefs[0], '{ "genuine fixture report": true }\n');
-    const files = [old.planPath, old.promptPath, old.workOrder.outputRefs[0], pullReceiptPath(tmp, old.workOrderRef), executionIndexPath(tmp, old.executionIdentity)];
+    const files = [old.planPath, old.promptPath, old.workOrder.outputRefs[0], pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity), executionIndexPath(tmp, old.executionIdentity)];
     const before = await Promise.all(files.map((file) => readFile(file)));
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     git(wt, "commit", "-q", "--allow-empty", "-m", "next");
@@ -228,13 +230,13 @@ for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${fie
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
     const tmp = path.join(root, "tmp");
-    const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
+    const receiptPath = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
     const genuine = await readFile(receiptPath);
     const receipt = JSON.parse(genuine);
     const alternate = path.join(root, "alternate-receipts");
     const plan = { ...JSON.parse(await readFile(old.planPath)), [field]: field === "role" ? "reviewer" : alternate };
     if (field === "receiptTmpRoot") {
-      const alternatePath = pullReceiptPath(alternate, old.workOrderRef);
+      const alternatePath = pullReceiptPath(alternate, old.workOrderRef, old.executionIdentity);
       await mkdir(path.dirname(alternatePath), { recursive: true });
       await writeFile(alternatePath, genuine);
       receipt.workOrderDigest = "sha256:" + "0".repeat(64);
@@ -296,7 +298,7 @@ test("unpulled capture and equal archive reentry preserve bytes without inventin
     await writeFile(archive, bytes);
     await emit({ phase: "full" });
     assert.deepEqual(await readFile(archive), bytes);
-    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), old.workOrderRef)), false);
+    assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity)), false);
   });
 });
 
@@ -367,7 +369,7 @@ for (const changed of ["active", "source", "prompt", "report", "receipt", "direc
       await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
       await writeFile(old.workOrder.outputRefs[0], "report");
       const active = await readFile(old.planPath);
-      const file = { active: old.planPath, source: files.actList, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef) }[changed];
+      const file = { active: old.planPath, source: files.actList, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity) }[changed];
       await assert.rejects(emit({ phase: "full", fetchPr: async () => {
         if (changed.endsWith("-directory")) {
           const dir = path.join(root, "tmp", changed === "index-directory" ? "work-order-executions" : "work-order-receipts");
@@ -704,7 +706,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.doesNotMatch(text, /run no step below except step 4/);
       assert.match(text, /Post no thread reply and resolve no thread/);
       assert.match(text, /add a `declined` array to the handoff, one `\{ "id": "<id>", "reason": "<text>" \}` per declined item: the id is the thread id for a `threads` source and the fingerprint for an `act-list` source/);
-      assert.match(text, /4\. Only when CI is green, write the handoff/);
+      assert.match(text, /4\. When CI is green, write the handoff/);
       // The inlined GATE-EXEC-THREAD-DISPOSITION rule names the closing sweep's script; only the fixer's own steps must not.
       assert.doesNotMatch(text.split("\n## Rules\n")[0], /reply-resolve-review-thread/);
     }
@@ -726,7 +728,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.validation, undefined);
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
-      assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
+      assert.match(template, /In a dev-loops checkout, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
       assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
@@ -808,7 +810,7 @@ test("custom-root capture authenticates the canonical receipt and preserves the 
     const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(pulled.status, 0, pulled.stderr);
     assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
-    const receipt = pullReceiptPath(tmp, old.workOrderRef);
+    const receipt = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
     const original = await readFile(receipt);
     const active = await readFile(old.planPath);
     const index = await readFile(executionIndexPath(custom, old.executionIdentity));
@@ -841,7 +843,7 @@ for (const alias of ["tmp", "var"]) test.skipIf(process.platform !== "darwin")(`
       const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
       assert.equal(pulled.status, 0, pulled.stderr);
       assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
-      const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef), executionIndexPath(custom, old.executionIdentity)];
+      const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity), executionIndexPath(custom, old.executionIdentity)];
       const before = await Promise.all(preserved.map((file) => readFile(file)));
       assert.equal(JSON.parse(before[2]).subject.planPath, old.planPath);
       await emit({ phase: "full", tmpRoot: custom });
@@ -873,6 +875,44 @@ async function writeCurrentLog(tmpRoot, head, findings = []) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
 }
+
+test("issue 3056: a threads emission pins a copy without the thread of a pending finding", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const held = { severity: "medium", angle: "correctness", summary: "undecidable row", pendingHumanDecision: true, judgeDisposition: "act" };
+    await writeCurrentLog(path.join(root, "tmp"), head, [held]);
+    const marker = `<!-- dev-loops:finding ${fingerprintFinding(held)} severity=medium angle=correctness round=1 -->`;
+    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [...THREADS.threads, { ...THREADS.threads[0], threadId: "T2", bodies: [marker] }] }));
+    const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
+    const read = unit.workOrder.requiredReads.find((r) => r.kind === "threads");
+    assert.equal(path.basename(read.path), "threads-decidable.json");
+    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).threads.map((t) => t.threadId), ["T1"]);
+  });
+});
+
+test("issue 3056: the judge-pass --out list of a partial spec-decision round emits a fixer order without the escalated cluster", async () => {
+  await withFixture(async ({ head, files, emit }) => {
+    await withTempDir(async (dir) => {
+      const spec = { acceptanceCriteria: ["Fix the finding"], definitionOfDone: ["Verdicts are valid"], nonGoals: ["No new schema"] };
+      const specDigest = computeSpecDigest(spec);
+      const contentDigest = computeContentDigest("reviewed-impl");
+      const pinned = { specDigest, headSha: head, contentDigest, checkedCriteria: specCriterionIds(spec), rationale: "why" };
+      const summaries = ["null deref", "undecidable row", "missing guard"];
+      const write = (name, value) => writeFile(path.join(dir, name), JSON.stringify(value));
+      await write("ledger.json", { overallVerdict: "findings_present", findings: summaries.map((summary, i) => ({ severity: "medium", angle: "correctness", summary, files: [`src/${i}.mjs`] })) });
+      await write("judge-verdict.json", { headSha: head, scopeDrift: { verdict: "within_scope", rationale: "ok", driftedAreas: [] }, dispositions: summaries.map((_, index) => ({ index, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in scope" })) });
+      await write("spec.json", spec);
+      await write("spec-authority.json", { specDigest, headSha: head, contentDigest, decisions: summaries.map((_, index) => ({ ...pinned, index, ...(index === 1 ? { outcome: "spec_cannot_decide" } : { outcome: "valid_compliant", authorizedRemediation: "x", defectClass: "c", siteQuery: "q" }) })) });
+      const passed = await deliveredJudgePassCli({ repo: REPO, pr: String(PR), gate: "draft_gate", headSha: head, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest, specAuthorityVerdict: "./spec-authority.json", tmpRoot: "./ledger-root", out: files.actList }, { repoRoot: dir });
+      assert.equal(passed.ok, true);
+      const unit = await emit();
+      assert.equal(unit.workOrder.source, "act-list");
+      const order = await readFile(unit.planPath, "utf8") + await readFile(unit.promptPath, "utf8") + await readFile(unit.workOrder.requiredReads[0].path, "utf8");
+      assert.match(order, /null deref/);
+      assert.match(order, /missing guard/);
+      assert.doesNotMatch(order, /undecidable row/);
+    }, { prefix: "dev-loops-fixer-judge-" });
+  });
+});
 
 // Issue 3437 (PR 3433 shape): the emitter and gate-coordination read one cap resolver, so they agree on whether a head is in the cap round.
 test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitter skips the missing-ledger refusal for the unposted round; 4 closed rounds are the cap round", async () => {
@@ -1070,7 +1110,7 @@ test("AC4: the review source refuses an unknown review, a wrong state, an empty 
   await withFixture(async ({ head, emit }) => {
     const refuses = (reviews, pattern, over = {}) => assert.rejects(emitReview(emit, reviews, over), pattern);
     await refuses([reviewFor(head)], /no review of o\/r#7 has node id PRR_NOPE/, { reviewId: "PRR_NOPE" });
-    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}`));
+    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}.*pass the node id of a CHANGES_REQUESTED or COMMENTED review, or use --threads-file`));
     await refuses([reviewFor(head, { body: "  \n" })], /empty body/);
     await refuses([reviewFor(head, { user: { login: "dependabot[bot]", type: "Bot" } })], /by the bot dependabot\[bot\]/);
     for (const login of ["copilot-helper[bot]", "copilot-swe-agent[bot]"]) await refuses([copilotReviewFor(head, { user: { login, type: "Bot" } })], /by the bot copilot-/);
@@ -1329,7 +1369,7 @@ test("F3: the pull writes a fixer receipt under the main checkout", async () => 
   await withFixture(async ({ root, wt, head, emit }) => {
     const unit = await emit();
     assert.equal(pull(unit, wt).status, 0);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.role, "fixer");
     assert.deepEqual(receipt.subject, { repo: REPO, pr: PR, headSha: head, branch: "issue-1", phase: "full", planPath: unit.planPath });
   });
@@ -1343,14 +1383,14 @@ test("F3: the short pull line binds the grant, pulls the same bytes and writes t
     const result = spawnSync("node", [PULL, unit.executionIdentity], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"));
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     const { role, executionIdentity, workOrderRef, workOrderDigest, materializationHash } = receipt;
     assert.deepEqual(
       { role, executionIdentity, workOrderRef, workOrderDigest, materializationHash },
       { role: "fixer", executionIdentity: unit.executionIdentity, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, materializationHash: unit.materializationHash },
     );
     assert.equal(pull(unit, wt).status, 0);
-    const longReceipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const longReceipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.deepEqual({ ...longReceipt, pulledAt: undefined }, { ...receipt, pulledAt: undefined });
     const target = path.join(wt, "src", "x.mjs");
     await mkdir(path.dirname(target), { recursive: true });
@@ -1410,7 +1450,7 @@ test("F3: a threads-sourced work order pulls, and a rewritten threads file is st
   await withFixture(async ({ root, wt, files, emit }) => {
     const unit = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads });
     assert.equal(pull(unit, wt).status, 0);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.role, "fixer");
     const target = path.join(wt, "src", "x.mjs");
     assert.equal(hook(wt, target), "allow");
@@ -1522,7 +1562,7 @@ for (const source of ["act-list", "threads"]) test(`complete ${source} pulls del
     assert.ok(active.includes("`git push origin HEAD`"));
     assert.ok(result.stdout.includes(`"candidateHead": "${unit.workOrder.candidateHead}"`), "the context carries the candidate head");
     assert.match(active, /2\. Confirm the remote head equals the pushed commit/);
-    assert.match(active, /4\. Only when CI is green, write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
+    assert.match(active, /4\. When CI is green, write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
     assert.doesNotMatch(active, /reply-resolve-review-thread/);
     assert.ok(result.stdout.endsWith(`${JSON.stringify(unit.workOrder, null, 2)}\n\x60\x60\x60\n`));
     assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "allow");
@@ -1600,7 +1640,7 @@ test("F5: the write hook denies without a pull, with a foreign or superseded rec
     assert.equal(hook(wt, target), "deny");
     const unit = await emit();
     assert.equal(hook(wt, target), "deny", "an emitted but unpulled work order grants nothing");
-    const foreign = pullReceiptPath(path.join(root, "tmp"), "review:o/r#7:x");
+    const foreign = pullReceiptPath(path.join(root, "tmp"), "review:o/r#7:x", unit.executionIdentity);
     await mkdir(path.dirname(foreign), { recursive: true });
     await writeFile(foreign, JSON.stringify({ role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, subject: { planPath: unit.planPath } }));
     assert.equal(hook(wt, target), "deny", "a review receipt grants nothing");
@@ -1629,7 +1669,7 @@ test("F5: a cwd in another repo cannot make an in-repo target look like scratch;
     assert.equal(pull(unit, wt).status, 0);
     assert.equal(hook(wt, path.join(wt, "src", "x.mjs"), AGENT, foreign), "allow", "the grant resolves in the real repo");
     assert.equal(hook(other, path.join(wt, "src", "x.mjs")), "allow");
-    const receiptPath = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receiptPath = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity);
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     const movedPlan = path.join(root, "tmp", "src", "plan.json");
     await writeFile(movedPlan, await readFile(unit.planPath));
@@ -1696,7 +1736,7 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
       assert.match(denyReason(wt, target), /only the outputRef stays writable/);
       assert.match(denyReason(wt, target), /stop: escalate; FIXER_MUTATION_BOUNDARY/);
       assert.equal(hook(wt, output), "allow", `${why}: the outputRef stays writable`);
-      for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)]) {
+      for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity)]) {
         assert.equal(hook(wt, other), "deny", `${why}: ${other} stays refused`);
       }
     };
@@ -1860,7 +1900,7 @@ test("F5: bound receipt plan failures grant nothing and name each drop reason", 
     const output = unit.workOrder.outputRefs[0];
     assert.equal(hook(wt, target), "allow");
     assert.equal(hook(wt, output), "allow");
-    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity);
     const receiptBytes = await readFile(receiptFile);
     const plan = await readFile(unit.planPath, "utf8");
     await corrupt({ unit, receiptFile, receipt: JSON.parse(receiptBytes), plan });
@@ -1885,7 +1925,7 @@ test("F7: an ordinary full emission pulls, keeps delivery and refuses missing ma
     const pulled = pull(unit, wt);
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
+    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.subject.planPath, unit.planPath);
     assert.equal(receipt.workOrderDigest, workOrderDigest(unit.workOrder));
     assert.equal(hook(wt, path.join(wt, "src", "fix.mjs")), "allow");
@@ -2236,7 +2276,7 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
 });
 
 test("operator focus: an item binds by fingerprint on an act list; a threads source carries only a round", async () => {
-  await withFixture(async ({ root, files, emit }) => {
+  await withFixture(async ({ root, head, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, decision: "pick B" }] }));
     const act = await emit({ operatorFocusFile: focusFile });
@@ -2245,12 +2285,23 @@ test("operator focus: an item binds by fingerprint on an act list; a threads sou
     const threads = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
     assert.equal(threads.workOrder.operatorFocus.round, "check the null guard");
     assert.ok(typeof threads.workOrder.operatorFocusDigest === "string");
+    const reviewBody = await emitReview(emit, [reviewFor(head)], { operatorFocusFile: focusFile });
+    assert.equal(reviewBody.workOrder.operatorFocus.round, "check the null guard");
     // Accepted form: an empty items array is absent, as normalizeOperatorFocus reads it.
     await writeFile(focusFile, JSON.stringify({ round: "x", items: [] }));
     const emptyItems = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
     assert.equal(emptyItems.workOrder.operatorFocus.round, "x");
     // Rejected form: a bound item on a threads source.
     await writeFile(focusFile, JSON.stringify({ round: "x", items: [{ fingerprint: ACT_REF, decision: "defer" }] }));
+    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /bind by fingerprint on an --act-list-file source/);
+    // A thread-id item is the judge pass's operator disposition: dropped, never pinned. declinedThreadIds counts too.
+    await writeFile(files.threads, JSON.stringify({ ...JSON.parse(await readFile(files.threads, "utf8")), declinedThreadIds: ["T_declined"] }));
+    const [first] = JSON.parse(await readFile(files.threads, "utf8")).threads;
+    const threadItems = [{ fingerprint: first.threadId, decision: "act" }, { fingerprint: "T_declined", decision: "reject: no" }];
+    await writeFile(focusFile, JSON.stringify({ items: threadItems }));
+    const dropped = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
+    assert.ok(!("operatorFocus" in dropped.workOrder));
+    await writeFile(focusFile, JSON.stringify({ items: [...threadItems, { fingerprint: "T_unknown", decision: "defer" }] }));
     await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /bind by fingerprint on an --act-list-file source/);
     await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", decision: "x" }] }));
     await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /unknown field\(s\) threadId/);
@@ -2291,7 +2342,7 @@ test("operator focus CLI: a refusing focus file exits 1 with ok false and a GATE
   await withFixture(async ({ root, wt, head, files }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "nope", decision: "x" }] }));
-    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchReview: async () => [] });
     const body = JSON.parse(stdout);
     assert.equal(code, 1);
     assert.equal(body.ok, false);
@@ -2331,7 +2382,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     const template = await templateOf(workOrder);
     assert.match(template, /git ls-remote origin/);
     assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540 --no-claim`/);
-    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
+    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, step 3 ends in `ci_pending`\./);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
     assert.doesNotMatch(template, /retry the original command/);
@@ -2346,7 +2397,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.ok(template.includes("If only `verify` failed, skip the retry and hand back `ci_failed` with the unchanged head and no success artifact."));
     assert.ok(template.includes('If `build (24)` and `verify` fail, pass only `--job "build (24)"`.'));
     assert.match(template, /If there is no change because the scoped act list is empty or every item was declined[^\n]*`ci_failed`[^\n]*Write no success artifact/);
-    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back with no success artifact/);
+    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back so the coordinator can join on the completion notification\. `ci_failed` and `ci_unknown` write no success artifact\./);
     assert.match(template, /Omit coauthor trailers/);
     assert.match(template, /check-refusal-recovery\.test\.mjs/);
     assert.match(template, /`node <emitting-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the emitting-root prefix");
@@ -2476,7 +2527,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.match(text, /CI failure orders report only `\{ headSha \}`/);
     assert.match(text, /Apply `GATE-EXEC-REMEDIATION-SITE-QUERY` under Rules/);
     assert.match(text, /### GATE-EXEC-REMEDIATION-SITE-QUERY\n/);
-    assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
+    assert.match(text, /The CI artifact is the step 4 handoff/);
     assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
@@ -2598,6 +2649,23 @@ const noWrite = async (unit) => {
   assert.equal(existsSync(path.join(path.dirname(unit.planPath), unit.executionIdentity, "original-fixer-emit-plan.json")), false);
 };
 
+test("a step 3 ci_pending writes the pending handoff in the gate-fix, ci-failure and completion-only templates, and none in review-body", async () => {
+  const pending = /When step 3 ends in `ci_pending` \(a `timeout` with no `reissue`, `stuck`, `changed` or a wait error\), write the same handoff with one more field, `"ciState": "pending"`, and then hand back `ci_pending`\. `headSha` is the confirmed SHA\. `declined` and `siteCoverage` are the same as in a green handoff\. A green handoff has no `ciState`\. On `ci_failed` or `ci_unknown`, write no file\./;
+  for (const route of ["THREAD", "CI", "completion-only"]) {
+    await withFixture(async (fx) => {
+      let unit = await pulledFull(fx, route === "CI" ? "CI" : "THREAD");
+      if (route === "completion-only") unit = await reenter(fx, "THREAD");
+      const template = await templateOf(unit.workOrder);
+      assert.match(template, pending, route);
+      assert.match(/^3\. Run `[^`]*wait-pr-checks[^\n]*/m.exec(template)[0], /when the checks cannot be read\)\. When step 4 of your order defines a pending handoff, write that handoff before you hand back `ci_pending`\./, route);
+      assert.doesNotMatch(template, /without a success artifact|only when CI is green|write that head only on green|The CI artifact contains only/i, route);
+      const reviewBody = filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), ["mode:review-body"]);
+      assert.match(reviewBody, /4\. Only when CI is green, write `\{ headSha/);
+      assert.doesNotMatch(reviewBody.split("\n## Rules\n")[0], /ciState/);
+    });
+  }
+});
+
 test("issue 2787 C14: a retired gate round refuses --completion-only with no write", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
@@ -2682,7 +2750,7 @@ test("issue 2787 C14: a report that predates the pull qualifies and a report tha
     const old = await pulledFull(fx, "THREAD");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(old.workOrder.outputRefs[0], "{}\n");
-    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull/);
+    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull; join it with [^\n]*gate wait-for-units --artifact \S*fixer-disposition\.json'? --after \S+ instead/);
     await noWrite(old);
     const past = new Date(Date.now() - 3_600_000);
     utimesSync(old.workOrder.outputRefs[0], past, past);
@@ -2929,7 +2997,7 @@ for (const route of ["THREAD", "CI"]) for (const [drift, expected] of [["source"
       if (drift === "tree") await writeFile(path.join(fx.wt, "dirty.txt"), "x");
       if (drift === "branch") over = { fetchPr: async () => ({ headRefName: "other", headRefOid: fx.head }) };
       if (drift === "head") over = { fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }) };
-      if (drift === "receipt") await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+      if (drift === "receipt") await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef, old.executionIdentity));
       if (drift === "plan") await writeFile(old.planPath, JSON.stringify({ ...JSON.parse(plan), workOrderDigest: "0".repeat(64) }));
       const before = await readFile(old.planPath);
       await assert.rejects(reenter(fx, route, over), expected);
@@ -3080,7 +3148,7 @@ test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }, { fingerprint: rejectedFp, decision: "Fix it in this PR" }] }));
     const unit = await fx.emit({ ...over, operatorFocusFile: focusFile });
     assert.equal(unit.workOrder.source, "act-list");
-    // The real pinExtendedActList reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
+    // The real pinSourceCopy reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
     const read = unit.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.equal(path.basename(read.path), "act-list-focus.json");
     const pinned = await readFile(read.path);
@@ -3181,10 +3249,10 @@ async function makePreS1(old, root, receiptOver = {}) {
   await writeFile(old.promptPath, prompt);
   await writeFile(old.planPath, JSON.stringify({ ...plan, workOrder, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt) }));
   const tmp = path.join(root, "tmp");
-  const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
+  const receiptPath = pullReceiptPath(tmp, old.workOrderRef, old.executionIdentity);
   const { templateDigest: _digest, ...receipt } = JSON.parse(await readFile(receiptPath));
   await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt), ...receiptOver }));
-  await rm(templateReceiptPath(tmp, old.workOrderRef), { force: true });
+  await rm(templateReceiptPath(tmp, old.workOrderRef, old.executionIdentity), { force: true });
   return readFile(old.planPath);
 }
 
@@ -3215,7 +3283,7 @@ test("issue 3981: a plan that pins a role template still needs its template rece
   await withFixture(async ({ root, emit }) => {
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
-    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: template_receipt_missing/);
     assert.deepEqual(await readFile(old.planPath), bytes);
@@ -3246,7 +3314,7 @@ test("issue 3983: --completion-only refuses a pin-less plan whose receipt carrie
 test("issue 3983: --completion-only on a plan that pins a role template needs its template receipt and names the operator recovery", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
-    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     const live = fx.tip();
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", live, "--phase", "full", "--completion-only", "--act-list-file", fx.files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(fx.root, "tmp")], { cwd: fx.wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
@@ -3263,7 +3331,7 @@ test("issue 3981: a refused original receipt names the operator recovery, and fo
   await withFixture(async ({ root, wt, head, files, emit }) => {
     const old = await emit({ phase: "full" });
     assert.equal((await pullLocal(old, root)).status, 0);
-    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef, old.executionIdentity));
     const bytes = await readFile(old.planPath);
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });

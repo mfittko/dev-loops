@@ -285,7 +285,7 @@ test("missing script argument: exit 2", () => {
   }
 });
 
-const PATH_RECOVERY = "pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package";
+const PATH_RECOVERY = "pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package; run a script of another repository through its package script or test runner";
 
 // Path-escape guard: `rel` (argv[2]) is untrusted wrapper-caller input joined against
 // `resolvedRoot`. An absolute `rel` outside the installed package and every honored checkout, or a

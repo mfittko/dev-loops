@@ -68,6 +68,7 @@ test("a finding_conflicts finding judged act lands in the ledger as reject", asy
     const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
     assert.deepEqual(findings.map((f) => f.judgeDisposition), ["reject", "act"]);
     assert.match(findings[0].judgeRationale, /^spec-authority finding_conflicts: rejected against the spec \(was relevance-act\)/);
+    assert.match(findings[0].judgeReason, /^finding_conflicts /);
     assert.equal(composeReviewVerdict("clean", [findings[0]]), "clean");
   });
 });
@@ -146,11 +147,45 @@ test("a mismatched or invalid sibling spec-authority verdict fails closed and wr
   }
 });
 
-test("a spec_cannot_decide sibling verdict fails closed at the human-spec-decision state and writes no ledger", async () => {
+test("a spec_cannot_decide sibling decision lands as a pending open act item and the clean verdict persists as findings_present (issue 3056)", async () => {
   const siblingVerdict = { ...VERDICT, decisions: [VERDICT.decisions[0], decision(1, "spec_cannot_decide")] };
   await withCase({ siblingVerdict }, async ({ run, ledgerPath }) => {
-    await assert.rejects(run(), /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: .* finding index\(es\) 1;/);
-    await assert.rejects(access(ledgerPath));
+    await run();
+    const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
+    assert.equal(ledger.verdict, "findings_present");
+    assert.equal(ledger.findings[1].pendingHumanDecision, true);
+    assert.match(ledger.findings[1].judgeRationale, /^spec-authority spec_cannot_decide: pending human spec decision — relevant$/);
+    assert.deepEqual(listOpenActItems(ledger.findings), [ledger.findings[1]]);
+  });
+});
+
+test("a --rejudge-same-round write adds remedyKind pr_body beside a pending item and keeps its mark (issue 3056)", async () => {
+  const siblingVerdict = { ...VERDICT, decisions: [decision(0, "valid_compliant", { authorizedRemediation: "fix it", defectClass: "c", siteQuery: "q" }), decision(1, "spec_cannot_decide")] };
+  await withCase({ siblingVerdict }, async ({ run, ledgerPath, tmpDir }) => {
+    await run();
+    const [decidable, pending] = JSON.parse(await readFile(ledgerPath, "utf8")).findings;
+    await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: HEAD, verdict: "findings_present",
+      findings: JSON.stringify([{ ...decidable, remedyKind: "pr_body" }, pending]),
+      rejudgeSameRound: true, tmpRoot: tmpDir,
+    });
+    const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
+    assert.deepEqual(findings.map((f) => [f.remedyKind, f.pendingHumanDecision]), [["pr_body", undefined], [undefined, true]]);
+  });
+});
+
+test("a judged write drops an input pending mark that the new spec-authority verdict does not repeat (issue 3056)", async () => {
+  await withCase({ siblingVerdict: VERDICT }, async ({ ledgerPath, tmpDir }) => {
+    await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: HEAD, verdict: "clean",
+      findings: JSON.stringify([
+        { severity: "low", angle: "scope", summary: "conflicts with the spec" },
+        { severity: "low", angle: "docs", summary: "valid gap", pendingHumanDecision: true },
+      ]),
+      judgeVerdict: path.join(tmpDir, "judge-verdict.json"), specAuthority: path.join(tmpDir, "identity.json"), tmpRoot: tmpDir,
+    });
+    const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
+    assert.equal(findings[1].pendingHumanDecision, undefined);
   });
 });
 
@@ -298,10 +333,19 @@ for (const [label, head] of [["another head", OTHER_HEAD], ["its own head", HEAD
     }
   });
 
-  test(`an open human-decision record at ${label} refuses a judged round and writes no log (issue 4171)`, async () => {
-    await withCase({ siblingVerdict: VERDICT }, async ({ run, tmpDir }) => {
+  test(`an open human-decision record at ${label} refuses a judged round whose open act items are all pending and writes no log (issue 4171)`, async () => {
+    const siblingVerdict = { ...VERDICT, decisions: [decision(0, "spec_cannot_decide"), decision(1, "spec_cannot_decide")] };
+    await withCase({ siblingVerdict }, async ({ run, tmpDir }) => {
       await writeRecord(tmpDir, { headSha: head });
       await assertRefused(run(), tmpDir, { recordGate: "pre_approval_gate", recordHead: head });
+    });
+  });
+
+  test(`an open human-decision record at ${label} lets a judged round with a decidable act item write its log (issue 3056)`, async () => {
+    await withCase({ siblingVerdict: VERDICT }, async ({ run, tmpDir, ledgerPath }) => {
+      await writeRecord(tmpDir, { headSha: head });
+      await run();
+      assert.equal(JSON.parse(await readFile(ledgerPath, "utf8")).verdict, "findings_present");
     });
   });
 }

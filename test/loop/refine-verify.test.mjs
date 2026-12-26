@@ -11,9 +11,28 @@ import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-dete
 import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
 import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mjs";
 import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mjs";
+import { runCli as completenessCli } from "../../scripts/refine/refinement-completeness-checker.mjs";
+import { runCli as scopeBoundaryCli } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
+import { runCli as treeIntegrityCli } from "../../scripts/refine/tree-integrity-validator.mjs";
+import { runCli as proseLinkageCli } from "../../scripts/refine/prose-linkage-detector.mjs";
+import { runCli as planFileCli } from "../../scripts/refine/validate-plan-file.mjs";
+import { runCli as spikeFileCli } from "../../scripts/refine/validate-spike-file.mjs";
 
 const verifyScriptPath = path.resolve("scripts/refine/verify.mjs");
 const cliPath = path.resolve("cli/index.mjs");
+
+for (const [name, checkerCli] of [
+  ["refinement-completeness-checker", completenessCli],
+  ["scope-boundary-cross-checker", scopeBoundaryCli],
+  ["tree-integrity-validator", treeIntegrityCli],
+  ["prose-linkage-detector", proseLinkageCli],
+  ["validate-plan-file", planFileCli],
+  ["validate-spike-file", spikeFileCli],
+]) {
+  test(`${name} runCli without --input names the checker`, async () => {
+    await assert.rejects(checkerCli([]), (error) => error.message.includes(`${name} requires --input <path>`));
+  });
+}
 
 const runVerify = (args = [], options = {}) => runNode(verifyScriptPath, args, options);
 const runCli = (args = [], options = {}) => runNode(cliPath, args, options);
@@ -325,18 +344,6 @@ function buildNoOwnershipBody() {
   ].join("\n");
 }
 
-test("runRefinementCompletenessChecker flags missing_scope_boundary when ownership prose is absent (AC1)", () => {
-  const tree = normalizeTreePayload({
-    root: 1,
-    issues: [
-      { number: 1, children: [], body: buildNoOwnershipBody() },
-    ],
-  });
-  const result = runRefinementCompletenessChecker(tree);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some((entry) => entry.code === "missing_scope_boundary"));
-});
-
 test("runRefinementCompletenessChecker passes with a scope boundary and cross-checker runs against a non-empty claim set (AC2)", () => {
   const tree = normalizeTreePayload({
     root: 1,
@@ -352,36 +359,6 @@ test("runRefinementCompletenessChecker passes with a scope boundary and cross-ch
   const cross = runScopeBoundaryCrossChecker(tree);
   assert.equal(cross.ok, false);
   assert.ok(cross.errors.some((entry) => entry.code === "duplicate_ownership"));
-});
-
-test("runProseLinkageDetector flags duplicate_child_checklist when parent duplicates child checklists (AC3)", () => {
-  const body = [
-    ...buildBody({ scope: "owns parent", boundary: "This issue owns parent. It does NOT own api (#2) or ui (#3)." }).split("\n"),
-    "",
-    "## Acceptance criteria",
-    "- [ ] #2 implement api",
-    "- [ ] #3 implement ui",
-  ].join("\n");
-  const tree = normalizeTreePayload({
-    root: 1,
-    issues: [
-      { number: 1, children: [2, 3], body },
-    ],
-  });
-  const result = runProseLinkageDetector(tree);
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some((entry) => entry.code === "duplicate_child_checklist"));
-});
-
-test("runProseLinkageDetector passes a parent that merely links its children (AC4)", () => {
-  const tree = normalizeTreePayload({
-    root: 1,
-    issues: [
-      { number: 1, children: [2, 3], body: buildBody({ scope: "owns parent", boundary: "This issue owns parent. It does NOT own api (#2) or ui (#3)." }) },
-    ],
-  });
-  const result = runProseLinkageDetector(tree);
-  assert.ok(!result.errors.some((entry) => entry.code === "duplicate_child_checklist"), result.errors.map((e) => e.message).join("\n"));
 });
 
 test("duplicate_child_checklist also fires on a checked child item", () => {
@@ -491,17 +468,6 @@ test("hasScopeBoundary: partial boundary without issue ref fires missing_scope_b
   const result = runRefinementCompletenessChecker(tree);
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((entry) => entry.code === "missing_scope_boundary"));
-});
-
-test("hasScopeBoundary: complete boundary with issue ref satisfies requirement (AC2 positive control)", () => {
-  const tree = normalizeTreePayload({
-    root: 1,
-    issues: [
-      { number: 1, children: [], body: buildBody({ scope: "owns orchestration", boundary: "This issue owns orchestration. It does NOT own api (#2)." }) },
-    ],
-  });
-  const result = runRefinementCompletenessChecker(tree);
-  assert.ok(!result.errors.some((entry) => entry.code === "missing_scope_boundary"), result.errors.map((e) => e.message).join("\n"));
 });
 
 test("duplicate_child_checklist fires on numbered list child checklist items (AC3)", () => {

@@ -7,7 +7,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { listRestPrReviews } from "./_gate-finding-surface.mjs";
@@ -25,6 +25,7 @@ import {
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_KIND,
   isDeltaBodyItem,
+  isLowOnlyActItem,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "@dev-loops/core/loop/fixer-disposition";
@@ -34,6 +35,11 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mjs";
 import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mjs";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { isFullyJudged } from "@dev-loops/core/loop/gate-fanin";
+import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { ledgerTmpRoot, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { refuseOpenHumanDecision } from "./write-gate-findings-log.mjs";
+import { readReleasedBodyDigest } from "./close-gate-findings.mjs";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mjs";
 import { scriptCommand } from "../lib/timeout-flag.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
@@ -111,7 +117,7 @@ Optional:
                                there once per successful run, last and atomically (temp file, then hard link; an existing report is never
                                replaced and a later run with the same path refuses): the result with outcome
                                "complete" or "incomplete", or on a refusal other than ci_pending
-                               { ok: false, outcome: "refused", error }. A full-phase order
+                               { ok: false, outcome: "refused", error, recovery? }. A full-phase order
                                derives it as <outputRef>.report (joinRef).
   --tmp-root <path>            Root tmp directory for the checkpoint and the pull
                                receipts (default: the main git worktree's tmp/, so
@@ -132,7 +138,7 @@ Output for normal verification or --check (stdout, JSON):
     "actions": [{ threadId | reviewId, ok, step? , error? }] }
   A review-body run reports reviewId entries; its action step is marker_comment_posted.
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint"?: "..." }
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -414,11 +420,17 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     // A PR-body item is not an act item here (ADR 0271), so its records are not checked; the next gate round verifies the body.
     const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
     // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
-    const recovery = `; recovery: the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
-    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}${recovery}`);
+    const recovery = `the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
+    if (gaps.length > 0) throw Object.assign(new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}; recovery: ${recovery}`), { recovery });
   }
   return {
     handoff,
+    order,
+    actList,
+    // The handoff normalizer drops `declined`: the fingerprints or thread ids the fixer declined.
+    declined: (Array.isArray(raw.declined) ? raw.declined : []).map((item) => item?.id),
+    // The normalizer drops `ciState` too: a green handoff has none.
+    ciState: raw.ciState,
     orderHeadSha: order.headSha,
     operatorFocus: order.operatorFocus,
     operatorFocusDigest: order.operatorFocusDigest,
@@ -549,7 +561,7 @@ export async function verifyFixerDisposition(options, deps = {}) {
     result = await verifyFixerDispositionCore(options, deps);
   } catch (error) {
     // The original refusal always propagates; a failed publish must not replace it. A ci_pending refusal publishes nothing: the rerun after CI settles publishes the one final report.
-    if (!error?.ciPending) await publishReport(options.reportPath, { ok: false, outcome: "refused", error: error instanceof Error ? error.message : String(error) }).catch(() => {});
+    if (!error?.ciPending) await publishReport(options.reportPath, { ok: false, outcome: "refused", error: error instanceof Error ? error.message : String(error), recovery: typeof error?.recovery === "string" ? error.recovery : undefined }).catch(() => {});
     throw error;
   }
   await publishReport(options.reportPath, { ...result, outcome: result.complete ? "complete" : "incomplete" });
@@ -622,10 +634,10 @@ async function verifyFixerDispositionCore(
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
-        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
+        ? `run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
         : "";
       const orderRead = orderCiUnreadable ? ` (the CI of order head ${orderHeadSha} could not be read)` : "";
-      throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery}`), code === "ci_pending" ? { ciPending: true } : {});
+      throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery && `; recovery: ${recovery}`}`), code === "ci_pending" ? { ciPending: true, recovery } : {});
     }
   }
   if (!options.check) {
@@ -812,15 +824,81 @@ async function main() {
     process.exitCode = fieldsError;
     return;
   }
+  const jqError = preflightJqFilter(options.jq);
+  if (jqError !== undefined) {
+    process.exitCode = jqError;
+    return;
+  }
   try {
     const result = await verifyFixerDisposition(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }
 export { loadDeliveredHandoff };
+
+/**
+ * The delivered fix of the act-list draft_gate fixer order of head `reviewedHeadSha`: a handoff at a commit other than that head and contained in
+ * `fixedHeadSha`. Returns the fingerprints its act list `covered` and the ids the fixer `declined`; throws when no delivered fix exists.
+ */
+export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime = {} }) {
+  const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
+  const fixerPlan = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`, "fixer-emit-plan.json");
+  const lower = (sha) => String(sha ?? "").trim().toLowerCase();
+  const { handoff, order, actList, declined, ciState } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
+  if (ciState !== undefined) throw new Error("the handoff is pending, so the fixer did not show green CI");
+  // A completion order re-enters at a later head: its root heads name the head the act list was emitted for.
+  if (order.source !== "act-list" || order.gate !== "draft_gate" || lower(order.completesExecution?.heads?.[0] ?? order.headSha) !== lower(reviewedHeadSha)) {
+    throw new Error("the active fixer plan is not the act-list draft_gate order of the reviewed head");
+  }
+  const fixed = lower(handoff.headSha);
+  if (fixed === lower(reviewedHeadSha)) throw new Error("the handoff names the reviewed head, so no fix was pushed");
+  if (fixed !== lower(fixedHeadSha)) {
+    const relation = await isCommitContainedByHead({ repo, commitSha: fixed, headSha: fixedHeadSha }, runtime);
+    if (!relation.contained) throw new Error(relation.reason);
+  }
+  return { covered: new Set((actList ?? []).flatMap((item) => [item.fingerprint, ...(item.clusterFingerprints ?? [])])), declined: new Set(declined) };
+}
+
+/**
+ * GATE-EXEC-NO-DEAD-END: the one decision of the low-only draft exit, read by the detector and the converged poster.
+ * `findings` is the judged ledger of the reviewed head (`specDigest` its spec identity), `actItems` its accepted findings. `bodyRead` locates the
+ * reviewed PR-body read. Returns `{ ok: true }`, with `unchangedBodyShas` when a PR-body item is accepted, or `{ ok: false, refusal, reason }`.
+ */
+export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }, { repoRoot, runtime = {}, bodyRead = {}, focusFlag = "" }) {
+  const no = (refusal, reason) => ({ ok: false, refusal, reason, recovery: `run \`loop gate-coordination --repo ${repo} --pr ${pr}${focusFlag}\` and run the next draft_gate round it names` });
+  const message = (error) => (error instanceof Error ? error.message : String(error));
+  if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
+  if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
+  if (findings.some((f) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
+  const round = { repo, pr, gate: "draft_gate", headSha: reviewedHeadSha };
+  try {
+    for (const tmpRoot of new Set([undefined, ledgerTmpRoot(bodyRead.findingsLedger)])) {
+      await refuseOpenHumanDecision({ ...round, tmpRoot }, repoRoot, specDigest, "no converged verdict is posted");
+    }
+  } catch (error) {
+    return no("pending_human_decision", message(error));
+  }
+  const above = actItems.find((item) => !isLowOnlyActItem(item));
+  if (above) return no("above_low", `accepted finding ${JSON.stringify(above.summary)} is not low or nit`);
+  try {
+    const { covered } = await loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime });
+    const missed = actItems.find((item) => !isDeltaBodyItem(item) && !covered.has(fingerprintFinding(item)));
+    if (missed) throw new Error(`the fixer's act list does not cover accepted finding ${JSON.stringify(missed.summary)}`);
+  } catch (error) {
+    return no("no_delivered_fix", message(error));
+  }
+  if (!actItems.some(isDeltaBodyItem)) return { ok: true };
+  try {
+    const digest = await readReviewedBodySha256({ ...round, ...bodyRead }, reviewedHeadSha, repoRoot);
+    if (!digest) throw new Error(`no round context records a pr-body read at ${reviewedHeadSha}, so the PR-body edit cannot be shown`);
+    return { ok: true, unchangedBodyShas: await readReleasedBodyDigest({ ...round, tmpRoot: bodyRead.contextTmpRoot }, reviewedHeadSha, digest, repoRoot) };
+  } catch (error) {
+    return no("body_read_unrecorded", message(error).replace(/^body_read_unrecorded: /, ""));
+  }
+}
 
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseVerifyFixerDispositionCliArgs(process.argv.slice(2)).help);

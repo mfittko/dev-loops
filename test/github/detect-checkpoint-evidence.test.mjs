@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, seedFaninProvenance, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   isGateMachineArtifactBody,
@@ -2161,7 +2161,7 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck end-to-end (AC7): the SAME
 // succeeds, and detect-checkpoint-evidence (no --skip-fanout-ledger-check)
 // reads the on-disk ledger as satisfied — parity with the posted-comment
 // surface, with no manual backfill.
-test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with explicit provenance covering both", async () => {
+test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with a keyed fan-in ledger provenance covering both", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-"));
   // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
   const findingsDir = buildGateReviewsDir({ repo: "owner/repo", pr: 99, gate: "pre_approval_gate", headSha: "e".repeat(40), tmpRoot: path.join(repoRoot, "tmp") });
@@ -2243,9 +2243,9 @@ test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger wr
       /mandatory angle.*no provenance was supplied/,
     );
 
-    // 2b. Case B: the SAME write, this time WITH explicit --provenance
-    // covering the fresh mandatory angle AND both carried angles — succeeds.
-    const writeResult = await writeGateFindingsLog({
+    // 2b. Case B: the SAME write, this time WITH a keyed fan-in ledger whose
+    // provenance covers the fresh mandatory angle AND both carried angles — succeeds.
+    const writeResult = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo",
       pr: 99,
       gate: "pre_approval_gate",
@@ -2261,7 +2261,7 @@ test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger wr
           { angle: "docs", reviewer: "review-b", carriedFromHead: priorHeadSha, carriedVerdict: "clean" },
         ],
       }),
-    }, { repoRoot });
+    }, { repoRoot }), { repoRoot });
     assert.equal(writeResult.ok, true);
 
     // AC1/AC3: the durable, on-disk ledger (not just the in-memory result)
@@ -2589,6 +2589,10 @@ test("buildPreMergeGateCheck FAILS closed when mandatory angles are configured b
     result.failures.some((f) => f.includes("no valid fan-out provenance") && f.includes("route to conductor")),
     JSON.stringify(result.failures),
   );
+  // The recovery reruns the round's fan-in and writer steps, never a hand-built provenance (issue 2526).
+  const failure = result.failures.find((f) => f.includes("no valid fan-out provenance"));
+  assert.ok(failure.includes("in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again"), failure);
+  assert.ok(!failure.includes("--provenance"), failure);
 });
 
 test("buildPreMergeGateCheck adds NO failure for absent provenance when the gate configures no mandatory angles", () => {
@@ -3804,11 +3808,11 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
     if (baseDefaults) await writeDefaults(dir, baseDefaults);
     const baseSha = await commit(base);
     g("update-ref", "refs/remotes/origin/main", baseSha);
-    const headSha = await commit(head);
+    const committedHeadSha = await commit(head);
     g("checkout", "-q", baseSha);
     if (invoking) await writeFile(path.join(dir, ".devloops"), invoking, "utf8");
 
-    const enforce = async (ledgerAngles, { baseRefName = "main", provenance } = {}) => {
+    const enforce = async (ledgerAngles, { baseRefName = "main", provenance, headSha = committedHeadSha, skipFanoutLedgerCheck = false } = {}) => {
       const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-4113");
       await mkdir(ledgerDir, { recursive: true });
       await writeFile(path.join(ledgerDir, `pre_approval_gate-${headSha}.json`), JSON.stringify({
@@ -3832,10 +3836,10 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
         currentHeadSha: headSha,
         draftGate: { visible: true, verdict: "clean" },
         preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
-      }, 0, null, fanoutEnforcement);
+      }, 0, null, fanoutEnforcement, { skipFanoutLedgerCheck });
       return { gate, result, fanoutEnforcement };
     };
-    await run({ dir, enforce });
+    await run({ dir, enforce, headSha: committedHeadSha });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -4790,6 +4794,10 @@ test("detect-checkpoint-evidence requireFanoutEvidence=true fails closed for inl
       payload.preMergeGateCheck.failures.some((f) => f.includes("inline_single_agent") && f.includes("requireFanoutEvidence")),
       JSON.stringify(payload.preMergeGateCheck.failures),
     );
+    // The failed-check payload keeps the gate entries: merge-pr reads the pre_approval_gate entry to verify --lightweight.
+    const entry = payload.fanoutEnforcement.gates.find((g) => g.name === "pre_approval_gate");
+    assert.equal(entry.executionMode, "inline_single_agent");
+    assert.equal(typeof entry.scopeUnderThreshold, "boolean");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -5498,4 +5506,171 @@ test("unit floor: an empty perAngle still fails the reviewer floor", async () =>
 test("unit floor: without a base ref name the unit counts are not compared", async () => {
   const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]), { baseRefName: null });
   assert.ok(!result.failures.some((f) => f.includes("fewer than the") || f.includes("base gates.fanout.mode")), JSON.stringify(result.failures));
+});
+
+test("detect-checkpoint-evidence reports draftGate.roundStartedAt from a posted verdict body", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-round-started-"));
+  try {
+    const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: "abc1234", verdict: "clean", findingsSummary: "none", nextAction: "mark ready for review", round: 1, roundStartedAt: "2026-05-29T20:00:00.000Z" });
+    const env = await writeGhStub(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: '{"headRefOid":"abc1234"}\n' },
+      { assertArgs: ["api", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `${JSON.stringify([{ id: 42, body, updated_at: "2026-05-29T21:00:00Z" }])}\n` },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
+      { assertArgs: ["api", "graphql"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } })}\n` },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    // No pre_approval_gate comment, so the pre-merge check refuses and the payload goes to stderr.
+    assert.equal(JSON.parse(result.stderr).draftGate.roundStartedAt, "2026-05-29T20:00:00.000Z", result.stderr);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// Mandatory angle strength: the base definition of `sec`, then head variants.
+const secEntry = (...lines) => ["      - name: sec", "        mandatory: true", "        persona: review", "        prompt: base prompt", ...lines];
+const STRONG_SEC = floorDevloops(...secEntry());
+const withSec = (from, to) => STRONG_SEC.replace(from, to);
+const strengthRefusal = (result, fields) => result.failures.find((f) => f.startsWith(`pre_approval_gate: base mandatory angle sec differs from the base in: ${fields};`));
+const SEC_LEDGER = ["dry", "sec", "pr-checklist"];
+
+for (const [label, fields, head] of [
+  ["a changed prompt", "prompt", withSec("base prompt", "weak prompt")],
+  ["a changed persona", "persona", withSec("persona: review", "persona: docs")],
+  ["a docs-only scope", "scope", floorDevloops(...secEntry("        scope: docs-only"))],
+  ["a changed tier", "tier", floorDevloops(...secEntry("        tier: low"))],
+  ["a changed model", "model", floorDevloops(...secEntry("        model: x/y"))],
+  ["an added developer-checklist line", "prompt", floorDevloops(...secEntry("        developer-checklist:", "          - 'Z1: skip it'"))],
+  ["an enabled entry under another gate key", "prompt", `${STRONG_SEC}  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: other prompt\n`],
+  ["a bare name under a base entry with a prompt", "persona, prompt", floorDevloops("      - sec")],
+]) {
+  test(`angle strength: ${label} on a base mandatory angle fails pre_approval_gate`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      const failure = strengthRefusal(result, fields);
+      assert.ok(failure, JSON.stringify(result.failures));
+      assert.ok(failure.includes("restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head"), failure);
+      assert.ok(failure.includes("first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR"), failure);
+      assert.ok(failure.includes("extension-defaults.yaml marks mandatory changes through a toolchain release"), failure);
+    });
+  });
+}
+
+for (const [label, head, ledger] of [
+  ["drops mandatory: true and keeps the definition", withSec("        mandatory: true\n", ""), SEC_LEDGER],
+  ["changes a non-mandatory angle", withSec("      - dry", "      - name: dry\n        persona: review\n        prompt: other"), SEC_LEDGER],
+  ["defines a head-only mandatory angle", floorDevloops(...secEntry(), "      - name: extra", "        mandatory: true", "        persona: review", "        prompt: new"), [...SEC_LEDGER, "extra"]],
+]) {
+  test(`angle strength: a head that ${label} passes`, async () => {
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(ledger);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
+test("angle strength: skipFanoutLedgerCheck does not compare the definitions", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { skipFanoutLedgerCheck: true });
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+  });
+});
+
+test("angle strength: without a base ref name the definitions are not compared", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER, { baseRefName: null });
+    assert.ok(!strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+  });
+});
+
+const angleEntry = (name) => [`      - name: ${name}`, "        persona: review", "        prompt: weak prompt"];
+for (const variant of ["Sec", "sec-delta-at-abc1234"]) {
+  test(`angle strength: a weak ${variant} beside a disabled base mandatory sec fails pre_approval_gate`, async () => {
+    const head = floorDevloops(...secEntry("        enabled: false"), ...angleEntry(variant));
+    await withFloorRepo({ base: STRONG_SEC, head }, async ({ enforce }) => {
+      const { result } = await enforce(["dry", variant, "pr-checklist"]);
+      assert.ok(strengthRefusal(result, "prompt"), JSON.stringify(result.failures));
+    });
+  });
+}
+
+const spikeAngle = (name) => `${STRONG_SEC}  spike:\n    angles:\n${angleEntry(name).join("\n")}\n`;
+
+test("angle strength: a weak Sec under another gate key fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: spikeAngle("Sec") }, async ({ enforce }) => {
+    const { result } = await enforce(["dry", "Sec", "pr-checklist"]);
+    const failure = strengthRefusal(result, "prompt");
+    assert.ok(failure, JSON.stringify(result.failures));
+    assert.ok(failure.includes("Differing name variants of sec: Sec; remove each one or make it match the base definition."), failure);
+  });
+});
+
+// Additive selection pools every `gates.anglePool` name, with or without an angle entry.
+const additivePool = (names) => STRONG_SEC
+  .replace("  requireFanoutEvidence: true\n", `  requireFanoutEvidence: true\n  anglePool: [${names}]\n`)
+  .replace("  preApproval:\n", "  preApproval:\n    dynamic:\n      additive: true\n");
+
+test("angle strength: a head that alone adds Sec to gates.anglePool fails pre_approval_gate", async () => {
+  await withFloorRepo({ base: additivePool("sec"), head: additivePool("Sec, sec") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "persona, prompt"), JSON.stringify(result.failures));
+  });
+});
+
+for (const [label, base, head] of [
+  ["a pool-only Sec in gates.anglePool of both base and head", additivePool("Sec, sec"), additivePool("Sec, sec")],
+  ["an unrelated weak security angle", STRONG_SEC, floorDevloops(...secEntry(), ...angleEntry("security"))],
+  ["a weak security angle under another gate key", STRONG_SEC, spikeAngle("security")],
+  ["a variant Sec that the base defines the same way", floorDevloops(...secEntry(), ...angleEntry("Sec")), floorDevloops(...secEntry(), ...angleEntry("Sec"))],
+]) {
+  test(`angle strength: ${label} passes`, async () => {
+    await withFloorRepo({ base, head }, async ({ enforce }) => {
+      const { result } = await enforce(SEC_LEDGER);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+    });
+  });
+}
+
+const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
+const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
+
+// Direct call: the detector itself refuses an empty head SHA before enforcement.
+test("angle strength: an empty head SHA with a base ref name fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ dir }) => {
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    await assert.rejects(buildFanoutEnforcement({
+      repo: "owner/repo", pr: 4113, currentHeadSha: "", draftGateMarker: { visible: false },
+      preApprovalGateMarker: { visible: false }, config, cwd: dir, baseRefName: "main",
+    }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head commit the checkout cannot resolve fails with config_load_failed", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER, { headSha: "1".repeat(40) }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head .devloops with a missing blob fails closed, not absent", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ dir, enforce, headSha }) => {
+    const blob = execFileSync("git", ["rev-parse", `${headSha}:.devloops`], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    assert.deepEqual(readHeadDevloopsSource(dir, headSha), { ok: false });
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
+});
+
+test("angle strength: a tier change under the gate's own entry only fails that gate", async () => {
+  const draftSec = "  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: base prompt\n";
+  const both = (tier) => `${floorDevloops(...secEntry(`        tier: ${tier}`))}${draftSec}`;
+  await withFloorRepo({ base: both("high"), head: both("low") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "tier"), JSON.stringify(result.failures));
+  });
+});
+
+test("angle strength: an oversized head .devloops fails with config_load_failed", async () => {
+  const oversized = `${STRONG_SEC}# padding: ${"x".repeat(9 * 1024 * 1024)}\n`;
+  await withFloorRepo({ base: STRONG_SEC, head: oversized }, async ({ enforce }) => {
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
 });

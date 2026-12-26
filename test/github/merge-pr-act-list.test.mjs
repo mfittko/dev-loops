@@ -56,6 +56,7 @@ function makeRuntime(detectEvidence) {
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
+      checkOperatorPathCommits: () => null,
       loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } }, errors: [] }),
       cwd: process.cwd(),
       // No-op post-merge steps: the real ones would fast-forward and prune the test checkout.

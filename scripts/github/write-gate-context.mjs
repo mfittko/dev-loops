@@ -9,10 +9,9 @@
  *
  * Angle resolution is NOT re-implemented here. The single source of truth is
  * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/config:
- * it honors the mandatory-angle floor, keeps the static pool when dynamic
- * resolution is disabled, and lets floor-aware no-diff callers use mandatory-
- * floor best-effort selection. This module only maps that resolver's output
- * (see `rationaleFromResolver`).
+ * it honors the mandatory-angle floor and keeps the static pool when dynamic
+ * resolution is disabled or no diff exists. This module only maps that
+ * resolver's output (see `rationaleFromResolver`).
  *
  * The artifact records the resolved angle set + rationale + change scope
  * (branch, head SHA, touched files, acceptance-criteria pointer, validation
@@ -32,7 +31,7 @@ import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { VERIFIED_ITEMS_ANGLES, baseAngleName, isFixerActItem, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
@@ -57,11 +56,12 @@ import { viewIssue } from "./view-issue.mjs";
 import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bundle.mjs";
 import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
+import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
@@ -771,7 +771,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
   // An angle whose every config entry is `enabled: false` stays undispatched. The match is case-insensitive, like `same`.
   const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
-  // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
+  // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` and `adversarial` are no reviewers.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
   const actAngles = new Set();
@@ -786,7 +786,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const skipped = [];
   for (const m of plan.mustRerun) {
     const raw = typeof m?.angle === "string" ? baseAngleName(m.angle.trim()) : "";
-    if (raw === "" || raw === COPILOT_BODY_ANGLE || known.has(raw.toLowerCase())) continue;
+    if (raw === "" || raw === COPILOT_BODY_ANGLE || (raw === SECOND_MODEL_ANGLE && !configured.some((n) => same(n, raw))) || known.has(raw.toLowerCase())) continue;
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;
@@ -2068,7 +2068,7 @@ export async function countCapRounds(options, { repoRoot, prBase, includeLiveCur
   return await isBaseMergeRound({ fromHead, head, mainRef: `origin/${prBase}`, repoRoot }) ? count - 1 : count;
 }
 
-/** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is in neither the fix budget nor the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
+/** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is not in the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
 export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }) {
   const mergedBase = await runGit(["merge-base", headSha, `origin/${prBase}`], { repoRoot, timeout: 30_000 });
   const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 };
@@ -2248,7 +2248,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
 function capRoundActSet(findings, headSha) {
   const all = Array.isArray(findings) ? findings : [];
   const clusters = all.every((f) => Number.isInteger(f?.clusterId)) ? clustersFromStampedIds(all) : clusterFindings(all, { headSha }).clusters;
-  const act = all.filter(isOpenActItem);
+  const act = all.filter(isFixerActItem);
   const kept = dedupeActListByCluster(act, clusters, all);
   const counts = new Map();
   const refs = kept.map((f) => { const fp = fingerprintFinding(f), n = (counts.get(fp) ?? 0) + 1; counts.set(fp, n); return n > 1 ? `${fp}#${n}` : fp; });
@@ -3609,7 +3609,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const text = renderPrBodyRead(options.prBody ?? null);
     const sha256 = prBodySha256(options.prBody);
     const prBodyPath = buildGateArtifactPath({
-      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: `.pr-body-${sha256.slice(0, 12)}.md`,
+      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: prBodyReadSuffix(sha256),
     });
     pendingPrBody = { path: prBodyPath, text };
     prBodyRead = { kind: "pr-body", path: prBodyPath, sha256, bytes: Buffer.byteLength(text), required: true };
@@ -3955,13 +3955,15 @@ const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
 
 /**
  * The live PR's gate:full label, shared by the context builder and the carry-forward resolver so both resolve the same angles.
+ * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
  * Any failure of the bounded read (gh, spawn, timeout, bad JSON) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
  */
 export async function readFullLabel({ repo, pr }, { run = runChild } = {}) {
   const bounded = (command, args, env, stdin) => run(command, args, env, stdin, { timeoutMs: FULL_LABEL_READ_TIMEOUT_MS });
   try {
     const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { run: bounded });
-    return { fullLabel: Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === GATE_FULL_LABEL) };
+    const has = (wanted) => Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === wanted);
+    return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
   } catch (error) {
     if (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError) throw error;
     return { fullLabel: true, error };
@@ -4323,9 +4325,9 @@ export async function main(
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
-  if (fieldsError !== undefined) {
-    process.exitCode = fieldsError;
+  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (preflightError !== undefined) {
+    process.exitCode = preflightError;
     return;
   }
   try {
@@ -4431,7 +4433,7 @@ export async function main(
     } else if (!refuses) {
       options.baseFreshness = { status: freshness.error, base: freshness.base };
     } else if (freshness.error !== "base_stale_integrate_first") {
-      throw new Error(`${freshness.error}: ${freshness.message}`);
+      throw Object.assign(new Error(`${freshness.error}: ${freshness.message}`), { recovery: freshness.recovery });
     } else {
       const shown = freshness.newerCommits.slice(0, 5).join("; ");
       const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
@@ -4553,7 +4555,7 @@ export async function main(
     }
     // GATE-EXEC-PROPORTIONALITY: with a genuine --base diff to hand, also read
     // this same diff's size-budget outcome so angle resolution below can opt
-    // into the composer's floor-vs-tier precedence (resolveReviewProportionality,
+    // into the composer's floor precedence (resolveReviewProportionality,
     // via resolveGateAnglesDynamic's checkFloors). A fired floor forces
     // full_fanout dispatch but leaves the angle set at the matched tier or
     // dynamic best-effort selection. A --prefix-file/no-base thin briefing has

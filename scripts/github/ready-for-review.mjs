@@ -13,7 +13,7 @@ import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
@@ -38,9 +38,10 @@ Closes #N/Fixes #N reference; issue #1863) — no waiver surface for this
 check.
 
 Also enforces the fail-closed ADR tripwire (issue #1867): a PR touching a
-decision-shaped surface (skills/docs/*-contract.md, the shared gate config,
-or a rule-modality reversal) must add/update a docs/decisions/NNNN-*.md
-record or carry \`adr-tripwire:allow <reason>\` in its PR body. The waiver is
+decision-shaped surface (the trigger list is in
+skills/docs/decision-record-contract.md) must add/update a
+docs/decisions/NNNN-*.md record or carry \`adr-tripwire:allow <reason>\` in
+its PR body. The waiver is
 body-derived, so no flag surface exists or is needed.
 
 Also enforces the fail-closed comment-discipline guard
@@ -100,28 +101,28 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const reasons = [];
   if (question > 0) {
     reasons.push(
-      `${question} question thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
+      `${question} question thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post after a new PR commit does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
     );
   }
   if (nit > 0) {
     // A nit is never closed from severity or round alone: close-gate-findings
     // closes it on a judge reject, a judge defer, an evidence-only judge act,
     // or the fixed-act close (a judge act nit whose fix was pushed and which
-    // the next clean gate verdict post does not raise again; gate-review-sub-loop-contract.md,
+    // the next clean gate verdict post after a new PR commit does not raise again; gate-review-sub-loop-contract.md,
     // NON_DEFECT_SEVERITIES in gate-fanin.mjs). An unjudged nit needs a judge rerun.
     reasons.push(
-      `${nit} open nit thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the PR body differs, checkbox state ignored`,
+      `${nit} open nit thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post after a new PR commit; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the PR body differs, checkbox state ignored`,
     );
   }
   if (other > 0) {
     // A judge-rejected or judge-deferred medium or low, and an evidence-only
     // judge act, is closed by the close of the same-head clean gate verdict post (ADR 0144). An
-    // act thread closes through the fixed-act close at the next clean gate verdict post at a
-    // newer head once its fix is pushed; an unjudged thread needs a judge rerun. Only a
+    // act thread closes through the fixed-act close at the next clean gate verdict post after a
+    // new PR commit once its fix is pushed; an unjudged thread needs a judge rerun. Only a
     // judge-rejected high is cleared by neither remedy and stays on the
     // operator path.
     reasons.push(
-      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun; a judge-rejected high is cleared by neither and needs an operator decision`,
+      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post after a new PR commit; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun; a judge-rejected high is cleared by neither and needs an operator decision`,
     );
   }
   if (reasons.length === 0) {
@@ -130,7 +131,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // own distinct message — this is a defensive fallback for a breakdown
     // that somehow undercounts the reported total, never expected in normal
     // operation.
-    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes the defer, reject, evidence-only and pr_body threads; the fixed-act close runs at the next clean gate verdict post at a newer head`);
+    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes the defer, reject, evidence-only and pr_body threads; the fixed-act close runs at the next clean gate verdict post after a new PR commit`);
   }
   return reasons.join("; ");
 }
@@ -220,8 +221,8 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     throw new Error(`PR #${options.pr} blocked by size budget: ${sizeBudget.reasons.join("; ")}`);
   }
   // Fail-closed ADR tripwire (issue #1867): a PR touching a decision-shaped
-  // surface (skills/docs/*-contract.md, the shared gate config, or a
-  // rule-modality reversal) must add/update a docs/decisions/NNNN-*.md record
+  // surface (trigger list: skills/docs/decision-record-contract.md) must
+  // add/update a docs/decisions/NNNN-*.md record
   // or carry a valid `adr-tripwire:allow <reason>` waiver in its PR body. The
   // waiver is body-derived, so it is honored identically here and on
   // pre-pr-ready-gate.mjs's raw `gh pr ready` path — no flag surface.
@@ -298,6 +299,8 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseReadyForReviewCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
+  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (preflightError !== undefined) return preflightError;
   const result = await readyForReview(options, runtime);
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }

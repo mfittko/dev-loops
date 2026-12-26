@@ -1435,11 +1435,14 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
   }
 });
 
-test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR read fails", () => {
+test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR read fails", async () => {
   const tmp = stampRepoWithOrigin();
   try {
+    const ghStub = await writeGhStubHelper(tmp, [
+      { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
+    ]);
     assert.throws(
-      () => buildAutoResolvedInput({ pr: 999999, cwd: tmp }),
+      () => buildAutoResolvedInput({ pr: 999999, cwd: tmp, env: ghStub.env }),
       /PR #999999 could not be read.*fail closed/,
     );
   } finally {
@@ -6094,4 +6097,132 @@ test("3380: a repo with no board configured is never blocked by the board claim"
     assert.deepEqual(lane.log, []);
     assert.equal(lane.stderr, "");
   }, { devloops: null });
+});
+
+// ── The issue body `Base branch:` line ──────────────────────────────────────
+
+const BASE_LINE = "Base branch: `integration/v2`";
+const UNASSIGNED_ENTRY = { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) };
+const VIEWER_ENTRY = { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) };
+const baseLineBody = (line) => `${grilledFacts().body}\n${line}\n`;
+
+async function startWithBody(body, { args = [], facts = {}, devloops, env = {} } = {}) {
+  return withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    if (devloops) await writeFile(path.join(tempDir, ".devloops"), devloops, "utf8");
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      grillGraphqlEntry({ body, ...facts }),
+      VIEWER_ENTRY,
+      parentEntry(735),
+    ], { matchMode: "claims" });
+    return runNode(["--issue", "735", ...args], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: undefined, ...env }) } });
+  }, { prefix: "resolve-dev-loop-base-line-" });
+}
+
+for (const [label, line, options] of [
+  ["the line", BASE_LINE, {}],
+  ["a value with the origin/ prefix", "Base branch: `origin/integration/v2`", {}],
+  ["text after the closing backtick", `${BASE_LINE} (slice P0-B)\r`, {}],
+  ["a grill stop", BASE_LINE, { facts: { comments: [] } }],
+  ["a configured workflow.baseBranch, which the line overrides", BASE_LINE, { devloops: "version: 1\nworkflow:\n  baseBranch: other\n" }],
+  ["--claim on a GitHub-first route from the main checkout", BASE_LINE, { args: ["--claim"], devloops: "version: 1\nstrategy: github-first\n", env: { DEVLOOPS_RUN_ID: undefined, CLAUDECODE: "1" } }],
+]) {
+  test(`issue Base branch line: startup prints --base origin/<branch> for ${label}`, async () => {
+    const result = await startWithBody(baseLineBody(line), options);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(JSON.parse(result.stdout).nextAction, /loop ensure-worktree --repo-root \S+ --issue 735 --base origin\/integration\/v2`/);
+  });
+}
+
+for (const [label, line] of [
+  ["two lines", `${BASE_LINE}\nBase branch: \`main\``],
+  ["a leading dash", "Base branch: `-x`"],
+  ["a leading slash", "Base branch: `/x`"],
+  ["only the origin/ prefix", "Base branch: `origin/`"],
+  ["a leading dash after the origin/ prefix", "Base branch: `origin/-x`"],
+  ["two dots", "Base branch: `a..b`"],
+  ["a space", "Base branch: `a b`"],
+  ["a shell character", "Base branch: `a;rm`"],
+  ["a command substitution", "Base branch: `$(id)`"],
+  ["an empty value", "Base branch: ``"],
+  ["a value without backticks", "Base branch: integration/v2"],
+  ["only an opening backtick", "Base branch: `integration/v2"],
+  ["an empty line value", "Base branch:"],
+  ["two lines of which one has no backticks", `${BASE_LINE}\nBase branch: main`],
+]) {
+  test(`issue Base branch line: ${label} stops startup before any claim write`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const stub = await writeGhStubHelper(tempDir, [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body: baseLineBody(line) }), UNASSIGNED_ENTRY], { matchMode: "claims", logCalls: true });
+      const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
+      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true, targetPreference: "prefer_local", env }), (error) => {
+        assert.equal(error.reason, "base_branch_line_invalid");
+        assert.match(error.message, /^base_branch_line_invalid: /);
+        assert.match(error.recovery, /issue edit --repo mfittko\/dev-loops --issue 735 --body-file <file>/);
+        return true;
+      });
+      assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /issue edit|--add-assignee/);
+    }, { prefix: "resolve-dev-loop-base-line-invalid-" });
+  });
+}
+
+test("issue Base branch line: an issue without the line prints no --base", async () => {
+  const result = await startWithBody(baseLineBody("The Base branch: `x` mention is mid-line."));
+  assert.equal(result.code, 0, result.stderr);
+  const { nextAction } = JSON.parse(result.stdout);
+  assert.match(nextAction, /--issue 735`/);
+  assert.doesNotMatch(nextAction, /--base/);
+});
+
+const FENCED_LINE = "```md\nBase branch: `example`\n```";
+
+test("issue Base branch line: a fenced example does not count beside the issue's own line", async () => {
+  const result = await startWithBody(baseLineBody(`${BASE_LINE}\n\n${FENCED_LINE}`));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).nextAction, /--base origin\/integration\/v2`/);
+});
+
+test("issue Base branch line: only a fenced example prints no --base", async () => {
+  const result = await startWithBody(baseLineBody(FENCED_LINE));
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(JSON.parse(result.stdout).nextAction, /--base/);
+});
+
+test("issue Base branch line: Codex counts lane commits against that base", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
+    const git = (args, cwd = tempDir) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["update-ref", "refs/remotes/origin/integration/v2", git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "integration"])]);
+    const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 735 });
+    git(["worktree", "add", "--quiet", "--no-track", "-b", "issue-735", lane, "refs/remotes/origin/integration/v2"]);
+    const startup = () => withTempDir(async (stubDir) => {
+      const stub = await writeGhStubHelper(stubDir, [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body: baseLineBody(BASE_LINE) }), VIEWER_ENTRY, parentEntry(735)], { matchMode: "claims" });
+      const result = await runNode(["--issue", "735"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv(), CODEX_THREAD_ID: "worker", CLAUDECODE: undefined } });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    });
+    assert.equal((await startup()).laneCommits, undefined);
+    git(["commit", "--quiet", "--allow-empty", "-m", "worker completed"], lane);
+    assert.deepEqual((await startup()).laneCommits, { branch: "issue-735", head: git(["rev-parse", "HEAD"], lane) });
+  }, { prefix: "resolve-dev-loop-base-line-codex-" });
+});
+
+test("issue Base branch line: --input cannot set the base", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const inputPath = await writeTempJson(tempDir, "startup.json", {
+      currentState: { target: { kind: "local_phase", issue: 735, phase: "issue-735" }, ownership: "local", nextActor: "local", status: "active", authorization: "authorized" },
+      loopState: "implementation_pending",
+      artifactState: "not_applicable",
+      issueLinkageResolution: "not_applicable",
+      issueBaseBranch: "x;id",
+    });
+    const result = await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: undefined }) } });
+    assert.equal(result.code, 0, result.stderr);
+    const { nextAction } = JSON.parse(result.stdout);
+    assert.match(nextAction, /ensure-worktree/);
+    assert.doesNotMatch(nextAction, /--base/);
+  }, { prefix: "resolve-dev-loop-base-line-input-" });
 });

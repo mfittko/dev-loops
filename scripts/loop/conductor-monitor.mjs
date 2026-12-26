@@ -712,14 +712,11 @@ async function detectDefaultAsyncRoots(kind) {
     .map((entry) => path.join(tempDir, entry.name, kind))
     .filter((candidate) => existsSync(candidate));
 }
-async function resolveRepoIsolation(repoRoot) {
+function resolveRepoIsolation(repoRoot) {
   const normalizedRepoRoot = path.resolve(repoRoot);
-  const worktreeRoot = path.join(normalizedRepoRoot, "tmp", "worktrees");
-  const existingWorktrees = await listDirectoriesIfExists(worktreeRoot);
   return {
     repoRoot: normalizedRepoRoot,
-    worktreeRoot,
-    worktrees: existingWorktrees.map((entry) => path.resolve(entry)),
+    worktreeRoot: path.join(normalizedRepoRoot, "tmp", "worktrees"),
   };
 }
 function isPathWithinRoot(candidate, root) {
@@ -734,13 +731,7 @@ function recordMatchesRepo(record, repoIsolation) {
   if (typeof record.cwd !== "string" || record.cwd.trim().length === 0) {
     return false;
   }
-  if (isPathWithinRoot(record.cwd, repoIsolation.repoRoot)) {
-    return true;
-  }
-  if (isPathWithinRoot(record.cwd, repoIsolation.worktreeRoot)) {
-    return true;
-  }
-  return repoIsolation.worktrees.some((worktree) => isPathWithinRoot(record.cwd, worktree));
+  return isPathWithinRoot(record.cwd, repoIsolation.repoRoot);
 }
 function isStaleWorktreePath(filePath, repoIsolation) {
   if (typeof filePath !== "string" || filePath.trim().length === 0) {
@@ -759,21 +750,9 @@ const LOCAL_PHASE_AGENTS = new Set([
   "refiner",
   "review",
 ]);
-const RUN_STATE_LABELS = Object.freeze({
-  queued: RUN_STATE.QUEUED,
-  pending: RUN_STATE.QUEUED,
-  running: RUN_STATE.RUNNING,
-  paused: RUN_STATE.PAUSED,
-  interrupted: RUN_STATE.PAUSED,
-  completed: RUN_STATE.COMPLETED,
-  complete: RUN_STATE.COMPLETED,
-  done: RUN_STATE.COMPLETED,
-  failed: RUN_STATE.FAILED,
-  failure: RUN_STATE.FAILED,
-  error: RUN_STATE.FAILED,
-});
+// Only local phase summaries write "done".
 function normalizeSummaryState(label) {
-  return RUN_STATE_LABELS[String(label).trim().toLowerCase()] ?? RUN_STATE.UNKNOWN;
+  return label.trim().toLowerCase() === "done" ? RUN_STATE.COMPLETED : normalizeRunState(label);
 }
 function parseLocalSubagentSummary(text, filePath) {
   const agentMatch = text.match(/^[-*]\s*agent(?:\s*name)?:\s*(.+)$/imu);
@@ -803,53 +782,27 @@ async function scanLocalPhaseSubagents(repoRoot) {
   const runs = [];
   for (const phaseDir of phaseDirs) {
     const subagentsDir = path.join(phaseDir, "subagents");
-    let entries;
-    try {
-      entries = await readdir(subagentsDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(".md")) {
-        continue;
+    const sources = [[subagentsDir, "local_phase"], [path.join(subagentsDir, "raw"), "local_phase_raw"]];
+    for (const [dir, kind] of sources) {
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        break; // a missing subagents directory also skips its raw directory
       }
-      const filePath = path.join(subagentsDir, entry.name);
-      const text = await readTextIfExists(filePath);
-      if (text === null) {
-        continue;
-      }
-      const parsed = parseLocalSubagentSummary(text, filePath);
-      if (parsed !== null && isExitedState(parsed.runState)) {
-        runs.push({
-          ...parsed,
-          phaseDir,
-          kind: "local_phase",
-        });
-      }
-    }
-    const rawDir = path.join(subagentsDir, "raw");
-    let rawEntries;
-    try {
-      rawEntries = await readdir(rawDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of rawEntries) {
-      if (!entry.isFile() || !entry.name.endsWith(".md")) {
-        continue;
-      }
-      const filePath = path.join(rawDir, entry.name);
-      const text = await readTextIfExists(filePath);
-      if (text === null) {
-        continue;
-      }
-      const parsed = parseLocalSubagentSummary(text, filePath);
-      if (parsed !== null && isExitedState(parsed.runState)) {
-        runs.push({
-          ...parsed,
-          phaseDir,
-          kind: "local_phase_raw",
-        });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".md")) {
+          continue;
+        }
+        const filePath = path.join(dir, entry.name);
+        const text = await readTextIfExists(filePath);
+        if (text === null) {
+          continue;
+        }
+        const parsed = parseLocalSubagentSummary(text, filePath);
+        if (parsed !== null && isExitedState(parsed.runState)) {
+          runs.push({ ...parsed, phaseDir, kind });
+        }
       }
     }
   }
@@ -889,7 +842,7 @@ export async function listRepoAsyncRuns(
   } = {},
 ) {
   parseRepoSlug(repo);
-  const repoIsolation = await resolveRepoIsolation(repoRoot);
+  const repoIsolation = resolveRepoIsolation(repoRoot);
   const resolvedSessionRoots = collectConfiguredRoots(
     sessionRoots,
     env.PI_AGENT_SESSIONS_DIR ?? env.PI_SUBAGENT_SESSIONS_DIR,
@@ -1228,23 +1181,6 @@ export async function parseDevLoopArtifact(record) {
   const resultSummaryText = record.resultSummaryText ?? await readTextIfExists(record.resultSummaryPath);
   const outputLogText = await readTextIfExists(record.outputLogPath);
   const selection = buildSourceSelection(record, outputArtifactText, resultSummaryText, outputLogText);
-  if (selection.candidates.length === 0) {
-    const weakFallbackPr = parseWeakFallbackPr(selection.weakFallbackText);
-    return {
-      ok: false,
-      reason: MANUAL_REASON.MISSING_OUTPUT_ARTIFACT,
-      ...(Number.isInteger(weakFallbackPr) ? { pr: weakFallbackPr } : {}),
-      evidence: {
-        outputArtifactPath: record.outputArtifactPath,
-        resultSummaryPath: record.resultSummaryPath,
-        resultPath: record.resultPath,
-        outputLogPath: record.outputLogPath,
-        sessionPath: record.sessionPath,
-      },
-      weakFallbackText: selection.weakFallbackText,
-      source: selection.primarySource,
-    };
-  }
   let lastFailure = null;
   for (const candidate of selection.candidates) {
     const prNumbers = extractPrNumbersFromArtifactText(candidate.text);
@@ -1359,7 +1295,7 @@ export async function parseDevLoopArtifact(record) {
       reportingIssue: candidate.reportingIssue,
     };
   }
-  if (selection.outputArtifactMissing) {
+  if (selection.outputArtifactMissing || selection.candidates.length === 0) {
     const weakFallbackPr = parseWeakFallbackPr(selection.weakFallbackText);
     return {
       ok: false,
@@ -1376,19 +1312,7 @@ export async function parseDevLoopArtifact(record) {
       source: selection.primarySource,
     };
   }
-  return lastFailure ?? {
-    ok: false,
-    reason: MANUAL_REASON.UNCLASSIFIED_ARTIFACT_STATE,
-    evidence: {
-      outputArtifactPath: record.outputArtifactPath,
-      resultSummaryPath: record.resultSummaryPath,
-      resultPath: record.resultPath,
-      outputLogPath: record.outputLogPath,
-      sessionPath: record.sessionPath,
-    },
-    source: selection.primarySource,
-    weakFallbackText: selection.weakFallbackText,
-  };
+  return lastFailure;
 }
 function buildResumeMessage({ pr, runId, resumeAction, livePrState }) {
   switch (resumeAction) {
@@ -1410,9 +1334,9 @@ function buildResumeMessage({ pr, runId, resumeAction, livePrState }) {
 }
 function buildResumeCommandPreview({ runId, childIndex, childCount, resumeMessage }) {
   if (childCount > 1 || childIndex !== 0) {
-    return `subagent({ action: "resume", id: "${runId}", index: ${childIndex}, message: ${JSON.stringify(resumeMessage)} })`;
+    return `subagent_resume({ id: "${runId}", index: ${childIndex}, message: ${JSON.stringify(resumeMessage)} })`;
   }
-  return `subagent({ action: "resume", id: "${runId}", message: ${JSON.stringify(resumeMessage)} })`;
+  return `subagent_resume({ id: "${runId}", message: ${JSON.stringify(resumeMessage)} })`;
 }
 function buildManualAttentionEntry({
   pr = null,
@@ -1427,6 +1351,15 @@ function buildManualAttentionEntry({
     reason,
     evidence,
     suggestedNextStep,
+  };
+}
+function describeRun({ run }) {
+  return {
+    runId: run.runId,
+    childIndex: run.childIndex,
+    timestampMs: run.timestampMs,
+    outputArtifactPath: run.outputArtifactPath,
+    sessionPath: run.sessionPath,
   };
 }
 export function selectLatestExitedRunForPr({ pr, exitedRuns, activeRuns }) {
@@ -1447,68 +1380,27 @@ export function selectLatestExitedRunForPr({ pr, exitedRuns, activeRuns }) {
       return {
         kind: "manual_attention",
         reason: MANUAL_REASON.MULTIPLE_CANDIDATE_RUNS,
-        runs: sorted.map((candidate) => ({
-          runId: candidate.run.runId,
-          childIndex: candidate.run.childIndex,
-          timestampMs: candidate.run.timestampMs,
-          outputArtifactPath: candidate.run.outputArtifactPath,
-          sessionPath: candidate.run.sessionPath,
-        })),
+        runs: sorted.map(describeRun),
       };
     }
   }
   const selected = sorted[0];
   const selectedTimestamp = selected.run.timestampMs;
-  if (activeMatch.length > 0) {
-    const indeterminateActiveRuns = activeMatch.filter((candidate) => (
-      typeof candidate.run.timestampMs !== "number"
-      || typeof selectedTimestamp !== "number"
-    ));
-    if (indeterminateActiveRuns.length > 0) {
-      return {
-        kind: "manual_attention",
-        reason: MANUAL_REASON.ARTIFACT_LIVE_STATE_CONFLICT,
-        runs: [
-          {
-            runId: selected.run.runId,
-            childIndex: selected.run.childIndex,
-            timestampMs: selected.run.timestampMs,
-            outputArtifactPath: selected.run.outputArtifactPath,
-            sessionPath: selected.run.sessionPath,
-          },
-          ...indeterminateActiveRuns.map((candidate) => ({
-            runId: candidate.run.runId,
-            childIndex: candidate.run.childIndex,
-            timestampMs: candidate.run.timestampMs,
-            outputArtifactPath: candidate.run.outputArtifactPath,
-            sessionPath: candidate.run.sessionPath,
-            runState: candidate.run.runState,
-          })),
-        ],
-      };
-    }
-  }
-  const sameTimestampActiveRuns = activeMatch.filter((candidate) => candidate.run.timestampMs === selectedTimestamp);
-  if (sameTimestampActiveRuns.length > 0) {
+  // A run without a timestamp cannot be ordered, so it conflicts before an equal timestamp does.
+  const indeterminateActiveRuns = activeMatch.filter((candidate) => (
+    typeof candidate.run.timestampMs !== "number"
+    || typeof selectedTimestamp !== "number"
+  ));
+  const conflictingActiveRuns = indeterminateActiveRuns.length > 0
+    ? indeterminateActiveRuns
+    : activeMatch.filter((candidate) => candidate.run.timestampMs === selectedTimestamp);
+  if (conflictingActiveRuns.length > 0) {
     return {
       kind: "manual_attention",
       reason: MANUAL_REASON.ARTIFACT_LIVE_STATE_CONFLICT,
       runs: [
-        {
-          runId: selected.run.runId,
-          childIndex: selected.run.childIndex,
-          timestampMs: selected.run.timestampMs,
-          outputArtifactPath: selected.run.outputArtifactPath,
-          sessionPath: selected.run.sessionPath,
-        },
-        ...sameTimestampActiveRuns.map((candidate) => ({
-          runId: candidate.run.runId,
-          childIndex: candidate.run.childIndex,
-          timestampMs: candidate.run.timestampMs,
-          outputArtifactPath: candidate.run.outputArtifactPath,
-          sessionPath: candidate.run.sessionPath,
-          runState: candidate.run.runState,
-        })),
+        describeRun(selected),
+        ...conflictingActiveRuns.map((candidate) => ({ ...describeRun(candidate), runState: candidate.run.runState })),
       ],
     };
   }

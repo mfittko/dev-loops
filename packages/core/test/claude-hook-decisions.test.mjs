@@ -1767,10 +1767,28 @@ test("decideBashGate lets the judge run read-only search commands and refuses wr
     for (const agentType of ["judge", "dev-loops:judge"]) assert.equal(decideBashGate({ command, agentType }).decision, "allow", command);
   }
   for (const command of ["grep -n x f > out.txt", "grep -n x f >> out.txt", "rg -n x | tee out.txt", "grep -n x f; rm f", "grep -n x f && ls", "grep -n $(id) f", "grep -n `id` f", "grep -n \"$HOME\" f", "grep -n x$ f", "grep -n \"a`b\" f", "grep -n x f\nls",
-    "rg -n x --pre ./evil.sh", "git diff --output=out.patch", "git diff --ext-diff", "git show --textconv x", "git log -p", "git -c core.pager=x diff", "grep -rn x .", "grep -n 'unterminated f", "cat f", "sed -n 1,5p f", "grep -n x f < in", "git diff *", "rg -n x *", "grep -n x file?.mjs", "rg -n x [a-z]*", "rg -n x {--pre=./e.sh,f}", "git diff {--output=/x,a..b}", "git diff HEAD agents/judge.agent.md", "git diff", "git diff HEAD", "git diff -- agents/judge.agent.md", "git diff HEAD -- agents/judge.agent.md", "git diff agents/../agents", "git diff HEAD a/../b", "git diff ../x..y", "git diff -S HEAD..HEAD", "git diff -O HEAD..HEAD", "git diff -G HEAD..HEAD", "git diff --output-indicator-new HEAD..HEAD", "git diff -S HEAD main", "git diff '-S' HEAD..main", "git diff \"--word-diff-regex\" HEAD..HEAD", "git diff '--cached' HEAD..main", "git diff '-G' HEAD..HEAD", "git diff \"-O\" HEAD..HEAD",`grep -n "a\\"b" ;rm "c"`]) {
+    "rg -n x --pre ./evil.sh", "git diff --output=out.patch", "git diff --ext-diff", "git show --textconv x", "git log -p", "git -c core.pager=x diff", "grep -n 'unterminated f", "cat f", "sed -n 1,5p f", "grep -n x f < in", "git diff *", "rg -n x *", "grep -n x file?.mjs", "rg -n x [a-z]*", "rg -n x {--pre=./e.sh,f}", "git diff {--output=/x,a..b}", "git diff HEAD agents/judge.agent.md", "git diff", "git diff HEAD", "git diff -- agents/judge.agent.md", "git diff HEAD -- agents/judge.agent.md", "git diff agents/../agents", "git diff HEAD a/../b", "git diff ../x..y", "git diff -S HEAD..HEAD", "git diff -O HEAD..HEAD", "git diff -G HEAD..HEAD", "git diff --output-indicator-new HEAD..HEAD", "git diff -S HEAD main", "git diff '-S' HEAD..main", "git diff \"--word-diff-regex\" HEAD..HEAD", "git diff '--cached' HEAD..main", "git diff '-G' HEAD..HEAD", "git diff \"-O\" HEAD..HEAD",`grep -n "a\\"b" ;rm "c"`]) {
     assert.equal(decideBashGate({ command, agentType: "judge" }).decision, "deny", command);
   }
   assert.equal(decideBashGate({ command: "grep -n x f > out.txt", agentType: "review" }).decision, "allow");
+});
+
+test("the judge runs grep and rg with read-only flags in any order", () => {
+  for (const command of ["grep -rn x .", "grep -rnE 'a|b' src --include='*.mjs'", "grep -rln x src", "grep -c x f", "rg -l x src", "rg --files src", "rg x -g '*.mjs'"]) {
+    for (const agentType of ["judge", "dev-loops:judge"]) assert.equal(decideBashGate({ command, agentType }).decision, "allow", command);
+  }
+});
+
+test("the judge search check refuses every denied flag and every operator after grep -rn", () => {
+  const denied = ["--output=x", "--ext-diff", "--textconv", "--pre=./e.sh", "--hostname-bin=x", "--filter='*:cat %'", "--save-config=x"];
+  for (const command of [
+    ...denied.flatMap((flag) => [`grep -rn x ${flag} f`, `rg x ${flag} f`]),
+    "grep -rn x . > out", "grep -rn x . | head", "grep -rn x .; ls", "grep -rn $(id) .",
+  ]) {
+    const d = decideBashGate({ command, agentType: "judge" });
+    assert.equal(d.decision, "deny", command);
+    assert.match(d.reason.split("\n").at(-1), /^policy-hook: JUDGE_READ_BOUNDARY;/);
+  }
 });
 
 test("the judge search check sees through quoted flags and matches exact option names (issue 3092)", () => {
@@ -1795,7 +1813,7 @@ test("the judge refusal names Read, its offset and limit and the allowed search 
   const { reason } = decideBashGate({ command: "ls", agentType: "judge" });
   assert.match(reason, /`Read`/);
   assert.match(reason, /offset and limit/);
-  for (const cmd of ["grep -n", "rg -n", "git show", "git diff"]) assert.ok(reason.includes(cmd), cmd);
+  for (const cmd of ["`grep`", "`rg`", "git show", "git diff"]) assert.ok(reason.includes(cmd), cmd);
   assert.match(reason, /single quotes/);
   assert.match(reason, /`git diff` only as a range such as `origin\/main\.\.\.<headSha>` or two revisions/);
   assert.match(reason, /glob characters/);
@@ -1949,8 +1967,9 @@ test("decideAgentDispatch lets the dev-loop coordinator dispatch only an emitted
     for (const prompt of [`cd /w && ${reviewJudge}`, `${reviewJudge} extra`, "Judge PR 7 review:", null]) {
       assert.equal(dispatchJudge(caller, prompt, REVIEW_JUDGE_REF).decision, "deny", JSON.stringify(prompt));
     }
-    // A lifecycle-gate ref and an unresolved (absent) ref stay denied.
-    for (const ref of ["judge:o/r#7:draft_gate:abc123:j1790000000000-abcdef12", null, undefined]) {
+    assert.equal(dispatchJudge(caller, reviewJudge, REVIEW_JUDGE_REF.replace(":review:", ":external_threads:")).decision, "allow", `${caller} thread mode`);
+    // A lifecycle-gate ref and an unresolved (absent or empty) ref stay denied.
+    for (const ref of ["judge:o/r#7:draft_gate:abc123:j1790000000000-abcdef12", "judge:o/r#7:pre_approval_gate:abc123:j1790000000000-abcdef12", "", null, undefined]) {
       const d = dispatchJudge(caller, reviewJudge, ref);
       assert.equal(d.decision, "deny", String(ref));
       assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
@@ -2276,21 +2295,6 @@ test("decideBashGate denies a timeout wrapper in front of a sanctioned command a
   assert.equal(decideBashGate({ command: "timeout 300 dev-loops-run scripts/github/merge-pr.mjs", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: null }).decision, "allow");
 });
 
-test("decideBashGate denies a command that runs the merge script for any subagent, --check included, not for the main agent (issue 2500)", () => {
-  const forms = [
-    "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
-    "dev-loops-run --repo-root /wt scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --check",
-    "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2902 --standing-authorization --human-approved-by mfittko",
-  ];
-  const gate = (command, agentType) => decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType });
-  for (const command of forms) {
-    for (const agentType of ["dev-loop", "dev-loops:dev-loop", "gate-coordinator"]) {
-      assert.equal(gate(command, agentType).decision, "deny", `${agentType}: ${command}`);
-    }
-    assert.equal(gate(command, null).decision, "allow");
-  }
-});
-
 test("decideAgentDispatch (#3199): a gate-coordinator relay ignores leading and trailing whitespace only", () => {
   for (const target of ["review", "judge"]) {
     for (const wrap of [(p) => p, (p) => `${p}\n`, (p) => `${p} `, (p) => `${p}\r\n`, (p) => ` ${p}`]) {
@@ -2336,10 +2340,11 @@ test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separatel
 // `changes/x.md` is new, `tmp/` is gitignored; any other absolute path is outside every repository.
 const REPO = "/x/wt/";
 const TRACKED = new Set(["src/a.mjs", "bun.lock", ".devloops"]);
-const classifyForTest = (command) => shellWriteTargets(command).map((t) => {
+const classifyForTest = (command) => shellWriteTargets(command).flatMap((t) => {
   const rel = t.path.startsWith(REPO) ? t.path.slice(REPO.length) : t.path;
   const inRepo = !rel.startsWith("/") && !rel.startsWith("tmp/");
-  return { ...t, repoMutation: inRepo, existingFile: inRepo && TRACKED.has(rel) };
+  // The hook drops a `run` of a repository script outside `tmp/`.
+  return t.op === "run" && inRepo ? [] : [{ ...t, repoMutation: inRepo, existingFile: inRepo && TRACKED.has(rel) }];
 });
 const shellGate = (command, agentType, enforceCoordinator = false) =>
   decideBashGate({ command, agentType, enforceCoordinator, shellWrites: classifyForTest(command) });

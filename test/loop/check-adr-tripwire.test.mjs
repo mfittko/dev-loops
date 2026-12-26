@@ -812,6 +812,85 @@ test("round-3 low fix: the reserved 0000-template row never satisfies the tripwi
   assert.deepEqual(r.adrFiles, []);
 });
 
+// ---------------------------------------------------------------------------
+// decisions.triggerPaths
+// ---------------------------------------------------------------------------
+
+const triggerConfig = (...globs) => `version: 1\ndecisions:\n  triggerPaths: ${JSON.stringify(globs)}\n`;
+const runTriggerPaths = ({ rows, base, head = triggerConfig("infra/**"), prBody }) => computeAdrTripwire({
+  nameStatusOutput: ns(rows),
+  baseContents: base === undefined ? {} : { [DEVLOOPS_CONFIG_PATH]: base },
+  headContents: { [DEVLOOPS_CONFIG_PATH]: head },
+  prBody,
+});
+
+test("a path matching decisions.triggerPaths blocks; a record or a waiver clears it; other paths pass", () => {
+  const rows = [["M", "infra/main.tf"]];
+  const blocked = runTriggerPaths({ rows });
+  assert.equal(blocked.outcome, "block");
+  assert.deepEqual(blocked.triggers, [{ type: "adr-trigger-path", path: "infra/main.tf", glob: "infra/**" }]);
+  assert.match(blocked.reasons[0], /infra\/main\.tf: matches decisions\.triggerPaths glob infra\/\*\*/u);
+  assert.equal(runTriggerPaths({ rows: [...rows, ["A", "docs/decisions/0042-infra.md"]] }).satisfiedBy, "adr");
+  assert.equal(runTriggerPaths({ rows, prBody: "adr-tripwire:allow infra rename only" }).satisfiedBy, "waiver");
+  assert.deepEqual(runTriggerPaths({ rows: [["M", "src/app.js"]] }).triggers, []);
+});
+
+test("a renamed-away or deleted file counts by its old path, and a renamed-in file by its new path", () => {
+  for (const [row, matched] of [
+    [["R100", "infra/a.tf", "legacy/a.tf"], "infra/a.tf"],
+    [["R100", "legacy/a.tf", "infra/a.tf"], "infra/a.tf"],
+    [["D", "infra/b.tf"], "infra/b.tf"],
+  ]) {
+    assert.deepEqual(runTriggerPaths({ rows: [row] }).triggers, [{ type: "adr-trigger-path", path: matched, glob: "infra/**" }]);
+  }
+});
+
+test("a glob added by the PR trips on the PR's own matching path and is no removal", () => {
+  const r = runTriggerPaths({ rows: [["M", ".devloops"], ["M", "infra/main.tf"]], base: "version: 1\n" });
+  assert.deepEqual(r.triggers.map((t) => t.type), ["adr-trigger-path"]);
+  const widened = runTriggerPaths({ rows: [["M", ".devloops"]], base: triggerConfig("infra/**"), head: triggerConfig("infra/**", "api/**") });
+  assert.deepEqual(widened.triggers, []);
+});
+
+test("a removed glob trips adr-trigger-paths-removed, including a dropped key, a wrong-shape list and an unparseable head", () => {
+  const rows = [["M", ".devloops"], ["M", "infra/main.tf"]];
+  const removed = (head) => runTriggerPaths({ rows, base: triggerConfig("infra/**", "api/**"), head }).triggers
+    .filter((t) => t.type === "adr-trigger-paths-removed");
+  assert.deepEqual(removed(triggerConfig("infra/**")), [{ type: "adr-trigger-paths-removed", path: ".devloops", globs: ["api/**"] }]);
+  const dropped = runTriggerPaths({ rows, base: triggerConfig("infra/**"), head: "version: 1\n" });
+  assert.deepEqual(dropped.triggers, [{ type: "adr-trigger-paths-removed", path: ".devloops", globs: ["infra/**"] }]);
+  assert.match(dropped.reasons[0], /glob\(s\) removed \(infra\/\*\*\)/u);
+  for (const head of ["version: 1\ndecisions:\n  triggerPaths: infra/**\n", "version: 1\ndecisions:\n  triggerPaths: [\"infra/**\", 3]\n", "["]) {
+    assert.deepEqual(removed(head)[0].globs, ["infra/**", "api/**"]);
+  }
+});
+
+test("without a readable decisions.triggerPaths list no path trips", () => {
+  for (const head of ["version: 1\n", "version: 1\ndecisions:\n  triggerPaths: []\n", "version: 1\ndecisions:\n  triggerPaths: [\"\"]\n", "["]) {
+    assert.deepEqual(runTriggerPaths({ rows: [["M", "infra/main.tf"]], head }).triggers, []);
+  }
+});
+
+test("evaluateAdrTripwire reads triggerPaths from the head family file when the diff leaves it unchanged", async () => {
+  for (const name of [".devloops", ".devloops.yaml"]) {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-triggerpaths-"));
+    try {
+      const run = (c) => execSync(c, { cwd: tmp, stdio: "ignore" });
+      run("git init -q -b main && git config user.email t@t && git config user.name t");
+      await writeFile(path.join(tmp, name), triggerConfig("infra/**"));
+      run("git add . && git commit -qm base && git branch base");
+      await mkdir(path.join(tmp, "infra"));
+      await writeFile(path.join(tmp, "infra/main.tf"), "x\n");
+      run("git add . && git commit -qm head");
+      const r = await evaluateAdrTripwire({ base: "base", repoRoot: tmp });
+      assert.equal(r.outcome, "block");
+      assert.deepEqual(r.triggers, [{ type: "adr-trigger-path", path: "infra/main.tf", glob: "infra/**" }]);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
 test("round-3 medium fix: CLI usage error exits 2", () => {
   const { execFileSync } = require("node:child_process");
   let code = null;

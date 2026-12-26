@@ -39,17 +39,48 @@ export function extractSection(body, headingText) {
   return body.slice(start, end).trim();
 }
 
+/**
+ * Fenced-code-span tracker. Given the previous fence state and the current
+ * line, returns { fence, insideFence } where:
+ *   - `fence` is the next state ({ char, len } while open, else null)
+ *   - `insideFence` is true when the line's CONTENT is inside a code span
+ *     (i.e. a fence line, or a line between an open and its close)
+ *
+ * CommonMark: an N-marker fence (``` or ~~~) closes only on a line of >= N
+ * markers of the SAME char with no info string. This is the single source of
+ * truth for the fence readers in this module and in
+ * issue-refinement-artifact.mjs, so their anti-spoof layers cannot drift.
+ */
+export function stepFence(fence, line) {
+  const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
+  if (openMatch) {
+    const char = openMatch[1][0];
+    const len = openMatch[1].length;
+    // A closing fence is a bare run of >= N markers of ONLY the opening char
+    // (CommonMark: no mixed markers, no info string).
+    const isBareRun = new RegExp(`^\\s*${char}+\\s*$`, "u").test(line);
+    if (fence === null) {
+      return { fence: { char, len }, insideFence: true };
+    }
+    if (fence.char === char && len >= fence.len && isBareRun) {
+      return { fence: null, insideFence: true };
+    }
+    return { fence, insideFence: true };
+  }
+  return { fence, insideFence: fence !== null };
+}
+
+/** The lines outside a fenced code span, in order. Fence lines are dropped too. */
+export function unfencedLines(lines) {
+  let fence = null;
+  return lines.filter((line) => {
+    const step = stepFence(fence, line);
+    fence = step.fence;
+    return !step.insideFence;
+  });
+}
+
 /** Drop fenced code blocks, so a quoted heading never counts as a section. */
 export function stripFencedCode(body) {
-  // A fence closes only on a bare run of its own character at least as long as the opener.
-  let fence = null;
-  return body.split(/\r?\n/).filter((line) => {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (!fence) {
-      if (marker) fence = marker;
-      return !marker;
-    }
-    if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s*[`~]+\s*$/.test(line)) fence = null;
-    return false;
-  }).join("\n");
+  return unfencedLines(body.split(/\r?\n/)).join("\n");
 }

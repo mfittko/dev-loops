@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { isDirectCliRun } from "../lib/direct-run.mjs";
 
 function collectKeyPaths(value, prefix, out) {
   // Arrays recurse with the numeric index as the path segment, matching the zod issue path of the base schema.
@@ -40,7 +41,7 @@ export async function reportHeadDeclaredKeys(headRoot) {
 
 const USAGE = "Usage: report-head-declared-keys.mjs --head-root <path>";
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectCliRun(import.meta.url)) {
   if (process.argv.includes("--help")) {
     console.log(USAGE);
     process.exit(0);

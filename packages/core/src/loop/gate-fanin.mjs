@@ -1278,6 +1278,15 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
   const clusterIds = new Set(enriched.map((_f, i) => clusterOf(i)));
   // Unstamped (legacy) ledgers cluster later (judge-pass and the ledger writer), so the coercion reads the same clusters up front.
   const projectedClusters = stamped ? [] : clusterFindings(enriched, { headSha: validated.headSha }).clusters;
+  // ADR 4177: a second-model finding's `reportedSeverity` is advisory; the judge sets its final severity before any severity rule reads it.
+  for (const d of validated.dispositions) {
+    for (const [i, target] of enriched.entries()) {
+      if (clusterOf(i) !== d.index || target.reportedSeverity === undefined) continue;
+      const severity = normalizeSeverity(d.severity);
+      if (!VALID_SEVERITIES.has(severity)) throw new Error(`judge disposition for cluster ${d.index} needs a severity (${SEVERITY_ORDER.join(", ")}): a second-model finding's reportedSeverity is advisory (ADR 4177) — fail closed`);
+      target.severity = severity;
+    }
+  }
   const originalSeverities = enriched.map((f) => normalizeSeverity(f.severity));
   for (const d of validated.dispositions) {
     if (!clusterIds.has(d.index)) {
@@ -1388,6 +1397,9 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
 /** Whether one finding is an open act item (judge act, not evidence-only). */
 export const isOpenActItem = (f) => Boolean(f) && f.judgeDisposition === "act" && f.remedyKind !== "evidence_only";
 
+/** Whether an open act item reaches the fixer: one pending a human spec decision stays open and is left out. */
+export const isFixerActItem = (f) => isOpenActItem(f) && !f.pendingHumanDecision;
+
 /**
  * The judge's act list: the findings this PR must still fix. Pure.
  * @param {unknown} findings
@@ -1405,7 +1417,7 @@ export const hasSeverityText = (f) => typeof f?.severity === "string" && f.sever
 
 /**
  * The `capClosed` record of a past-cap judge defer or reject, or null for any other finding. A locatable question
- * keeps its thread and is never cap-closed.
+ * is never cap-closed.
  */
 export function capClosedFor(finding, { round, cap }) {
   const judgeDisposition = finding?.judgeDisposition;

@@ -80,10 +80,12 @@ dev-loops-run cli/index.mjs loop pre-flight-gate --expected-branch <working-bran
 Before creating or reusing a worktree for local implementation, use the canonical lifecycle entrypoint (`WORKTREE-CREATE-PROVISION`, see [Worktree usage guidance](../docs/worktree-guidance.md#create-or-reuse--provision-ensure-worktreemjs)):
 
 ```sh
-dev-loops-run cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>
+dev-loops-run cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n> [--base origin/<branch>]
 ```
 
-(source-repo fallback: `dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>`)
+(source-repo fallback: `dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
+
+Pass the `--base` that startup printed, or `origin/<branch>` for the branch of the issue's `Base branch:` line.
 
 This validates worktree isolation (the checkout's `node_modules/@dev-loops/core` resolves to its own `packages/core`; `tmp/worktrees/` is the recommended default, not the enforced condition) and branch identity (current branch matches the working branch). `--check-subagents` is advisory: it reports subagent availability and fails open. If the gate fails, **stop and fix the violation** before proceeding; do not bypass it in normal workflow execution.
 
@@ -166,7 +168,7 @@ Optional when used:
 
 Use the templates in `../dev-loop/templates/` (the sibling `skills/dev-loop/templates/` directory in this repo).
 
-Use deterministic helper scripts from `../dev-loop/scripts/` (the sibling `skills/dev-loop/scripts/` directory in this repo; in installed-skill layouts these live at `../dev-loop/scripts/` relative to this skill file, not inside this skill's own directory) for repeatable support tasks such as phase initialization, phase-file updates, template materialization, bash-exit logging, and dev-mode context collection.
+Use deterministic helper scripts from `skills/dev-loop/scripts/` of the dev-loops package for repeatable support tasks such as phase initialization, phase-file updates, template materialization, bash-exit logging, and dev-mode context collection.
 
 ## Bootstrap missing support files
 
@@ -252,9 +254,9 @@ Create or update:
 - `tmp/phases/index.json`
 
 Prefer the deterministic helper:
-- `../dev-loop/scripts/init-phase.mjs`
+- `dev-loops-run skills/dev-loop/scripts/init-phase.mjs --phase <phase>`
 
-Use `../dev-loop/scripts/phase-files.mjs` only when you need a narrower manifest/index update without regenerating the standard phase-planning scaffold.
+Use `dev-loops-run skills/dev-loop/scripts/phase-files.mjs --phase <phase>` only when you need a narrower manifest/index update without regenerating the standard phase-planning scaffold.
 
 ### 2. Read the previous phase's learning before planning the next one
 
@@ -389,7 +391,7 @@ Implementation tasks MUST be dispatched to dedicated specialist agents per this 
 
 For each delegated task:
 - for `developer`, `quality` and `docs`, emit from the authorized checkout with `dev-loops-run --repo-root <checkout> scripts/loop/emit-worker-work-order.mjs --role <role> --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>]`. Dispatch its exact `dispatchPayload`. Verify the hand-back with `dev-loops-run --repo-root <checkout> scripts/loop/verify-worker-handback.mjs --role <role> <executionIdentity>`.
-- a `fixer` dispatch is never a prose brief: emit its work order with `scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase full (--threads-file <capture-review-threads.mjs --repo <owner/name> --pr <n> --unresolved --bodies --output <path>> | --act-list-file <judge-pass --out> --gate <gate>) --harness <claude|pi|codex>` and dispatch the printed `dispatchPayload` unchanged (ADR 0106, 0107); on Claude Code join the fixer with `dev-loops-run cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]` on the work order's `joinRef` (the single-child join in [gate sub-loop contract](../docs/gate-review-sub-loop-contract.md)); the fix pass pushes in the full phase (ADR 0337); the rules below apply to the other roles
+- a `fixer` dispatch is never a prose brief: emit its work order with `scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase full (--threads-file <capture> | --act-list-file <judge-pass --out> --gate <gate>) --harness <claude|pi|codex>` (`<capture>` is the judged capture of `EXTERNAL-REVIEW-JUDGE-BEFORE-FIX` in [copilot-pr-followup](../copilot-pr-followup/SKILL.md), or the original capture on `judgeSkipped`) and dispatch the printed `dispatchPayload` unchanged (ADR 0106, 0107); on Claude Code join the fixer with `dev-loops-run cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]` on the work order's `joinRef` (the single-child join in [gate sub-loop contract](../docs/gate-review-sub-loop-contract.md)); the fix pass pushes in the full phase (ADR 0337); the rules below apply to the other roles
 - record the focused task and exact criteria in the referenced spec and pass the planned paths to the emitter
 - require the subagent to report blockers, verification results, and changed files
 - avoid circular delegation and overlapping scopes
@@ -472,7 +474,7 @@ After the phase plan passes review:
 10. Update Implementation State (`docs/IMPLEMENTATION_STATE.md`).
 11. <!-- rule: LOCAL-COMMIT-BEFORE-EXIT --> **Exit validation gate — no uncommitted changes.** Run `git status --porcelain` before exiting. Revert unintended/speculative deltas; validate intended changes with the narrowest justified check, then commit. For a session that pushes and opens a PR (the scope step 11b defines) the first push is deferred to the pre-PR review step (11b); phase-doc-backed sessions eligible for local merge do not push. Recheck that status is empty before declaring phase completion. Dirty exit is a workflow defect, never clean completion. The `SubagentStop` hook refuses dirty exits under `tmp/worktrees/`.
 11b. <!-- rule: LOCAL-PRE-PR-REVIEW-BEFORE-PUSH --> **Pre-PR review pass (before the first push).** For any session that pushes and opens a PR — tracker-backed, issue-less `--lightweight` (PR-body-as-spec), or a phase-doc-backed session requiring full validation; only a phase-doc-backed session eligible for local merge is exempt — after the step-11 commit and before the branch's first push and PR creation, run the pre-PR review phase per [Pre-push review contract](../docs/pre-pr-review-contract.md): hand a mandatory developer-authored review brief to ONE fresh-context general-purpose reviewer, paired with the adversarial-enumeration checklist and the stale-surface scan per `PRE-PR-STALE-SURFACE-SWEEP`. Resolve the reviewer model via `dev-loops-run cli/index.mjs gate resolve-role --role pre-push-reviewer --harness <claude|pi>`: only exit 0 permits the dispatch (a refused or failed lookup stops it and is never read as null), and pass `model` only when non-null; on Claude dispatch the built-in `general-purpose` subagent with the brief as its prompt, on Pi dispatch one fresh subagent with the brief as its task (a general-purpose reviewer; the PR-bound `review` gate procedure does not apply). The reviewer returns findings only and MUST NOT edit the tree; the implementer applies the fixes. Apply findings in-tree, rerun the narrowest justified validation on the fixes (re-check after the final round), then commit them (follow-up commit or amend) so `git status --porcelain` is empty, and only THEN push once. After the final commit, write the review record as `PRE-PR-BEFORE-FIRST-PUSH` specifies; `pr create` (lightweight included) refuses without it. The pass is bounded to one reviewer per round and at most two rounds, is ephemeral (no PR/comment/thread/Copilot), and is NOT lifecycle-gate evidence. The full fan-out `draft_gate`/`pre_approval_gate` still runs afterward as the authority.
-12. For tracker-backed sessions, create the PR from the working branch against the resolved base branch — `.devloops` `workflow.baseBranch` when configured, else the repo's auto-detected default branch (`resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; bare name, e.g. `main`) — never a hardcoded `--base main`: `dev-loops-run cli/index.mjs pr create --assignee @me --repo <owner/name> --base <resolved-base> --head <branch> --title "..." --body-file <body-file>` (fallback when the CLI helper is unavailable: `dev-loops-run scripts/github/create-pr.mjs --repo <owner/name> --assignee @me --base <resolved-base> --head <branch> --title "..." --body-file <body-file>`); never raw `gh pr create`. Draft/assignment/`Closes #N` policy: [LOCAL-PR-CREATE-CANONICAL](#tracker-backed-local-implementation) above. For a phase-doc-backed session requiring full validation, use [plan-file promotion](../docs/local-planning.md#4-promote-to-a-single-draft-pr) instead so the committed phase doc remains the spec-of-record. At the PR gate, request any required local full-repository validation only through `dev-loops-run cli/index.mjs gate resolve-validation` on the clean, committed current HEAD and record its result.
+12. For tracker-backed sessions, create the PR from the working branch against the resolved base branch — the branch of the issue's `Base branch:` line first, then `.devloops` `workflow.baseBranch` when configured, else the repo's auto-detected default branch (`resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; bare name, e.g. `main`) — never a hardcoded `--base main`: `dev-loops-run cli/index.mjs pr create --assignee @me --repo <owner/name> --base <resolved-base> --head <branch> --title "..." --body-file <body-file>` (fallback when the CLI helper is unavailable: `dev-loops-run scripts/github/create-pr.mjs --repo <owner/name> --assignee @me --base <resolved-base> --head <branch> --title "..." --body-file <body-file>`); never raw `gh pr create`. Draft/assignment/`Closes #N` policy: [LOCAL-PR-CREATE-CANONICAL](#tracker-backed-local-implementation) above. A PR into a base other than the default branch names its issue with one `Refs #<n> [slice: <id>]` line and no closing keyword, instead of `Closes #N`; see [lanes on a base branch other than the default branch](../docs/worktree-guidance.md#lanes-on-a-base-branch-other-than-the-default-branch). For a phase-doc-backed session requiring full validation, use [plan-file promotion](../docs/local-planning.md#4-promote-to-a-single-draft-pr) instead so the committed phase doc remains the spec-of-record. At the PR gate, request any required local full-repository validation only through `dev-loops-run cli/index.mjs gate resolve-validation` on the clean, committed current HEAD and record its result.
 13. If authorized, merge the fully reviewed, locally validated phase branch back into local `main` only when a phase-doc-backed session needs no full-repository validation; otherwise proceed through the PR gate pipeline.
 14. If authorization for PR creation or merge is still pending (commit authorization is already enforced by the exit validation gate in step 11), mark the phase as `awaiting-finalization` rather than `completed`, and record exactly which finalization step is pending.
 
@@ -494,7 +496,7 @@ Dev mode improves the local implementation loop itself while using it. A repo ma
 
 After the normal phase summary and retrospective, run one extra bounded self-improvement pass:
 
-1. Collect a deterministic context bundle: `../dev-loop/scripts/dev-mode-context.mjs` → `tmp/phases/phase-x/dev-mode-context.json`.
+1. Collect a deterministic context bundle: `dev-loops-run skills/dev-loop/scripts/dev-mode-context.mjs --phase <phase>` → `tmp/phases/phase-x/dev-mode-context.json`.
 2. Review the phase artifacts/logs for planning quality, review quality, validation friction, bash exit-code-1 patterns, and places where prompts or deterministic tooling should improve.
 3. Write `Dev Mode Retrospective` (`tmp/phases/phase-x/dev-mode-retrospective.md`) — required; name the highest-value prompt/workflow follow-ups revealed by the phase.
 4. Optionally write `Dev Mode Review` (`tmp/phases/phase-x/dev-mode-review.md`) when separate analytical notes help.
@@ -509,7 +511,7 @@ Dev mode is still phase-bounded: it improves the loop around the completed phase
 
 The required durable-doc + `tmp/` artifact set for a phase is defined once in [Deterministic logging structure](#deterministic-logging-structure); this section MUST NOT duplicate that list. Those artifacts are normally temporary and do not need to be checked into git; do not force-add them unless the user explicitly wants checked-in examples or fixtures. Also log validation output summaries and notable decisions if they help evaluate the local dev loop later.
 
-Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `../dev-loop/scripts/log-bash-exit-1.mjs`. Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
+Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `dev-loops-run skills/dev-loop/scripts/log-bash-exit-1.mjs --log <path>` (the JSON record on stdin). Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
 
 ## Stop conditions
 

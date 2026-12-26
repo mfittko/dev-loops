@@ -36,7 +36,7 @@ import {
   parseRunIdFromTargetUrl,
   resolveGateEvidenceStatusReconcile,
 } from "@dev-loops/core/loop/gate-evidence-reconcile";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const DETECT_EVIDENCE_SCRIPT = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
 
@@ -137,9 +137,10 @@ async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process
   // The detector derives a patch-id approval match only when it knows the base branch; an unreadable base leaves head-only matching.
   const baseRun = await runChild("gh", ["api", `repos/${repo}/pulls/${pr}`, "--jq", ".base.ref"]);
   let baseRefName = baseRun.code === 0 ? String(baseRun.stdout ?? "").trim() : "";
-  // Refresh origin/<base> so the patch-id is not computed against a stale ref; a failed fetch leaves head-only matching.
+  // Refresh origin/<base> so the patch-id is not computed against a stale ref, and fetch the PR head: with a base ref name the
+  // detector fails on a head commit that is not local. A failed fetch leaves head-only matching.
   if (baseRefName) {
-    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`]);
+    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], undefined, undefined, { timeoutMs: 120_000 });
     if (fetched.code !== 0) baseRefName = "";
   }
   const res = await runChild(nodeBin, [
@@ -255,6 +256,8 @@ async function main() {
     console.log(USAGE);
     process.exit(0);
   }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) return outputError;
   try {
     const result = await reconcileGateEvidenceStatus(options);
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });

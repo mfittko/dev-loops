@@ -422,7 +422,7 @@ flowchart TD
   T1 -->|no| DRN["drain"]
   DRN --> AD{"--standing-authorization (humanMergeOnly false) or fresh approval?"}
   ESC --> AE{"fresh APPROVED review, approve merge line on head SHA, or patch-id line matching the diff?"}
-  AD -->|yes| PRE["preconditions: CI, gate evidence, Copilot convergence, ADR tripwire, secret scan, base integrated"]
+  AD -->|yes| PRE["preconditions: CI, gate evidence, Copilot convergence, ADR tripwire, secret scan, operator path commits, base integrated"]
   AE -->|yes| PRE
   AD -->|no| STOP["refuse"]
   AE -->|no| STOP

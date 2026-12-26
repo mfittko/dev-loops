@@ -146,7 +146,7 @@ workflow:
 
 Subagents run on a harness-neutral **tier** so a single policy expresses "high on both harnesses" even though the concrete model ids differ. A tier alias maps to a per-harness concrete model (or `null` = inherit / no-op on that harness); `models.roleTiers` maps each role/angle to an alias (or `inherit`).
 
-**Default policy (zero config):** routine subagents (`developer`, `docs`, `fixer`, `quality`) → `low`; planning (`refiner`) and critical review (`review`, including gate fan-out angles via the review tier forced by `kind: "angle"`) → `high`; the conductor (`dev-loop`) and `gate-coordinator` → `inherit`. Built-in tiers are `low: { claude: opus, pi: null }`, `high: { claude: opus, pi: null }`. Both Claude tiers use opus because Opus 5.5 is currently the most cost-efficient Claude model per task; set `models.tiers.low.claude` to move routine roles to a cheaper model.
+**Default policy (zero config):** routine subagents (`developer`, `docs`, `fixer`, `quality`) → `low`; planning (`refiner`) and critical review (`review`, including gate fan-out angles via the review tier forced by `kind: "angle"`) → `high`; the second-model reviewer (`adversarial-reviewer`, ADR 4177) → `high`, with the model value of the other harness than the lane's; the conductor (`dev-loop`), `gate-coordinator` and `discussion` → `inherit`. Built-in tiers are `low: { claude: opus, pi: null }`, `high: { claude: opus, pi: null }`. Both Claude tiers use opus because Opus 5.5 is currently the most cost-efficient Claude model per task; set `models.tiers.low.claude` to move routine roles to a cheaper model.
 
 **Per-harness resolution:** `resolveRoleModel(config, { role, harness })` from `@dev-loops/core/config` returns a concrete model id or `null`. Precedence: `models.roles[role]` (concrete, highest) > tier from `models.roleTiers[role]` (or the built-in role tier) mapped through `models.tiers[alias][harness]` > `null`. The committed `.claude/agents/*.md` tree bakes the built-in (zero-config) tier policy into each agent's `model:` frontmatter — asset generation does not read repo `.devloops` config, so per-repo config never regenerates that frontmatter. Per-repo/per-dispatch tuning happens at dispatch time: on Pi via `resolveRoleModel` (passed only when non-null), on Claude via the Task `model` param.
 
@@ -307,7 +307,7 @@ Config is validated at runtime by Zod schemas (`packages/core/src/config/config.
 
 Current Phase 3+ contract:
 - Node runtime floor: `>=24` (from `package.json`)
-- Pi host expectations are documented from current peer dependencies rather than a tested pinned Pi version range
+- the supported Pi and `pi-subagents` versions are listed under [Requirements](../README.md#requirements) in the root `README.md`
 - the extension is source-loaded from `./extension/index.ts` through `package.json` `pi.extensions`
 - the package exposes `skills` through `package.json` `pi.skills` for install-based global skill loading
 - the shell CLI is exposed through `package.json` `bin.dev-loops`

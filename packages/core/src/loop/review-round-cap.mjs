@@ -20,7 +20,7 @@ export const GROWTH_FACTOR = 2;
  * The cap brakes of draft_gate and pre_approval_gate (GATE-EXEC-CAP-BRAKES): the one policy that decides
  * whether round `round` (1-based, the round about to run) is a full round, the scoped final round, or goes to the operator.
  * Rounds cap+1 and cap+2 are the scoped rounds; a round past cap+2 goes to the operator. A null `forecastWloc` never trips growth.
- * `bodyOnlyRerun` marks the same-head rerun of the body-reading units after a PR-body edit: it is a full round at any round count (growth still stops it).
+ * `bodyOnlyRerun` marks the same-head body-only rerun after a PR-body edit: it is a full round at any round count (growth still stops it).
  * @returns {{action: "full_round"|"scoped_final_round"}|{action: "operator", reason: string, numbers: object}}
  */
 export function decideCapRound({ round, cap, wholeLogicLoc, forecastWloc, bodyOnlyRerun = false }) {

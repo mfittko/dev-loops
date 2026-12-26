@@ -923,8 +923,52 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "foreach k v (a 1) sleep 1; end",
     "foreach x(a b) sleep 1; end",
     "select x (a b) sleep 1",
+    // zsh word-list and arithmetic short loops: the body follows an unquoted `)`
+    "for x ($l) sleep 1",
+    'for x ("a b") sleep 1',
+    "select x ($l) sleep 1",
+    "foreach x ($l) sleep 1; end",
+    "for ((;;)) sleep 1",
+    "for ((i=0;i<9;i++)) sleep 1",
+    "for (( i=0; i<9; i++ )) sleep 1",
+    "for((;;)) sleep 1",
+    "for x ($l)sleep 1",
+    "for ((;;))sleep 1",
+    "for x ($l) do sleep 1; done",
+    "for x ($l) nice -n 10 sleep 1",
+    "for x ($l) /bin/sleep 1",
+    "for x ($l) sh -c 'sleep 1'",
+    "for ((;;)) eval sleep 1",
+    "f() { for x ($l) sleep 1; }; f",
+    "cat <(for ((;;)) sleep 1)",
+    "case y in a) for ((;;)) sleep 1;; esac",
+    "zsh -c 'for x ($l) sleep 1'",
+    "while true; do case x in a) sh -c 'sleep 1';; esac; done",
+    "while :; do case x in $'\\'') sleep 1;; esac; done",
+    "while :; do echo a\\\\) sleep 1; done",
+    `while true; do echo ${"a) ".repeat(1000)}s'l'eep 1; done`,
+    `while true; do s'l'eep 1; done; echo ${"a) ".repeat(1000)}`,
+    "case y in a) repeat 3\nsleep 1;; esac",
+    "echo a) sh -c y b) repeat 3\nsleep 1", // a body's payload scan keeps the segment's `repeat` read
+    `while true; do ${"a) eval ".repeat(100)}sleep 1; done`,
+    "while true; do case x in a) eval \"s'l'eep 1\";; esac; done",
+    "case x in a) eval 'while true; do sleep 1; done';; esac",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncase a in a) bash wait.sh;; esac", // a `case` label head runs a written script
+    "for f in a; do echo $(date) sleep; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
+    "for x ($l) echo sleep",
+    'for x ("a b") echo sleep',
+    "select x ($l) echo sleep",
+    "foreach x ($l) echo sleep; end",
+    "for ((;;)) echo sleep",
+    "for ((i=0;i<9;i++)) echo sleep",
+    "for x ($l)echo sleep",
+    'for x (a b) echo "x)" sleep',
+    `echo ${"b) ".repeat(1000)}sleep`,
+    // After a `)` that is no `case` label, no head runs a written script.
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncp $(mktemp) wait.sh",
     "bash q.sh 'select id from t'; sleep 5",
     "bash q.sh 'select count(*) from t'; sleep 5",
     "bash x.sh 'repeat 3'; sleep 5",
@@ -974,6 +1018,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "echo sudo -u root timeout 0.5 bash -c 'while true; do sleep 1; done'",
     "echo nice -n 10 timeout 0.5 bash -c 'while true; do sleep 1; done'",
     "for f in a b; do grep 'x)' sleep; done",
+    "for f in a b; do grep '`x`)' sleep; done", // a backtick in a single-quoted word starts no substitution
     "cat <<'EOF' > s.sh\nwhile true; do sleep 1; done\nEOF",
     "command -v sleep",
     "while true; do command -p ls; done",
@@ -1727,6 +1772,17 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
   }
 });
 
+test("the sleep-loop body read stays fast on a long run of `)` words", () => {
+  for (const word of ["$(x) ", "<(x) ", "a) eval ", "a) sh "]) {
+    // Thread CPU time, not wall time: the publish runner starts several suites at once.
+    const start = process.threadCpuUsage();
+    commandContainsDetachedWaitTool(`echo ${word.repeat(2000)}`); // 2000: a repeated mid-segment scan of `<(` words exceeds the bound
+    const { user, system } = process.threadCpuUsage(start);
+    const ms = (user + system) / 1000;
+    assert.ok(ms < 5000, `a body read must not start another one: ${word}took ${Math.round(ms)} ms CPU`);
+  }
+});
+
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {
   const started = Date.now();
   assert.equal(commandContainsTimeoutWrappedSanctionedTool(`timeout 5 ${"scripts/".repeat(5000)}!`), false);
@@ -2045,6 +2101,7 @@ test("commandContainsInlineInterpreter shifts a wrapper flag value that is named
 
 // OPS-EDITOR-TOOL-WRITES (issue 2683): shellWriteTargets, one case per command form of the rows 1 to 18 table.
 const w = (path, op = "write", unresolvable = false, sources) => ({ path, op, unresolvable, ...(sources && { sources }) });
+const run = (path) => ({ ...w(path, "run"), direct: true });
 const SHELL_WRITE_CASES = [
   // row 1
   ["sed -i '' 's/a/b/' src/a.mjs", [w("src/a.mjs")]],
@@ -2155,20 +2212,39 @@ const SHELL_WRITE_CASES = [
   ["cat > tmp/x.md <<'EOF'\nsed -i s/a/b/ src/a.mjs\necho x > src/a.mjs\nEOF", [w("tmp/x.md")]],
   // row 16
   ["git apply p.patch", []],
-  ["node scripts/claude/generate-claude-assets.mjs", []],
+  ["node scripts/claude/generate-claude-assets.mjs", [run("scripts/claude/generate-claude-assets.mjs")]],
   ["cd \"$W\" && dev-loops-run scripts/loop/x.mjs --construct", []],
   // row 18: a script under tmp/
   ["dev-loops-run --repo-root /x/wt tmp/x.mjs", [{ ...w("tmp/x.mjs", "run"), launcher: true }]],
   ["cd packages && dev-loops-run tmp/x.mjs", [{ ...w("tmp/x.mjs", "run"), launcher: true }]],
   ["cd packages && dev-loops-run scripts/loop/x.mjs", []],
-  ["node tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["bun tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["bun run tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["cd /x/wt && node tmp/x.mjs", [w("/x/wt/tmp/x.mjs", "run")]],
-  ["node --import tsx tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["cd tmp && node x.mjs", [w("tmp/x.mjs", "run")]],
-  ["node /x/wt/tmp/x.mjs", [w("/x/wt/tmp/x.mjs", "run")]],
-  ["node scripts/x.mjs", []],
+  ["node tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["bun tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["bun run tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["cd /x/wt && node tmp/x.mjs", [run("/x/wt/tmp/x.mjs")]],
+  ["node --import tsx tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["cd tmp && node x.mjs", [run("tmp/x.mjs")]],
+  ["node /x/wt/tmp/x.mjs", [run("/x/wt/tmp/x.mjs")]],
+  ["node scripts/x.mjs", [run("scripts/x.mjs")]],
+  // the direct form (issue 3600): a literal script word only; inline code, `-m`, stdin, a bun subcommand and a non-literal word have none
+  ["python3.12 -W ignore -X dev /o/x.py", [run("/o/x.py")]],
+  ["python -Wonce /o/x.py", [run("/o/x.py")]],
+  ["python3 -Im json.tool /o/x.json", []],
+  ["python3 -c 'x' /o/x.json", []],
+  ["node -pe 1 /o/x.json", []],
+  ["node --eval=1 /o/x.json", []],
+  ["python3 - /o/x.json", []],
+  ["bun install", []],
+  ["bun test", []],
+  ["bun /o/x.mjs", [run("/o/x.mjs")]],
+  ["bun run /o/x.mjs", [run("/o/x.mjs")]],
+  ["bun install --cache-dir /o/c", []],
+  ["bun run build --outdir /o/out", []],
+  ["bun --silent install --cache-dir /o/c", []],
+  ["bun run --silent lint --out /o/o.txt", []],
+  ["bun install --cache-dir dir", []],
+  ["node \"$S\"", []],
+  ["cd /o; node x.mjs", []],
   // a redirect operator embedded in a word, with no space
   ["printf x>changes/x.md", [w("changes/x.md")]],
   ["echo x>src/a.mjs", [w("src/a.mjs")]],
@@ -2238,7 +2314,15 @@ test("commandNamesMergeScript is true for every command that names the script, d
     `bash <<'EOF'\n${body}\nEOF`,
     `cat <<EOF\n$(node scripts/github/merge-pr.mjs)\nEOF`,
     `cat <<'EOF'\n${body}\nEOF\nbash tmp/x.md`,
+    'node scripts/github/merge-""pr.mjs',
+    "node scripts/github/merge\\-pr.mjs",
+    "node scripts/github/merge$'\\x2d'pr.mjs",
+    "node scripts/github/merge-\\\npr.mjs",
   ]) assert.equal(commandNamesMergeScript(c), true, c);
+  for (const c of [
+    "bun test test/github/merge-pr.test.mjs",
+    "grep -n approve skills/docs/merge-preconditions.md",
+  ]) assert.equal(commandNamesMergeScript(c), false, c);
 });
 
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
@@ -2512,5 +2596,26 @@ test("commandContainsDetachedWaitTool denies a detached wait inside a bounded lo
   for (const inner of ["nohup sleep 1;", "disown;", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"]) {
     const cmd = `for i in {1..3}; do ${inner} sleep 1; done`;
     assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  }
+});
+
+test("commandContainsDetachedWaitTool stays fast on many case-arm, brace, process-substitution and wrapper words", () => {
+  const n = 2000;
+  for (const [cmd, verdict] of [
+    [`echo ${"a) ".repeat(n)}`, false],
+    [`while true; do echo ${"x) ".repeat(n)}; done`, false],
+    [`bash -c ${"a) ".repeat(n)}`, false],
+    [`${"a) ".repeat(n)}${"'' ".repeat(300)}`, false], // quoted empty words leave blanks that stripLeadingWrappers trims
+    [`cat ${"<(a ".repeat(n)}`, false],
+    [`${"{ a ".repeat(n)}; while true; do sleep 1; done; }`, true],
+    [`while true; do echo ${"x) ".repeat(n)}; sleep 1; done`, true],
+    [`${"env ".repeat(n)}echo x`, false], // one strip call per leading wrapper suffix is cubic
+  ]) {
+    // Thread CPU time, not wall time: CI runs more test workers than cores.
+    const start = process.threadCpuUsage();
+    assert.equal(commandContainsDetachedWaitTool(cmd), verdict, cmd.slice(0, 40));
+    const { user, system } = process.threadCpuUsage(start);
+    const ms = (user + system) / 1000;
+    assert.ok(ms < 2000, `input ${cmd.slice(0, 40)}… (${cmd.length} chars) took ${Math.round(ms)} ms CPU`);
   }
 });

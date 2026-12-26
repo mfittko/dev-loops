@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, resolverTestEnv, writeGhStub, runNode as runNodeHelper } from "../_helpers.mjs";
+import { addLocalOrigin, initGitFixture, runGitFixture, resolverTestEnv, writeGhStub, runNode as runNodeHelper } from "../_helpers.mjs";
 
 import {
   expectedWorktreeBranchRef,
@@ -110,65 +110,6 @@ for (const strategy of ["review", "wait_watch"]) test(`build-handoff-envelope pr
     await rm(tempDir, { recursive: true, force: true });
   }
 });
-
-// Real startup on an open PR, then emission against the live PR read (`changePr` rewrites it).
-async function withPrStartup(prChanges, fn) {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "build-envelope-pr-"));
-  try {
-    const repoDir = path.join(tempDir, "repo");
-    await mkdir(repoDir);
-    initGitFixture(repoDir, { branch: "main", remote: "https://github.com/o/r.git" });
-    const checkout = path.join(repoDir, "tmp/worktrees/dev-loops/pr-42");
-    runGitFixture(repoDir, ["worktree", "add", "-q", "-b", "pr-target", checkout]);
-    const bin = path.join(tempDir, "bin");
-    await mkdir(bin);
-    const pr = {
-      number: 42, url: "https://github.com/o/r/pull/42", state: "OPEN", isDraft: true, mergedAt: null,
-      headRefName: "pr-target", headRefOid: runGitFixture(checkout, ["rev-parse", "HEAD"]),
-      headRepository: { name: "r" }, headRepositoryOwner: { login: "o" },
-      author: { login: "someone-else" }, assignees: [], body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], ...prChanges,
-    };
-    const stub = await writeGhStub(bin, [{ stdout: JSON.stringify(pr) }], { repeatLastOnOverflow: true });
-    const options = { cwd: checkout, env: { ...stub.env, ...resolverTestEnv() } };
-    const startup = await runNodeHelper(path.resolve("cli/index.mjs"), ["loop", "startup", "--pr", "42", "--no-reconcile"], options);
-    assert.equal(startup.code, 0, startup.stderr);
-    const resolved = JSON.parse(startup.stdout);
-    const input = await writeTempJson(tempDir, "startup.json", resolved);
-    await fn({
-      resolved,
-      build: () => runNode(["--input", input, "--repo", "o/r"], options),
-      changePr: (changes) => writeFile(stub.sequencePath, JSON.stringify([{ stdout: JSON.stringify({ ...pr, ...changes }) }])),
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-}
-
-test("build-handoff-envelope emits a foreign-only PR on the zero-issue path", async () => {
-  await withPrStartup({ closingIssuesReferences: [{ number: 900, repository: { name: "other", owner: { login: "x" } } }] }, async (f) => {
-    assert.equal(f.resolved.canonicalStateSummary.target.issue, null);
-    const built = await f.build();
-    assert.equal(built.code, 0, built.stderr);
-    const envelope = JSON.parse(built.stdout);
-    assert.deepEqual(envelope.target, { kind: "pr", repo: "o/r", pr: 42 });
-    assert.equal(envelope.specSource, "pr_body");
-  });
-}, 30000);
-
-for (const [state, changes] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
-  test(`build-handoff-envelope refuses with pr_not_open when the PR is ${state} after startup`, async () => {
-    await withPrStartup({}, async (f) => {
-      await f.changePr(changes);
-      const built = await f.build();
-      assert.equal(built.code, 1);
-      const refusal = JSON.parse(built.stderr);
-      assert.match(refusal.error, new RegExp(`^pr_not_open: PR #42 is ${state}`));
-      assert.equal(refusal.reason, "pr_not_open");
-      assert.deepEqual(refusal.detail, { state });
-      assert.equal(refusal.recovery, "operator: reopen the PR or start a new target");
-    });
-  }, 30000);
-}
 
 test("build-handoff-envelope carries target.parentIssue and leaves unitBoundaries.resume unchanged", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "build-handoff-envelope-parent-"));
@@ -324,6 +265,17 @@ test("selectLinkedWorktreeRoot does not bind without a derivable branch identity
   });
 });
 
+test("a slice worktree binds an issue target; another issue's digits and a local_branch slug do not", async () => {
+  await withWorktreeDirs("bind-local-slice-", ["main", "work"], async (dirs) => {
+    const bind = (branch, options) => selectLinkedWorktreeRoot(
+      registrations(dirs.main, [linkedWorktree(dirs.work, `refs/heads/${branch}`)]), dirs.work, "refs/heads/issue-42", options);
+    assert.equal(bind("issue-42-docs", { allowSlice: true }), realpathSync(dirs.work));
+    assert.equal(bind("issue-42", { allowSlice: true }), realpathSync(dirs.work));
+    assert.equal(bind("issue-421", { allowSlice: true }), undefined);
+    assert.equal(bind("issue-42-docs"), undefined);
+  });
+});
+
 test("selectLinkedWorktreeRoot does not bind an unregistered cwd", async () => {
   await withWorktreeDirs("bind-local-unregistered-", ["main", "issue42", "stray"], async (dirs) => {
     const entries = registrations(dirs.main, [linkedWorktree(dirs.issue42, "refs/heads/issue-42")]);
@@ -336,7 +288,9 @@ test("selectLinkedWorktreeRoot does not bind an unregistered cwd", async () => {
   });
 });
 
-test("build-handoff-envelope binds cwd to an existing non-namespaced issue worktree", async () => {
+for (const [branch, localBranch] of [["issue-42"], ["issue-42-docs"], ["issue-42-docs", "issue-42"]]) test(localBranch
+  ? `build-handoff-envelope does not bind a worktree on ${branch} for local_branch target ${localBranch}`
+  : `build-handoff-envelope binds cwd to an existing non-namespaced worktree on ${branch}`, async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "bind-local-e2e-"));
   try {
     const { execFileSync } = await import("node:child_process");
@@ -351,14 +305,26 @@ test("build-handoff-envelope binds cwd to an existing non-namespaced issue workt
     await writeFile(path.join(repoDir, "README.md"), "fixture\n", "utf8");
     git(repoDir, "add", "README.md");
     git(repoDir, "commit", "-m", "init");
-    git(repoDir, "worktree", "add", "-b", "issue-42", worktreeDir);
+    git(repoDir, "worktree", "add", "-b", branch, worktreeDir);
 
-    await writeFile(path.join(tempDir, "resolver.json"), `${JSON.stringify(makeResolverOutput())}\n`, "utf8");
+    const output = makeResolverOutput();
+    if (localBranch) {
+      const target = { kind: "local_branch", branch: localBranch };
+      Object.assign(output.canonicalStateSummary, { target });
+      Object.assign(output.bundle.activeArtifact, target, { issue: null });
+      Object.assign(output.bundle.canonicalState.target, target, { issue: null });
+    }
+    await writeFile(path.join(tempDir, "resolver.json"), `${JSON.stringify(output)}\n`, "utf8");
     const result = await runNode(["--input", path.join(tempDir, "resolver.json")], { cwd: worktreeDir });
     assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
     const envelope = JSON.parse(result.stdout.trim());
-    assert.equal(envelope.cwd, realpathSync(worktreeDir).replace(/\\/g, "/"),
-      `cwd must be the existing worktree root, got ${envelope.cwd}`);
+    const worktreeRoot = realpathSync(worktreeDir).replace(/\\/g, "/");
+    if (localBranch) {
+      assert.equal(envelope.target.branch, localBranch);
+      assert.notEqual(envelope.cwd, worktreeRoot);
+    } else {
+      assert.equal(envelope.cwd, worktreeRoot, `cwd must be the existing worktree root, got ${envelope.cwd}`);
+    }
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -24,6 +24,14 @@
 // the gate stays blocked either way. The case it fixes is the forced re-request
 // on a head that already carries a clean submitted review.
 //
+// AT-CAP MERGE WAIT: one at-cap shape still waits, at merge rather than at the
+// gate. The current head has its own clean review, a later converged Copilot
+// review sits on an earlier commit, and a request is outstanding. A converged
+// review needs no outstanding request (ADR 0090), so merge-pr refuses with
+// `copilot_convergence` until Copilot delivers the outstanding review or this
+// withdrawal clears the request. The head's pre_approval_gate evidence stays
+// valid while it waits.
+//
 // It is deliberately NOT automatic. "Copilot will not re-engage this" is a
 // human judgement about a model's behavior, so it stays an explicit, audited
 // operator action rather than an inference the loop makes about its own gate.
@@ -57,11 +65,11 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { isCopilotErrorReview, SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
-import { REVIEW_THREADS_QUERY } from "./capture-review-threads.mjs";
+import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mjs";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mjs";
@@ -227,19 +235,12 @@ async function collectState(args, { env, runChild }) {
     });
 
   // Threads come from GraphQL, not `gh pr view --json`: there is no
-  // `reviewThreads` JSON field, and every other thread-reading script here uses
-  // this query. parseReviewThreads normalizes the connection shape and counts a
-  // missing isResolved as unresolved, so an unfamiliar payload refuses rather
-  // than reading as clean.
-  const { owner, name } = parseRepoSlug(args.repo);
-  const threadsPayload = await ghJson([
-    "api", "graphql",
-    "-f", `query=${REVIEW_THREADS_QUERY}`,
-    "-F", `owner=${owner}`,
-    "-F", `name=${name}`,
-    "-F", `pr=${args.pr}`,
-  ], { env, runChild });
-  const unresolvedThreadCount = parseReviewThreads(threadsPayload).summary.unresolvedThreads;
+  // `reviewThreads` JSON field. The shared reader returns every page.
+  // parseReviewThreads normalizes the connection shape and counts a missing
+  // isResolved as unresolved, so an unfamiliar payload refuses rather than
+  // reading as clean.
+  const threads = await fetchGithubReviewThreadsPayload({ repo: args.repo, pr: args.pr }, { env, runChild });
+  const unresolvedThreadCount = parseReviewThreads(threads).summary.unresolvedThreads;
 
   return {
     copilotRequested,
@@ -420,6 +421,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   if (args.help) {
     stdout.write(`${USAGE}\n`);
     process.exitCode = 0;
+    return;
+  }
+  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   let result;

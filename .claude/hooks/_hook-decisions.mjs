@@ -123,11 +123,11 @@ export const isPlainTemplatePullLine = (command) => parseRoleTemplatePullLine(co
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 export const isJudgeDecisionCheckLine = (command) => typeof command === "string" && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes("..");
-// The judge's read-only search path (issue 3092): `grep -n`, `rg -n`, `git show` and `git diff` with no shell
+// The judge's read-only search path (issue 3092): `grep`, `rg`, `git show` and `git diff` with no shell
 // metacharacter outside quotes, no expansion inside double quotes, and no flag that writes or runs a program.
-const JUDGE_SEARCH_PREFIX_RE = /^(?:grep -n|rg -n|git show|git diff)(?: |$)/;
+const JUDGE_SEARCH_PREFIX_RE = /^(?:grep|rg|git show|git diff)(?: |$)/;
 // Git accepts a unique long-option abbreviation, so deny every prefix of a denied name that is 3+ characters (`--out`, `--ext-dif`); a bare `--text` stays allowed.
-const JUDGE_SEARCH_DENIED_LONG = ["output", "ext-diff", "textconv", "pre", "hostname-bin"];
+const JUDGE_SEARCH_DENIED_LONG = ["output", "ext-diff", "textconv", "pre", "hostname-bin", "filter", "save-config"];
 const hasDeniedLongFlag = (line) => [...line.matchAll(/(?:^|\s)--([^\s=]+)/g)].some(([, name]) => name.length >= 3 && name !== "text" && JUDGE_SEARCH_DENIED_LONG.some((denied) => denied.startsWith(name)));
 // `git diff` only as a commit-to-commit form (a `a..b` range or two revisions): a worktree diff refreshes the index.
 // Without `--` a second token may be a path, so each of two bare revisions must look like a revision.
@@ -233,7 +233,7 @@ export function decideBashGate({
         "`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>` (an absolute safe root that holds the execution index entry), run exactly as dispatched, " +
         "or the template pull of ADR 2482, `dev-loops-run scripts/github/pull-work-order.mjs --role <role> <executionIdentity>` (the role of the identity prefix) or `dev-loops-run scripts/github/pull-work-order.mjs --role <role>`, each also with the `--repo-root <root>` prefix, " +
         "alone, with no chaining, redirection or substitution, or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`. Read " +
-        "files with `Read` (it accepts offset and limit), or search with read-only `grep -n`, `rg -n`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
+        "files with `Read` (it accepts offset and limit), or search with read-only `grep`, `rg`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
@@ -827,11 +827,12 @@ const isDispatchPointer = (prompt, role) =>
   typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES && hasPointerShape(prompt, role);
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
-// gate's judge (skills/review/SKILL.md Phase 3.5). Only an exact emitted judge pointer whose work-order ref names gate `review`
+// gate's judge (skills/review/SKILL.md Phase 3.5), and it also dispatches the thread-mode judge outside any gate round
+// (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX). Only an exact emitted judge pointer whose work-order ref names `review` or `external_threads`
 // is exempt; the short pointer carries no ref, so the caller resolves it through the execution index (ADR 0267,
 // amends ADR 0179) and passes it as `judgeWorkOrderRef`. Lifecycle-gate and unresolved judge dispatches stay denied.
 const isStandaloneReviewJudgePointer = (prompt, judgeWorkOrderRef) =>
-  isDispatchPointer(prompt, "judge") && typeof judgeWorkOrderRef === "string" && /^judge:[^ ]+#\d+:review:/.test(judgeWorkOrderRef);
+  isDispatchPointer(prompt, "judge") && typeof judgeWorkOrderRef === "string" && /^judge:[^ ]+#\d+:(?:review|external_threads):/.test(judgeWorkOrderRef);
 
 // Deny-reason diagnostic: which check failed, never more than 120 prompt characters (JSON-escaped).
 const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
@@ -847,7 +848,7 @@ const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
 
 /**
  * Decide whether a PreToolUse Agent/Task dispatch must be denied (GATE-EXEC-GATE-COORDINATOR,
- * ADRs 0112, 0116 and 3876). The dev-loop coordinator dispatches no `judge` agent except the emitted standalone review-gate judge pointer, and never
+ * ADRs 0112, 0116 and 3876). The dev-loop coordinator dispatches no `judge` agent except the emitted standalone review-gate or thread-mode (`external_threads`) judge pointer, and never
  * dispatches a `review` agent whose prompt carries a `pull-work-order` invocation with a work-order ref or execution identity, in any flag order or wrapping; its prose-briefed pre-PR
  * `review` dispatches are allowed. The `gate-coordinator` agent dispatches only
  * `review` and `judge`, each with the emitted `dispatchPrompt` byte for byte. The main session

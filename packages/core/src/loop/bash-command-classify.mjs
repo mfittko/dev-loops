@@ -224,9 +224,84 @@ export function firstShellSegment(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR)[0]?.trim() ?? "";
 }
 
-/** Split a compound shell command into its individual segments. */
-export function shellSegments(command) {
+/** Split at every separator, also inside quotes. The inline-interpreter scan keeps this split. */
+function rawShellSegments(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR).map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Split a compound shell command into its individual segments.
+ * A separator inside a quoted word of a search segment splits nothing (`maskSearchPatterns`).
+ */
+export function shellSegments(command) {
+  const text = command.trim();
+  const view = maskSearchPatterns(text);
+  const out = [];
+  let last = 0;
+  for (const m of view.matchAll(new RegExp(SHELL_SEGMENT_SEPARATOR, "g"))) {
+    out.push(text.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** The filters a search may pipe into: none of them runs its input. */
+const SEARCH_OUTPUT_FILTERS = /^(?:cut|grep|rg|cat|head|tail|wc)$/;
+
+const plainWords = (seg) => seg.words.filter((w) => !w.op).map((w) => w.value);
+
+/** A `grep`, `rg` or `git [-C <dir>] grep` segment, by bare command word, with no option that runs a program. */
+function isSearchSegment(seg) {
+  const words = plainWords(seg);
+  if (words[0] === "grep") return true;
+  if (words[0] === "rg") return !rgRunsProgram(seg) && !words.some((w) => w.startsWith("--hostname-bin"));
+  const at = words[1] === "-C" ? 3 : 1;
+  return words[0] === "git" && words[at] === "grep" && !words.slice(at + 1).some((w) => /^-[A-Za-z0-9]*O|^--op/.test(w));
+}
+
+/**
+ * A redirect that writes a file other than `/dev/null`. A digit or `-` target names a descriptor only behind a bare `>&`
+ * (zsh writes a file for `>>&`, `>&|`, `>&!`). Bash reads `>! /dev/null` as a write to the file `!`.
+ */
+const redirectsToFile = (w) => Boolean(w.op) && w.op.includes(">") && (w.target !== "/dev/null" || w.op.endsWith("!")) && !(/^\d*>&$/.test(w.op) && /^\d+-?$|^-$/.test(w.target));
+
+/** Syntax the tokenizer does not read the way bash does, or that hands the pattern on (`$_`, `${ cmd; }`). */
+const UNMODELLED_SYNTAX = /\\\r?\n|\$\$|\$\{|\$_|<</;
+
+/**
+ * Whether no output in SEGMENTS can reach a program: every pipe leads into a plain text filter, no segment writes a file
+ * other than `/dev/null`, no word is `function`, `coproc` or `case` (the tokenizer does not read `case` patterns), and no
+ * word holds an unquoted `(` besides `$(` (subshell, function, process substitution).
+ */
+function outputStaysText(segments) {
+  return segments.every((seg, i) => {
+    if (writeTargets(seg).some((t) => t !== "/dev/null") || seg.words.some(redirectsToFile)) return false;
+    if (seg.words.some((w) => /^(?:function|coproc|case)$/.test(w.raw) || unquotedText(w.raw).replaceAll("$(", "").includes("("))) return false;
+    const next = segments[i + 1];
+    if (seg.pipedOut && !(next && SEARCH_OUTPUT_FILTERS.test(plainWords(next)[0] ?? "") && !rgRunsProgram(next))) return false;
+    // A substitution in a piped stage inherits the pipe as stdin.
+    if (seg.pipedOut && next.words.some((w) => w.subs.length > 0 || w.raw.includes("`"))) return false;
+    return seg.words.every((w) => w.subs.every((sub) => outputStaysText(sub.segments)));
+  });
+}
+
+/**
+ * COMMAND with the separators inside quoted search words replaced, at unchanged length. A span with `$(` or a backtick stays.
+ * A comment that holds a quote keeps COMMAND: the shell may not read it as a comment (`$[ #a ]`, an array subscript).
+ */
+function maskSearchPatterns(command) {
+  if (!/["']/.test(command) || UNMODELLED_SYNTAX.test(command)) return command;
+  const { segments, spans, comments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete || comments.some((text) => /["']/.test(text)) || !outputStaysText(segments)) return command;
+  const words = segments.filter(isSearchSegment).flatMap((seg) => seg.words).filter((w) => w.subs.length === 0);
+  let out = command;
+  for (const { start, end } of spans) {
+    const span = command.slice(start, end);
+    if (/\$\(|`/.test(span) || !words.some((w) => w.start <= start && end <= w.end)) continue;
+    out = out.slice(0, start) + span.replace(/[|;&\n\r]/g, "_") + out.slice(end);
+  }
+  return out;
 }
 
 /** A run of leading `NAME=value` env assignments. */
@@ -321,9 +396,7 @@ const GIT_GLOBAL_OPTION_RUN =
  */
 export function commandContainsGitStash(command) {
   const re = new RegExp(`^${SHELL_EXEC_PREFIX}git\\s+${GIT_GLOBAL_OPTION_RUN}stash(?!\\s+(?:list|show)(?:\\s|$))(?:\\s|$)`, "i");
-  return command
-    .split(SHELL_SEGMENT_SEPARATOR)
-    .some((segment) => re.test(segment.trim()));
+  return shellSegments(command).some((segment) => re.test(segment));
 }
 
 /** Build the `gh pr <verb>` prefix matcher — delegates to the generic subcmd matcher (DRY). */
@@ -1105,9 +1178,27 @@ const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
 const SED_IN_PLACE_RE = /^(?:-[a-zA-Z]*i|--in-place)/;
 const PERL_IN_PLACE_RE = /^-[0-9pnalswWtTuUSc]*i/;
 const TMP_SCRIPT_RE = /(?:^|\/)tmp\//;
-/** Unquoted `(` count minus unquoted `)` count of a raw word. Quoted and escaped characters are data, so they never count as parens. */
+const PYTHON_HEAD_RE = /^python(?:\d+(?:\.\d+)*)?$/;
+// Flags after which the run has no script word: inline code, `-m` and stdin (`-`).
+const NO_SCRIPT_PYTHON_RE = /^-(?:$|[bBdEiIOPqRsStuvx]*[cm])/;
+const NO_SCRIPT_JS_RE = /^-(?:$|[pe]+$|-(?:eval|print)(?:=|$))/;
+/** The script word of a direct `node`/`bun`/`python` run (ADR 3600), or undefined. */
+function directScriptWord(head, args) {
+  const noScript = PYTHON_HEAD_RE.test(head) ? NO_SCRIPT_PYTHON_RE : NO_SCRIPT_JS_RE;
+  let ran = false;
+  for (let j = 0; j < args.length && !noScript.test(args[j]); j++) {
+    if (SCRIPT_VALUE_FLAG_RE.test(args[j]) || args[j] === "-W" || args[j] === "-X") j++;
+    else if (args[j].startsWith("-")) continue;
+    else if (head === "bun" && args[j] === "run" && !ran) ran = true;
+    // A bare bun word is a subcommand or package script, so it ends the search with no script.
+    else return head !== "bun" || /[./]/.test(args[j]) ? args[j] : undefined;
+  }
+}
+/** A raw word without its quoted and escaped characters, which are data. */
+const unquotedText = (raw) => raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
+/** Unquoted `(` count minus unquoted `)` count of a raw word. */
 const parenDelta = (raw) => {
-  const bare = raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
+  const bare = unquotedText(raw);
   return bare.split("(").length - bare.split(")").length;
 };
 
@@ -1256,19 +1347,29 @@ function segmentWriteTargets(seg, place) {
     // A `dev-loops-run` script word is tested as written: the `cd` join would turn `cli/index.mjs` after `cd <worktree under tmp/>` into a `tmp/` script.
     else if (placed && TMP_SCRIPT_RE.test(head === "dev-loops-run" ? script : placed.path)) out.push({ ...placed, op: "run" });
   }
+  // `direct`: the hook also denies this script outside every repository and its toolchain root.
+  if (head === "node" || head === "bun" || PYTHON_HEAD_RE.test(head)) {
+    const script = directScriptWord(head, args);
+    const placed = script && at(script);
+    if (placed && !placed.unresolvable) {
+      const same = out.find((t) => t.op === "run" && t.path === placed.path);
+      if (same) same.direct = true;
+      else out.push({ ...placed, op: "run", direct: true });
+    }
+  }
   return out;
 }
 
 /**
  * OPS-EDITOR-TOOL-WRITES: the files a shell command writes, as `{ path, op, unresolvable }` in command order.
- * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`).
+ * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`, or the literal script of a direct `node`/`bun`/`python` run, marked `direct`).
  * Walks the tokenizer's segments, so heredoc bodies and quoted data yield no target, and recurses into payload words (`bash -c`, `eval`) and substitutions.
  * A relative path joins a literal `cd` only along an `&&` chain: a `cd` followed by any other separator (`;`, `||`, `|`, `|&`, `&`, a newline) keeps the joined path but marks it `unresolvable`, because the `cd` may have failed or run in a subshell. A `pushd`, a `popd`, a `(cd` group and a `builtin cd` or `command cd` make every later relative path `unresolvable` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`).
  * A bare `cd` reached after `||`, `|` or `|&`, a segment after a `cd` that closes a group (`(true; cd tmp) && ...`), an `eval`, `source`, `.`, `function` or `trap` segment, a segment with an unquoted `(` followed only by blanks and `)` (a function definition), a zsh `cd` with two operands or a `+N`/`-N` argument, and a relative `cd` (other than `./` or `../`) in a command that names `CDPATH` also make later relative paths `unresolvable`.
  * A word holding `$`, a backtick, a glob character or a leading `~` (unless the word is fully single-quoted), or a relative path after a `cd` with a non-literal argument, is `unresolvable`.
  * A `copy` entry also carries `sources`, the `cp`/`mv` source words; the hook resolves a directory destination to `<dir>/<basename(source)>` with them.
  * The caller resolves the remaining relative paths against its cwd and judges them.
- * @param {string} command @returns {{ path: string, op: "write"|"copy"|"remove"|"run", unresolvable: boolean, sources?: string[], launcher?: boolean }[]} `sources` is present for `op: "copy"`; `launcher` marks a `dev-loops-run` script resolved against a checkout root.
+ * @param {string} command @returns {{ path: string, op: "write"|"copy"|"remove"|"run", unresolvable: boolean, sources?: string[], launcher?: boolean, direct?: boolean }[]} `sources` is present for `op: "copy"`; `launcher` marks a `dev-loops-run` script resolved against a checkout root.
  */
 export function shellWriteTargets(command) {
   const out = [];
@@ -1352,8 +1453,29 @@ export function commandNamesMergeScript(command) {
  * @param {string} command @returns {boolean}
  */
 export function commandRunsHarnessCli(command) {
+  return commandRunsWord(command, (ws) => /^(?:claude|pi)$/i.test(baseName(ws[0])));
+}
+
+/**
+ * OPS-NO-PATTERN-KILL: whether the command runs `killall`, or `pkill` in any form but `pkill -P <literal pid>`.
+ * shortcut: the same command-word walk as `commandRunsHarnessCli`; `xargs kill`, `kill $(pgrep ...)` and `find -exec` are left to the rule text.
+ * @param {string} command @returns {boolean}
+ */
+export function commandKillsByPattern(command) {
+  return commandRunsWord(command, (all) => {
+    const ws = all.filter((w) => !/^\)+$/.test(w.raw)); // `( pkill -P 1 )`: the subshell close is no argument
+    const name = baseName(ws[0]).replace(/\)+$/, "").toLowerCase();
+    if (name === "killall") return true;
+    return name === "pkill" && !(ws.length === 3 && ws[1].value === "-P" && /^\d+\)*$/.test(ws[2].value));
+  });
+}
+
+const baseName = (w) => w?.value.split("/").pop() ?? "";
+
+/** Whether TEST accepts the words (from the command word on) of any command that COMMAND runs. */
+function commandRunsWord(command, test) {
   const tok = tokenizeShellCommand(command);
-  const base = (w) => w?.value.split("/").pop() ?? "";
+  const base = baseName;
   // The command words from the head on, launchers skipped. `env -S <text>` yields `split`, the command text it runs.
   const headOf = (words) => {
     const { ws } = resolveCommandHead(words);
@@ -1376,7 +1498,7 @@ export function commandRunsHarnessCli(command) {
   const walk = (segments) => segments.some((seg) => {
     const { ws, split } = headOf(seg.words);
     const head = base(ws[0]);
-    if (/^(?:claude|pi)$/i.test(head) || (split && commandRunsHarnessCli(split))) return true;
+    if ((ws[0] && test(ws)) || (split && commandRunsWord(split, test))) return true;
     // Only these receivers run a payload word; `git -C <dir>` and `tar -czf` look like exec flags and do not.
     // A shell name anywhere counts, because an unlisted wrapper (`caffeinate`, `find -exec`) can hand it the payload.
     // `git -x` runs a command only under `rebase` (`git clean -x` does not).
@@ -1385,9 +1507,9 @@ export function commandRunsHarnessCli(command) {
       ws[0]?.value.startsWith("$") || /^(?:su|script|flock|eval|watch|trap)$/.test(head) ||
       (head === "git" && (has(/^--exec(?:=.*)?$/) || (has(/^-x$/) && has(/^rebase$/))));
     return seg.words.some((w, k) =>
-      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value.replace(/^--exec=/, ""))) || walk(w.subs.flatMap((sub) => sub.segments)));
+      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsWord(w.value.replace(/^--exec=/, ""), test)) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
-  return tok.ticks.some((t) => commandRunsHarnessCli(t.slice(1, -1))) || walk(tok.segments);
+  return tok.ticks.some((t) => commandRunsWord(t.slice(1, -1), test)) || walk(tok.segments);
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
@@ -1800,6 +1922,8 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * payloads are checked again as shell. An incomplete parse fails closed on raw text.
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
+ * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
+ * There an `eval` counts a loop or a sleep from its text, and after a word that is no `case` label no head runs a written script. ADR 4267 states the ceiling.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1828,8 +1952,17 @@ export function commandIsSleepLoop(command) {
     if (k >= words.length) return { j: k, head: undefined };
     const w = [words[k].replace(/^(?:do|then|else)(?=\()/, "").replace(/^\(+/, ""), ...words.slice(k + 1)]; // `do(sleep`: the keyword glued to a subshell
     const rest = stripLeadingWrappers(w.join(" "));
+    const all = w.join(" ");
+    const blank = all.length - all.trimEnd().length;
     let j = 0;
-    for (let i = 0; i < w.length; i++) if (stripLeadingWrappers(w.slice(i).join(" ")) === rest) j = i;
+    for (let i = w.length - 1, len = -1; i >= 0; i--) {
+      len += w[i].length + 1;
+      // stripLeadingWrappers trims, then never lengthens, so a suffix shorter than rest after the trailing blank cannot match
+      if (len - blank >= rest.length && stripLeadingWrappers(w.slice(i).join(" ")) === rest) {
+        j = i;
+        break;
+      }
+    }
     const head = rest.split(/\s+/, 1)[0];
     // zsh `repeat <n> cmd` may keep the body in the same segment: mark the loop and read the word after the count as the head.
     // A line continuation leaves an empty word, so both reads skip empty words.
@@ -1854,27 +1987,47 @@ export function commandIsSleepLoop(command) {
   ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
   const LOOP = /^(?:while|until|for)(?:$|\()/;
-  const flat = (segs, text) => {
+  const scanned = new Set(); // body reads repeat each other's payloads, so scan each payload once
+  const quiet = new Set(); // `heads` indexes read after a `)` that is no `case` label: they run no written script
+  // `body` marks the read of the text after an unquoted `)`. It starts no further body read.
+  const flat = (segs, text, body = false) => {
     for (const seg of segs) {
-      moreSegments = seg !== segs.at(-1);
+      if (!body) moreSegments = seg !== segs.at(-1);
       const words = seg.words.map((w) => w.value);
       const { j, head } = headAt(words, 0);
       heads.push(LOOP.test(head ?? "") ? "while" : head);
       // The condition runs as a command: scan it like a body command (wrappers, `sh -c` and `eval` payloads).
-      if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length) flat([{ ...seg, words: seg.words.slice(j + 1) }], text);
+      if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length) flat([{ ...seg, words: seg.words.slice(j + 1) }], text, body);
       // A loop opened mid-segment: after a `{` (function body) or inside `<(` / `>(` (process substitution).
       words.forEach((w, i) => {
+        if (body && i > 1) return; // the outer segment scans these words; a glued `)` tail can replace only word 0
         const open = i > 0 && (words[i - 1] === "{" || /^[\w.-]+\(\)\{$/.test(words[i - 1])) && !seg.words[i - 1].single && !seg.words[i - 1].double && !seg.words[i - 1].ansi; // a quoted `{` is text
         if ((open || /^[<>]\(/.test(w)) && LOOP.test(w.replace(/^[<>]?\(+/, ""))) heads.push("while");
         if (open) heads.push(headAt(words, i).head); // a sleep inside a function body
         if (/^[<>]\(/.test(w) && !seg.words[i].single && !seg.words[i].double) heads.push(headAt([w.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head); // `<(sleep 5)`: the executable head
       });
-      // A command after a `case` arm label (`a)`, `a|b)`, `*)`) is a head too.
-      words.forEach((w, i) => {
-        if (/^\(?[^\s()$`]*\)$/.test(w) && /(?<!\\)\)$/.test(seg.words[i].raw)) heads.push(headAt(words, i + 1).head);
+      // The text after an unquoted `)` is a body: a `case` arm label, a zsh word list `for x (...)` or an arithmetic header `for ((...))`.
+      if (!body) words.forEach((w, i) => {
+        const { raw } = seg.words[i];
+        const label = /^\(?[^\s()$`]*\)$/.test(w) && /(?<!\\)\)$/.test(raw); // a `case` arm label
+        if (!raw.replace(/\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, "").includes(")")) return;
+        const tail = w.slice(w.lastIndexOf(")") + 1);
+        const rest = seg.words.slice(i + 1);
+        const [from, more] = [heads.length, moreSegments];
+        flat([{ ...seg, words: tail ? [{ ...seg.words[i], value: tail }, ...rest] : rest }], text, true);
+        moreSegments = more; // the body's payloads set it
+        if (!label) for (let h = from; h < heads.length; h++) quiet.add(h);
       });
       const payloads = [];
-      if (head === "eval") payloads.push(words.slice(j + 1 + +(words[j + 1] === "--")).join(" "));
+      if (head === "eval") {
+        const p = words.slice(j + 1 + +(words[j + 1] === "--")).join(" ");
+        if (!body) payloads.push(p);
+        else { // body payloads are suffixes of each other: only test the text, so the cost stays low
+          const bare = p.replace(/\\\n|['"\\]/g, "");
+          if (LOOP_KEYWORD_RE.test(bare)) heads.push("while");
+          if (/\bsleep\b/.test(bare)) heads.push("sleep");
+        }
+      }
       // A shell in command position (found by headAt through stripLeadingWrappers, so `echo bash -c '...'` stays text):
       // every argument, heredoc body, here-string and pipe producer feeding it is payload.
       if (SLEEP_LOOP_SHELLS.has(base(head ?? ""))) {
@@ -1890,13 +2043,15 @@ export function commandIsSleepLoop(command) {
       }
       // The payload's own heads join the outer list, so `while true; do sh -c 'sleep 5'; done` counts.
       for (const p of payloads) {
+        if (scanned.has(p)) continue;
+        scanned.add(p);
         const t = tokenizeShellCommand(p);
         if (!t.incomplete) {
           flat(t.segments, p);
           flatTicks(t.ticks);
         } else if (commandIsSleepLoop(p)) heads.push("while", "sleep");
       }
-      for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
+      if (!body) for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
     }
   };
   // The tokenizer keeps a backtick substitution as text: read its body, with one level of `\` escapes removed, as shell.
@@ -1922,7 +2077,7 @@ export function commandIsSleepLoop(command) {
   // A segment head that names the file a cat/tee heredoc segment writes (`/tmp/x.sh`, `./x.sh`) runs that script too.
   const unDot = (p) => p.replace(/^.*\//, ""); // heads lose their path prefix, so compare basenames (shortcut: two scripts of one name in different dirs)
   const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => writeTargets(seg).map(unDot));
-  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? "")));
+  const runnerHeads = heads.some((h, i) => !quiet.has(i) && (SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? ""))));
   const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
     && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
   // Only top-level segments get the per-segment data rule: a `cat` heredoc inside a substitution may write a hook that runs later.
@@ -2091,9 +2246,9 @@ export function commandContainsDetachedWaitTool(command) {
 
   // (1) Unconditional detach-wrapper ban — no wait/probe-family requirement.
   const hasDetachWrapper = shellSegments(view).some((segment) => {
-    // `nohup`/`disown` only detach when they head a command (segment start, or right after a
-    // shell operator) — a bare mention (`cat nohup.out`, `echo "nohup banned"`) is not a detach.
-    if (/(?:^|[;&|])\s*(?:nohup|disown)\b/.test(segment)) return true;
+    // `nohup`/`disown` only detach when they head a command. The segments are already split at every
+    // shell operator, so a bare mention (`cat nohup.out`, a quoted search pattern) is not a detach.
+    if (/^(?:nohup|disown)\b/.test(segment)) return true;
     if (/^tmux\s+new-session\b/i.test(segment)) return true;
     if (/^screen\s+-dm/i.test(segment)) return true;
     return false;
@@ -2288,8 +2443,8 @@ function inertQuoteSegment(tok, s) {
  */
 function interpreterScanParts(command) {
   const tok = tokenizeShellCommand(command);
-  if (tok.incomplete) return { segments: shellSegments(command), nested: [] };
-  const segments = tok.segments.filter((s) => s.words.length).flatMap((s) => { const text = command.slice(s.words[0].start, s.words.at(-1).end); return inertQuoteSegment(tok, s) ? [text] : shellSegments(text); });
+  if (tok.incomplete) return { segments: rawShellSegments(command), nested: [] };
+  const segments = tok.segments.filter((s) => s.words.length).flatMap((s) => { const text = command.slice(s.words[0].start, s.words.at(-1).end); return inertQuoteSegment(tok, s) ? [text] : rawShellSegments(text); });
   const nested = [];
   const bodies = (segs) => segs.forEach((seg) => { seg.heredocs.forEach((h) => nested.push(h.body)); seg.words.forEach((w) => w.subs.forEach((sub) => bodies(sub.segments))); }); // the substitution slices cut quoted-delimiter bodies out, so read every heredoc body from the token tree
   bodies(tok.segments);
@@ -2457,23 +2612,25 @@ export function commandContainsCodeVerificationEntrypoint(command) {
 /**
  * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed on literal spellings only (ADR 0344). A segment names the recorder when,
  * after quotes and backslashes are stripped and backslash-newline continuations are joined, it holds a word ending
- * in `record-operator-decision.mjs`, or the words `decision record` next to a launcher word (`dev-loops`,
- * `dev-loops-run`, or a `cli/index.mjs` entrypoint under any runner). `canonical` is true only for a raw segment
+ * in `record-operator-decision.mjs`, or the words `decision record` directly after a launcher word (`dev-loops`,
+ * `dev-loops-run`, or an `index.mjs` entrypoint under any runner; decision record `recorder-matcher-adjacency`). `canonical` is true only for a raw segment
  * that starts byte for byte with `dev-loops-run cli/index.mjs decision record ` (single spaces, no continuation).
  * The `--repo-root` spelling is never canonical: its `permissions.ask` pattern is unverified in a live session.
  * Returns null when no segment names the recorder.
- * shortcut: a quoted `decision record` data word beside a launcher word counts as a mention, so a note that quotes
+ * shortcut: a quoted `cli/index.mjs decision record` inside another command's data counts as a mention, so a note that quotes
  * the command is denied too, unless the segment is a plain file command (`grep`, `git commit -m`) with no nested run; judging quotes would need the full tokenizer.
  * @param {string} command @returns {{canonical: boolean}|null}
  */
 export function classifyDecisionRecorderCommand(command) {
   const continued = /\\\r?\n/.test(command);
-  const segments = shellSegments(command.replace(/\\\r?\n/g, ""));
+  // A joined text keeps the raw split: bash joins no lines after a comment or an escaped backslash, so the quotes may differ.
+  const segments = (continued ? rawShellSegments : shellSegments)(command.replace(/\\\r?\n/g, ""));
   let found = null;
   for (const segment of segments) {
     const stripped = [stripLeadingWrappers(segment), stripLeadingWrappers(segment, LAUNCHER_FLAG_TARGETS)];
     // Lowercase: a case-insensitive filesystem runs `Record-Operator-Decision.mjs` or `CLI/Index.mjs`. Only `canonical` below stays byte-exact.
-    const words = segment.replace(/['"\\]/g, "").toLowerCase().split(/\s+/);
+    // The shell ends a word at `<` or `>`, so an attached redirection becomes its own word (`index.mjs>out`). A digit stays: `2>&1` is one redirection.
+    const words = segment.replace(/['"\\]/g, "").replace(/(?<=[^\s\d&<>{}])(?=&?[<>])/g, " ").toLowerCase().split(/\s+/);
     // A file command (`git add`, `rg`) that only names the recorder source is no recorder spelling (ADR 0295: the path under a runner).
     // shortcut: an allow-list of plain file commands, not of runners, so `bash -c 'node ...'` and `xargs` stay denied as before; widen it when another plain file command is blocked.
     // A nested run keeps the segment a recorder spelling: command or process substitution, or a git exec option (`--exec`, `bisect run`, `-c key=value`, `--pre`, `--extcmd`, `--ext-diff`, `submodule foreach`, `filter-branch`, `--open-files-in-pager`, a `--*-cmd` option, `--upload-pack`, `--receive-pack`, a `GIT_*=` or `*PAGER=` env prefix).
@@ -2482,8 +2639,19 @@ export function classifyDecisionRecorderCommand(command) {
       || /\bbisect\s+run\b|\bsubmodule\s+foreach\b|\bfilter-branch\b/i.test(segment);
     const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat|sed|find)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
-    const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
-    const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));
+    // The CLI reads namespace and subcommand at a fixed position, so only the two words directly after a launcher or entrypoint word count.
+    // The shell removes a redirection before the CLI reads its arguments, so the walk back to the entrypoint word skips redirections.
+    // It also skips the `--` of `npm exec dev-loops --`, and Node runs `index.mjs/` and `index.mjs/.` as the entrypoint.
+    const cli = !fileCommand && words.some((w, i) => {
+      if (w !== "decision" || words[i + 1] !== "record") return false;
+      let j = i - 1;
+      for (;;) {
+        // Operator plus target first: a separate target may itself be `--` or look like a redirection.
+        if (redirectionSkip(words[j - 1] ?? "") === 2) j -= 2;
+        else if (words[j] === "--" || redirectionSkip(words[j] ?? "") === 1) j -= 1;
+        else return /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)(?:\/\.?)*$/.test(words[j] ?? "");
+      }
+    });
     if (!script && !cli) continue;
     const canonical = !script && !continued && segments.length === 1 && segment.startsWith("dev-loops-run cli/index.mjs decision record ");
     found = { canonical: found?.canonical !== false && canonical };

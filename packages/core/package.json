@@ -1,6 +1,6 @@
 {
   "name": "@dev-loops/core",
-  "version": "1.3.0-pre.1",
+  "version": "1.4.0-pre.1",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -56,6 +56,7 @@
     "./loop/gate-round-retirement": "./src/loop/gate-round-retirement.mjs",
     "./loop/handoff-envelope": "./src/loop/handoff-envelope.mjs",
     "./loop/lifecycle-state": "./src/loop/lifecycle-state.mjs",
+    "./loop/loop-board": "./src/loop/loop-board.mjs",
     "./loop/markdown-sections": "./src/loop/markdown-sections.mjs",
     "./loop/merge-approval": "./src/loop/merge-approval.mjs",
     "./loop/issue-refinement-artifact": "./src/loop/issue-refinement-artifact.mjs",
@@ -105,6 +106,8 @@
     "./loop/ui-review-drive": "./src/loop/ui-review-drive.mjs",
     "./loop/ui-review-diagnose": "./src/loop/ui-review-diagnose.mjs",
     "./loop/ui-review-report": "./src/loop/ui-review-report.mjs",
+    "./loop/usability-report": "./src/loop/usability-report.mjs",
+    "./loop/usability-rule-catalog": "./src/loop/usability-rule-catalog.mjs",
     "./loop/ui-review-teardown": "./src/loop/ui-review-teardown.mjs",
     "./security/secret-scan": "./src/security/secret-scan.mjs",
     "./projects/list-queue-items": "./src/projects/list-queue-items.mjs",
@@ -151,7 +154,7 @@
     "@secretlint/core": "14.0.0",
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "license": "MIT"
 }

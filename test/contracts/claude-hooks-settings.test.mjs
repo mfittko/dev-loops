@@ -98,7 +98,7 @@ test(".claude/settings.json and .claude/hooks/hooks.json register the same (even
 test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} (#824)", () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", "hooks", "hooks.json"), "utf8")).hooks;
   const bashGate = hooks.PreToolUse.find((h) => h.matcher === "Bash");
-  const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write");
+  const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write|NotebookEdit");
   const subagentStop = hooks.SubagentStop?.find((h) => h.matcher === "*");
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-write-guard\.mjs/);
@@ -507,6 +507,17 @@ test("write-guard hook denies a main-agent repo mutation under strict enforcemen
   assert.match(json.hookSpecificOutput.permissionDecisionReason, /Main-agent read-only boundary/);
 });
 
+test("write-guard hook denies a main-agent notebook_path mutation of a tracked file under strict enforcement", () => {
+  const { code, json } = runHook(
+    "pre-tool-use-write-guard.mjs",
+    { tool_name: "NotebookEdit", tool_input: { notebook_path: path.join(repoRoot, "package.json") }, cwd: repoRoot },
+    { DEVLOOPS_MAIN_AGENT_READONLY: "1" },
+  );
+  assert.equal(code, 0);
+  assert.equal(json?.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /Main-agent read-only boundary/);
+});
+
 test("write-guard hook allows a dev-loop subagent (run id) mutation under strict enforcement", () => {
   const { code, json } = runHook(
     "pre-tool-use-write-guard.mjs",
@@ -750,6 +761,24 @@ test("SubagentStop hook blocks a subagent stop with a dirty worktree under tmp/w
     assert.match(decision.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
     assert.match(decision.reason, /uncommitted\.txt/);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("SubagentStop hook blocks a dirty worktree when the hook starts through a symlink", () => {
+  const dir = makeWorktree("symlink", true);
+  const linkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-stop-link-"));
+  try {
+    const link = path.join(linkRoot, "hooks");
+    fs.symlinkSync(hooksDir, link);
+    const input = { cwd: dir, agent_type: "developer" };
+    const real = runHook("subagent-stop-uncommitted-guard.mjs", input);
+    const linked = runHook(path.relative(hooksDir, path.join(link, "subagent-stop-uncommitted-guard.mjs")), input);
+    assert.equal(real.code, 2);
+    assert.match(real.stderr, /LOCAL-COMMIT-BEFORE-EXIT/);
+    assert.deepEqual(linked, real);
+  } finally {
+    fs.rmSync(linkRoot, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1059,7 +1088,7 @@ test("agent-guard hook denies a dev-loop gate-pointer review dispatch, allows a 
   assert.equal(allowed.json, null, "no deny output for a main-session dispatch");
 });
 
-test("agent-guard hook resolves a short judge pointer through the execution index: only a review-gate ref is allowed (ADR 0267)", () => {
+test("agent-guard hook resolves a short judge pointer through the execution index: only a review-gate or external_threads ref is allowed (ADR 0267)", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-guard-judge-index-")));
   try {
     for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "init"]]) {
@@ -1082,6 +1111,8 @@ test("agent-guard hook resolves a short judge pointer through the execution inde
     assert.equal(decide(id(1)), "allow", "review-gate ref resolved through the index");
     assert.equal(decide(id(2)), "deny", "lifecycle-gate ref");
     assert.equal(decide(id(3)), "deny", "identity with no index entry");
+    seed(id(6), `judge:o/r#7:external_threads:${"a".repeat(40)}:${id(6)}`);
+    assert.equal(decide(id(6)), "allow", "thread-mode ref resolved through the index");
     // The guard refuses what the pull refuses: conflicting entries across checkouts, and a malformed entry.
     const wt = path.join(root, "wt");
     const added = gitFixture(["worktree", "add", "-q", "-b", "wt", wt], root);
@@ -1218,4 +1249,11 @@ test("write-guard hook denies an emitter-layout verdict when the repo slug direc
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("answers guard denies a pre-filled answers map on the Copilot disposition question and allows it without answers", () => {
+  const question = `Approve Copilot body disposition for o/r PR #7 review PRR_kwDOAbc at head ${"a".repeat(40)}?`;
+  const call = (extra) => runHook("pre-tool-use-ask-answers-guard.mjs", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question }], ...extra } });
+  assert.equal(call({ answers: { [question]: "Yes" } }).json?.hookSpecificOutput?.permissionDecision, "deny");
+  assert.notEqual(call({}).json?.hookSpecificOutput?.permissionDecision, "deny");
 });

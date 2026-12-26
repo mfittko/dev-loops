@@ -16,7 +16,7 @@
  * with no edge between them, so that cycle cannot come back.
  *
  * Regression coverage: test/github/write-gate-findings-log-cli-provenance.test.mjs
- * spawns the writer as a CLI child under Node with --provenance (the whole
+ * spawns the writer as a CLI child under Node with a keyed fan-in ledger that supplies provenance (the whole
  * existing suite imports the modules, which is exactly the blind spot that let
  * the cycle ship).
  */
@@ -61,6 +61,10 @@ export function buildPreApprovalVerificationPath({ repo, pr, headSha }) {
 export function buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-reviews" });
 }
+// Suffix of the round-bound `pr-body` read, keyed by the body digest.
+export function prBodyReadSuffix(digest) {
+  return `.pr-body-${digest.slice(0, 12)}.md`;
+}
 export function buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".emit-plan.json" });
 }
@@ -87,7 +91,7 @@ export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }) {
   return path.join(tmpRoot, "gate-findings", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
 }
 
-// Open human-decision record of one stopped gate round: judge-pass writes it, write-gate-findings-log reads the PR directory.
+// Open human-decision record of one gate round: judge-pass writes it on the partial and the stop path; write-gate-findings-log and upsert-checkpoint-verdict read the PR directory.
 export function buildHumanDecisionPath({ repo, pr, gate, headSha, tmpRoot }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-human-decisions", suffix: ".json" });
 }

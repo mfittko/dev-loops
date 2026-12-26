@@ -51,8 +51,9 @@ Output (stdout, JSON with --json):
    auto-resolved additive-CHANGELOG or root-lockfile case. "verified" is true when every base
    \`validation.paths\` command for the resolved files passed, and false when none applies
    (a clean merge, or a resolved file with no mapped command); it is absent with --no-verify. "deps" is present only when the
-   dependency install ran, that is when the fingerprint of bun.lock and the workspace
-   package.json files differs from the stamp or no stamp exists.)
+   dependency install ran, that is when the fingerprint of the lockfile (bun.lock, else
+   pnpm-lock.yaml) and the workspace package.json files differs from the stamp or no
+   stamp exists.)
 Error output:
   { "ok": false, "error": "...", "conflictFiles": ["..."] }
 
@@ -400,18 +401,6 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw new Error(`git merge origin/${base} failed without resolvable conflicts: ${merge.stderr.trim() || `exit ${merge.code}`}`);
   }
 
-  // Fail closed on ANY conflicted path other than a root lockfile or CHANGELOG.md.
-  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH && !isLockfile(file));
-  if (nonSafe.length > 0) {
-    await abortMerge({ cwd, env });
-    const err = new Error(
-      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} and root lockfile (${Object.keys(LOCKFILE_COMMANDS).join(", ")}) conflicts are auto-resolved. `
-      + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
-    );
-    err.conflictFiles = conflictFiles;
-    throw err;
-  }
-
   const failMerge = async (message) => {
     await abortMerge({ cwd, env });
     const err = new Error(message);
@@ -419,19 +408,25 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw err;
   };
 
+  // Fail closed on ANY conflicted path other than a root lockfile or CHANGELOG.md.
+  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH && !isLockfile(file));
+  if (nonSafe.length > 0) {
+    await failMerge(
+      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} and root lockfile (${Object.keys(LOCKFILE_COMMANDS).join(", ")}) conflicts are auto-resolved. `
+      + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
+    );
+  }
+
   // Check the additive CHANGELOG first: it is cheap, and a refusal then skips the slow regenerate.
   const changelogPath = path.join(cwd, SAFE_RESOLVABLE_PATH);
   let changelogContent = null;
   if (conflictFiles.includes(SAFE_RESOLVABLE_PATH)) {
     const resolution = resolveAdditiveChangelog(await readFile(changelogPath, "utf8"));
     if (!resolution.safe) {
-      await abortMerge({ cwd, env });
-      const err = new Error(
+      await failMerge(
         `Unresolvable ${SAFE_RESOLVABLE_PATH} conflict (${resolution.reason}); not purely additive, so it fails closed. `
         + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
       );
-      err.conflictFiles = conflictFiles;
-      throw err;
     }
     changelogContent = resolution.content;
   }
@@ -507,13 +502,7 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
 
 async function afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead }) {
   // The merge may have pulled in a new dependency; install before verification or a later commit hook runs against stale node_modules.
-  let root = cwd;
-  try {
-    root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || cwd;
-  } catch {
-    // not a git checkout: keep cwd
-  }
-  const deps = refreshDepsIfChanged(root, installDeps);
+  const deps = refreshDepsIfChanged(cwd, installDeps);
   if (deps.ran) result.deps = deps;
   if (options.verify) {
     result.verified = false;
@@ -534,18 +523,18 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
       const changed = await run("git", ["diff", "--name-only", "-z", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
       if (changed.code !== 0) await failVerify(`git diff ${preMergeHead} HEAD failed: ${changed.stderr.trim() || `exit ${changed.code}`}`);
       for (const file of changed.stdout.split("\0").filter((name) => name.endsWith(".mjs"))) {
-        const parse = await run("node", ["--check", "--", file], { cwd: root, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+        const parse = await run("node", ["--check", "--", file], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
         if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
       }
       if (result.resolvedFiles.length > 0) {
-        const base = readBase(root);
+        const base = readBase(cwd);
         if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);
         // Only the base block runs; the checkout's own validation block is never read.
         // A full-repository profile (unmapped file) runs nothing here.
         const selected = resolveTargetedValidation(result.resolvedFiles, base.validation.paths);
         if (selected.profile === "targeted") {
           for (const command of selected.commands) {
-            const verify = await runVerification("sh", ["-c", command], { cwd: root, env: commandEnv(env) });
+            const verify = await runVerification("sh", ["-c", command], { cwd, env: commandEnv(env) });
             if (verify.code !== 0) await failVerify(`Post-resolve verification (${command}) failed: ${verify.stderr.trim() || verify.stdout.trim() || `exit ${verify.code}`}`);
           }
           result.verified = true;

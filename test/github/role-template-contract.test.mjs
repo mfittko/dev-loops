@@ -24,6 +24,7 @@ import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fix
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
+import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
@@ -141,7 +142,7 @@ for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
-  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template/g)];
+  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template it prints together with this context\. Run it alone, with no redirect or pipe\./g)];
   assert.equal(lines.length, 1, "the context names its bound template pull line once");
   return lines[0][1];
 };
@@ -246,7 +247,7 @@ for (const role of Object.keys(emitters)) {
       await rm(pinB.path);
       assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
     }));
-  });
+  }, 2 * resolveBunTestTimeoutMs());
 }
 
 test("a context without an index entry, or an index entry without a context, refuses with a named recovery (A11)", async () => {
@@ -461,7 +462,7 @@ test("the coordinator template inlines the coordinator-scoped dev-loop skill rul
     "DEV-LOOP-RESUME-CHECKPOINT": "5. The outer-loop checkpoint",
     "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
     "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
-    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",
+    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.",
     "DEV-LOOP-BOUNDED-WATCH": "the PreToolUse Bash-gate denies it.",
     "DEV-LOOP-PROBE-TIMEOUT-CEILING": "Run `reissue` unchanged in the foreground until the wait settles.",
     "DEV-LOOP-FOREGROUND-PROBE": "Run the probe in the foreground.",
@@ -524,7 +525,7 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
     const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
     assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
     assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);
-    assert.equal(printed.includes('--ci-file "$F/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
+    assert.equal(printed.includes('--ci-file "<F>/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
   }
   assert.throws(() => assertPinnedKeys({ role: "gate-coordinator", path: path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), keys: ["gate:bogus"] }), { refusal: "role_template_key_unknown" });
 });
@@ -895,7 +896,7 @@ test("the bound template pull checks the context bytes before it prints the temp
     const pulled = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
     assert.equal(refusalOf(pulled).refusal, "local_materialization_integrity_failure");
     assert.equal(pulled.stdout.includes("coordinator role template"), false, "nothing of the template is printed");
-    assert.equal(existsSync(templateReceiptPath(receiptRoot(root), unit.workOrderRef)), false, "no template receipt is written");
+    assert.equal(existsSync(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity)), false, "no template receipt is written");
   });
 });
 
@@ -909,11 +910,11 @@ test("a result counts only when it postdates the later of the context receipt an
     await writeFile(result, "{}");
     const query = { ...freshQuery(root, unit), resultPath: result };
     const at = (file, seconds) => utimes(file, seconds, seconds);
-    await at(pullReceiptPath(receiptRoot(root), unit.workOrderRef), 1000);
+    await at(pullReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 1000);
     await at(result, 2000);
-    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef), 3000);
+    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 3000);
     assert.equal((await verifyPulledResult(query)).reason, "result_predates_pull", "the template pull came after the result");
-    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef), 1500);
+    await at(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), 1500);
     assert.equal((await verifyPulledResult(query)).ok, true);
   });
 });
@@ -1097,6 +1098,7 @@ test("Codex-only rule text reaches only a Codex pull and the staged secret scan 
     const codexKeys = [...keys.filter((key) => !key.startsWith("harness:")), "harness:codex"];
     assert.equal(pulledRule(role, keys, "OPS-CODEX-RUNTIME-SETUP"), "", `${role}: a Claude or Pi pull holds no Codex setup body`);
     assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /Codex coordinators and workers MUST apply this setup/, `${role}: a Codex pull holds it`);
+    for (const hint of [/npm_config_cache=/, /browserType\.launch/, /pgrep/]) assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), hint, `${role}: a Codex pull holds ${hint}`);
     assert.doesNotMatch(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /staged secret scan and commit as three separate tool invocations/, `${role}: the secret scan is its own rule`);
   }
   for (const role of ["fixer", "developer", "docs", "quality"]) {

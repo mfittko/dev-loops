@@ -7,12 +7,13 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mjs";
 import { trimmedOrNull } from "../loop/normalize.mjs";
+import { USABILITY_RULES } from "../loop/usability-rule-catalog.mjs";
 
 // ============================================================================
 // Sub-schemas
@@ -60,6 +61,10 @@ const BUILTIN_ROLE_TIERS = Object.freeze({
   "dev-loop": "inherit",
   // The gate coordinator also inherits by default; a `roleTiers` entry retargets it.
   "gate-coordinator": "inherit",
+  // Named here so a gate angle called `discussion` cannot set the model of the role.
+  discussion: "inherit",
+  // The second-model reviewer (ADR 4177) takes the other harness's value of this tier.
+  "adversarial-reviewer": "high",
 });
 
 // A tier alias's per-harness concrete model. Either harness may be a concrete
@@ -202,7 +207,21 @@ const RefinementConfig = z.strictObject({
       if (seen.has(p.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `duplicate persona id "${p.id}"; fix or remove the entry` });
       seen.add(p.id);
     });
-  }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
+  }).describe("Personas the grill UX study and the usability study run, one fresh agent each. An empty list skips the grill study, and the usability study then runs only the shipped first-time-user.").optional(),
+  secondModel: z.literal("pi").describe("Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent.").optional(),
+});
+
+const UsabilityRuleConfig = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "rule id must be lowercase letters, digits and hyphens, starting with a letter or digit").describe("Stable rule ID that findings cite."),
+  title: z.string().trim().min(1).describe("The rule in one sentence."),
+});
+
+const UsabilityRulesConfig = z.array(UsabilityRuleConfig).superRefine((list, ctx) => {
+  const seen = new Set(USABILITY_RULES.map((r) => r.id));
+  list.forEach((r, i) => {
+    if (seen.has(r.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `rule id "${r.id}" is already in the usability rule catalog; rename or remove the entry` });
+    seen.add(r.id);
+  });
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs
@@ -350,7 +369,7 @@ const GateTier = z.strictObject({
 
 const GateDynamicConfig = z.strictObject({
   // Diff-driven dynamic angle PRUNING, ON by default. mandatory:true angles
-  // stay a hard always-run floor. Uncertainty never widens the set.
+  // stay a hard always-run floor. With a diff, uncertainty never widens the set.
   subtractive: z.boolean().default(true).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
   // Additive counterpart to the subtractive path: when true, the
   // context-builder may also ADD catalog angles (from resolveAnglePool) that
@@ -419,7 +438,7 @@ const GateConfig = z.strictObject({
   // shadow a layer that sets only this key. resolveGateConfig applies the
   // built-in fallback ("medium") when the key is absent on the resolved gate.
   inlineSeverityFloor: z.enum(["medium", "low", "nit"]).optional().describe(
-    "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". A locatable finding at or above the floor keeps its inline thread on a create. In the verdict body, a judge-act finding and a blocking-severity finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). A \"question\" always posts inline regardless of this floor (it must keep its resolvable thread to block gate-close until answered). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads."
+    "Lowest defect severity still posted as an inline resolvable review thread. Valid values: \"medium\" (default), \"low\", \"nit\" — the floor can never be raised above \"medium\". On a create, a locatable finding at or above the floor, or visible, opens a thread only when the judge accepted it or did not judge it; in draft_gate and pre_approval_gate a rejected high also opens one. In the verdict body, a judge-act finding, a blocking-severity finding, a question, a deferred medium and a rejected threat-model, renderer-security or input-validation finding are always visible; a finding with no judge disposition is visible when it is at or above the floor; every other finding without a thread folds into the single collapsed Details block, grouped by disposition (GATE-COMMENT-INLINE-SEVERITY-FLOOR). Lower it (e.g. \"low\" or \"nit\") to make lower-severity unjudged findings visible and to restore their inline threads."
   ),
   // Ordered, first-match-wins diff-class angle tiers (see resolveGateTier).
   // Absent/empty = tiers never apply.
@@ -773,6 +792,7 @@ const QueueConfig = z.strictObject({
       in_progress: z.string().trim().min(1).optional(),
       ready_for_review: z.string().trim().min(1).optional(),
       done: z.string().trim().min(1).optional(),
+      on_hold: z.string().trim().min(1).describe("On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there.").optional(),
     })
     .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
     .optional(),
@@ -1073,6 +1093,11 @@ export const TrustConfig = z.strictObject({
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/, "a GitHub login (A-Z, a-z, 0-9, -; 1 to 39 characters) with an optional [bot] suffix")).describe("Exact, case-insensitive logins trusted as comment authors; a [bot] entry also requires type Bot.").optional(),
 });
 
+/** `decisions`: consumer settings for the ADR tripwire (ADR 4125). */
+const DecisionsConfig = z.strictObject({
+  triggerPaths: z.array(z.string().trim().min(1)).describe("Globs (* and **), repo-relative with no leading / or ./; use dir/** for a directory. A PR that changes a matching path needs a decision record or an adr-tripwire:allow line. Default: none. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
+});
+
 /** Internal path whitelist for internal-only PR detection — flat array of regex strings */
 const InternalPatternsConfig = z.array(z.string().trim().min(1)).min(1);
 
@@ -1114,6 +1139,7 @@ export const DevLoopConfigSchema = z.strictObject({
   extraTools: ExtraToolsConfig.optional(),
   extraToolsGuidance: ExtraToolsGuidanceConfig.optional(),
   refinement: RefinementConfig.optional(),
+  usabilityRules: UsabilityRulesConfig.optional(),
   gates: GatesConfig.optional(),
   autonomy: AutonomyConfig.optional(),
   approval: ApprovalConfig.optional(),
@@ -1127,6 +1153,7 @@ export const DevLoopConfigSchema = z.strictObject({
   uiReview: UiReviewConfig.optional(),
   postMerge: PostMergeConfig.optional(),
   standingAuthorizations: StandingAuthorizationsConfig.optional(),
+  decisions: DecisionsConfig.optional(),
   trust: TrustConfig.optional(),
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
@@ -1141,7 +1168,8 @@ export const DevLoopConfigSchema = z.strictObject({
 /** Default `workflow.labelAllowlist` (docs/decisions/3796-label-allowlist.md). */
 export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
-  "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+  "workflow", "v2-input", "deslag:superseded", "deslag:rescope", "refine:discuss",
+  "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
 ]);
 
 /** The effective label allowlist: the configured `workflow.labelAllowlist`, else the default. */
@@ -1244,6 +1272,7 @@ export const FileConfigSchema = z.strictObject({
   extraTools: ExtraToolsConfig.describe("Claude-only: role (developer, fixer, refiner) → MCP tool entries appended to that role's tools list by `dev-loops loop claude-launch` (session-scoped; Pi ignores it).").optional(),
   extraToolsGuidance: ExtraToolsGuidanceConfig.describe("Claude-only: `extraTools` entry → usage guidance appended to the prompt of each role that lists the entry, when that MCP server is detected for the session (Pi ignores it).").optional(),
   refinement: RefinementConfig.partial().describe("Refinement fan-out and Copilot review-round behavior.").optional(),
+  usabilityRules: UsabilityRulesConfig.describe("Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md).").optional(),
   gates: FileGatesConfig.describe("Gate review configuration: per-gate angle sets plus fan-out enforcement knobs.").optional(),
   autonomy: AutonomyConfig.partial().describe("How far the loop proceeds without operator confirmation.").optional(),
   approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
@@ -1257,6 +1286,7 @@ export const FileConfigSchema = z.strictObject({
   uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),
   postMerge: PostMergeConfig.partial().describe("Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).").optional(),
   standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it).").optional(),
+  decisions: DecisionsConfig.describe("Decision-record settings read by the ADR tripwire.").optional(),
   trust: TrustConfig.describe("Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.").optional(),
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
@@ -1554,13 +1584,11 @@ function readPackageVersion(url) {
 /** Version of the running dev-loops (this package ships in lockstep with it). */
 const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
 
-/** Version from the checkout manifest, or null when no dev-loops version is available. */
-function readCheckoutVersion(file, readCheckoutFile) {
-  // Let the loader record an explicit read-policy refusal; the version itself is optional.
-  const raw = readCheckoutFile ? readCheckoutFile(file) : undefined;
+/** Version of the dev-loops source checkout at `repoRoot`, or null when it is not one. */
+function readCheckoutVersion(repoRoot) {
   try {
-    const pkg = JSON.parse(readCheckoutFile ? raw : readFileSync(file, "utf8"));
-    return pkg?.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    return pkg.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
   } catch {
     return null;
   }
@@ -1590,7 +1618,8 @@ const REMOVED_KEYS = Object.freeze({
   "refinement.requireCopilotConvergenceAtLatestHead": "converged-once is the only rule",
 });
 
-function unknownKeyGuidance(unknownKeys, repoRoot, checkoutVersion) {
+function unknownKeyGuidance(unknownKeys, repoRoot) {
+  const checkoutVersion = readCheckoutVersion(repoRoot);
   const running = RUNNING_VERSION ?? "(unknown version)";
   const parts = [`Unknown key(s) ${unknownKeys.join(", ")} are not recognized by the running dev-loops ${running}.`];
   // A renamed key is an older key, so a newer dev-loops would not help.
@@ -1846,14 +1875,13 @@ export function stripConfigKeyPaths(raw, filePath, keyPaths) {
  * Find a config file by trying one or more base names in order.
  * Each base name prefers YAML (.yaml, then .yml) before JSON.
  * @param {string|string[]} basePaths - Path(s) without extension (e.g. .../defaults)
- * @param {(filePath: string) => string|null} [readCheckoutFile]
  * @returns {Promise<{ path: string, data: object|null }>}
  */
-async function findConfigFile(basePaths, readCheckoutFile) {
+async function findConfigFile(basePaths) {
   const candidates = Array.isArray(basePaths) ? basePaths : [basePaths];
   const read = async (filePath) => {
     try {
-      return readCheckoutFile ? readCheckoutFile(filePath) : await readFile(filePath, "utf8");
+      return await readFile(filePath, "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return null;
       throw configError(`Cannot read config file: ${err.message}`, err.code, filePath);
@@ -1921,13 +1949,13 @@ function configError(message, code, filePath) {
  * @param {"extensionDefaults"|"defaults"|"devloops"} layer - Layer name
  * @param {string[]} warnings
  * @param {ConfigLoadError[]} errors
- * @param {{ warnOnMissing?: boolean, repoRoot?: string, checkoutVersion?: string|null, readCheckoutFile?: (filePath: string) => string|null }} [options]
+ * @param {{ warnOnMissing?: boolean, repoRoot?: string }} [options]
  * @returns {Promise<Record<string, unknown>>}
  */
 async function applyLayer(merged, basePaths, layer, warnings, errors, options = {}) {
   let filePath, data = null;
   try {
-    const found = await findConfigFile(basePaths, options.readCheckoutFile);
+    const found = await findConfigFile(basePaths);
     filePath = found.path;
     data = found.data;
   } catch (err) {
@@ -1948,7 +1976,7 @@ async function applyLayer(merged, basePaths, layer, warnings, errors, options = 
     return merged;
   }
 
-  return applyParsedLayer(merged, filePath, data, layer, warnings, errors, options.repoRoot, options.checkoutVersion);
+  return applyParsedLayer(merged, filePath, data, layer, warnings, errors, options.repoRoot);
 }
 
 /**
@@ -1964,10 +1992,9 @@ async function applyLayer(merged, basePaths, layer, warnings, errors, options = 
  * @param {string[]} warnings
  * @param {ConfigLoadError[]} errors
  * @param {string} [repoRoot] - names a source-checkout version in unknown-key errors
- * @param {string|null} [checkoutVersion]
  * @returns {Record<string, unknown>}
  */
-function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoRoot, checkoutVersion) {
+function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoRoot) {
   // Deprecated `strategy: "github-first"` alias: normalized to
   // "tracker-first" BEFORE this layer's FileConfigSchema validation (the enum
   // only accepts the canonical value, else the whole layer drops as invalid).
@@ -2041,7 +2068,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
       `Offending key(s): ${offendingKeys.length ? offendingKeys.join(", ") : "(unknown)"}.` +
       migrationHint
     );
-    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot, checkoutVersion)}` : "";
+    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot)}` : "";
     errors.push({
       path: filePath,
       message: `${path.basename(filePath)}: Schema validation failed: ${validation.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}.${guidance}`,
@@ -2080,7 +2107,6 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * @typedef {object} LoadOptions
  * @property {string} [repoRoot] - Path to repository root (default: process.cwd())
  * @property {string} [extensionDefaultsBasePath] - Base path (no extension) to extension defaults; overrides the package-relative default
- * @property {(filePath: string) => string|null} [readCheckoutFile] - Read the checkout's manifest and repo layers, returning null when absent. May refuse inputs; does not read shipped defaults.
  * @property {{ raw: string|null, path?: string }} [devloopsOverride] - When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual)
  * @property {{ raw: string|null, path?: string }} [defaultsOverride] - Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer
  */
@@ -2089,7 +2115,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * Load the dev-loop configuration with full precedence:
  *   repo .devloops > repo .pi/dev-loop/defaults.(yaml|yml|json) > extension defaults > built-in defaults
  *
- * Reports config errors, including explicit checkout manifest read refusals, without throwing.
+ * Never throws for config-related problems.
  * Returns extension defaults (with built-in defaults as the final fallback) even when all repo-local config files are missing or broken.
  *
  * @param {LoadOptions} [options]
@@ -2105,21 +2131,10 @@ export async function loadDevLoopConfig(options = {}) {
   const warnings = [];
   /** @type {ConfigLoadError[]} */
   const errors = [];
-  const { readCheckoutFile } = options;
-  const manifestPath = path.join(repoRoot, "package.json");
-  let checkoutVersion = null;
-  try {
-    checkoutVersion = readCheckoutVersion(manifestPath, readCheckoutFile);
-  } catch (error) {
-    errors.push({
-      path: manifestPath,
-      message: `package.json: Cannot read checkout manifest: ${error?.message ?? String(error)}`,
-      layer: "devloops",
-    });
-  }
+  const checkoutVersion = readCheckoutVersion(repoRoot);
 
   let merged = { ...BUILT_IN_DEFAULTS };
-  merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot, checkoutVersion });
+  merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
   // An override sources a repo layer's content from somewhere else (e.g. a git
@@ -2130,14 +2145,14 @@ export async function loadDevLoopConfig(options = {}) {
     if (override === undefined) {
       // A missing file leaves `merged` unchanged; an unreadable one is
       // recorded as a structured error by applyLayer.
-      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot, checkoutVersion, readCheckoutFile });
+      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot });
       return;
     }
     const { raw, path: overridePath = fallbackPath } = override ?? {};
     if (typeof raw !== "string") return;
     try {
       const data = parseConfigContent(raw, overridePath);
-      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot, checkoutVersion);
+      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot);
     } catch (err) {
       errors.push({
         path: overridePath,
@@ -2316,16 +2331,8 @@ export function resolveRefinementConfig(config, key) {
       : null;
   }
 
-  if (key === "fanOut") {
-    return config?.refinement?.fanOut ?? DEFAULT_REFINEMENT_CONFIG.fanOut;
-  }
-
-  if (key === "mode") {
-    return config?.refinement?.mode ?? DEFAULT_REFINEMENT_CONFIG.mode;
-  }
-
-  if (key === "maxCopilotRounds") {
-    return config?.refinement?.maxCopilotRounds ?? DEFAULT_REFINEMENT_CONFIG.maxCopilotRounds;
+  if (key === "fanOut" || key === "mode" || key === "maxCopilotRounds") {
+    return config?.refinement?.[key] ?? DEFAULT_REFINEMENT_CONFIG[key];
   }
 
   if (key === "stopOnLowSignal") {
@@ -3315,93 +3322,36 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
 }
 
 /**
- * Best-effort angle selection for a diff no diff-class tier matched (an
- * unclassifiable file, a dev-loop config-source delta, or no tier configured).
- * Uncertainty selects the mandatory floor plus the lenses the diff still
- * justifies — the always-include lens and any consumer angle whose declared
- * category/kind binding intersects the diff. It is never the whole pool,
- * except for the degenerate gate whose pool holds neither a mandatory nor an
- * always-include angle: an empty best-effort selection falls back to the static
- * pool (fail-closed — more angles, not fewer) rather than returning nothing.
- *
- * `dynamic.subtractive: false` is the documented opt-out ("restore the full
- * static angle pool"); this returns the static pool unchanged, mirroring
- * resolveGateAnglesDynamic's `!gateConfig.dynamicAngles` branch so the composer
- * and the resolver agree for the same diff.
- *
- * This composer has no diff TEXT (only the changed-file list), so it can bind
- * on file kinds but not on hunk-derived change categories. Except for the
- * `gate:full` path, it is therefore a lower bound: the round's authoritative
- * angle set is resolved by resolveGateAnglesDynamic, which can add lenses bound
- * to real change categories. On `gate:full`, the composer deliberately returns
- * the full static pool and is instead a superset of the dynamic resolver.
- */
-function selectFloorPlusJustifiedAngles(config, gate, changedFiles) {
-  const gateConfig = resolveGateConfig(config, gate);
-  // Documented opt-out: `dynamic.subtractive: false` restores the full static
-  // pool. Mirror resolveGateAnglesDynamic's `!gateConfig.dynamicAngles` branch
-  // so the composer and the resolver never disagree under an explicit operator
-  // config (both are callers of the same selection contract).
-  if (!gateConfig.dynamicAngles) return resolveGateAngles(config, gate) ?? [];
-  const { mandatoryAngles } = resolveGateAngleContract(config, gate);
-  const pool = resolveGateAngles(config, gate) ?? [];
-  const candidatePool = pool.filter((a) => !mandatoryAngles.includes(a));
-  const validChangedFiles = (Array.isArray(changedFiles) ? changedFiles : [])
-    .filter((f) => typeof f === "string" && f.trim().length > 0);
-  const rules = resolveClassifyRules(config);
-  const fileKinds = [...new Set(validChangedFiles.map((f) => classifyFile(f, rules)))];
-  const { recommendedAngles } = resolveDynamicAngles({
-    configuredAngles: candidatePool,
-    changeCategories: [],
-    fileKinds,
-    angleDeclarations: gateConfig.angleCategoryBindings,
-  });
-  const selected = [...new Set([...mandatoryAngles, ...recommendedAngles])];
-  return selected.length > 0 ? selected : pool;
-}
-
-/**
  * The gate-coordinator-owned deterministic review-proportionality plan
- * (GATE-EXEC-PROPORTIONALITY, gate-review-sub-loop-contract.md): a single,
- * pure composition of the existing decision functions so "the plan" (angle
- * set + execution mode + grouping) is one testable, persistable object.
- * Delegates entirely to {@link resolveGateDispatchMode} (mode, including the
- * non-overridable size-cap/risk-path/size-outcome/ambiguity floors),
- * {@link resolveGateTier} (angle set AND diff-classification),
- * {@link resolveDynamicAngles} (no-tier best-effort selection), and {@link
- * resolveFanoutGroups} (dispatch-unit grouping). No git I/O, no logic
- * of its own beyond the floor-vs-tier precedence below: this is the ONE place
- * the gate coordinator (emit) and the merge gate (re-verify) compose mode + angles +
- * grouping, so they can never drift onto two different floor implementations.
+ * (GATE-EXEC-PROPORTIONALITY, gate-coordinator-fanout-contract.md): execution
+ * mode, reason and floors. It selects no angles and no grouping; the gate
+ * context holds those. Delegates to {@link resolveGateDispatchMode} (mode,
+ * including the non-overridable size-cap/risk-path/size-outcome/ambiguity
+ * floors) and {@link resolveGateTier} (diff classification only). No git I/O.
  *
- * Floor-vs-tier precedence: every fired floor affects DISPATCH only. A
- * RISK-signal floor — the risk-path denylist (`risk_path_touch`), a non-clean/
- * ambiguous size-budget outcome (`size_outcome_*`,
- * `size_outcome_unavailable`), missing changed-file evidence
- * (`changed_files_unavailable`), or an unclassifiable diff
- * (`resolveGateTier`'s `unclassifiable_file`) — ALWAYS forces `full_fanout`,
- * as does the hard size cap (`over_threshold`). The angle SET remains the
- * matched tier or, when no tier matched, the mandatory floor plus the lenses
- * justified by the changed-file kinds. It never widens to the full untriered
- * pool merely because a floor fired. A `gate:full` label (which self-bypasses
- * tier matching) and disabled light mode continue to govern dispatch mode
+ * Floor precedence: every fired floor affects DISPATCH only. A RISK-signal
+ * floor — the risk-path denylist (`risk_path_touch`), a non-clean/ambiguous
+ * size-budget outcome (`size_outcome_*`, `size_outcome_unavailable`), missing
+ * changed-file evidence (`changed_files_unavailable`), or an unclassifiable
+ * diff (`resolveGateTier`'s `unclassifiable_file`) — ALWAYS forces
+ * `full_fanout`, as does the hard size cap (`over_threshold`). A `gate:full`
+ * label and disabled light mode continue to govern dispatch mode
  * independently; `light_mode_disabled` is not a floor.
  *
  * @param {DevLoopConfig} config
  * @param {"draft"|"preApproval"} gate
  * @param {object} facts
- * @param {{ filesChanged?: number, linesChanged?: number, rawFilesChanged?: number, rawLinesChanged?: number }} [facts.scope]
- *   The light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`, not
- *   this scope. Tier matching reads the unfiltered `raw*` counts when present,
- *   matching resolveGateAnglesDynamic.
+ * @param {{ filesChanged?: number, linesChanged?: number }} [facts.scope]
+ *   Used only to detect an unclassifiable file, which needs finite counts. The
+ *   light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`.
  * @param {string[]} [facts.changedFiles]
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome]
  * @param {boolean} [facts.hasFullLabel]
  * @param {string[]} [facts.inlineFindingSeverities]
- * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only; tier matching still sees every changed `package.json`
+ * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only
  * @param {boolean} [facts.hasLightTrack] a verified light-track grant; see {@link resolveGateDispatchMode}
  * @param {string|null} [facts.lightTrackSource] the grant's target, echoed as `source` on an `operator_light_track` plan
- * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
+ * @returns {{ mode: "inline"|"full_fanout", reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
  */
 export function resolveReviewProportionality(config, gate, {
   scope,
@@ -3416,8 +3366,8 @@ export function resolveReviewProportionality(config, gate, {
   const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests, hasLightTrack, lightTrackSource });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
-    filesChanged: scope?.rawFilesChanged ?? scope?.filesChanged,
-    linesChanged: scope?.rawLinesChanged ?? scope?.linesChanged,
+    filesChanged: scope?.filesChanged,
+    linesChanged: scope?.linesChanged,
     hasFullLabel,
   });
   const floors = Object.freeze({
@@ -3433,27 +3383,13 @@ export function resolveReviewProportionality(config, gate, {
   });
   // sizeCap (over_threshold) is deliberately EXCLUDED from the risk-signal
   // floor set: it predates the risk/ambiguity floors. Every floor affects the
-  // dispatch mode only; angle selection remains tiered or best-effort.
+  // dispatch mode only.
   const dispatchFloorFired = floors.riskPath || floors.sizeOutcome || floors.ambiguity;
   const floored = dispatchFloorFired || floors.unclassifiable;
   const mode = floored ? "full_fanout" : dispatch.mode;
   const reason = floored && !dispatchFloorFired ? "unclassifiable_diff" : dispatch.reason;
-  // The mandatory-angle floor is present either way: a tier match already
-  // unions mandatoryAngles in (resolveGateTier), and the no-tier best-effort
-  // selection does the same union — see AC-4 "mandatory angles combined,
-  // never dropped". A `gate:full` label is the explicit "run everything"
-  // escape hatch (ADR 0048): it keeps forcing the full configured pool, which
-  // is also what resolveGateTier's gate_full_label bypass left in place before
-  // best-effort selection existed.
-  const staticAngles = resolveGateAngles(config, gate);
-  const angles = hasFullLabel
-    ? staticAngles
-    : (tier.angles ?? (staticAngles === null ? null : selectFloorPlusJustifiedAngles(config, gate, changedFiles)));
-  const groups = resolveFanoutGroups(config, gate, angles ?? [], { fullLabel: hasFullLabel });
   return Object.freeze({
     mode,
-    angles,
-    groups,
     reason,
     floors,
     ...(dispatch.source ? { source: dispatch.source } : {}),
@@ -3465,8 +3401,7 @@ export function resolveReviewProportionality(config, gate, {
  *
  * Diff analysis (../analysis/*) filters the configured angle list to angles
  * relevant to the change set. When `dynamic.subtractive: false`, returns the
- * full configured list. Without a diff, ordinary callers keep that static pool
- * while floor-aware callers use mandatory-floor best-effort selection. When
+ * full configured list. Without a diff, it returns that static pool. When
  * `additiveAngles` is on, catalog angles from resolveAnglePool may also be added, with
  * `excludeAngles` a hard ceiling.
  *
@@ -3479,9 +3414,9 @@ export function resolveReviewProportionality(config, gate, {
  * from check-size-budget.mjs), this delegates floor determination to {@link
  * resolveReviewProportionality} — the SAME composer resolve-gate-dispatch.mjs
  * uses — over the SAME diff-derived changed-file/scope facts. A fired floor
- * forces `full_fanout` DISPATCH and refuses an explicit override, but the angle
- * SET is always the tier-or-dynamic best-effort selection below; uncertainty
- * never widens it to the full untriered pool. Omitted (default), this resolves
+ * forces `full_fanout` DISPATCH and refuses an explicit override, but with a
+ * diff the angle SET is always the tier-or-dynamic best-effort selection below;
+ * uncertainty never widens it to the full untriered pool. Omitted (default), this resolves
  * exactly as before — a caller that does not have size-budget evidence to hand
  * is unaffected.
  *
@@ -3497,7 +3432,7 @@ export function resolveReviewProportionality(config, gate, {
  * @returns {{ recommendedAngles: string[] | null, skippedAngles: string[], reasons: Record<string,string>, dynamicAnglesActive: boolean, addedAngles: string[], addedReasons: Record<string,string> }}
  */
 export async function resolveGateAnglesDynamic(config, gate, options = {}) {
-  const result = await selectGateAnglesDynamic(config, gate, options);
+  const result = selectGateAnglesDynamic(config, gate, options);
   if (!Array.isArray(result.recommendedAngles)) return result;
   // Config-disabled angles never reach the pool, so record each as a dropped
   // entry; no angle drop is silent.
@@ -3514,10 +3449,9 @@ export async function resolveGateAnglesDynamic(config, gate, options = {}) {
 // Security-seam override shared by the explicit, tier and static paths: on a
 // seam diff, threat-model is added past `enabled: false` and recorded as an
 // added angle so the override is never silent.
-async function applySeamOverride(config, gate, diff, result, seamFirstRound) {
+function applySeamOverride(config, gate, diff, result, seamFirstRound) {
   const { recommendedAngles, skippedAngles, reasons } = result;
   if (!diff || !seamFirstRound || !SEAM_GATES.has(gate) || recommendedAngles.includes(SECURITY_SEAM_ANGLE)) return result;
-  const { analyzeDiff } = await import("../analysis/diff-analyzer.mjs");
   const seamCategories = analyzeDiff({
     nameStatusOutput: diff.nameStatusOutput,
     diffOutput: diff.diffOutput,
@@ -3535,7 +3469,7 @@ async function applySeamOverride(config, gate, diff, result, seamFirstRound) {
   };
 }
 
-async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" } = {}) {
+function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" } = {}) {
   // Tier scope facts: changedFiles/filesChanged from T0, linesChanged from T1's
   // real added+deleted count (analyzeDiff's inferred-category path reports a
   // fake 0 for an unambiguous docs-only diff — see analyzeT1/analyzeDiff).
@@ -3543,9 +3477,9 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   let filesChanged;
   let linesChanged;
   let prosePresent = false;
+  let rules;
   if (diff) {
-    const { analyzeT0, analyzeT1 } = await import("../analysis/diff-analyzer.mjs");
-    const rules = resolveClassifyRules(config);
+    rules = resolveClassifyRules(config);
     const t0 = analyzeT0(diff.nameStatusOutput, rules);
     // AC5: a rename row feeds BOTH endpoints, matching the `--no-renames` readers
     // in resolve-gate-dispatch and detect-change-scope (analyzeT0 keeps only the destination).
@@ -3573,30 +3507,24 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const floorFired = plan !== null && (
     plan.floors.riskPath || plan.floors.sizeOutcome || plan.floors.ambiguity || plan.floors.unclassifiable
   );
+  const staticResult = (recommendedAngles) => ({
+    recommendedAngles,
+    skippedAngles: [],
+    reasons: {},
+    dynamicAnglesActive: false,
+    addedAngles: [],
+    addedReasons: {},
+  });
   // A fired floor refuses an explicit --angles override. Selection falls
   // through to the same tier/dynamic best-effort path as every other diff.
   // An explicit --angles set still gets the security-seam override.
   // An explicit empty set is returned unchanged so the writer's empty-selection
   // refusal still fires; the seam override must not turn it into a non-empty set.
   if (Array.isArray(explicitAngles) && !floorFired && explicitAngles.length === 0) {
-    return {
-      recommendedAngles: [],
-      skippedAngles: [],
-      reasons: {},
-      dynamicAnglesActive: false,
-      addedAngles: [],
-      addedReasons: {},
-    };
+    return staticResult([]);
   }
   if (Array.isArray(explicitAngles) && !floorFired) {
-    return applySeamOverride(config, gate, diff, {
-      recommendedAngles: [...explicitAngles],
-      skippedAngles: [],
-      reasons: {},
-      dynamicAnglesActive: false,
-      addedAngles: [],
-      addedReasons: {},
-    }, seamFirstRound);
+    return applySeamOverride(config, gate, diff, staticResult([...explicitAngles]), seamFirstRound);
   }
   const tierResult = resolveGateTier(config, gate, { changedFiles, filesChanged, linesChanged, hasFullLabel });
   if (tierResult.tier) {
@@ -3623,30 +3551,13 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const gateConfig = resolveGateConfig(config, gate);
   const staticAngles = resolveGateAngles(config, gate);
   if (staticAngles === null) {
-    return { recommendedAngles: null, skippedAngles: [], reasons: {}, dynamicAnglesActive: false, addedAngles: [], addedReasons: {} };
+    return staticResult(null);
   }
 
   if (!gateConfig.dynamicAngles || !diff) {
     // No diff to select on (a thin briefing) or dynamic resolution explicitly
-    // disabled by config. An explicitly disabled resolver keeps its static pool
-    // — that is the config asking for every angle. When dynamic resolution is
-    // enabled, a floor-aware caller that simply has no diff still gets the
-    // composer's mandatory-floor-plus-justified set rather than the whole pool,
-    // so absence of evidence never widens the angle set either.
-    const bestEffortWithoutDiff = Boolean(!diff && plan && gateConfig.dynamicAngles);
-    const recommendedAngles = bestEffortWithoutDiff ? (plan.angles ?? staticAngles) : staticAngles;
-    const recommended = new Set(recommendedAngles);
-    const skippedAngles = staticAngles.filter((a) => !recommended.has(a));
-    return applySeamOverride(config, gate, diff, {
-      recommendedAngles,
-      skippedAngles,
-      reasons: Object.fromEntries(
-        skippedAngles.map((a) => [a, "Skipped: no diff is available to select on; the mandatory floor plus justified lenses were selected instead"]),
-      ),
-      dynamicAnglesActive: bestEffortWithoutDiff,
-      addedAngles: [],
-      addedReasons: {},
-    }, seamFirstRound);
+    // disabled by config: the static pool.
+    return applySeamOverride(config, gate, diff, staticResult(staticAngles), seamFirstRound);
   }
 
   // Split into mandatory (always run) and candidate pool (dynamic selection)
@@ -3655,18 +3566,16 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const candidatePool = staticAngles.filter(a => !mandatory.has(a));
 
   // Dynamic resolution
-  const { analyzeDiff } = await import("../analysis/diff-analyzer.mjs");
   const analysis = analyzeDiff({
     nameStatusOutput: diff.nameStatusOutput,
     diffOutput: diff.diffOutput,
-    rules: resolveClassifyRules(config),
+    rules,
   });
 
   const categories = [...new Set(analysis.t1?.changeCategories ?? [])];
   // File kinds present in the diff, to honor a consumer angle's `kinds`
   // binding. classifyFile is the same classifier the categories above derive
   // from, so this adds no new classification surface.
-  const rules = resolveClassifyRules(config);
   const fileKinds = [...new Set((analysis.t0?.files ?? []).map((f) => classifyFile(f, rules)))];
 
   // excludeAngles is a hard ceiling: computed once and reused both to cap the
@@ -3715,10 +3624,8 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   // Degenerate-pool fail-closed: a gate whose configured pool holds neither a
   // mandatory nor an always-include angle (e.g. `angles: ["kiss"]`) can legally
   // resolve to zero angles for an unclassifiable diff. Never resolve zero
-  // angles — fall back to the static pool (already excludeAngles-filtered),
-  // mirroring selectFloorPlusJustifiedAngles and the composer, so the resolver
-  // and the composer agree for the identical input. The whole pool is selected,
-  // so nothing is skipped here; resolveGateAnglesDynamic still records
+  // angles — fall back to the static pool (already excludeAngles-filtered).
+  // The whole pool is selected, so nothing is skipped here; resolveGateAnglesDynamic still records
   // each config-disabled angle as dropped with reason config_disabled.
   const degenerateFallback = mergedAngles.length === 0;
   const recommendedAngles = degenerateFallback ? [...staticAngles] : mergedAngles;
@@ -3743,20 +3650,8 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
  * @returns {string|boolean}
  */
 export function resolveWorkflowConfig(config, key) {
-  if (key === "asyncStartMode") {
-    return config?.workflow?.asyncStartMode ?? DEFAULT_WORKFLOW_CONFIG.asyncStartMode;
-  }
-
-  if (key === "requireRetrospective") {
-    return config?.workflow?.requireRetrospective ?? DEFAULT_WORKFLOW_CONFIG.requireRetrospective;
-  }
-
-  if (key === "requireDraftFirst") {
-    return config?.workflow?.requireDraftFirst ?? DEFAULT_WORKFLOW_CONFIG.requireDraftFirst;
-  }
-
-  if (key === "devModeDefault") {
-    return config?.workflow?.devModeDefault ?? DEFAULT_WORKFLOW_CONFIG.devModeDefault;
+  if (key === "asyncStartMode" || key === "requireRetrospective" || key === "requireDraftFirst" || key === "devModeDefault") {
+    return config?.workflow?.[key] ?? DEFAULT_WORKFLOW_CONFIG[key];
   }
 
   if (key === "stallDetection") {

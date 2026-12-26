@@ -5,6 +5,11 @@
 Accepted — 2026-12-04 ([issue 3796](https://github.com/mfittko/dev-loops/issues/3796)).
 
 Amends [3761](3761-raw-gh-wrapper-only-bash-gate-rule.md): its decision lists only the `gh issue` verbs and `gh pr view`.
+
+Amended by [4450](./4450-second-refiner-call.md): the default list also holds `refine:discuss`.
+
+Amended by [3915](3915-rfc-four-state-lifecycle.md): the default label allowlist also holds four `rfc:*` labels.
+
 ## Context
 
 No sanctioned wrapper could add or remove a label on an existing issue, so the operator ran raw `gh issue edit --add-label` and `--remove-label` four times on 2026-12-03 and 2026-12-04. The wrappers that do write labels accepted any value: `create-issue.mjs --label` passed any string to `gh issue create`, and `create-label.mjs` created any label in the repository. An agent could therefore add or create arbitrary labels.

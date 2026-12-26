@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
-import { captureStream, initGitFixture } from "../_helpers.mjs";
+import { captureStream, initGitFixture, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -80,7 +80,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
   };
   const runtime = {
     // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
-    env: { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
+    env: { ...process.env, ...repo.ghEnv, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
     cwd,
     ghJson: async (args) => {
       if (args[0] === "run" && args[1] === "list") return [];
@@ -98,6 +98,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
     detectOriginSlug: () => "mfittko/dev-loops",
     evaluateAdrTripwire: async () => ({ outcome: "pass" }),
     readMergeDiff: () => "",
+    checkOperatorPathCommits: () => null,
     // The base `.devloops` read needs origin/main; the no-origin case removes that ref, so stub the read.
     readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
     loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } }, errors: [] }),
@@ -109,6 +110,9 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
 function withRepo(opts, fn) {
   return async () => {
     const repo = makeRepo(opts);
+    if (opts.actions) {
+      repo.ghEnv = (await writeGhStub(repo.base, [{ assertArgs: ["pr", "diff", "--name-only"], stdout: "README.md\n" }])).env;
+    }
     try {
       await fn(repo);
     } finally {
@@ -234,7 +238,7 @@ test("AC6: a thrown step records its reason, later steps still run, and the CLI 
   assert.deepEqual(result.postMerge, {
     fastForward: { status: "skipped", reason: "ff exploded" },
     worktreeCleanup: { ok: false, removed: null, reason: "cleanup exploded" },
-    deferralFollowUp: { ok: false, issue: null, board: null, reason: "followup exploded", recovery: null },
+    deferralFollowUp: { ok: false, releaseIssue: null, comment: null, reason: "followup exploded", recovery: null },
     board: { ok: false, results: [], reason: "board exploded" },
     actions: { ok: false, results: [], reason: "actions exploded" },
   });
@@ -433,7 +437,7 @@ test("3380: a repo with no board configured makes no board call and reports a sk
   assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, true]]);
 }));
 
-// ADR 4122: the deferralFollowUp step files one follow-up issue for the deferred findings of the closing issue.
+// The deferralFollowUp step records the deferred findings of the closing issue on the milestone's release issue (ADR 4122, ADR 4362).
 const REPO = OPTIONS.repo;
 const sourceLine = (pr) => `Gate findings deferred from https://github.com/${REPO}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
 const bullet = (fp, text) => `- \`${fp.repeat(16).slice(0, 16)}\` **low** (\`naming\`): ${text}`;
@@ -441,70 +445,70 @@ const deferral = (pr, bullets, createdAt) => ({ body: ["<!-- dev-loops:deferred-
 const linkComment = (createdAt) => ({ body: "<!-- dev-loops:deferral-follow-up-link -->\nDeferred gate findings moved elsewhere.", created_at: createdAt, author_association: "OWNER", user: { login: "mfittko", type: "User" } });
 const OWN = deferral(7, [bullet("1", "first"), bullet("2", "second")], "2026-12-01T00:00:00Z");
 
-function followUp({ comments = [OWN], milestone = { title: "v1.2.0" }, open = [{ title: "v1.4.0" }, { title: "v1.3.0" }, { title: "v1.2.0" }, { title: "next" }], failCreate = false, failComment = false, closingIssues = [41] } = {}) {
+const RELEASE_URL = `https://github.com/${REPO}/issues/800#issuecomment-9`;
+const PR_URL = `https://github.com/${REPO}/pull/7`;
+const RELEASE = { number: 800, title: "Release v1.2.0" };
+
+function followUp({ comments = [OWN], milestone = { number: 5, title: "v1.2.0" }, open = [RELEASE], failPost = false, failLink = false, failRead = null, closingIssues = [41] } = {}) {
   const runs = [];
+  const reads = [];
   const context = {
     repo: REPO, pr: 7, mainCheckout: "/main", closingIssues, env: {}, ghCommand: "gh",
     ghJson: async (args) => {
       const path = args.find((arg) => String(arg).startsWith("repos/"));
+      reads.push(path);
+      if (failRead && path.includes(failRead)) throw new Error("read failed");
       if (path.endsWith("/comments?per_page=100")) return comments;
-      if (path.startsWith(`repos/${REPO}/milestones`)) return open;
+      if (path.startsWith(`repos/${REPO}/issues?`)) return open;
       return { milestone };
     },
     runChild: async (cmd, args) => {
       runs.push(args);
-      if (args[0] === "issue" && args[1] === "create") return failCreate ? { code: 1, stdout: "", stderr: "create failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/900\n`, stderr: "" };
-      if (args[0] === "issue" && args[1] === "comment") return failComment ? { code: 1, stdout: "", stderr: "comment failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "comment" && args[2] === "800") return failPost ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "comment") return failLink ? { code: 1, stdout: "", stderr: "link failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
       throw new Error(`unexpected gh call: ${args.join(" ")}`);
     },
   };
-  const boards = [];
-  const enqueueBoard = async (options) => { boards.push(options); return { enqueued: true, itemId: "I_1" }; };
-  return { context, runs, boards, enqueueBoard, run: () => runDeferralFollowUp(context, { enqueueBoard }) };
+  return { context, runs, reads, run: () => runDeferralFollowUp(context) };
 }
 const arg = (args, flag) => args[args.indexOf(flag) + 1];
-const created = (runs) => runs.filter((args) => args[0] === "issue" && args[1] === "create");
-const linked = (runs) => runs.filter((args) => args[0] === "issue" && args[1] === "comment");
+const commentsOn = (runs, issue) => runs.filter((args) => args[0] === "issue" && args[1] === "comment" && args[2] === issue);
+const posted = (runs) => commentsOn(runs, "800");
+const linked = (runs) => commentsOn(runs, "41");
+const postedBody = (runs) => arg(posted(runs)[0], "--body");
 
-test("followUp: one issue for the deduplicated bullets of every PR, assigned to @me with the next milestone, then the link comment and a Backlog item", async () => {
-  const h = followUp({ comments: [OWN, deferral(6, [bullet("2", "second"), bullet("3", "third")], "2026-12-02T00:00:00Z")] });
+test("followUp: one release-issue comment for the deduplicated bullets of every PR, then the link comment that points to it", async () => {
+  // The open-issue list arrives as two --slurp pages, with the release issue on the second one.
+  const h = followUp({ comments: [OWN, deferral(6, [bullet("2", "second"), bullet("3", "third")], "2026-12-02T00:00:00Z")], open: [[{ number: 799, title: "Other work" }], [RELEASE]] });
   const result = await h.run();
-  assert.deepEqual(result, { ok: true, issue: 900, board: { enqueued: true, itemId: "I_1" }, reason: null, recovery: null });
-  assert.equal(created(h.runs).length, 1);
-  const [args] = created(h.runs);
-  assert.equal(arg(args, "--title"), "Follow up the deferred gate findings of PR 7");
-  assert.equal(arg(args, "--assignee"), "@me");
-  assert.equal(arg(args, "--milestone"), "v1.3.0");
-  assert.equal(args.includes("--label"), false);
-  assert.equal(arg(args, "--body"), [
+  assert.deepEqual(result, { ok: true, releaseIssue: 800, comment: RELEASE_URL, reason: null, recovery: null });
+  assert.ok(h.reads.includes(`repos/${REPO}/issues?milestone=5&state=open&per_page=100`));
+  assert.equal(h.runs.length, 2, "two comments and no other write");
+  assert.equal(posted(h.runs).length, 1);
+  assert.equal(postedBody(h.runs), [
     "<!-- dev-loops:deferral-follow-up -->",
-    `Deferred gate findings from https://github.com/${REPO}/pull/7, which closed https://github.com/${REPO}/issues/41:`,
+    `Deferred gate findings from ${PR_URL}, which closed https://github.com/${REPO}/issues/41:`,
     "",
     bullet("1", "first"), bullet("2", "second"), bullet("3", "third"),
   ].join("\n"));
-  assert.equal(linked(h.runs).length, 1);
-  assert.equal(linked(h.runs)[0][2], "41");
-  assert.equal(arg(linked(h.runs)[0], "--body"), `<!-- dev-loops:deferral-follow-up-link -->\nDeferred gate findings moved to https://github.com/${REPO}/issues/900 when https://github.com/${REPO}/pull/7 closed this issue.`);
-  assert.deepEqual(h.boards, [{ repo: REPO, itemNumber: 900, column: "Backlog", cwd: "/main", env: {}, runChild: h.context.runChild }]);
-  assert.ok(h.runs.indexOf(args) < h.runs.indexOf(linked(h.runs)[0]), "the link comment follows the create");
+  assert.equal(arg(h.runs[1], "--body"), `<!-- dev-loops:deferral-follow-up-link -->\nDeferred gate findings recorded on ${RELEASE_URL} when ${PR_URL} closed this issue.`);
 });
 
-test("followUp: no milestone on the closing issue, or none that sorts later, files the follow-up without one", async () => {
-  for (const options of [{ milestone: null }, { open: [{ title: "v1.2.0" }, { title: "v1.1.0" }, { title: "next" }] }, { milestone: { title: "backlog" } }]) {
+test("followUp: no milestone, no matching release issue or two of them skips with a recovery and posts nothing", async () => {
+  const cases = [
+    [{ milestone: null }, /^skipped: issue 41 has no milestone$/],
+    [{ open: [{ ...RELEASE, pull_request: {} }, { number: 801, title: "Release v1.2.0 notes" }] }, /^skipped: milestone v1\.2\.0 holds 0 open issues titled "Release v1\.2\.0"$/],
+    [{ open: [RELEASE, { ...RELEASE, number: 801 }] }, /^skipped: milestone v1\.2\.0 holds 2 open issues/],
+  ];
+  for (const [options, pattern] of cases) {
     const h = followUp(options);
-    assert.equal((await h.run()).ok, true);
-    assert.equal(created(h.runs)[0].includes("--milestone"), false, JSON.stringify(options));
-  }
-});
-
-test("followUp: a board failure is reported and the step stays ok", async () => {
-  const h = followUp();
-  for (const failing of [async () => ({ enqueued: false, reason: "no-board-configured" }), async () => { throw new Error("projects down"); }]) {
-    const result = await runDeferralFollowUp(h.context, { enqueueBoard: failing });
+    const result = await h.run();
     assert.equal(result.ok, true);
-    assert.equal(result.issue, 900);
-    assert.equal(result.board.enqueued, false);
-    assert.match(result.board.reason, /no-board-configured|projects down/);
+    assert.equal(result.releaseIssue, null);
+    assert.equal(result.comment, null);
+    assert.match(result.reason, pattern);
+    assert.match(result.recovery, /deferral bullets of issue 41 .*comment-issue\.mjs .*link comment on issue 41 \(first line <!-- dev-loops:deferral-follow-up-link -->\); the combined retro also reads them on issue 41/);
+    assert.equal(h.runs.length, 0);
   }
 });
 
@@ -518,50 +522,62 @@ test("followUp: skips with a reason when there is no closing issue, no deferral 
   for (const [h, pattern] of cases) {
     const result = await h.run();
     assert.equal(result.ok, true);
-    assert.equal(result.issue, null);
+    assert.equal(result.releaseIssue, null);
     assert.match(result.reason, pattern);
-    assert.equal(created(h.runs).length + linked(h.runs).length, 0, "no create and no comment");
+    assert.equal(result.recovery, null);
+    assert.equal(posted(h.runs).length + linked(h.runs).length, 0, "no comment");
   }
 });
 
-test("followUp: only the bullets after the newest trusted link comment move; an untrusted link comment does not end the window", async () => {
+test("followUp: a reopened issue that closes again records only the bullets after the newest trusted link comment; an untrusted link comment does not end the window", async () => {
   const stranger = { ...linkComment("2026-12-09T00:00:00Z"), author_association: "NONE", user: { login: "stranger", type: "User" } };
   const h = followUp({ comments: [OWN, linkComment("2026-12-03T00:00:00Z"), deferral(7, [bullet("4", "later")], "2026-12-04T00:00:00Z"), stranger] });
   const result = await h.run();
   assert.equal(result.ok, true);
-  const body = arg(created(h.runs)[0], "--body");
+  const body = postedBody(h.runs);
   assert.match(body, /later/);
   assert.doesNotMatch(body, /first|second/);
 });
 
-test("followUp: a create failure reports ok false with the manual recovery and posts no link comment", async () => {
-  const h = followUp({ failCreate: true });
+test("followUp: a release-issue comment failure reports ok false with the manual recovery and posts no link comment", async () => {
+  const h = followUp({ failPost: true });
   const result = await h.run();
   assert.equal(result.ok, false);
-  assert.equal(result.issue, null);
-  assert.match(result.reason, /create failed/);
-  assert.match(result.recovery, /create-issue\.mjs --assignee @me --milestone <next milestone>.*deferral comments on issue 41.*link comment/);
+  assert.equal(result.comment, null);
+  assert.equal(result.releaseIssue, 800);
+  assert.match(result.reason, /post failed/);
+  assert.ok(result.recovery.startsWith(`check release issue 800 for a <!-- dev-loops:deferral-follow-up --> comment that names ${PR_URL}; if none exists, post `), result.recovery);
+  assert.match(result.recovery, /deferral bullets of issue 41 on the release issue 800 with scripts\/github\/comment-issue\.mjs .*; in both cases post the link comment on issue 41 \(first line <!-- dev-loops:deferral-follow-up-link -->\)$/);
   assert.equal(linked(h.runs).length, 0);
-  assert.equal(h.boards.length, 0);
 });
 
-test("followUp: a link comment failure after the create keeps the follow-up issue and names it, the issue and the PR in its body", async () => {
-  const h = followUp({ failComment: true });
+test("followUp: a read failure before the release issue is known names placeholders in the recovery and posts nothing", async () => {
+  for (const [failRead, pattern] of [["/comments?", /issue <closing issue> on the release issue <release issue>/], ["issues?milestone", /issue 41 on the release issue <release issue>/]]) {
+    const h = followUp({ failRead });
+    const result = await h.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.releaseIssue, null);
+    assert.match(result.reason, /read failed/);
+    assert.match(result.recovery, pattern);
+    assert.equal(h.runs.length, 0);
+  }
+});
+
+test("followUp: a link comment failure keeps the release-issue comment and names it in the recovery", async () => {
+  const h = followUp({ failLink: true });
   const result = await h.run();
   assert.equal(result.ok, false);
-  assert.equal(result.issue, 900);
-  assert.match(result.reason, /comment failed/);
-  assert.match(result.recovery, /issues\/900 exists; post the link comment on issue 41/);
-  assert.deepEqual(result.board, { enqueued: true, itemId: "I_1" });
-  const body = arg(created(h.runs)[0], "--body");
-  assert.ok(body.includes(`/pull/7`) && body.includes(`/issues/41`));
+  assert.equal(result.releaseIssue, 800);
+  assert.equal(result.comment, RELEASE_URL);
+  assert.match(result.reason, /link failed/);
+  assert.equal(result.recovery, `the release-issue comment ${RELEASE_URL} exists; post the link comment on issue 41 (first line <!-- dev-loops:deferral-follow-up-link -->)`);
 });
 
-test("followUp: a multi-line bullet reaches the follow-up issue whole, followed by the next bullet once", async () => {
+test("followUp: a multi-line bullet reaches the release-issue comment whole, followed by the next bullet once", async () => {
   const multi = `${bullet("1", "Guard drops the timeout.")}\nThe retry loop then spins forever.`;
   const h = followUp({ comments: [deferral(7, [multi, bullet("2", "second")], "2026-12-01T00:00:00Z")] });
   assert.equal((await h.run()).ok, true);
-  const body = arg(created(h.runs)[0], "--body");
+  const body = postedBody(h.runs);
   assert.ok(body.endsWith(`\n${multi}\n${bullet("2", "second")}`));
   assert.equal(body.split(bullet("2", "second")).length, 2);
 });
@@ -570,33 +586,40 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
   const runtime = makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }] } });
   const ghJson = runtime.ghJson;
   let failing = false;
+  let milestone = { number: 5, title: "v1.2.0" };
   runtime.ghJson = async (args) => {
     const path = args.find((a) => String(a).startsWith("repos/")) ?? "";
     if (path.endsWith("/issues/41/comments?per_page=100")) return [OWN];
-    if (path === `repos/${REPO}/issues/41`) return { milestone: null };
+    if (path === `repos/${REPO}/issues/41`) return { milestone };
+    if (path.startsWith(`repos/${REPO}/issues?milestone=5`)) return [RELEASE];
     return ghJson(args);
   };
   const run = runtime.runChild;
   runtime.runChild = async (cmd, args, env) => {
-    if (args[0] === "issue" && args[1] === "create") return failing ? { code: 1, stdout: "", stderr: "create failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/900\n`, stderr: "" };
-    if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
+    if (args[0] === "issue" && args[1] === "comment") return failing ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
   };
   const filed = await mergePr(OPTIONS, runtime);
   assert.equal(filed.postMerge.deferralFollowUp.ok, true);
-  assert.equal(filed.postMerge.deferralFollowUp.issue, 900);
+  assert.equal(filed.postMerge.deferralFollowUp.releaseIssue, 800);
   failing = true;
   const failed = await mergePr(OPTIONS, runtime);
   assert.equal(failed.ok, true);
   assert.equal(failed.merged, true);
   assert.equal(failed.postMerge.deferralFollowUp.ok, false);
-  assert.match(failed.postMerge.deferralFollowUp.recovery, /create-issue\.mjs/);
+  assert.match(failed.postMerge.deferralFollowUp.recovery, /comment-issue\.mjs/);
+  failing = false;
+  milestone = null;
+  const skipped = await mergePr(OPTIONS, runtime);
+  assert.equal(skipped.merged, true);
+  assert.equal(skipped.postMerge.deferralFollowUp.ok, true);
+  assert.match(skipped.postMerge.deferralFollowUp.reason, /^skipped: issue 41 has no milestone/);
 }));
 
 // ADR 4137: a trusted deferral-resolved comment drops the named bullets.
 const resolvedRecord = (bullets, createdAt, extra = {}) => ({ body: ["<!-- dev-loops:deferral-resolved -->", "", ...bullets].join("\n"), created_at: createdAt, author_association: "OWNER", user: { login: "mfittko", type: "User" }, ...extra });
 
-test("followUp: replaying PR 4111, a resolved fingerprint is dropped, a repeated fingerprint changes nothing, an unresolved bullet is still filed", async () => {
+test("followUp: replaying PR 4111, a resolved fingerprint is dropped, a repeated fingerprint changes nothing, an unresolved bullet is still recorded", async () => {
   const pr4111 = "e95937bf7694acae";
   const question = `- \`${pr4111}\` **question** (\`scope\`): is the guard intended for slice PRs`;
   const h = followUp({
@@ -607,18 +630,18 @@ test("followUp: replaying PR 4111, a resolved fingerprint is dropped, a repeated
     ],
   });
   const result = await h.run();
-  assert.equal(result.issue, 900);
-  const body = arg(created(h.runs)[0], "--body");
+  assert.equal(result.releaseIssue, 800);
+  const body = postedBody(h.runs);
   assert.doesNotMatch(body, new RegExp(pr4111));
   assert.match(body, /second/);
 });
 
-test("followUp: every bullet resolved, or resolved with the rest rejected, files nothing and reports the resolved-or-rejected reason", async () => {
+test("followUp: every bullet resolved, or resolved with the rest rejected, posts nothing and reports the resolved-or-rejected reason", async () => {
   const all = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a"), bullet("2", "b")], "2026-12-02T00:00:00Z")] });
   const result = await all.run();
-  assert.equal(result.issue, null);
+  assert.equal(result.releaseIssue, null);
   assert.equal(result.reason, "skipped: every remaining deferred finding on issue 41 is resolved or rejected by the operator");
-  assert.equal(created(all.runs).length + linked(all.runs).length, 0);
+  assert.equal(all.runs.length, 0);
   const mixed = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a")], "2026-12-02T00:00:00Z")] });
   mixed.context.rejected = new Set(["2".repeat(16)]);
   assert.match((await mixed.run()).reason, /is resolved or rejected by the operator$/);
@@ -626,17 +649,17 @@ test("followUp: every bullet resolved, or resolved with the rest rejected, files
 
 test("followUp: a deferral-resolved comment from an untrusted author changes nothing", async () => {
   const h = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a"), bullet("2", "b")], "2026-12-02T00:00:00Z", { author_association: "NONE", user: { login: "stranger", type: "User" } })] });
-  assert.equal((await h.run()).issue, 900);
-  assert.match(arg(created(h.runs)[0], "--body"), /first/);
+  assert.equal((await h.run()).releaseIssue, 800);
+  assert.match(postedBody(h.runs), /first/);
 });
 
 test("followUp: a resolved record older than the newest link comment does not apply to the next bullet window", async () => {
   const h = followUp({ comments: [OWN, resolvedRecord([bullet("3", "a")], "2026-12-02T00:00:00Z"), linkComment("2026-12-03T00:00:00Z"), deferral(7, [bullet("3", "again")], "2026-12-04T00:00:00Z")] });
-  assert.equal((await h.run()).issue, 900);
-  assert.match(arg(created(h.runs)[0], "--body"), /again/);
+  assert.equal((await h.run()).releaseIssue, 800);
+  assert.match(postedBody(h.runs), /again/);
 });
 
-// ADR 4242: --operator-focus-file drops the rejected fingerprints from the follow-up issue.
+// ADR 4242: --operator-focus-file drops the rejected fingerprints from the release-issue comment.
 async function mergeWithFocus(repo, items) {
   const focusFile = path.join(repo.base, "focus.json");
   writeFileSync(focusFile, JSON.stringify({ items }));
@@ -645,43 +668,43 @@ async function mergeWithFocus(repo, items) {
   runtime.ghJson = async (args) => {
     const p = args.find((a) => String(a).startsWith("repos/")) ?? "";
     if (p.endsWith("/issues/41/comments?per_page=100")) return [OWN];
-    if (p === `repos/${REPO}/issues/41`) return { milestone: null };
+    if (p === `repos/${REPO}/issues/41`) return { milestone: { number: 5, title: "v1.2.0" } };
+    if (p.startsWith(`repos/${REPO}/issues?milestone=5`)) return [RELEASE];
     return ghJson(args);
   };
   const runs = [];
   const run = runtime.runChild;
   runtime.runChild = async (cmd, args, env) => {
     runs.push(args);
-    if (args[0] === "issue" && args[1] === "create") return { code: 0, stdout: `https://github.com/${REPO}/issues/900\n`, stderr: "" };
-    if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
+    if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
   };
   const result = await mergePr({ ...OPTIONS, operatorFocusFile: focusFile }, runtime);
   return { result, runs };
 }
 
-test("followUp: a fingerprint the operator rejected is not filed through mergePr, the other bullet is", withRepo({}, async (repo) => {
+test("followUp: a fingerprint the operator rejected is not recorded through mergePr, the other bullet is", withRepo({}, async (repo) => {
   const { result, runs } = await mergeWithFocus(repo, [{ fingerprint: "1".repeat(16), decision: "reject: not a defect" }]);
-  assert.equal(result.postMerge.deferralFollowUp.issue, 900);
-  const body = arg(created(runs)[0], "--body");
+  assert.equal(result.postMerge.deferralFollowUp.releaseIssue, 800);
+  const body = postedBody(runs);
   assert.doesNotMatch(body, /first/);
   assert.match(body, /second/);
 }));
 
 test("followUp: a defer decision keeps the bullet", withRepo({}, async (repo) => {
   const { runs } = await mergeWithFocus(repo, [{ fingerprint: "1".repeat(16), decision: "defer" }]);
-  const body = arg(created(runs)[0], "--body");
+  const body = postedBody(runs);
   assert.match(body, /first/);
   assert.match(body, /second/);
 }));
 
-test("followUp: every fingerprint rejected files no issue and no link comment and reports why", withRepo({}, async (repo) => {
+test("followUp: every fingerprint rejected posts no release-issue comment and no link comment and reports why", withRepo({}, async (repo) => {
   const { result, runs } = await mergeWithFocus(repo, [
     { fingerprint: "1".repeat(16), decision: "reject: no" },
     { fingerprint: "2".repeat(16), decision: "Reject: no" },
   ]);
   assert.equal(result.postMerge.deferralFollowUp.ok, true);
-  assert.equal(result.postMerge.deferralFollowUp.issue, null);
+  assert.equal(result.postMerge.deferralFollowUp.releaseIssue, null);
   assert.match(result.postMerge.deferralFollowUp.reason, /^skipped: the operator rejected every remaining deferred finding on issue 41/);
-  assert.equal(created(runs).length + linked(runs).length, 0);
+  assert.equal(posted(runs).length + linked(runs).length, 0);
 }));

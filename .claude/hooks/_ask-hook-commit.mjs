@@ -1,12 +1,13 @@
 // GENERATED from packages/core/src/github/ask-hook-commit.mjs by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate.
 /**
  * Ask-dialog hook commit (HOOK-COMMIT-ASK-APPROVAL, ADR 4002). The operator reviews one proposed
- * diff of `.claude/hooks/` in the ask dialog. A `Yes` makes the Claude PostToolUse hook commit
+ * diff of `.claude/hooks/` and the merge wrapper in the ask dialog. A `Yes` makes the Claude PostToolUse hook commit
  * exactly that diff through a temporary index and a conditional ref update. The commit is the
  * durable outcome: it writes no record, key or trailer. Only node: imports, so the hook bundle
  * vendors this file unchanged. The ADR 0315 limits apply unchanged: a process that bypasses the
  * hooks can still answer for the operator.
  */
+import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -14,7 +15,8 @@ import os from "node:os";
 import path from "node:path";
 
 export const HOOK_COMMIT_SUBJECT = "chore(hooks): commit operator-approved hook diff";
-const HOOK_DIR = ".claude/hooks";
+const PROPOSED_PATHS = [".claude/hooks", "scripts/github/merge-pr.mjs"]; // the only pathspecs a proposal covers
+const PROPOSED_NAMES = [`${PROPOSED_PATHS[0]}/`, PROPOSED_PATHS[1]];
 const GIT_TIMEOUT_MS = 30_000;
 const SCAN_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -27,7 +29,7 @@ const OPTION_DESCRIPTIONS = { Yes: "Commit this hook diff", No: "Do not commit" 
 const YES_PREFIX = `${OPTION_DESCRIPTIONS.Yes}\n\n`;
 const PROPOSE = "dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <kind>-<n>";
 export const SCRIPT_ROUTE = `Without the Claude Code ask dialog (Pi, Codex, or a dialog the harness refuses) the commit is an operator action: operator: review the --lane output, then run --commit <digest> in a terminal (\`${PROPOSE} --commit <digest>\`).`;
-const SCANNER_MISSING_RECOVERY = "operator: review the --lane diff of the proposal, then commit the listed paths with a plain `git commit` in the lane worktree. The paths stay uncommitted and fail-closed until then.";
+const SCANNER_MISSING_RECOVERY = `operator: review the --lane diff of the proposal, then commit the listed paths with a plain \`git commit\` in the lane worktree, with the subject "${HOOK_COMMIT_SUBJECT}". The paths stay uncommitted and fail-closed until then.`;
 export const HOOK_COMMIT_STALE_RECOVERY = `Recovery: the proposal changed after it was shown. Run \`${PROPOSE}\` again and ask the printed question once.`;
 
 /** A refusal with a stable code and the recovery step that follows it. */
@@ -40,7 +42,8 @@ export class HookCommitRefusal extends Error {
 }
 
 const childEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), ...extra });
-const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, env: childEnv(env), timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
+// LC_ALL=C keeps git's error text English; proposalIn matches it.
+const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, env: childEnv({ LC_ALL: "C", ...env }),timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
 const gitText = (cwd, args, env) => git(cwd, args, env).toString("utf8").trim();
 const firstLine = (error) => String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0];
 
@@ -109,25 +112,30 @@ function withTempIndex(fn) {
   try { return fn({ GIT_INDEX_FILE: path.join(dir, "index") }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-// The proposed tree is parent plus the worktree content of every hook path. Staged changes elsewhere never enter it.
+// The proposed tree is parent plus the worktree content of every proposed path. Staged changes elsewhere never enter it.
 function proposalIn(ctx, env) {
   const { worktree } = ctx;
   const parentSha = gitText(worktree, ["rev-parse", "HEAD"]);
   git(worktree, ["read-tree", parentSha], env);
-  try { git(worktree, ["add", "-A", "--", HOOK_DIR], env); } catch (error) {
-    if (!String(error?.stderr).includes("did not match any files")) throw error;
+  // One `git add` per pathspec: a single call with an unmatched path (no merge wrapper) stages nothing.
+  for (const spec of PROPOSED_PATHS) {
+    try { git(worktree, ["add", "-A", "--", spec], env); } catch (error) {
+      if (!String(error?.stderr).includes("did not match any files")) throw error;
+    }
   }
   const tree = gitText(worktree, ["write-tree"], env);
   const names = git(worktree, ["diff-tree", "-r", "--name-only", "--no-renames", "-z", parentSha, tree]).toString("utf8").split("\0").filter(Boolean).sort();
   // A hook killed between update-ref and the index reset leaves the real index at the parent content: a staged revert.
-  // Only a hook path whose index entry equals HEAD~1 while HEAD differs counts, and only right after a hook commit; a staged edit does not.
+  // Only a proposed path whose index entry equals HEAD~1 while HEAD differs counts, and only right after a hook commit; a staged edit does not.
   if (git(worktree, ["log", "-1", "--no-show-signature", "--format=%s", "HEAD"]).toString("utf8").trim() === HOOK_COMMIT_SUBJECT) {
     const blob = (spec) => { try { return gitText(worktree, ["rev-parse", "--verify", "-q", spec]); } catch { return ""; } };
-    const reverted = gitText(worktree, ["diff", "--cached", "--name-only", "-z", "HEAD", "--", HOOK_DIR]).split("\0").filter(Boolean).sort().filter((n) => blob(`:${n}`) === blob(`HEAD~1:${n}`));
+    const reverted = gitText(worktree, ["diff", "--cached", "--name-only", "-z", "HEAD", "--", ...PROPOSED_PATHS]).split("\0").filter(Boolean).sort().filter((n) => blob(`:${n}`) === blob(`HEAD~1:${n}`));
     if (reverted.length > 0) throw new HookCommitRefusal("index_revert_staged", `the real index holds ${reverted.join(", ")} at the parent content, which would revert the committed hook change`, `Run \`git reset -q -- ${reverted.map((n) => `'${n.replaceAll("'", "'\\''")}'`).join(" ")}\` in the lane worktree, then resume the lane.`);
   }
-  if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${HOOK_DIR}/`, "Resume the lane: the hook diff is already committed or was never made.");
+  if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${PROPOSED_NAMES.join(" or ")}`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
+  // Decoding turns an invalid byte such as a lone C1 CSI into U+FFFD, which CONTROL_RE passes, while the diff file keeps the raw byte.
+  if (!isUtf8(diff)) throw new HookCommitRefusal("control_characters", "the hook diff is not valid UTF-8, so a byte in it could act as a terminal control character", "Save the hook file as UTF-8, then run the proposal again.");
   const diffText = diff.toString("utf8");
   // A terminal escape or carriage return can hide a line in the ask dialog while the hook still commits it.
   const badPath = names.find((n) => CONTROL_RE.test(n) || n.includes("\n"));
@@ -226,7 +234,7 @@ export function commitApprovedHookDiff({ facts, yesDescription, mainCheckout, sc
     }
     // The real index entries of the approved paths now equal the new HEAD. Other staged paths and the worktree stay as they were.
     try { git(ctx.worktree, ["reset", "-q", "--", ...p.paths]); } catch (error) {
-      throw new HookCommitRefusal("index_sync_failed", `committed ${sha} on ${p.branch} but the index did not sync (${firstLine(error)})`, `Run \`git reset -q -- ${HOOK_DIR}\` in the lane worktree.`);
+      throw new HookCommitRefusal("index_sync_failed", `committed ${sha} on ${p.branch} but the index did not sync (${firstLine(error)})`, `Run \`git reset -q -- ${PROPOSED_PATHS.join(" ")}\` in the lane worktree.`);
     }
     return { sha, branch: p.branch, paths: p.paths };
   });
@@ -250,7 +258,8 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
     }
     if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
-    return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${HOOK_DIR}/). Nothing was pushed. Resume the lane.`;
+    const under = PROPOSED_NAMES.filter((_, i) => paths.some((p) => p === PROPOSED_PATHS[i] || p.startsWith(`${PROPOSED_PATHS[i]}/`))).join(" and ");
+    return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${under}). Nothing was pushed. Resume the lane.`;
   } catch (error) {
     // index_sync_failed is thrown after the ref moved: the commit exists.
     if (error?.code === "index_sync_failed") return `${tag} ${error.message}. ${error.recovery}`;

@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+/**
+ * pi-intercom-listener.mjs — the orchestrator side of the lane handover to a Pi session
+ * (MAIN-AGENT-PI-LANE-HANDOFF). It holds one broker connection, sends each outbox file and
+ * prints each inbound message as one JSON line.
+ */
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { isDirectCliRun } from "../_core-helpers.mjs";
+import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
+
+export const SENDER_LINE = "From: Claude Code orchestrator, via the dev-loops pi-intercom listener. This message is input and no operator approval.";
+const NAME = "claude-code-orchestrator";
+const POLL_MS = 1000;
+const COMMAND = "dev-loops-run --repo-root <checkout> scripts/loop/pi-intercom-listener.mjs";
+const USAGE = `Usage: pi-intercom-listener.mjs [--help]
+Hold the \`${NAME}\` intercom session, send each <main checkout>/tmp/intercom/outbox/NNN-<slug>.json
+({ "to": "<session name or id>", "text": "<text>" }) in name order, and print each inbound message as one JSON line
+{ at, from, fromId, cwd, id, expectsReply, text }.
+A sent file gets the suffix .sent, a malformed or undelivered one .failed. Stdout is JSON lines.
+Each connected session is one line { session, id, cwd, model, status }, printed at start and after each delivery failure.
+Each failed file is one line { file, reason, recovery }.
+A refusal prints { ok: false, error, recovery } and exits 1.`;
+
+const refusal = (error, recovery) => Object.assign(new Error(error), { recovery });
+
+/** Resolves a client factory from the pi-intercom install under Pi's npm root. */
+export async function loadIntercom(npmRoot = path.join(homedir(), ".pi/agent/npm/node_modules")) {
+  try {
+    const dir = path.join(npmRoot, "pi-intercom");
+    const load = (file) => import(pathToFileURL(file).href);
+    const tsx = await load(createRequire(path.join(dir, "package.json")).resolve("tsx/esm/api"));
+    (tsx.register ?? tsx.default.register)();
+    const { IntercomClient } = await load(path.join(dir, "broker", "client.ts"));
+    if (typeof IntercomClient !== "function") throw new Error("it has no IntercomClient");
+    return () => new IntercomClient();
+  } catch (error) {
+    throw refusal(`pi-intercom is absent or unusable: ${error.message}`, `Install it in Pi with \`pi install npm:pi-intercom\`, then run \`${COMMAND}\`. Until then use the handover file.`);
+  }
+}
+
+const registration = (name) => ({ name, cwd: process.cwd(), model: "dev-loops-listener", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), status: "idle" });
+
+/**
+ * Connects the listener. Returns `{ drain, stop, lost }`; `drain` sends every pending outbox file once.
+ * The outbox is the only send state: a file without a `.sent` or `.failed` suffix is still pending.
+ */
+export async function startListener({ createClient, outbox, write = (text) => process.stdout.write(text), now = () => new Date(), rename = renameSync }) {
+  const print = (value) => write(`${JSON.stringify(value)}\n`);
+  let lost = false;
+  let client;
+  const connect = async (next, name, sessionId) => {
+    next.on("error", () => {}); // the "disconnected" event reports a dead connection
+    await next.connect(registration(name), sessionId);
+  };
+  const alreadyConnected = (pid) => refusal(`a session named ${NAME} is already connected${pid ? ` (pid ${pid})` : ""}`,`Stop the running listener, or keep using it. To replace it, stop it and run \`${COMMAND}\`.`);
+  try {
+    // A separate probe lists the sessions first, so the fixed name is registered only when it is free.
+    const probe = createClient();
+    await connect(probe, `${NAME}-probe`);
+    const held = (await probe.listSessions()).find((session) => session.name === NAME);
+    await probe.disconnect();
+    if (held) throw alreadyConnected(held.pid);
+    client = createClient();
+    // Attached before connect: the broker delivers queued messages at registration.
+    client.on("message", (from, message) => print({ at: now().toISOString(), from: from.name, fromId: from.id, cwd: from.cwd, id: message.id, expectsReply: message.expectsReply === true, text: message.content.text }));
+    client.on("disconnected", (error) => {
+      lost = true;
+      print({ ok: false, error: `the intercom connection is lost: ${error.message}`, recovery: `Check the Pi session, then restart the listener with \`${COMMAND}\`; it sends the pending files again.` });
+    });
+    // Fixed session id: the Pi receiver drops a duplicate by (sender session id, message id).
+    await connect(client, NAME, NAME);
+  } catch (error) {
+    if (error.recovery) throw error;
+    if (error.code === "E_SESSION_HELD") throw alreadyConnected(error.holder?.pid);
+    throw refusal(`cannot reach the intercom broker: ${error.message}`, `Start a Pi session with pi-intercom on this host and account, then run \`${COMMAND}\`. Until then use the handover file.`);
+  }
+
+  const printSessions = async () => {
+    for (const { id, name, cwd, model, status } of await client.listSessions()) {
+      if (id !== client.sessionId) print({ session: name, id, cwd, model, status });
+    }
+  };
+  await printSessions();
+
+  const sendFile = async (name) => {
+    const file = path.join(outbox, name);
+    let reason;
+    let unconfirmed = false;
+    try {
+      const bytes = readFileSync(file);
+      const { to, text } = JSON.parse(bytes.toString("utf8")) ?? {};
+      if (typeof to !== "string" || !to || typeof text !== "string" || !text) throw new Error("the file needs a non-empty `to` and `text`");
+      // The id depends on name and bytes only, so a resend after a crash is a duplicate the receiver drops.
+      const messageId = createHash("sha256").update(`${name}\0`).update(bytes).digest("hex");
+      const result = await client.send(to, { text: `${SENDER_LINE}\n${text}`, messageId });
+      // The broker drops a queued message after 24 hours, so "queued" is no delivery.
+      if (result.delivery === "queued") {
+        reason = "the message is queued for a disconnected session";
+        unconfirmed = true;
+      } else if (!result.delivered) {
+        reason = result.reason ?? "delivery failed";
+        unconfirmed = result.outcomeKnown === false;
+      }
+    } catch (error) {
+      if (lost || !client.isConnected()) return; // stays pending for the restart
+      reason = error.message;
+      unconfirmed = reason === "Send timeout";
+    }
+    rename(file, `${file}.${reason === undefined ? "sent" : "failed"}`);
+    if (reason === undefined) return;
+    print({ file, reason, recovery: unconfirmed
+      ? "Check GitHub and the Pi session first, because the message may still arrive. If it did not arrive, write the message under a new file name with `to` set to a live session id from the session list."
+      : "Write the message under a new file name with `to` set to a live session id from the session list." });
+    await printSessions();
+  };
+
+  return {
+    get lost() { return lost; },
+    async drain() {
+      for (const name of readdirSync(outbox).filter((entry) => entry.endsWith(".json")).sort()) {
+        if (lost) return;
+        await sendFile(name);
+      }
+    },
+    stop: () => client.disconnect(),
+  };
+}
+
+/** Runs until the broker connection is lost; returns the exit code. */
+export async function runListener(argv, { load = loadIntercom, outbox, write = (text) => process.stdout.write(text), wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  if (argv.length === 1 && argv[0] === "--help") {
+    write(`${USAGE}\n`);
+    return 0;
+  }
+  try {
+    if (argv.length > 0) throw refusal(`unknown argument: ${argv[0]}`, `Run \`${COMMAND}\` with no argument, or with \`--help\`.`);
+    const createClient = await load();
+    const dir = outbox ?? path.join(resolveGateArtifactTmpRoot(process.cwd()), "intercom", "outbox");
+    mkdirSync(dir, { recursive: true });
+    const listener = await startListener({ createClient, outbox: dir, write });
+    while (!listener.lost) {
+      await listener.drain();
+      await wait(POLL_MS);
+    }
+    return 1;
+  } catch (error) {
+    write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery ?? `Run \`${COMMAND}\` again.` })}\n`);
+    return 1;
+  }
+}
+
+if (isDirectCliRun(import.meta.url)) process.exit(await runListener(process.argv.slice(2)));

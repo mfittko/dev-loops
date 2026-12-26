@@ -410,6 +410,8 @@ test("readFullLabel reads the label: unlabelled is false, labelled is true, an E
   const answer = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
   assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([]) }), { fullLabel: false });
   assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:full" }]) }), { fullLabel: true });
+  // gate:adversarial is reported beside fullLabel, which stays false, so the angle selection does not change.
+  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:adversarial" }]) }), { fullLabel: false, secondModelLabel: true });
   const missing = Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
   const closed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw missing; } });
   assert.equal(closed.fullLabel, true);
@@ -1185,6 +1187,24 @@ test("CLI removes a prior successful plan when a later run at the same head fail
     const { exitCode } = await runMainRaw(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", "f".repeat(40), "--head-sha", headSha], { repoRoot });
     assert.equal(exitCode, 1);
     await assert.rejects(() => readFile(planPath, "utf8"), "the failed retry must have removed the prior successful plan");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI refuses an unsupported --jq filter with exit 2, removing the stale plan and writing no new one", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    perAngle: [{ angle: "docs", reviewer: "review-c" }],
+    mutate: async (root) => { await writeFile(path.join(root, "docs/guide.md"), "# Guide\n\nmore.\n", "utf8"); },
+  });
+  const planPath = path.join(repoRoot, buildCarryForwardPlanPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha, tmpRoot: "tmp" }));
+  try {
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, "{\"ok\":true}\n", "utf8");
+    const { exitCode, stderr } = await runMainRaw(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha, "--jq", "{ok,carried:[.carried[].angle]}"], { repoRoot });
+    assert.equal(exitCode, 2, stderr);
+    assert.match(stderr, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    await assert.rejects(() => readFile(planPath, "utf8"), "a refused filter must leave no plan");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

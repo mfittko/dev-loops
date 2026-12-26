@@ -9,6 +9,8 @@ import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext 
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
+import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
+import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
 
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
 export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
@@ -165,7 +167,6 @@ export async function withoutClaudeCode(fn) {
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,
-  defaultStdout = "{}\n",
   matchMode = entries.some((entry) => entry.matchByClaims === true) ? "claims" : "sequential",
 } = {}) {
   const calls = [];
@@ -197,13 +198,11 @@ export function makeGhMock(entries = [], {
     if (matchMode === "claims" && claimedIndex === -1) {
       return { code: 97, stdout: "", stderr: `no unclaimed gh fixture matched: ${args.join(" ")}\n` };
     }
-    if (matchMode !== "claims" && current >= entries.length && !repeatLastOnOverflow) {
+    if (matchMode !== "claims" && current >= entries.length && (!repeatLastOnOverflow || entries.length === 0)) {
       return { code: 97, stdout: "", stderr: `unexpected extra gh call #${current + 1}: ${args.join(" ")}\n` };
     }
-    const index = matchMode === "claims"
-      ? claimedIndex
-      : entries.length === 0 ? -1 : Math.min(current, entries.length - 1);
-    const entry = index >= 0 ? (entries[index] ?? { stdout: defaultStdout }) : { stdout: defaultStdout };
+    const index = matchMode === "claims" ? claimedIndex : Math.min(current, entries.length - 1);
+    const entry = entries[index];
     if (matchMode === "claims") claimed.add(index);
     counter = current + 1;
     if (entry.assertArgs) {
@@ -396,6 +395,19 @@ export function initGitFixture(dir, { remote, branch, commit = "init" } = {}) {
   if (remote) runGitFixture(dir, ["remote", "add", "origin", remote]);
 }
 
+// Merge a base branch that holds its own commit into the checked-out branch, as a base refresh does.
+export function mergeBaseBranch(dir) {
+  runGitFixture(dir, ["switch", "-q", "-c", "base"]);
+  runGitFixture(dir, ["commit", "-q", "--allow-empty", "-m", "base work"]);
+  runGitFixture(dir, ["switch", "-q", "-"]);
+  runGitFixture(dir, ["merge", "-q", "--no-ff", "-m", "merge base", "base"]);
+}
+
+// A real commit outside the history of HEAD, as the old head of a rebased branch is.
+export function rewrittenCommit(dir) {
+  return runGitFixture(dir, ["commit-tree", "HEAD^{tree}", "-m", "rewritten"]);
+}
+
 /**
  * Give a repo with a commit a local bare `origin` (kept inside `.git`) whose default branch is the
  * current branch, so the entry scripts' default-branch trust-config read resolves offline.
@@ -548,6 +560,31 @@ export async function writeJson(filePath, data) {
   await writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
 }
 
+// The findings log writer takes provenance only from the keyed fan-in ledger (issue 2526).
+// Seeds that ledger from writer options that carry `provenance` (a JSON string or an object):
+// existing ledger fields are kept, the findings wrapper's verifiedItems, priorItems and
+// followUpFromHead are copied, and `verdict` becomes overallVerdict. Returns the options to
+// pass to writeGateFindingsLog, without `provenance` and `emitPlan`.
+export async function seedFaninProvenance(options, { repoRoot }) {
+  const { provenance, emitPlan: _emitPlan, ...rest } = options;
+  const ledgerPath = path.resolve(repoRoot, buildGateFaninLedgerPath({ repo: rest.repo, pr: rest.pr, gate: rest.gate, headSha: rest.headSha, tmpRoot: rest.contextTmpRoot || "tmp" }));
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8").catch(() => "{}"));
+  const rawFindings = rest.findingsFile !== undefined ? await readFile(path.resolve(repoRoot, rest.findingsFile), "utf8") : rest.findings;
+  const wrapper = typeof rawFindings === "string" ? JSON.parse(rawFindings) : null;
+  const copied = {};
+  if (wrapper && !Array.isArray(wrapper)) {
+    for (const key of ["verifiedItems", "priorItems", "followUpFromHead"]) if (wrapper[key] !== undefined) copied[key] = wrapper[key];
+  }
+  await mkdir(path.dirname(ledgerPath), { recursive: true });
+  await writeSealed(ledgerPath, JSON.stringify({
+    ...ledger,
+    ...copied,
+    ...(rest.verdict !== undefined ? { overallVerdict: rest.verdict } : {}),
+    provenance: typeof provenance === "string" ? JSON.parse(provenance) : provenance,
+  }));
+  return { ...rest, executionMode: rest.executionMode ?? "fanout_fanin" };
+}
+
 // Standard env for tests that spawn or in-process-call the dev-loop startup
 // resolver. The async-start contract (packages/core/src/loop/async-start-contract.mjs)
 // requires a recognized async-context marker (see run-context.mjs's
@@ -585,14 +622,13 @@ function buildGhStubScript() {
     'const ghLogPath = process.env.GH_LOG_PATH;',
     'const mode = process.env.GH_STUB_MODE || "sequential";',
     'const repeatLast = process.env.GH_REPEAT_LAST_ON_OVERFLOW === "1";',
-    'const defaultStdout = process.env.GH_DEFAULT_STDOUT ?? "{}\\n";',
     'const entries = JSON.parse(readFileSync(sequencePath, "utf8"));',
     'const actual = process.argv.slice(2);',
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
-    '    const candidate = entries[index] ?? { stdout: defaultStdout };',
+    '    const candidate = entries[index];',
     '    const expectedArgs = Array.isArray(candidate.assertArgs) ? candidate.assertArgs : [];',
     '    if (!expectedArgs.every((expected) => actual.includes(expected))) continue;',
     '    try {',
@@ -608,11 +644,11 @@ function buildGhStubScript() {
     '  }',
     '} else {',
     '  const current = Number(readFileSync(counterPath, "utf8").trim() || "0");',
-    '  if (current >= entries.length && !repeatLast) {',
+    '  if (current >= entries.length && (!repeatLast || entries.length === 0)) {',
     '    fail(97, `unexpected extra gh call #${current + 1}: ${actual.join(" ")}`);',
     '  }',
-    '  const index = entries.length === 0 ? -1 : Math.min(current, entries.length - 1);',
-    '  entry = index >= 0 ? (entries[index] ?? { stdout: defaultStdout }) : { stdout: defaultStdout };',
+    '  const index = Math.min(current, entries.length - 1);',
+    '  entry = entries[index];',
     '  writeFileSync(counterPath, String(current + 1));',
     '}',
     'if (ghLogPath) {',
@@ -669,7 +705,6 @@ export async function writeGhStub(tempDir, entries = [], {
   commandName = "gh",
   matchMode = "sequential",
   repeatLastOnOverflow = false,
-  defaultStdout = "{}\n",
   logCalls = false,
 } = {}) {
   const sequencePath = path.join(tempDir, `${commandName}-sequence.json`);
@@ -701,7 +736,6 @@ export async function writeGhStub(tempDir, entries = [], {
     GH_SEQUENCE_PATH: sequencePath,
     GH_STUB_MODE: matchMode,
     GH_REPEAT_LAST_ON_OVERFLOW: repeatLastOnOverflow ? "1" : "0",
-    GH_DEFAULT_STDOUT: defaultStdout,
   };
 
   if (counterPath) {

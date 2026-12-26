@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdir, mkdtemp, writeFile, rm, realpath, symlink, utimes } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
 import {
@@ -1259,23 +1259,21 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
   assert.equal(mergeCalls.length, 0);
 });
 
-// Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
-const gitProbeEnv = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS";
-const cleanGit = `${gitProbeEnv} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git --git-dir=.git --work-tree=.`;
-const localOriginProbe = `set -o pipefail; (${gitProbeEnv} git rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
-  + ` && ${cleanGit} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$') 2>/dev/null | head -c 16385`;
+// --- real .devloops-presence bridge (defaultResolveRepoContext), no resolveRepoContext stub ---
+// The AC1-AC4 tests above all inject a fake `resolveRepoContext`, so the real bridge that
+// computes `inManagedContext` via `fs.existsSync(path.join(repoRoot, '.devloops'))` is never
+// exercised. These two tests drive `createPostMergeUpdateHook({ exec })` with only `exec`
+// stubbed (git plumbing), so `defaultResolveRepoContext` runs for real against a temp dir.
 
-function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git", duringOrigin } = {}) {
+function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git" } = {}) {
   const calls = [];
   const exec = async (command, options = {}) => {
     calls.push({ command, cwd: options.cwd });
     if (command === "git rev-parse --show-toplevel") {
       return { code: 0, stdout: `${repoRoot}\n`, stderr: "", killed: false };
     }
-    if (command === localOriginProbe) {
-      await duringOrigin?.();
-      const gitDir = path.join(repoRoot, ".git");
-      return { code: 0, stdout: `${gitDir}\n${gitDir}\n${repoRoot}\nlocal\0file:.git/config\0remote.origin.url\n${remoteUrl}\0`, stderr: "", killed: false };
+    if (command === "git config --get remote.origin.url") {
+      return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
@@ -1285,49 +1283,9 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
   return { exec, calls };
 }
 
-for (const metadata of ["dangling secondary config", "routine Git directory activity"]) {
-  test(`operator ready keeps the draft guard during ${metadata}`, async () => {
-    const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-managed-bridge-"));
-    const gitDir = path.join(cwd, ".git");
-    try {
-      await mkdir(gitDir);
-      await writeFile(path.join(gitDir, "config"), "[remote \"origin\"]\n  url = git@github.com:acme/widgets.git\n");
-      await writeFile(path.join(cwd, ".devloops.yaml"), "version: 1\n");
-      if (metadata === "dangling secondary config") {
-        await symlink("missing.json", path.join(cwd, ".devloops.json"));
-      }
-      const { exec, calls } = createFakeGitExec(cwd, { duringOrigin: metadata === "routine Git directory activity"
-        ? async () => {
-            const lock = path.join(gitDir, "index.lock");
-            await writeFile(lock, "");
-            await rm(lock);
-            // Make the timestamp change independent of filesystem clock resolution.
-            await utimes(gitDir, 1, 1);
-          }
-        : undefined });
-      const hook = createPostMergeUpdateHook({ exec });
-      const { ctx } = createUiCalls();
-      const result = await hook.onUserBash({ command: "gh pr ready 42", cwd }, ctx);
-      assert.deepEqual(result, {
-        result: { output: "gh pr ready blocked: no clean draft_gate evidence", exitCode: 1, cancelled: false, truncated: false },
-      });
-      assert.equal(calls.filter(({ command }) => command.includes("scripts/loop/pre-pr-ready-gate.mjs")).length, 1);
-      assert.equal(calls.some(({ command }) => command === "gh pr ready 42"), false);
-      calls.length = 0;
-      assert.equal(await hook.onUserBash({ command: "gh pr ready 42 -R example/project", cwd }, ctx), undefined);
-      assert.equal(calls.some(({ command }) => command.includes("scripts/loop/pre-pr-ready-gate.mjs")), false);
-      await hook.onToolResult({ toolName: "bash", input: { command: "git merge feature" }, isError: false }, { cwd });
-      assert.equal(hook.getState().pendingPostMergeActionsRoot, await realpath(cwd));
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-}
-
 test("real .devloops-presence bridge activates the gh pr ready guard when .devloops exists (no resolveRepoContext stub)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-managed-bridge-"));
   try {
-    await mkdir(path.join(tempDir, ".git"));
     await writeFile(path.join(tempDir, ".devloops"), "{}\n");
     const { exec, calls } = createFakeGitExec(tempDir);
     const hook = createPostMergeUpdateHook({ exec });
@@ -1355,7 +1313,6 @@ test("real .devloops-presence bridge activates the gh pr ready guard when .devlo
 test("real .devloops-presence bridge stays off (gh pr ready passes through) when no .devloops file exists", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-unmanaged-bridge-"));
   try {
-    await mkdir(path.join(tempDir, ".git"));
     const { exec, calls } = createFakeGitExec(tempDir);
     const hook = createPostMergeUpdateHook({ exec });
     const { ctx } = createUiCalls();
@@ -1373,34 +1330,22 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
   }
 });
 
-for (const command of ["gh pr merge 42 --repo owner/project", "gh pr ready 42 -R example/project"]) {
-  test(`user_bash passes through ${command} outside a checkout`, async () => {
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-no-checkout-"));
-    try {
-      const hook = createPostMergeUpdateHook({ exec: async (probe, options) => {
-        assert.equal(probe, "git rev-parse --show-toplevel");
-        assert.equal(options.cwd, tempDir);
-        return { code: 128, stdout: "" };
-      }, runCommand: async () => assert.fail("the hook must not execute the operator command") });
-      assert.equal(await hook.onUserBash({ command, cwd: tempDir }), undefined);
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-}
-
-test("probeRepoContext preserves the known checkout when the managed repo's remote-url lookup rejects", async () => {
-  // A rejected remote lookup must not discard the known repo root and config presence.
+test("defaultResolveRepoContext fails closed when the remote-url lookup rejects in a managed context", async () => {
+  // Regression (#2194 Copilot round-2): a rejected/thrown `exec` (timeout, spawn failure) on
+  // `git config --get remote.origin.url` must not bubble past `defaultResolveRepoContext` — that
+  // would make `resolveRepoContextSafe` return `null` for the WHOLE context (repoRoot included),
+  // which fails OPEN (onUserBash passes the command through) even though repoRoot and
+  // inManagedContext were already resolved. It must instead return
+  // `{ repoRoot, repoSlug: null, inManagedContext }` so the guard still applies.
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-remote-lookup-reject-"));
   try {
-    await mkdir(path.join(tempDir, ".git"));
     await writeFile(path.join(tempDir, ".devloops"), "{}\n");
     const gateCalls = [];
     const exec = async (command, options = {}) => {
       if (command === "git rev-parse --show-toplevel") {
         return { code: 0, stdout: `${tempDir}\n`, stderr: "", killed: false };
       }
-      if (command === localOriginProbe) {
+      if (command === "git config --get remote.origin.url") {
         throw new Error("spawn ETIMEDOUT");
       }
       if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {

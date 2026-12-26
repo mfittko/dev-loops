@@ -44,7 +44,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | Command | Claude Code | Pi | Does |
 |---|---|---|---|
 | start | `/loop-start <issue>` | `/dev-loops start <issue>` | Start a dev loop on an issue |
-| auto | `/loop-auto <issue>` | `/dev-loops auto <issue>` | Run autonomously to the human-approval checkpoint |
+| auto | `/loop-auto [issue]` | `/dev-loops auto <issue>` | Run autonomously to the human-approval checkpoint; bare Claude Code pulls the top of the board |
 | continue | `/loop-continue [issue\|pr]` | `/dev-loops continue [issue\|pr]` | Continue; bare resumes the in-progress board item |
 | start-spike | `/loop-start-spike <question>` | `/dev-loops start-spike <question>` | Time-boxed spike (or `--file <path>`) |
 | info | `/loop-info <issue\|pr>` | `/dev-loops info <issue\|pr>` | Read-only state summary |
@@ -54,6 +54,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | queue-status | `/loop-queue-status` | — | Show the queue board grouped by column |
 | review | `/loop-review <pr>` | — | Run a standalone, on-demand review pass over a PR (no gate obligations) |
 | review-ui | `/loop-review-ui <pr>` | — | Review a PR in a running-app UI loop |
+| usability | `/loop-usability <pr\|branch> --flow <name> [--personas N]` | — | Persona testers try one flow from a goal and report |
 
 Beyond the per-issue loop entrypoints, the Pi `/dev-loops` command and the `dev-loops` CLI also expose standalone utilities: `help`, `status`, `doctor`, `gates` (`status` is the same readiness check as `loop-status` above). `hide` works only inside Pi — the `dev-loops hide` CLI subcommand is recognized but intentionally exits non-zero (session-local Pi UI behavior). Everything above is also available as a skill/agent — inside Pi, hand work to the `dev-loop` skill rather than calling internal routed skills (`local-implementation`, `copilot-pr-followup`, `final-approval`) directly.
 
@@ -167,8 +168,8 @@ This split is deliberate: published packages and the public CLI continue to inst
 
 Pi-harness only:
 
-- `pi-subagents` for async workflow behavior
-- A Pi host satisfying the peer dependencies `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`
+- `pi-subagents` 0.91.0 or later for async workflow behavior (`pi install npm:pi-subagents@0.91.0`)
+- Pi 1.2.0 or later
 - Subagent nesting depth of at least 3: set `maxSubagentDepth` to `3` in `extensions/subagent/config.json` under your Pi agent directory (default `~/.pi/agent`), or set `PI_SUBAGENT_MAX_DEPTH=3`, then restart Pi. See [gate round nesting](skills/docs/cross-harness-regression-contract.md#gate-round-nesting).
 
 ## Configuration

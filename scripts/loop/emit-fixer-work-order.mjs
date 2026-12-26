@@ -24,7 +24,7 @@ import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, rea
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
-import { GATE_NAMES } from "../github/_gate-names.mjs";
+import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mjs";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
 import { closureFromHeadOf, countCapRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
@@ -53,10 +53,10 @@ review (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or
 read live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,
 and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
-its handoff is { headSha } (with the declined array when an act-list order declines an item) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
+its handoff is { headSha } (with the declined array when an act-list order declines an item, and "ciState": "pending" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
-The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item), and the next gate round judges the fix at the pushed head. The mutation authority is
+The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with "ciState": "pending"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
 An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.
@@ -73,8 +73,9 @@ dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the co
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
 A zero-thread --threads-file emission requires an --operator-focus-file with a round.
+A thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.
 An item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an
---act-list-file source (bound by fingerprint); a --threads-file source takes only a round. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.
+--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.
 It accepts no other brief, payload or summary input.
 Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
 
@@ -140,7 +141,7 @@ async function loadReviewBodySnapshot({ repo, pr, reviewId, headSha, fetchReview
   const review = reviews.find((r) => r?.node_id === reviewId);
   const where = `${repo}#${pr}`;
   if (!review) throw new Refusal(`no review of ${where} has node id ${reviewId}; pass the review node id that scripts/github/view-pr.mjs --json reviews reports, or use --threads-file for inline threads`);
-  if (!["CHANGES_REQUESTED", "COMMENTED"].includes(review.state)) throw new Refusal(`review ${reviewId} has state ${review.state}; only a CHANGES_REQUESTED or COMMENTED review carries feedback to fix`);
+  if (!["CHANGES_REQUESTED", "COMMENTED"].includes(review.state)) throw new Refusal(`review ${reviewId} has state ${review.state}; only a CHANGES_REQUESTED or COMMENTED review carries feedback to fix; pass the node id of a CHANGES_REQUESTED or COMMENTED review, or use --threads-file`);
   const body = typeof review.body === "string" ? review.body : "";
   if (body.trim() === "") throw new Refusal(`review ${reviewId} has an empty body; feedback in inline threads goes through --threads-file`);
   const login = review.user?.login ?? "";
@@ -243,11 +244,10 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   catch (error) { throw new Refusal(`--completion-only refused: the plan or its pull receipt does not authenticate (${error.message})`, error.refusal, error.recovery); }
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
   const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
-  // A ci-failure order has no verifier step: its report is joined like every fixer report.
-  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)}` : "run the verifier steps of that order"} instead`);
+  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)} instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
-  if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
+  if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind !== "ci-failure" ? `; pass the plan's pinned ${sourceKind} copy ${pinned[0].path} as --${sourceKind}-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
   const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], config });
@@ -448,10 +448,12 @@ async function emitPlan({
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
     missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
-    // The extended list is its own pinned copy: the required read names it.
-    pinExtendedActList: async ({ source: current, parsed }) => {
+    // Every lifecycle round log of the PR; a pending thread stays open across heads and gates.
+    readRoundLogs: async () => (await Promise.all(LIFECYCLE_GATES.map((g) => readClosedPriorRoundLogs({ repo, pr, gate: g, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true })))).flat(),
+    // An extended or filtered source is its own pinned copy: the required read names it.
+    pinSourceCopy: async (name, { source: current, parsed }) => {
       const bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
-      const copyPath = path.join(dir, executionIdentity, "act-list-focus.json");
+      const copyPath = path.join(dir, executionIdentity, name);
       await capture.write(copyPath, bytes);
       return { read: { ...current.read, path: copyPath, sha256: sha256(bytes), bytes: bytes.length }, parsed };
     },
@@ -718,7 +720,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, ...(staleLockReclaimed ? { staleLockReclaimed } : {}), ...(prBodyItems ? { prBodyItems } : {}) });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, ...(err.recovery ? { recovery: err.recovery } : {}) });
+    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, recovery: err.recovery });
   }
 }
 

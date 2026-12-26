@@ -10,13 +10,15 @@ import { afterAll, test } from "bun:test";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
-import { initGitFixture, makeGhMock, runIdFreeEnv } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, runIdFreeEnv, runNode } from "../_helpers.mjs";
 import {
   parseVerifyFixerDispositionCliArgs,
   verifyFixerDisposition,
   assertDescendantThreadSites,
   publishReport,
+  checkLowOnlyDraftExit,
 } from "../../scripts/github/verify-fixer-disposition.mjs";
+import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
@@ -256,7 +258,7 @@ async function deliver(repoRoot, dispositions, {
   await writeFile(planPath, JSON.stringify(plan));
   if (actList) await writeFile(actListPath, JSON.stringify(editActListAfter ? [] : actList));
   if (writeReceipt) {
-    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
     await mkdir(path.dirname(receiptPath), { recursive: true });
     await writeFile(receiptPath, JSON.stringify({
       role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, templateDigest: TEMPLATE_DIGEST, pulledAt, subject: { planPath }, ...receipt,
@@ -266,8 +268,8 @@ async function deliver(repoRoot, dispositions, {
   }
   if (writeHandoff) await writeFile(outputRef, handoffText ?? JSON.stringify({ headSha: handoffHead, dispositions }));
   if (receiptMtime) {
-    await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
-    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
+    await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), receiptMtime, receiptMtime);
+    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), receiptMtime, receiptMtime);
     if (writeHandoff) await utimes(outputRef, 1, 1);
   }
   return planPath;
@@ -276,7 +278,7 @@ async function deliver(repoRoot, dispositions, {
 // Acceptance needs the context receipt's pinned template digest and a matching template receipt (ADR 2482).
 const TEMPLATE_DIGEST = `sha256:${"7".repeat(64)}`;
 async function writeTemplateReceipt(root, { workOrderRef, workOrderDigest, executionIdentity }, override = {}) {
-  const file = templateReceiptPath(path.join(root, "tmp"), workOrderRef);
+  const file = templateReceiptPath(path.join(root, "tmp"), workOrderRef, executionIdentity);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ role: "fixer", workOrderRef, workOrderDigest, executionIdentity, templateDigest: TEMPLATE_DIGEST, ...override }));
 }
@@ -289,14 +291,14 @@ async function boundFixture(root, writeHandoff = false, setup = {}) {
   await mkdir(path.join(path.dirname(planPath), "work-orders"), { recursive: true });
   await writeFile(path.join(path.dirname(planPath), "work-orders", `${plan.executionIdentity}.md`), prompt);
   await writeFile(planPath, JSON.stringify(plan));
-  const receiptPath = pullReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receiptPath = pullReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity);
   const subject = { repo: REPO, pr: PR, headSha: HEAD_SHA, branch: "issue-1", phase: "full", planPath };
   await writeFile(receiptPath, JSON.stringify({ ...plan, role: "fixer", subject, templateDigest: TEMPLATE_DIGEST }));
   await writeTemplateReceipt(root, plan);
   if (writeHandoff) {
     // The handoff must postdate the later of the two receipts, so both are dated before it.
     await utimes(receiptPath, 1, 1);
-    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef), 1, 1);
+    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity), 1, 1);
   }
   return { plan, planPath, receiptPath, subject };
 }
@@ -1188,8 +1190,8 @@ test("F6: a handoff written in the same clock tick as the pull (equal mtimes) pa
     const plan = JSON.parse(await readFile(fixerPlan, "utf8"));
     const receiptTmpRoot = path.join(repoRoot, "tmp");
     const tick = new Date(Date.now() - 5000);
-    await utimes(pullReceiptPath(receiptTmpRoot, REF), tick, tick);
-    await utimes(templateReceiptPath(receiptTmpRoot, REF), tick, tick);
+    await utimes(pullReceiptPath(receiptTmpRoot, REF, "f1-0000abcd"), tick, tick);
+    await utimes(templateReceiptPath(receiptTmpRoot, REF, "f1-0000abcd"), tick, tick);
     await utimes(plan.workOrder.outputRefs[0], tick, tick);
     const check = await verifyPulledResult({
       resultPath: plan.workOrder.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity,
@@ -1627,7 +1629,7 @@ for (const [isResolved, reply, expected] of [[true, true, null], [false, false, 
       const checkpoint = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: path.join(repoRoot, "tmp") });
       for (const existing of [false, true]) {
         if (existing) { await mkdir(path.dirname(checkpoint), { recursive: true }); await writeFile(checkpoint, "existing checkpoint\n"); }
-        const paths = [fixerPlan, output, pullReceiptPath(path.join(repoRoot, "tmp"), REF), ...(existing ? [checkpoint] : [])];
+        const paths = [fixerPlan, output, pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd"), ...(existing ? [checkpoint] : [])];
         const snapshot = async () => Promise.all(paths.map(async (file) => [await readFile(file, "utf8"), (await stat(file)).mtimeMs]));
         const before = await snapshot();
         const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_T1", [gateComment("c1", 101, reply ? `Fixed in commit ${FIX_SHA}.` : "fix")], isResolved)]), compareEntry(FIX_SHA, "ahead")], repoRoot);
@@ -1669,7 +1671,7 @@ for (const check of [false, true]) test(`THREAD canonical source digest is enfor
     plan.workOrder.authority.sourceDigest = "0".repeat(64);
     plan.workOrderDigest = workOrderDigest(plan.workOrder);
     await writeFile(fixerPlan, JSON.stringify(plan));
-    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+    const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
     await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
@@ -1769,7 +1771,7 @@ for (const [name, change, compare, expected] of [
       change(plan.workOrder);
       if (name !== "invalid digest") plan.workOrderDigest = workOrderDigest(plan.workOrder);
       await writeFile(fixerPlan, JSON.stringify(plan));
-      const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
+      const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF, "f1-0000abcd");
       const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
       await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
       await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
@@ -1969,3 +1971,85 @@ test("a noted deferred thread resolved without the composed reply gets the note 
   });
 });
 
+
+test("the CLI prints a thrown refusal's recovery on stderr and in the refused report", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ fingerprint: "fp1", severity: "high", summary: "s", file: "skills/docs/x.md", judgeDisposition: "act", remedyKind: "doc_lag", siteQuery: "git grep -n x", statedSurfaces: ["skills/docs/x.md Resumed units bullet"] }];
+    const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
+    const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
+    const reportPath = fixerReportPath(JSON.parse(await readFile(path.resolve(repoRoot, fixerPlan), "utf8")).workOrder.outputRefs[0]);
+    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mjs");
+    const run = await runNode(script, ["--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--fixer-plan", fixerPlan, "--tmp-root", "tmp", "--check", "--report-path", reportPath], { cwd: repoRoot, env: runIdFreeEnv(gitEnvNoDirOverrides()) });
+    assert.equal(run.code, 1, run.stderr);
+    const { recovery } = JSON.parse(run.stderr);
+    assert.match(recovery, /loop gate-coordination --repo owner\/repo --pr 1975/);
+    assert.equal(JSON.parse(await readFile(reportPath, "utf8")).recovery, recovery);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GATE-EXEC-NO-DEAD-END: the low-only draft exit decision
+// ---------------------------------------------------------------------------
+
+const lowAct = (extra = {}) => ({ severity: "low", summary: "s", judgeDisposition: "act", ...extra });
+async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA, ciState } = {}) {
+  if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList, ciState });
+  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" });
+  return checkLowOnlyDraftExit({ repo: REPO, pr: PR, reviewedHeadSha: HEAD_SHA, fixedHeadSha: fixedHead, findings, actItems }, { repoRoot, runtime: { env: {}, ghCommand: "gh", runChild } });
+}
+
+test("low-only exit: low and nit accepted findings with a delivered fix are eligible", async () => {
+  await withRepoRoot(async (root) => {
+    assert.deepEqual(await lowOnly(root, { findings: [lowAct(), lowAct({ severity: "nit", clusterSeverities: ["nit", "low"] })] }), { ok: true });
+  });
+});
+
+test("low-only exit: a completion order that delivered the fix is matched by its root head", async () => {
+  const order = { headSha: FIX_SHA, completesExecution: { executionIdentity: "f1-aaaaaaaa", heads: [HEAD_SHA] } };
+  await withRepoRoot(async (root) => assert.deepEqual(await lowOnly(root, { order }), { ok: true }));
+});
+
+test("low-only exit: medium, high, question, unknown, fail-open and a cluster member above low are refused above_low", async () => {
+  for (const extra of [{ severity: "medium" }, { severity: "high" }, { severity: "question" }, { severity: "bogus" }, { severity: undefined }, { failOpen: true }, { clusterSeverities: ["low", "medium"] }]) {
+    await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [lowAct(extra)] })).refusal, "above_low", JSON.stringify(extra)));
+  }
+});
+
+test("low-only exit: no accepted finding, an unjudged ledger and a pending human decision are refused", async () => {
+  await withRepoRoot(async (root) => {
+    assert.equal((await lowOnly(root, { actItems: [] })).refusal, "no_accepted_finding");
+    assert.equal((await lowOnly(root, { findings: [lowAct(), { severity: "low", summary: "u" }] })).refusal, "unjudged_round");
+    assert.equal((await lowOnly(root, { findings: [lowAct(), lowAct({ pendingHumanDecision: true })] })).refusal, "pending_human_decision");
+  });
+});
+
+test("low-only exit: an accepted code finding the fixer's act list does not cover is no delivered fix; a cluster member or a PR-body item counts as covered", async () => {
+  const [one, two] = [lowAct({ summary: "one" }), lowAct({ summary: "two" })];
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, two], actList: [one] })).refusal, "no_delivered_fix"));
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, two], actList: [{ ...one, clusterFingerprints: [fingerprintFinding(one), fingerprintFinding(two)] }] })).ok, true));
+  await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [one, lowAct({ summary: "body", remedyKind: "pr_body" })], actList: [one] })).refusal, "body_read_unrecorded"));
+});
+
+test("low-only exit: an open human decision record of the PR is a pending human decision", async () => {
+  await withRepoRoot(async (root) => {
+    const record = path.join(root, "tmp", "gate-human-decisions", "owner-repo", `pr-${PR}`, `pre_approval_gate-${"9".repeat(40)}.json`);
+    await mkdir(path.dirname(record), { recursive: true });
+    await writeFile(record, JSON.stringify({ gate: "pre_approval_gate", headSha: "9".repeat(40), findings: [{ fingerprint: "f".repeat(16), rationale: "r" }] }));
+    assert.equal((await lowOnly(root)).refusal, "pending_human_decision");
+  });
+});
+
+test("low-only exit: a missing or pending handoff, another round's order, a handoff naming the reviewed head and a head not contained in F are no delivered fix", async () => {
+  for (const [label, opts] of [
+    ["pending handoff", { ciState: "pending" }],
+    ["no plan", { deliverPlan: false }],
+    ["missing handoff", { fixed: null }],
+    ["another round", { order: { headSha: "c".repeat(40) } }],
+    ["another source", { order: { source: "ci-failure" } }],
+    ["another gate", { order: { gate: "pre_approval_gate" } }],
+    ["names the reviewed head", { fixed: HEAD_SHA }],
+    ["not contained", { fixedHead: "d".repeat(40), compare: "diverged" }],
+  ]) {
+    await withRepoRoot(async (root) => assert.equal((await lowOnly(root, opts)).refusal, "no_delivered_fix", label));
+  }
+});

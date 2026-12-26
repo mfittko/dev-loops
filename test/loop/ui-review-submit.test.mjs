@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ const REVIEW_URL = "https://github.com/o/r/pull/7#pullrequestreview-99";
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-submit.mjs");
 
 const dir = mkdtempSync(path.join(tmpdir(), "ui-review-submit-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const summaryFile = path.join(dir, "summary.md");
 writeFileSync(summaryFile, "Adjudicated: the diagnostic is explained.\n");
 const emptyFile = path.join(dir, "empty.md");
@@ -30,7 +31,7 @@ const baseArgs = (extra = {}) => {
   return Object.entries(flags).flatMap(([k, v]) => (v === null ? [] : [k, v]));
 };
 
-const pending = (over = {}) => ({ id: 99, state: "PENDING", commit_id: HEAD, user: { login: "me" }, body: REVIEW_BODY, html_url: REVIEW_URL, ...over });
+const pending = (over = {}) => ({ id: 99, node_id: "PRR_abc", state: "PENDING", commit_id: HEAD, user: { login: "me" }, body: REVIEW_BODY, html_url: REVIEW_URL, ...over });
 
 /** Strict gh stub: routes by endpoint, records every call and fails on an unexpected one. */
 function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", comments = [[{ id: 1 }, { id: 2 }]], afterComments, postFails = false } = {}) {
@@ -112,6 +113,7 @@ test("ui-review-submit previews the composed body with GET calls only", async ()
   const stub = makeStub();
   const result = await run(baseArgs(), stub);
   assert.equal(result.action, "preview");
+  assert.equal(result.reviewNodeId, "PRR_abc");
   assert.equal(result.previewBody, BODY);
   assert.ok(result.previewBody.startsWith("Adjudicated: the diagnostic is explained.\n\n<details><summary>UI review report</summary>\n\n" + REVIEW_BODY));
   assert.equal(result.previewBody.match(/<details>/gu).length, 1);
@@ -126,6 +128,7 @@ test("ui-review-submit submits one COMMENT event with the previewed body and ver
   const stub = makeStub({ afterReview: pending({ state: "COMMENTED", body: `${BODY}\n` }) });
   const result = await run(baseArgs({ "--confirmed-preview": sha }), stub);
   assert.equal(result.action, "submitted");
+  assert.equal(result.reviewNodeId, "PRR_abc");
   assert.deepEqual(result.verified, { state: "COMMENTED", commitId: HEAD, bodyMatches: true, inlineComments: 2 });
   assert.equal(stub.posts().length, 1);
   const [post] = stub.posts();

@@ -33,7 +33,7 @@ export const TEMPLATE_WORKER_RULES = `## Worker rules
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
 - Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
-- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
+- Run dev-loops scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). Run a script of any other repository through its package script or test runner. A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
@@ -72,7 +72,7 @@ export const templatePullLine = (pin, executionIdentity = "<executionIdentity>")
 /** The first required read of a context (ADR 2482): the bound template pull line. An order that pins no template renders nothing. */
 export const renderTemplatePullRead = (pin, executionIdentity) => (pin ? `## First required read
 
-Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context.
+Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context. Run it alone, with no redirect or pipe.
 
 ` : "");
 
@@ -218,11 +218,10 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-// A worker ref (and a gate-coordinator round ref) survives replacement, so a late pull must publish only to its own execution.
+// Every role keys its receipts by ref and execution identity: a ref can repeat across rounds and replacements, so a pull publishes only to its own execution.
 function receiptName(ref, execution) {
-  const role = ref.split(":", 1)[0];
-  const worker = EMITTED_WORKER_ROLES.includes(role) || role === "gate-coordinator";
-  return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
+  if (!execution) throw new TypeError(`work-order receipt path needs the execution identity of ${ref}`);
+  return `${sha256Hex(`${ref}\n${execution}`)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
 
@@ -304,18 +303,21 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * Receipt-verification seam for every result consumer (gate fan-in first).
  * Returns { ok: true, receipt } or { ok: false, reason } where reason is one of
  * receipt_missing, unit_mismatch, role_mismatch, execution_mismatch, digest_mismatch,
- * template_not_pinned, template_receipt_missing, template_receipt_mismatch. The three template refusals also carry
- * `recovery`, the command that fixes them ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
+ * template_not_pinned, template_receipt_missing, template_receipt_mismatch. Each refusal carries
+ * `recovery`, the command that fixes it ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
  * step): a context that pinned no template (its receipt carries no `templateDigest`) is refused, and a pinning context needs a
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
+ * A query without `executionIdentity` throws a TypeError.
  */
 export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
   const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
-  if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery: `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}` };
-  if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch" };
-  if (receipt.role !== role) return { ok: false, reason: "role_mismatch" };
-  if (receipt.executionIdentity !== executionIdentity) return { ok: false, reason: "execution_mismatch" };
-  if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch" };
+  const recovery = `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}`;
+  if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery };
+  if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch", recovery };
+  // A pull writes the role of the work-order ref, so it clears the mismatch only when that role is the expected one.
+  if (receipt.role !== role) return { ok: false, reason: "role_mismatch", recovery: workOrderRef.split(":")[0] === role ? recovery : `${executionIdentity} is not an execution of the expected role: rerun this check with the execution identity that the expected role was dispatched with` };
+  if (receipt.executionIdentity !== executionIdentity) return { ok: false, reason: "execution_mismatch", recovery };
+  if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch", recovery };
   if (requireTemplate && typeof receipt.templateDigest !== "string") return { ok: false, reason: "template_not_pinned", recovery: `re-emit the context of ${executionIdentity} with its emitter: it pins no role template` };
   if (requireTemplate) {
     const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);

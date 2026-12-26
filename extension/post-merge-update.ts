@@ -66,7 +66,6 @@ const PR_READY_GATE_TIMEOUT_MS = 30_000;
 type RepoContext = {
   repoRoot: string | null;
   repoSlug: string | null;
-  // A positive operator marker can require refusal but cannot authorize using an unverified root.
   inManagedContext: boolean;
 };
 
@@ -127,183 +126,45 @@ function notify(ctx: Pick<HarnessContext, 'hasUI' | 'ui'>, message: string, leve
   }
 }
 
-function statCheckoutEntry(filePath: string): fs.Stats | undefined {
-  const entry = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return entry?.isSymbolicLink() ? fs.statSync(filePath) : entry;
-}
-
-function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
-  realCwd: string; dev: number; ino: number; gitBoundary: fs.Stats; inManagedContext: boolean;
-} | null {
-  const realCwd = fs.realpathSync.native(cwd);
-  // Use the nearest on-disk boundary, including the .git file in a linked worktree.
-  let gitBoundary: fs.Stats;
-  for (let dir = realCwd; ; dir = path.dirname(dir)) {
-    const entry = statCheckoutEntry(path.join(dir, '.git'));
-    if (entry) {
-      if (dir !== repoRoot || !(entry.isDirectory() || entry.isFile())) return null;
-      gitBoundary = entry;
-      break;
-    }
-    if (dir === repoRoot || dir === path.dirname(dir)) return null;
-  }
-  const { dev, ino } = fs.statSync(repoRoot);
-  const inManagedContext = inspectManagedMarker(repoRoot, strict);
-  return inManagedContext === null ? null : { realCwd, dev, ino, gitBoundary, inManagedContext };
-}
-
-function inspectManagedMarker(repoRoot: string, strict: boolean): boolean | null {
-  let inManagedContext = false;
-  for (const ext of DEVLOOPS_CONFIG_VARIANTS) {
-    try {
-      const entry = statCheckoutEntry(path.join(repoRoot, `.devloops${ext}`));
-      if (!entry) continue;
-      if (!entry.isFile() && strict) return null;
-      inManagedContext = true;
-    } catch (error) {
-      // A broken secondary entry must not erase a verified checkout for operator hooks.
-      if (strict) throw error;
-    }
-  }
-  return inManagedContext;
-}
-
-// Let Git enforce ownership with its protected config. Only after discovery
-// succeeds, read the checked-out .git entry explicitly with ambient config
-// disabled, so even local include selection cannot depend on an ambient origin.
-// Bound stdout before Pi buffers it; preserve Git's failure status through the pipe.
-const MAX_ORIGIN_PROBE_BYTES = 16 * 1024;
-const GIT_PROBE_ENV = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS';
-const LOCAL_GIT = `${GIT_PROBE_ENV} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git --git-dir=.git --work-tree=.`;
-const ORIGIN_PROBE = `set -o pipefail; (${GIT_PROBE_ENV} git rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel`
-  + ` && ${LOCAL_GIT} config --type=path --show-scope --show-origin --null --get-regexp '^(remote\\.origin\\.url|include\\.path|includeif\\..*\\.path)$')`
-  + ` 2>/dev/null | head -c ${MAX_ORIGIN_PROBE_BYTES + 1}`;
-
-function originCandidate(output: string, repoRoot: string) {
-  if (Buffer.byteLength(output) > MAX_ORIGIN_PROBE_BYTES) return null;
-  const fields = output.split('\0');
-  if (fields.pop() !== '' || fields.length === 0 || fields.length % 3 !== 0) return null;
-  const [commonDir, gitDir, topLevel, scope, ...extra] = fields[0].split('\n');
-  if (extra.length || !path.isAbsolute(commonDir) || !gitDir || !path.isAbsolute(gitDir)
-    || !topLevel || !path.isAbsolute(topLevel) || fs.realpathSync.native(topLevel) !== repoRoot) return null;
-  fields[0] = scope;
-  const local: string[] = [];
-  const worktree: string[] = [];
-  // An absent or origin-less input can change which URL wins without modifying its source.
-  const paths = new Map([
-    [path.join(commonDir, 'config'), false],
-    [path.join(gitDir, 'config.worktree'), false],
-    [path.join(gitDir, 'commondir'), false],
-  ]);
-  const trackOptional = (file: string) => {
-    if (!paths.has(file)) paths.set(file, false);
-  };
-  for (let i = 0; i < fields.length; i += 3) {
-    const [scope, source, entry] = fields.slice(i, i + 3);
-    if (!source.startsWith('file:') || (scope !== 'local' && scope !== 'worktree')) return null;
-    const file = source.slice('file:'.length);
-    const separator = entry.indexOf('\n');
-    if (!file || separator === -1) return null;
-    const key = entry.slice(0, separator);
-    const value = entry.slice(separator + 1);
-    // Keep Git's pathname semantics, including symlinks before `..` in relative includes.
-    const sourcePath = path.isAbsolute(file) ? file : `${repoRoot}${path.sep}${file}`;
-    paths.set(sourcePath, true);
-    if (key === 'remote.origin.url') {
-      (scope === 'worktree' ? worktree : local).push(value);
-    } else if (key === 'include.path' || (key.startsWith('includeif.') && key.endsWith('.path'))) {
-      if (!value) return null;
-      trackOptional(path.isAbsolute(value) ? value : `${path.dirname(sourcePath)}${path.sep}${value}`);
-      if (key.startsWith('includeif.onbranch:')) trackOptional(path.join(gitDir, 'HEAD'));
-    } else {
-      return null;
-    }
-  }
-  const effective = worktree.length > 0 ? worktree : local;
-  const slug = effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
-  return slug ? { slug, paths, topLevel } : null;
-}
-
-function originSourceSnapshot(file: string, required: boolean) {
-  const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  const stat = entry?.isSymbolicLink() ? fs.statSync(file, { bigint: true, throwIfNoEntry: false }) : entry;
-  // Optional selector paths are compared by metadata only; Git may not have opened them.
-  if (required && !stat?.isFile()) throw new Error('Git origin source is missing or not a regular file');
-  return stat;
-}
-
-export async function probeRepoContext(
-  exec: ExtensionHarnessAdapter['exec'],
-  cwd: string,
-  strict = false,
-  beforeConfirm?: (checkout: { repoRoot: string; inManagedContext: boolean }) => Promise<void>,
-): Promise<RepoContext> {
+async function defaultResolveRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
   });
-  // bash -lc can print startup text. Only the operator path tolerates blank surrounding lines.
-  const rootOutput = (rootResult.stdout ?? '').replace(/\r?\n$/, '');
-  const rootPath = strict ? rootOutput : rootOutput.split(/\r?\n/).filter(line => line.trim() !== '').join('\n');
-  let unresolved: RepoContext = { repoRoot: null, repoSlug: null, inManagedContext: false };
-  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(rootPath) || /[\r\n\0]/.test(rootPath)) {
-    return unresolved;
+  if (rootResult.code !== 0) {
+    return { repoRoot: null, repoSlug: null, inManagedContext: false };
   }
 
+  const repoRoot = trimToNull(rootResult.stdout);
+  if (!repoRoot) {
+    return { repoRoot: null, repoSlug: null, inManagedContext: false };
+  }
+
+  const inManagedContext = DEVLOOPS_CONFIG_VARIANTS.some((ext) => fs.existsSync(path.join(repoRoot, `.devloops${ext}`)));
+
+  // A thrown/rejected `exec` here (timeout, spawn failure) must not bubble past this
+  // function: `repoRoot`/`inManagedContext` are already known-good, and losing them
+  // to a caught-upstream `null` would fail OPEN (resolveRepoContextSafe returns null,
+  // callers pass the command through). Fail closed instead: repoSlug null, same as
+  // the handled non-zero-exit branch below.
+  let remoteResult: RunCommandResult;
   try {
-    const repoRoot = fs.realpathSync.native(rootPath);
-    let before: ReturnType<typeof inspectCheckout>;
-    try {
-      before = inspectCheckout(repoRoot, cwd, strict);
-    } catch (error) {
-      if (strict) throw error;
-      before = null;
-    }
-    if (!before) {
-      if (!strict) unresolved.inManagedContext = inspectManagedMarker(repoRoot, false) === true;
-      return unresolved;
-    }
-    unresolved = { ...unresolved, inManagedContext: before.inManagedContext };
-
-    let confirmOrigin: (() => Promise<string | null>) | undefined;
-    try {
-      const options = { cwd: repoRoot, timeout: REPO_RESOLUTION_TIMEOUT_MS };
-      const remote = await exec(ORIGIN_PROBE, options);
-      const candidate = remote.code === 0 && !remote.killed ? originCandidate(remote.stdout ?? '', repoRoot) : null;
-      if (candidate) {
-        // Confirm the live selector inputs as well as Git's captured selection.
-        const sources = [...candidate.paths].map(([file, required]) => ({ file, required, before: originSourceSnapshot(file, required) }));
-        confirmOrigin = async () => {
-          const confirm = await exec(ORIGIN_PROBE, options);
-          const unchanged = confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout
-            && fs.realpathSync.native(candidate.topLevel) === repoRoot && sources.every(({ file, required, before }) => {
-              const after = originSourceSnapshot(file, required);
-              if (!after || !before) return after === before;
-              return after.dev === before.dev && after.ino === before.ino && after.size === before.size
-                && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
-            });
-          return unchanged ? candidate.slug : null;
-        };
-      }
-    } catch {
-      // Keep the checkout when only the origin lookup fails.
-    }
-
-    // A caller can load policy from the initial checkout, but no identity is
-    // returned until the live checkout and origin are confirmed after that read.
-    if (beforeConfirm) await beforeConfirm({ repoRoot, inManagedContext: before.inManagedContext });
-    const repoSlug = confirmOrigin ? await confirmOrigin().catch(() => null) : null;
-    const after = inspectCheckout(repoRoot, cwd, strict);
-    if (!after || after.realCwd !== before.realCwd || after.dev !== before.dev || after.ino !== before.ino
-      || after.inManagedContext !== before.inManagedContext
-      || after.gitBoundary.dev !== before.gitBoundary.dev || after.gitBoundary.ino !== before.gitBoundary.ino
-      // A directory's timestamps change during routine index writes; a pointer file's do not.
-      || (before.gitBoundary.isFile() && (after.gitBoundary.ctimeMs !== before.gitBoundary.ctimeMs
-        || after.gitBoundary.mtimeMs !== before.gitBoundary.mtimeMs))) return unresolved;
-    return { repoRoot, repoSlug, inManagedContext: after.inManagedContext };
+    remoteResult = await exec('git config --get remote.origin.url', {
+      cwd: repoRoot,
+      timeout: REPO_RESOLUTION_TIMEOUT_MS,
+    });
   } catch {
-    return unresolved;
+    return { repoRoot, repoSlug: null, inManagedContext };
   }
+  if (remoteResult.code !== 0) {
+    return { repoRoot, repoSlug: null, inManagedContext };
+  }
+
+  return {
+    repoRoot,
+    repoSlug: normalizeGitHubRepoSlug(remoteResult.stdout ?? ''),
+    inManagedContext,
+  };
 }
 
 async function defaultRunCommand(exec: ExtensionHarnessAdapter['exec'], args: RunCommandArgs): Promise<RunCommandResult> {
@@ -578,7 +439,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
   const exec = options.exec ?? null;
 
   const resolveRepoContext = options.resolveRepoContext
-    ?? (exec ? ((cwd: string) => probeRepoContext(exec, cwd)) : null);
+    ?? (exec ? ((cwd: string) => defaultResolveRepoContext(exec, cwd)) : null);
   const runCommand = options.runCommand
     ?? (exec ? ((args: RunCommandArgs) => defaultRunCommand(exec, args)) : null);
 
@@ -635,38 +496,26 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       if (!event || typeof event.command !== 'string') {
         return undefined;
       }
-      const ready = isGhPrReadyCommand(event.command);
-      if (!ready && !isMergeCapableCommand(event.command)) return undefined;
+      // Intercept gh pr ready before any other checks
+      if (isGhPrReadyCommand(event.command)) {
+        const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
+        if (!repoContext?.repoRoot) {
+          return undefined;
+        }
+        const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
+        const explicitRepo = extractRepoFlagFromGhPrReady(event.command);
+        if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
+          return undefined; // provably foreign target — pass through
+        }
+        const inManagedRepo = deriveInManagedRepo({
+          inManagedContext: repoContext.inManagedContext,
+          managedRepoSlug,
+          repoSlug: repoContext.repoSlug,
+        });
+        if (!inManagedRepo) {
+          return undefined; // not a managed repo — pass through
+        }
 
-      const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
-      if (!repoContext?.repoRoot) {
-        if (!ready || !repoContext?.inManagedContext) return undefined;
-        return {
-          result: {
-            output: 'gh pr ready blocked: could not revalidate the managed checkout. Retry from a stable checkout.',
-            exitCode: 1,
-            cancelled: false,
-            truncated: false,
-          },
-        };
-      }
-      const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
-      const explicitRepo = ready
-        ? extractRepoFlagFromGhPrReady(event.command)
-        : extractRepoFlagFromGhPrMergeAnywhere(event.command);
-      if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
-        return undefined; // provably foreign target — pass through
-      }
-      const inManagedRepo = deriveInManagedRepo({
-        inManagedContext: repoContext.inManagedContext,
-        managedRepoSlug,
-        repoSlug: repoContext.repoSlug,
-      });
-      if (!inManagedRepo) {
-        return undefined; // not a managed repo — pass through
-      }
-
-      if (ready) {
         const prNumber = extractPrNumberFromGhPrReady(event.command);
         if (prNumber === null) {
           return {
@@ -753,6 +602,28 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
             },
           };
         }
+      }
+
+      if (!isMergeCapableCommand(event.command)) {
+        return undefined;
+      }
+
+      const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
+      if (!repoContext?.repoRoot) {
+        return undefined;
+      }
+      const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
+      const explicitRepo = extractRepoFlagFromGhPrMergeAnywhere(event.command);
+      if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
+        return undefined; // provably foreign target — pass through
+      }
+      const inManagedRepo = deriveInManagedRepo({
+        inManagedContext: repoContext.inManagedContext,
+        managedRepoSlug,
+        repoSlug: repoContext.repoSlug,
+      });
+      if (!inManagedRepo) {
+        return undefined;
       }
 
       try {

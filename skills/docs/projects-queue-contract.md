@@ -85,21 +85,22 @@ names; it does not rename a canonical column away.
 Queue ordering is the GitHub Projects V2 item **POSITION** (ascending) within a
 Status-filtered query (`items` with `orderBy: { field: POSITION, direction: ASC }` and a
 Status `filterBy`). The operator sets it by drag-drop in the board UI or with the `reorder`
-helper (`updateProjectV2ItemPosition`); tooling reads it and does not enforce its own order.
-Ordering is **column-scoped**. `--limit N` takes the first N items of the ordered result.
+helper (`updateProjectV2ItemPosition`); only the placement into `Next Up` and `queue reorder`
+write it. Ordering is **column-scoped**. `--limit N` takes the first N items of the ordered result.
 
 ### Listing lag
 
 The whole-board `ProjectV2.items` listing can lag behind GitHub and leave out newly added
-items for hours, so `list-queue-items` and the `reorder` before/after snapshot can miss them.
-Tooling does not work around this. Move and reorder do not depend on the listing. A number
-ref is looked up from the issue side (`issueOrPullRequest(number).projectItems`, filtered to
-the configured project and to unarchived items). An item node ID ref is looked up with
-`node(id)` and must belong to the configured project and repository. A lookup miss, a
-project mismatch, a repository mismatch, or an archived item fails closed with
-`ITEM_NOT_FOUND` (exit 3). A number lookup that finds the item on the configured project
-succeeds even if the response also carries errors for other projects. Otherwise, any
-GraphQL error other than `NOT_FOUND` fails as `GRAPHQL_ERROR` (exit 2).
+items for hours, so `list-queue-items`, the `reorder` before/after snapshot and `reorder
+by-priority`'s candidate scan can miss them, leaving a new card unsorted until a later run.
+Tooling does not work around this. Move and reorder resolve each moved item by ref, not from
+the listing. A number ref is looked up from the issue side
+(`issueOrPullRequest(number).projectItems`, filtered to the configured project and to
+unarchived items). An item node ID ref is looked up with `node(id)` and must belong to the
+configured project and repository. A lookup miss, a project mismatch, a repository mismatch,
+or an archived item fails closed with `ITEM_NOT_FOUND` (exit 3). A number lookup that finds
+the item on the configured project succeeds even if the response also carries errors for
+other projects. Otherwise, any GraphQL error other than `NOT_FOUND` fails as `GRAPHQL_ERROR` (exit 2).
 
 ## Fail-closed behavior
 
@@ -204,11 +205,11 @@ When a queue board is configured, the conductor **MUST** keep the board synchron
 |---|---|
 | File / enqueue an item for the queue | The item **MUST** be placed on a real column via `add-queue-item.mjs` — `--next-up` when it is refined and queued to work, `--column Backlog` when it is tracked but not yet prioritized (or not yet refined) — and **MUST NOT** be left off the board. Promotion into `Next Up` remains subject to [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering). |
 | Every card | Every card **MUST** carry a Status. `add-queue-item.mjs` sets the requested Status on a present card that has none, and `queue reconcile` and the startup reconcile move an open card with no Status to the park column (`nonSuccessBoardColumn`, default `Backlog`). |
-| Grill a refined issue | A grill-clean issue of priority level P0 or P1 (default labels `prio:0` and `prio:1`; [ARTIFACT-PRIORITY-LEVELS](artifact-authority-contract.md#priority-levels)) **MUST** move to `Next Up` through the grill results comment: `comment-issue.mjs` adds the card when it is missing and moves it from any column other than `In Progress`, `Done` and `On hold`. For an issue that is already grill-clean and posts no results comment, the conductor runs `queue add --repo <owner/name> --item <n> --next-up` (card missing) or `queue move --repo <owner/name> --item <n> --to-column "Next Up"` (card present). Both place the card by its priority label ([QUEUE-NEXT-UP-PRIORITY-ORDER](#queue-pickup-ordering)), so the conductor takes no manual reorder step. The grill results comment makes no board move for an issue of level P2, P3 or no priority. [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering) is unchanged. ADR 3380 amends ADR 0023: the P0 or P1 label plus a grill-clean state is the prioritization step into `Next Up`. |
+| Grill a refined issue | A grill-clean issue of priority level P0 or P1 (default labels `prio:0` and `prio:1`; [ARTIFACT-PRIORITY-LEVELS](artifact-authority-contract.md#priority-levels)) **MUST** move to `Next Up` through the grill results comment: `comment-issue.mjs` adds the card when it is missing and moves it from any column other than `In Progress`, `Done` and On hold (the `queue.statusColumns.on_hold` value, else `On hold`). For an issue that is already grill-clean and posts no results comment, the conductor runs `queue add --repo <owner/name> --item <n> --next-up` (card missing) or `queue move --repo <owner/name> --item <n> --to-column "Next Up"` (card present). Both place the card by its priority label ([QUEUE-NEXT-UP-PRIORITY-ORDER](#queue-pickup-ordering)), so the conductor takes no manual reorder step. The grill results comment makes no board move for an issue of level P2, P3 or no priority. [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering) is unchanged. ADR 3380 amends ADR 0023: the P0 or P1 label plus a grill-clean state is the prioritization step into `Next Up`. |
 | Refill `Next Up` | When `Next Up` holds 2 or fewer items, the conductor **MUST** grill and promote `Backlog` items until `Next Up` holds 6. `loop-queue-status` prints `Refill due` at that count. |
 | Dispatch a runner on an item | `loop startup` moves the item to `In Progress` for every started lane. The conductor repairs the card itself only when the startup stderr reports a failed board claim: `add-queue-item.mjs --column "In Progress"` when the card is missing, `move-queue-item.mjs --to-column "In Progress"` when the card is present. It then re-reads the item to confirm the move landed; an in-flight item **MUST NOT** stay outside `In Progress`. |
 | Merge or close the item | The item **MUST** be in `Done`. |
-| Reprioritize or block the item | The item's column **MUST** be updated to match: reprioritized items move between `Backlog` and `Next Up`, and a blocked item **MUST** move to `On hold`, or to `Backlog` on a board without that column. A blocked item is a lane hand-back with `nextAction` `report_blocked`, or an issue whose start waits for another open PR or issue. The conductor moves both with `queue sync-status --repo <owner/name> --item <n> --to-column "On hold"`, and the next `loop startup` of the lane returns the card to `In Progress`. The conductor **MUST NOT** promote an unrefined issue into `Next Up`, upholding the refinement bar of [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering). |
+| Reprioritize or block the item | The item's column **MUST** be updated to match: reprioritized items move between `Backlog` and `Next Up`, and a blocked item **MUST** move to On hold (the `queue.statusColumns.on_hold` value, else `On hold`), or to `Backlog` on a board without that column. A blocked item is a lane hand-back with `nextAction` `report_blocked`, or an issue whose start waits for another open PR or issue. When `queue.statusColumns.on_hold` is set, `validate-coordinator-handback.mjs` moves the card from `In Progress` to that column on an accepted packet with `nextAction` `await_final_human_approval` or `report_blocked`, or with a non-empty `openQuestions`. With that key set, after a hand-back with one of those triggers, the conductor re-reads the card with `list-queue-items.mjs` and, when it is still in `In Progress`, moves it with `queue sync-status --repo <owner/name> --item <n> --to-column "<On hold column>"`. The conductor moves the other blocked items, and every blocked item of a repository without that key, with the same command. The next `loop startup` of the lane returns the card to `In Progress`. The conductor **MUST NOT** promote an unrefined issue into `Next Up`, upholding the refinement bar of [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering). |
 | Periodic reconcile | The conductor **MUST** proactively enumerate board items with `list-queue-items.mjs`, compare each against the underlying issue/PR state, and correct any mismatch without being asked. |
 
 The conductor **MUST** perform every board read and column mutation through the canonical projects scripts (`add-queue-item.mjs`, `move-queue-item.mjs`, `list-queue-items.mjs`); it **MUST NOT** hand-roll `gh api graphql` calls to synchronize the board. The column vocabulary is owned by [QUEUE-COLUMN-CANONICAL](#conventional-columns), and the structural-mutation boundary by [QUEUE-BOOTSTRAP-ONLY-MUTATOR](#idempotent-bootstrap-exception).
@@ -227,7 +228,7 @@ When a queue board is configured, `Next Up` is the **normative, fail-closed pick
 - <!-- rule: QUEUE-NEXTUP-TARGET-MISSING-FAIL-CLOSED --> **`Next Up` target with no local queue entry → fail closed.** When the resolved `Next Up` order contains one or more targets absent from `.pi/dev-loop-queue.json` (membership reconcile not run/persisted, or the board changed between reconcile and this query), the driver **MUST** stop with an actionable outcome (`reason: "next-up-target-missing-locally"`, the offending numbers in `missingTargets`, message `"Next Up contains items with no local queue entry — run membership reconcile / re-add them"`) rather than silently filtering them out and returning an empty idle, and **MUST NOT** pick from Backlog.
 - <!-- rule: QUEUE-ENQUEUE-REFINEMENT-GATE --> **An issue MUST carry the refinement matrix before it enters `Next Up`.** When an enqueue resolves the target to the pickup column (`queue add --next-up`, or `--column` naming it), or the core move resolves it (`queue move` and `queue sync-status` to `Next Up`), it gates on the check the draft gate uses: `ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR` in [Artifact Authority Contract](artifact-authority-contract.md) (`detectIssueRefinementArtifact`). A linked refinement doc (`tmp/refinement/*.md`) remains a complete artifact on its own. A checklist-only or matrix-missing issue blocks with `missing_ac_dod_matrix`, an empty/identifier-only matrix with `malformed_ac_dod_matrix`, and a matrix without an explicit Non-goals section with `missing_explicit_non_goals`, each with guidance naming the missing/invalid artifact. A complete artifact whose spec changed after the latest grill results comment also blocks (or diverts under `--auto`) with `spec_changed_since_grill`, per `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL` in `docs/refinement-grill-state-graph.md`. `queue sync-status` is best-effort and exits 0, so it reports a block as a skipped result with the refinement message as `reason`, and the card stays in its column. The gate is issue-only: a PR targeting the pickup column is validated at the draft gate instead. Interactive enqueue **MUST** fail closed with `MISSING_REFINEMENT_ARTIFACT`, naming the missing sections. Headless (`--auto`) enqueue **MUST NOT** fail the run; it diverts the issue to the non-pickup park column (`nonSuccessBoardColumn`, which **MUST** differ from the pickup column) and records the diversion reason instead. The enqueue script enforces the gate and parks; the orchestration layer grills a parked issue (refiner / `loop-grill --auto`) and re-enqueues once refined. The draft gate remains the unconditional backstop for other enqueue paths.
 - <!-- rule: QUEUE-NEXT-UP-OWNERSHIP --> **A write of an issue into `Next Up` through the two sites below MUST check its assignees first.** The check runs directly after the refinement gate in `add-queue-item.mjs` and in the core move (`packages/core/src/projects/move-queue-item.mjs`), so it covers `queue add --next-up`, `queue move --to-column "Next Up"`, `queue sync-status` to `Next Up`, the grill results comment of `comment-issue.mjs` and the move of `queue reconcile`. An unassigned issue that is entering the pickup column gets `@me` through `edit-issue` before the board write. An issue assigned to the viewer alone or to `copilot-swe-agent` moves with no assignee write, so a re-run after an interrupted promotion completes the board write. A `copilot-swe-agent` assignee classifies the issue as Copilot-owned also when a human is co-assigned, as in the startup ownership gate, so that issue moves with no assignee write and no viewer login read. An issue assigned to another human, alone or alongside the viewer, is refused with code `ASSIGNED_TO_OTHER` (exit 4). The refusal makes no assignee, board, label or body write and no park-column divert under `--auto`. Its message names every other assignee, never the viewer, and the recovery: ask the assignee to unassign the issue, or review its PR through the read-only review route `loop startup --pr <pr> --review`, which the message prints in the `dev-loops` CLI form. An assignee read that fails, or a human assignee whose viewer login cannot be resolved, is also a refusal. A blocked or diverted enqueue makes no assignee write. `comment-issue.mjs` refuses a grill results comment on another human's issue before it posts (see "Single-contributor ownership gate" in [Public dev-loop contract](public-dev-loop-contract.md)); when the assignee changes after the post, it reports the promotion refusal as its one `board: grill-clean promotion failed:` stderr line and keeps the comment; `queue reconcile` reports it as one `ok: false` row and continues. Exempt: a move into any other column, a PR item, an unchanged move and `queue add` of a card already on the board with a Status. A present card with no Status is checked and claimed, because the command sets its Status to `Next Up`. `queue sync-status` is best-effort and exits 0, so it reports a refusal as a skipped result with `code: "ASSIGNED_TO_OTHER"` and its message as `reason`, and writes nothing to the board. The claim and the board write are two calls, and two concurrent promotions of one unassigned issue can co-assign two humans; the startup ownership gate then fails both closed (accepted). `DEVLOOPS_OWNERSHIP_BYPASS` does not apply, because a promotion writes. `PURPOSE-GUIDANCE-FIRST` answers: the harm is that the loop moves or claims another human's board card without notice; the agent recovers by switching to a read-only review route or by asking the assignee; guidance alone is not enough, because the later gates stop code work but do not undo a board move and the operator made this an authorization boundary. Decision: ADR 4048 (`docs/decisions/4048-next-up-promotion-ownership.md`).
-- <!-- rule: QUEUE-NEXT-UP-PRIORITY-ORDER --> **A card whose Status is written into `Next Up` MUST land by its priority label.** The placement helper `packages/core/src/projects/next-up-placement.mjs` ranks cards by priority level P0, P1, P2, P3 (default labels `prio:0` to `prio:3`; [ARTIFACT-PRIORITY-LEVELS](artifact-authority-contract.md#priority-levels)), then no priority label, and a card with several priority labels takes the highest. `queue add` and a core move with `cwd` read the labels from the `.devloops` `priorities` key and stop with `CONFIG_ERROR` before the Status write when the key is malformed; a move without `cwd` uses the default labels. The helper moves the card after the last other same-repository `Next Up` card of the same or a higher rank, or to the top when none exists, so arrival order holds inside a priority. The write sites are `queue add --next-up` and `queue add --column "Next Up"` (a new card, or a present card with no Status), the core move (`queue move`, `queue sync-status`, `queue reconcile` and the tracker adapter) and the grill results comment of `comment-issue.mjs`, which reach the helper through those two sites and make no separate `move-to-top` call. A write that leaves the Status unchanged, and a write into any other column, makes no position mutation. The placement runs after the Status write and is best effort: a board read or position failure keeps the Status write, does not fail the command and reports `placement: { ok: false, reason, recovery }` on the `queue add` result and the core move result (the grill results comment reports the reason on stderr; `queue reconcile` and the tracker adapter do not surface it). The `recovery` value is an `operator:` action that names `queue reorder` (`RECOVERY-COMMAND-REQUIRED`), and the reason names `queue reorder` as the manual fix. A later label change does not reposition an existing card, and `queue reconcile` does not detect a misordered `Next Up`. Decision: ADR 4089 (`docs/decisions/4089-next-up-priority-order.md`).
+- <!-- rule: QUEUE-NEXT-UP-PRIORITY-ORDER --> **A card whose Status is written into `Next Up` MUST land by its priority label.** The placement helper `packages/core/src/projects/next-up-placement.mjs` ranks cards by priority level P0, P1, P2, P3 (default labels `prio:0` to `prio:3`; [ARTIFACT-PRIORITY-LEVELS](artifact-authority-contract.md#priority-levels)), then no priority label, and a card with several priority labels takes the highest. `queue add` and a core move with `cwd` read the labels from the `.devloops` `priorities` key and stop with `CONFIG_ERROR` before the Status write when the key is malformed; a move without `cwd` uses the default labels. The helper moves the card after the last other same-repository `Next Up` card of the same or a higher rank, or to the top when none exists, so arrival order holds inside a priority. The write sites are `queue add --next-up` and `queue add --column "Next Up"` (a new card, or a present card with no Status), the core move (`queue move`, `queue sync-status`, `queue reconcile` and the tracker adapter) and the grill results comment of `comment-issue.mjs`, which reach the helper through those two sites and make no separate `move-to-top` call. A write that leaves the Status unchanged, and a write into any other column, makes no position mutation. The placement runs after the Status write and is best effort: a board read or position failure keeps the Status write, does not fail the command and reports `placement: { ok: false, reason, recovery }` on the `queue add` result and the core move result (the grill results comment reports the reason on stderr; `queue reconcile` and the tracker adapter do not surface it). The `recovery` value is an `operator:` action that names `queue reorder` (`RECOVERY-COMMAND-REQUIRED`), and the reason names `queue reorder` as the manual fix. A later label change does not move the card by itself. `queue reorder by-priority` restores the order, keeps the order within a priority and undoes a manual order across priorities. The conductor runs it after it changes the priority label of a `Next Up` card. `queue reconcile` does not detect a misordered `Next Up`. Decision: ADR 4089 (`docs/decisions/4089-next-up-priority-order.md`), amended by ADR 4484 (`docs/decisions/4484-queue-reorder-by-priority.md`).
 
 ### Live pickup path (`/dev-loops:loop-continue`)
 
@@ -241,6 +242,8 @@ Bare `/loop-continue` (in the dev-loops repo) / `/dev-loops:loop-continue` (in a
   - **`Next Up` query error →** surface and stop (fail closed). No fallback, no guessing.
 
 The live path never picks more than one target. It hands `continue dev loop on #<number>` to the dev-loop skill.
+
+An unattended start without an operator number **MUST** run `queue reorder by-priority` and then take its target from `queue resolve-active --next-up`, which ignores `In Progress`. Start the next lane only after the previous target left `Next Up`, because pickup returns an item the viewer already owns.
 
 ### Carve-outs
 
@@ -301,9 +304,9 @@ Helpers consume these minimal GraphQL operations:
 | `linkProjectV2ToRepository` mutation | Link a project board to a repository | bootstrap only |
 | `updateProjectV2Field` mutation | Add columns to an existing Status field | bootstrap auto-repair only |
 | `fields` query (with `ProjectV2SingleSelectField`) | Read Status field + options | bootstrap, list, move, add |
-| `items` query (with `orderBy` + `filterBy`) | List items in a column by POSITION | list, reorder (before/after snapshot only) |
-| `issueOrPullRequest` query (with `projectItems`) | Find an item by issue/PR number | move, reorder |
-| `node` query (as `ProjectV2Item`) | Find an item by item node ID and verify its project and repository | move, reorder |
+| `items` query (with `orderBy` + `filterBy`) | List items in a column by POSITION | list, reorder (before/after snapshot; `by-priority`'s whole-board scan) |
+| `issueOrPullRequest` query (with `projectItems`) | Find an item by issue/PR number | move, reorder (`<ref>` subcommands and `by-priority`, which re-resolves each desired card by number before writing) |
+| `node` query (as `ProjectV2Item`) | Find an item by item node ID and verify its project and repository | move, reorder (`<ref>` subcommands only; not `by-priority`) |
 | `updateProjectV2ItemFieldValue` mutation | Set Status on an item (move between columns) | move |
 | `addProjectV2ItemById` mutation | Add an existing issue/PR to the project | add |
 | `updateProjectV2ItemPosition` mutation | Reorder an item within/between columns | reorder |
@@ -421,6 +424,7 @@ queue:
     in_progress: "Doing"
     ready_for_review: "Ready for Review"   # opt-in column; otherwise final_approval_ready stays "In Progress"
     done: "Shipped"
+    on_hold: "Waiting"                     # no default; no loop state maps to it
 ```
 
 `queue.stateColumnMap` remaps an individual loop state to a different logical
@@ -445,7 +449,7 @@ queue:
 ### Reordering board items
 
 `node <dev-loops-package-root>/cli/index.mjs queue reorder` wraps the `updateProjectV2ItemPosition` mutation. In
-addition to the flag form (`--item [--after]`), it exposes three
+addition to the flag form (`--item [--after]`), it exposes four
 subcommands. A `<ref>` is an issue/PR **number** or a project **item node ID**,
 and every form works for both issues and PRs.
 
@@ -458,6 +462,9 @@ node <dev-loops-package-root>/cli/index.mjs queue reorder move-after 630 625 --r
 
 # Set an explicit order: 103 first, then 101, then 102
 node <dev-loops-package-root>/cli/index.mjs queue reorder order 103 101 102 --repo mfittko/dev-loops --project 1
+
+# Sort every Next Up card of this repo by priority (QUEUE-NEXT-UP-PRIORITY-ORDER)
+node <dev-loops-package-root>/cli/index.mjs queue reorder by-priority --repo mfittko/dev-loops --project 1
 ```
 
 Every form, the flag form included, emits JSON with the resolved `item`, `after_ref`, and the column order
@@ -466,12 +473,12 @@ Every form, the flag form included, emits JSON with the resolved `item`, `after_
 `prNumber` (one of the latter two is `null`), and `status`. `order` returns a `moves` array
 (one entry per chained position mutation) plus the same `before`/`after` snapshots.
 
-> **`order` is not atomic.** It applies N sequential `updateProjectV2ItemPosition`
-> mutations with no rollback. If it fails partway, the board is left partially
-> reordered and the thrown error reports how many moves completed (for example
-> `order partially applied: 1 of 3 moves completed`). Re-running the **same**
-> `order <ref1> <ref2> ...` command is idempotent and is the supported recovery
-> path.
+> **`order` and `by-priority` are not atomic.** Each applies sequential
+> `updateProjectV2ItemPosition` mutations with no rollback. A partial failure
+> leaves the board partially reordered; the error reports completed moves (for
+> example `order partially applied: 1 of 3 moves completed` or `by-priority
+> partially applied: i of N ...`). Re-running the same command recovers it;
+> by-priority returns `moves: []` with no write when the column is in order.
 
 Add `--dry-run` to any form to print the intended GraphQL mutation(s), including the chained
 mutations for `order`, without executing them. The output is `{ ok, dryRun: true, mutations,

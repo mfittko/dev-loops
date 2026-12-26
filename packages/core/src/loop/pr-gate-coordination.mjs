@@ -965,8 +965,11 @@ export function buildSizeBudgetField(evaluation) {
 
 /**
  * ADR-TRIPWIRE-EARLY-SURFACE: attach the typed `adrTripwire` / `sizeBudget`
- * fields to a draft PR result. They stay advisory until current-head clean
- * `draft_gate` evidence would otherwise return `mark_ready_for_review`; then a
+ * fields to a draft PR result. A tripwire `block` stops the next `draft_gate`
+ * round itself, before current-head clean `draft_gate` evidence exists: the
+ * decision record must land first, so the reviewers read a head that holds
+ * it. The size budget and an unknown tripwire outcome stay advisory until
+ * clean evidence would otherwise return `mark_ready_for_review`; there a
  * block, or an unknown outcome, turns that into an operator stop.
  */
 function applyEarlySurfaceGuard(result, input) {
@@ -979,6 +982,19 @@ function applyEarlySurfaceGuard(result, input) {
     return result;
   }
   const withFields = { ...result, ...(adr ? { adrTripwire: adr } : {}), ...(size ? { sizeBudget: size } : {}) };
+  if (result.nextAction === PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE && adr?.outcome === "block") {
+    const forbiddenActions = [...result.forbiddenActions];
+    pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
+    return {
+      ...withFields,
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE,
+      allowedNextActions: [PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE],
+      forbiddenActions,
+      reason: `The ADR tripwire blocks this head before the next \`draft_gate\` round (ADR-TRIPWIRE-EARLY-SURFACE): resolve it by choosing exactly one remedy (${ADR_TRIPWIRE_REMEDIES.join("; or ")}).`,
+    };
+  }
   if (result.nextAction !== PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW) {
     return withFields;
   }
@@ -1233,7 +1249,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   // GATE-EXEC-CAP-BRAKES: `capBrakes` is `{ gate, round, cap, items, operatorCleared? }` for the gate whose round is posted at this head. The one policy
   // (decideCapRound) stops the lane before another fixer pass; only an operator focus decision that names the items clears the stop (`operatorCleared: true` routes past it), and a growth stop also exits by the operator-approved forecast edit of the linked issue.
-  // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round reruns the body-reading units, so it is no cap round and no fixer or body-only converged post applies.
+  // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round is a body-only rerun, so it is no cap round and no fixer or body-only converged post applies.
   // On draft_gate it applies only when the cap refuses the round: below the cap the ADR 0332 body-only converged post stays the route.
   const bodyOnlyRetire = input.bodyOnlyRetire === true && (input.draftRoundRefused === true || input.capBrakes?.gate === "pre_approval_gate");
   const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire }) : null;
@@ -1474,6 +1490,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
         ...draftReviewForbidden,
       ]);
       const verifyPreApproval = input.hasPriorPreApprovalCodeActThreads === true && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(currentHeadSha);
+      // A converged verdict was posted at an earlier head, which holds the only ledger: the close reads that one.
+      const convergedFrom = trimmedOrNull(input.draftGateMarker?.convergedFromHeadSha);
+      const closeConverged = convergedFrom !== null && convergedFrom !== currentHeadSha;
       return result({
         lifecycleState: lifecycleState || STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -1482,11 +1501,16 @@ function evaluatePrGateCoordinationCore(input = {}) {
         ...remedyOrOperator(input, (r, n) => verifyPreApproval ? {
           command: `dev-loops-run --repo-root <checkout> cli/index.mjs gate verify-pre-approval-acts --repo ${r} --pr ${n} --head-sha ${currentHeadSha}`,
           summary: "Plan the scoped pre-approval act verification at this draft head, then follow Verify prior pre-approval acts on a draft PR in skills/docs/gate-fixer-contract.md.",
+        } : closeConverged ? {
+          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>' --allowed-refs '<governing issue number>'${input.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""}`,
+          summary: "Close the remaining gate threads of the converged draft_gate round with the findings log of its reviewed head. Leave out --allowed-refs only when the PR closes no issue. When a thread stays open, report blocked.",
         } : sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
         reason: verifyPreApproval
           ? "The PR is still draft with a clean current-head draft verdict and open code-act feedback from an earlier pre-approval round. Verify those findings at this head before marking ready."
+          : closeConverged
+          ? "The PR is still draft and the draft_gate verdict is converged to this head, but a gate-authored review thread is still open. Run the close with the ledger of the reviewed head; report blocked for a thread it leaves open."
           : "The PR is still draft and this round's draft_gate verdict is clean, but"
-          + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by the close that the same-head clean gate verdict repost runs once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a pr_body remedy after the PR-body edit is applied (the live PR body differs, checkbox state ignored, from the one recorded at the verdict head); a judge-disposed act thread with a code remedy that the current round does not raise again after the fix pass is closed by the close of the next clean gate verdict post at a newer head; a judge-rejected medium, low or nit defect thread is reject-closed by the same-head repost close (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: judge-disposed reject — the same-head repost close reject-closes a question the judge rejected, answered or not; judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision.",
+          + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by the close that the same-head clean gate verdict repost runs once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a pr_body remedy after the PR-body edit is applied (the live PR body differs, checkbox state ignored, from the one recorded at the verdict head); a judge-disposed act thread with a code remedy that the current round does not raise again is closed by the close of the next clean gate verdict post after a new PR commit, and until then it goes to the fixer in a threads order; a judge-rejected medium, low or nit defect thread is reject-closed by the same-head repost close (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: judge-disposed reject — the same-head repost close reject-closes a question the judge rejected, answered or not; judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision.",
       });
     }
 
@@ -1546,6 +1570,24 @@ function evaluatePrGateCoordinationCore(input = {}) {
           reason: draftGateCarried ? "The draft_gate verdict is carried from an earlier head, and this repo requires green current-head CI before `mark-ready`, so wait for CI to settle green before marking ready for review." : "The PR is still draft, and this repo requires green current-head CI before entering `draft_gate`, so wait for CI to settle green before running the draft gate.",
         });
       }
+    }
+
+    // GATE-EXEC-NO-DEAD-END: a low-only draft round at A with a delivered fix clears with the converged post at A, never another draft round. It sits after the CI checks, so it is named only once CI is green.
+    const lowOnly = input.lowOnlyExit;
+    if (lowOnly && !draftReady && lowOnly.fixedHeadSha === String(currentHeadSha).toLowerCase()) {
+      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
+      return result({
+        lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+        loopDisposition: DISPOSITION.BLOCKED,
+        gateBoundary: PR_CHECKPOINT.BLOCKED,
+        nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+        ...remedyOrOperator(input, (r, n) => ({
+          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${lowOnly.headSha} --findings-ledger '<draft_gate ledger of head ${lowOnly.headSha}>' --findings-summary '<text>' --next-action "mark ready for review"${lowOnly.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin --converged-json '<path to a file holding {"fixerCommit":"${lowOnly.fixedHeadSha}"}>'`,
+          summary: "Post the low-only converged draft_gate verdict (GATE-EXEC-NO-DEAD-END). Edit the PR body first through scripts/github/edit-pr.mjs when the round holds a PR-body item.",
+        })),
+        reason: `The draft_gate round at ${lowOnly.headSha} accepted only low and nit findings and the fixer delivered the fix at this head, so post the converged verdict (upsert-checkpoint-verdict.mjs --converged-json with fixerCommit). No further draft_gate round runs for it; pre_approval_gate reviews this head.`,
+      });
     }
 
     // Issue 3105 AC15 (ADR 0288): a posted findings_present verdict at the current head with an open act list goes to the fixer, not to another round.
@@ -1705,7 +1747,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored has no fixer work: the same-head clean repost closes the defer, reject, evidence-only and pr_body threads.
+  // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored goes to the same-head clean repost first: it closes the defer, reject, evidence-only and pr_body threads.
   const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount > 0
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
   // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
@@ -1719,7 +1761,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
       nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
       ...remedyOrOperator(input, (r, n) => sameHeadCloseRemedy(r, n, "pre_approval_gate", currentHeadSha)),
-      reason: "The PR is ready for review and this head's pre_approval_gate verdict is clean, but every open review thread is gate-authored and no fixer work remains. The same-head clean gate verdict repost closes the threads the judge deferred or rejected, and those with an evidence-only or applied pr_body remedy. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision.",
+      reason: "The PR is ready for review and this head's pre_approval_gate verdict is clean, but every open review thread is gate-authored. The same-head clean gate verdict repost closes the threads the judge deferred or rejected, and those with an evidence-only or applied pr_body remedy. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision. A judge act thread with a code remedy that the repost leaves open goes to the fixer in a threads order.",
     });
   }
 
@@ -1825,7 +1867,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a head other than this one, so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
+  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from an earlier round with a PR commit after it (a base merge alone does not count), so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
   // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
   // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
   const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true

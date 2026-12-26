@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Help-safety lint: runs every CLI script under scripts/github and scripts/loop with `--help`.
- * Each run must exit 0, print a first stdout line that starts with `Usage:`, call no `gh`,
- * leave `git status --porcelain` unchanged and finish within the timeout.
+ * Help-safety lint: runs every CLI script under scripts/github, scripts/loop, scripts/projects and
+ * scripts/refine with `--help`. Each run must exit 0, print a first stdout line that starts with
+ * `Usage:`, call no `gh`, leave `git status --porcelain` unchanged, finish within the timeout and
+ * name every option that the script declares to `parseArgs`.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +13,10 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
 
-const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop"]);
+const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
+// shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script
+// that prints its help first passes unchecked, also one that changes to that order. Upgrade when such a flag ships.
+const PRELOAD = new URL("./_record-parse-args.mjs", import.meta.url).href;
 
 /** Non-`_` files that are library modules with no CLI. */
 export const LIBRARY_MODULES = Object.freeze([
@@ -31,13 +35,14 @@ export const LIBRARY_MODULES = Object.freeze([
   "scripts/loop/standing-authorization.mjs",
   "scripts/loop/ui-designer-review-contract.mjs",
   "scripts/loop/ui-review-capture.mjs",
+  "scripts/loop/usability-driver.mjs",
 ]);
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECOVERY = "Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.";
 
 /** Lists the CLI candidates (non-`_` `.mjs` files, not libraries) in the script dirs, sorted by path. */
-function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
+export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
   const listed = new Set(libraries);
   const found = [];
   for (const dir of SCRIPT_DIRS) {
@@ -61,19 +66,21 @@ function gitStatus(root) {
 }
 
 /**
- * Runs `--help` for one script and returns `{ stdout, failures }`, where `failures` holds the failed checks as `[check, detail]` pairs.
+ * Runs `--help` for one script and returns `{ stdout, failures }`, where `failures` holds the failed checks as `[check, detail, recovery?]` tuples.
  * `ghStub` is a directory whose `gh` records each call in the file named by GH_STUB_LOG.
  */
-function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
+function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
   writeFileSync(ghLog, "");
+  writeFileSync(optionLog, "");
   const before = gitStatus(root);
-  const result = spawnSync(process.execPath, [path.join(root, rel), "--help"], {
+  // `node`, as the router starts it: under Bun the preload records nothing.
+  const result = spawnSync("node", [`--import=${PRELOAD}`, path.join(root, rel), "--help"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: timeoutMs,
     killSignal: "SIGKILL",
-    env: { ...process.env, PATH: `${ghStub}${path.delimiter}${process.env.PATH ?? ""}`, GH_STUB_LOG: ghLog },
+    env: { ...process.env, PATH: `${ghStub}${path.delimiter}${process.env.PATH ?? ""}`, GH_STUB_LOG: ghLog, PARSE_ARGS_LOG: optionLog },
   });
   const failures = [];
   if (result.error?.code === "ETIMEDOUT") {
@@ -82,6 +89,13 @@ function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
     if (result.error || result.status !== 0) failures.push(["help-exit", `--help exited ${result.error?.message ?? result.status ?? result.signal}`]);
     else if (!(result.stdout.split("\n")[0] ?? "").startsWith("Usage:")) failures.push(["usage-line", "the first stdout line does not start with `Usage:`"]);
   }
+  // A failed run prints no full help text, so its flags are not comparable.
+  if (!result.error && result.status === 0) {
+    const named = new Set(result.stdout.match(/--[A-Za-z0-9][\w-]*/g));
+    for (const name of new Set(readFileSync(optionLog, "utf8").split("\n"))) {
+      if (name && name !== "help" && !named.has(`--${name}`)) failures.push(["undocumented-flag", `the parser declares --${name} and --help does not name it`, "Recovery: name the flag in the usage text, or remove it from the parser."]);
+    }
+  }
   if (readFileSync(ghLog, "utf8").trim()) failures.push(["gh-call", "--help called `gh`"]);
   if (gitStatus(root) !== before) failures.push(["git-status", "--help changed `git status --porcelain`"]);
   return { stdout: result.stdout ?? "", failures };
@@ -89,7 +103,7 @@ function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
 
 /**
  * Sweeps `--help` over every CLI script. `lines` holds one failure line per stale library entry or failed check.
- * @returns {{ lines: string[], results: Array<{ rel: string, stdout: string, failures: Array<[string, string]> }> }}
+ * @returns {{ lines: string[], results: Array<{ rel: string, stdout: string, failures: Array<[string, string, string?]> }> }}
  */
 export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const lines = [];
@@ -100,12 +114,13 @@ export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAU
   try {
     const ghStub = path.join(tmp, "bin");
     const ghLog = path.join(tmp, "gh.log");
+    const optionLog = path.join(tmp, "options.log");
     mkdirSync(ghStub);
     writeFileSync(path.join(ghStub, "gh"), '#!/bin/sh\necho "gh $*" >> "$GH_STUB_LOG"\nexit 1\n');
     chmodSync(path.join(ghStub, "gh"), 0o755);
-    const results = listHelpScripts({ root, libraries }).map((rel) => ({ rel, ...checkScript({ root, rel, ghStub, ghLog, timeoutMs }) }));
+    const results = listHelpScripts({ root, libraries }).map((rel) => ({ rel, ...checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) }));
     for (const { rel, failures } of results) {
-      for (const [check, detail] of failures) lines.push(`${rel}: ${check}: ${detail}. ${RECOVERY}`);
+      for (const [check, detail, recovery = RECOVERY] of failures) lines.push(`${rel}: ${check}: ${detail}. ${recovery}`);
     }
     return { lines, results };
   } finally {

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-10-28
+Accepted — 2026-11-02 ([PR 3018](https://github.com/mfittko/dev-loops/pull/3018))
+
+Amended by [ADR 3892](./3892-gate-deferral-releases-closing-reference.md): the gate deferral case.
 
 ## Context
 

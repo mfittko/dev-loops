@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -18,9 +19,9 @@ import { countCompletedRounds, resolveDraftRoundCap } from "../../scripts/github
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { existsSync } from "node:fs";
-import { fingerprintFinding, isFindingsLogName, readGateFindingsLedger } from "../../scripts/github/_gate-finding-surface.mjs";
-import { toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
-import { initGitFixture, runGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
+import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
+import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
 const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
@@ -111,26 +112,23 @@ test("parseWriteGateFindingsLogCliArgs refuses --judge-verdict and --spec-author
   }
 });
 
-test("parseWriteGateFindingsLogCliArgs keeps --emit-plan optional and requires provenance when supplied", () => {
-  assert.throws(() => parseWriteGateFindingsLogCliArgs([
-    "--repo", "owner/repo",
-    "--pr", "42",
-    "--gate", "draft_gate",
-    "--head-sha", "abc1234567890abcdef000000000000000000000",
-    "--verdict", "clean",
-    "--findings", "[]",
-    "--emit-plan", "/tmp/plan.json",
-  ]), /--emit-plan requires --provenance/);
-
-  const withoutPlan = parseWriteGateFindingsLogCliArgs([
-    "--repo", "owner/repo",
-    "--pr", "42",
-    "--gate", "draft_gate",
-    "--head-sha", "abc1234567890abcdef000000000000000000000",
-    "--verdict", "clean",
-    "--findings", "[]",
-  ]);
-  assert.equal(withoutPlan.emitPlan, undefined);
+test("write-gate-findings-log CLI refuses --provenance and --emit-plan as unknown arguments and writes no log (issue 2526)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-removed-flags-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const logPath = path.resolve(tmpDir, buildLogPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha, tmpRoot: tmpDir }));
+    for (const [flag, value] of [["--provenance", JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "r" }] })], ["--emit-plan", path.join(tmpDir, "plan.json")]]) {
+      const result = await runNodeHelper(writeGateFindingsLogScript, [
+        "--repo", "owner/repo", "--pr", "42", "--gate", "draft_gate", "--head-sha", headSha, "--verdict", "clean",
+        "--findings", "[]", "--tmp-root", tmpDir, "--context-tmp-root", tmpDir, flag, value,
+      ], { cwd: tmpDir });
+      assert.equal(result.code, 1, flag);
+      assert.match(result.stderr, new RegExp(`Unknown argument: ${flag}`));
+      assert.equal(existsSync(logPath), false, flag);
+    }
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("carry-forward uses the real emitter's pending plan for fresh-only provenance", async () => {
@@ -214,7 +212,7 @@ test("verifyEmitPlanProvenance rejects fresh-angle drift instead of treating the
         distinctReviewers: 1,
         perAngle: [{ angle: "coverage", reviewer: "review-a" }],
       }, { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha }, { repoRoot }),
-      /does not correspond to --emit-plan fresh angles \(missing: scope; extra: coverage\)/,
+      /does not correspond to the emit plan fresh angles \(missing: scope; extra: coverage\)/,
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -243,7 +241,7 @@ test("verifyEmitPlanProvenance rejects multiple reviewer identities for one emit
           { angle: "pr-description", reviewer: "review-b", group: "process" },
         ],
       }, { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha }, { repoRoot }),
-      /multiple reviewer identities for --emit-plan unit 0/,
+      /multiple reviewer identities for the emit plan unit 0/,
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -365,7 +363,8 @@ test("writeGateFindingsLog accepts a valid 16-hex fingerprint", async () => {
     const result = await writeGateFindingsLog({
       repo: "a/b",
       pr: 1,
-      gate: "draft_gate",
+      gate: "review",
+      executionMode: "fanout_fanin",
       headSha: "abc1234500000000000000000000000000000000",
       verdict: "findings_present",
       findings: JSON.stringify([{ severity: "low", angle: "scope", summary: "x", fingerprint: "0123456789abcdef" }]),
@@ -1535,7 +1534,7 @@ test("parseProvenanceJson rejects carriedVerdict on a FRESH (non-carried) angle"
 test("writeGateFindingsLog records a clean carried angle's provenance in a findings_present round", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-carried-clean-"));
   try {
-    const result = await writeGateFindingsLog({
+    const result = await writeGateFindingsLog(await seedFaninProvenance({
       repo: "a/b",
       pr: 1,
       gate: "draft_gate",
@@ -1551,7 +1550,8 @@ test("writeGateFindingsLog records a clean carried angle's provenance in a findi
         ],
       }),
       tmpRoot: dir,
-    });
+      contextTmpRoot: dir,
+    }, { repoRoot: dir }));
     const written = JSON.parse(await readFile(result.path, "utf8"));
     assert.equal(written.verdict, "findings_present");
     assert.equal(written.provenance.perAngle[0].carriedFromHead, "b".repeat(40));
@@ -1606,7 +1606,7 @@ test("parseProvenanceJson rejects one reviewer covering two fresh angles (under-
       distinctReviewers: 1,
       perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "safety", reviewer: "review-a" }],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1652,7 +1652,7 @@ test("parseProvenanceJson rejects two fresh angles sharing a reviewer under DIFF
         { angle: "scope", reviewer: "review-a", group: "process" },
       ],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1665,7 +1665,7 @@ test("parseProvenanceJson rejects two fresh angles sharing a reviewer where only
         { angle: "link-check", reviewer: "review-a" },
       ],
     })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
+    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
 });
 
@@ -1680,27 +1680,34 @@ test("parseProvenanceJson rejects a non-string group value", () => {
 });
 
 test("writeGateFindingsLog rejects a 2-fresh-angle/1-reviewer ledger (write-time floor, always-on)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-      provenance: JSON.stringify({
-        distinctReviewers: 1,
-        perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "coverage", reviewer: "review-a" }],
-      }),
-    });
-  }, /one-scoped-reviewer-per-angle contract/);
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-floor-"));
+  try {
+    await assert.rejects(async () => {
+      await writeGateFindingsLog(await seedFaninProvenance({
+        repo: "a/b",
+        pr: 1,
+        gate: "draft_gate",
+        headSha: "abc1234500000000000000000000000000000000",
+        verdict: "clean",
+        findings: "[]",
+        provenance: JSON.stringify({
+          distinctReviewers: 1,
+          perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "coverage", reviewer: "review-a" }],
+        }),
+        tmpRoot: tmpDir,
+        contextTmpRoot: tmpDir,
+      }, { repoRoot: tmpDir }));
+    }, /one-scoped-reviewer-per-angle contract/);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("writeGateFindingsLog accepts a one-reviewer-per-fresh-angle ledger", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pairing-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1712,8 +1719,9 @@ test("writeGateFindingsLog accepts a one-reviewer-per-fresh-angle ledger", async
           perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "pr-checklist", reviewer: "review-b" }],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1753,7 +1761,7 @@ test("writeGateFindingsLog accepts a grouped-dispatch ledger where one reviewer 
     );
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-grouped-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1768,8 +1776,9 @@ test("writeGateFindingsLog accepts a grouped-dispatch ledger where one reviewer 
           ],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1811,7 +1820,7 @@ test("writeGateFindingsLog accepts a grouped-provenance ledger under --full-labe
     );
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-full-label-grouped-out-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1827,8 +1836,9 @@ test("writeGateFindingsLog accepts a grouped-provenance ledger under --full-labe
         }),
         fullLabel: true,
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1841,7 +1851,7 @@ test("writeGateFindingsLog rejects a grouped-dispatch ledger whose declared grou
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-grouped-fabricated-"));
     try {
       await assert.rejects(
-        () => writeGateFindingsLog({
+        async () => writeGateFindingsLog(await seedFaninProvenance({
           repo: "a/b",
           pr: 1,
           gate: "pre_approval_gate",
@@ -1860,7 +1870,7 @@ test("writeGateFindingsLog rejects a grouped-dispatch ledger whose declared grou
             ],
           }),
           tmpRoot: tmpDir,
-        }, { repoRoot }),
+        }, { repoRoot }), { repoRoot }),
         /does not place all of them in one group/,
       );
     } finally {
@@ -1873,7 +1883,7 @@ test("writeGateFindingsLog accepts a carried-angle ledger that reuses the prior 
   await withAngleContractRepo(async (repoRoot) => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-carried-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b",
         pr: 1,
         gate: "pre_approval_gate",
@@ -1890,18 +1900,19 @@ test("writeGateFindingsLog accepts a carried-angle ledger that reuses the prior 
           ],
         }),
         tmpRoot: tmpDir,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
+      assert.equal(result.log.provenance.perAngle.length, 2);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
 });
 
-test("writeGateFindingsLog records provenance in the ledger when passed", async () => {
+test("writeGateFindingsLog records the keyed fan-in ledger's provenance", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-test-"));
   try {
-    await writeGateFindingsLog({
+    await writeGateFindingsLog(await seedFaninProvenance({
       repo: "owner/repo",
       pr: 7,
       gate: "pre_approval_gate",
@@ -1914,7 +1925,7 @@ test("writeGateFindingsLog records provenance in the ledger when passed", async 
       // but the packaged extension defaults still apply regardless of repoRoot.
       provenance: JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }, { angle: "holistic", reviewer: "review-d" }] }),
       tmpRoot: tmpDir,
-    }, { repoRoot: tmpDir });
+    }, { repoRoot: tmpDir }), { repoRoot: tmpDir });
     const fullPath = path.join(tmpDir, "gate-findings", "owner-repo", "pr-7", "pre_approval_gate-abc1234567890abcdef000000000000000000000.json");
     const parsed = JSON.parse(await readFile(fullPath, "utf8"));
     assert.equal(parsed.provenance.distinctReviewers, 4);
@@ -1945,71 +1956,66 @@ test("writeGateFindingsLog omits provenance key entirely when absent (byte-ident
 });
 
 test("writeGateFindingsLog rejects malformed provenance", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-      provenance: JSON.stringify({ distinctReviewers: -1, perAngle: [] }),
-    });
-  }, /distinctReviewers must be a non-negative integer/);
-});
-
-// --- Wrapper-supplied provenance fallback (issue #2202: consolidate-fanin's
-// --ledger-out wrapper derives provenance on a fully-carried clean re-gate) ---
-
-test("writeGateFindingsLog fails closed on a malformed wrapper-supplied provenance (no explicit --provenance)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify({ findings: [], provenance: { distinctReviewers: -1, perAngle: [] } }),
-    });
-  }, /distinctReviewers must be a non-negative integer/);
-});
-
-test("writeGateFindingsLog prefers an explicit --provenance over a wrapper-supplied provenance", async () => {
-  await withAngleContractRepo(async (repoRoot) => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-wrapper-prov-"));
-    try {
-      const result = await writeGateFindingsLog({
-        repo: "owner/repo",
-        pr: 9,
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-malformed-"));
+  try {
+    await assert.rejects(async () => {
+      await writeGateFindingsLog(await seedFaninProvenance({
+        repo: "a/b",
+        pr: 1,
         gate: "draft_gate",
-        headSha: "abc1234567890abcdef000000000000000000000",
+        headSha: "abc1234500000000000000000000000000000000",
         verdict: "clean",
-        findings: JSON.stringify({
-          findings: [],
-          provenance: {
-            distinctReviewers: 3,
-            perAngle: [
-              { angle: "scope", reviewer: "wrapper-a" },
-              { angle: "coverage", reviewer: "wrapper-b" },
-              { angle: "pr-description", reviewer: "wrapper-c" },
-            ],
-          },
-        }),
-        provenance: JSON.stringify({
-          distinctReviewers: 3,
-          perAngle: [
-            { angle: "scope", reviewer: "explicit-a" },
-            { angle: "coverage", reviewer: "explicit-b" },
-            { angle: "pr-description", reviewer: "explicit-c" },
-          ],
-        }),
+        findings: "[]",
+        provenance: JSON.stringify({ distinctReviewers: -1, perAngle: [] }),
         tmpRoot: tmpDir,
+        contextTmpRoot: tmpDir,
+      }, { repoRoot: tmpDir }));
+    }, /Error: provenance\.distinctReviewers must be a non-negative integer/);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// --- A provenance field in the findings input never reaches the log (issue 2526) ---
+
+const FINDINGS_WITH_PROVENANCE = JSON.stringify({
+  findings: [],
+  provenance: { distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "hand-built" }] },
+});
+
+test("a provenance field in the findings input never reaches the log, inline or fan-out without mandatory angles (issue 2526)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-input-provenance-"));
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    for (const [index, executionMode] of ["inline_single_agent", "fanout_fanin"].entries()) {
+      const result = await writeGateFindingsLog({
+        repo: "owner/repo", pr: 20 + index, gate: "draft_gate", headSha: "abc1234567890abcdef000000000000000000003",
+        verdict: "clean", findings: FINDINGS_WITH_PROVENANCE, executionMode, tmpRoot: path.join(repoRoot, "tmp"),
       }, { repoRoot });
       const parsed = JSON.parse(await readFile(result.path, "utf8"));
-      assert.deepEqual(parsed.provenance.perAngle.map((a) => a.reviewer), ["explicit-a", "explicit-b", "explicit-c"]);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
+      assert.equal(parsed.executionMode, executionMode);
+      assert.equal("provenance" in parsed, false, executionMode);
     }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a fanout_fanin write whose findings input holds a hand-built provenance and no keyed fan-in ledger is refused on a gate with mandatory angles (issue 2526)", async () => {
+  await withAngleContractRepo(async (repoRoot) => {
+    const headSha = "abc1234567890abcdef000000000000000000004";
+    const tmpRoot = path.join(repoRoot, "tmp");
+    await assert.rejects(
+      () => writeGateFindingsLog({
+        repo: "owner/repo", pr: 12, gate: "draft_gate", headSha, verdict: "clean",
+        findings: JSON.stringify({ findings: [], provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "hand-built" }] } }),
+        executionMode: "fanout_fanin", tmpRoot,
+      }, { repoRoot }),
+      (err) => /no provenance was supplied by the keyed fan-in ledger/.test(err.message)
+        && /rerun this command with --context-tmp-root <that root>/.test(err.message)
+        && /rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out/.test(err.message),
+    );
+    assert.equal(existsSync(path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 12, gate: "draft_gate", headSha, tmpRoot }))), false);
   });
 });
 
@@ -2131,7 +2137,7 @@ test("a keyed emit plan with no provenance.perAngle fails through parseError and
     await writeFile(path.join(contextDir, `draft_gate-${headSha}.fanin-ledger.json`), JSON.stringify({ overallVerdict: "clean", findings: [] }), "utf8");
     await assert.rejects(
       () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, findings: "[]" }, { repoRoot }),
-      (err) => !(err instanceof TypeError) && /consolidate-fanin/.test(err.message) && /--provenance/.test(err.message) && typeof err.usage === "string",
+      (err) => !(err instanceof TypeError) && /^cannot verify the emit plan ".*": the findings log carries no provenance\.perAngle\. Recovery: rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then rerun this command\.$/.test(err.message) && typeof err.usage === "string",
     );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -2157,10 +2163,11 @@ test("an inline write beside a fan-out emit plan is refused and names --executio
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     await assert.rejects(
-      () => writeGateFindingsLog({
+      async () => writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b", pr: 1, gate: "draft_gate", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope", reviewer: "r1" }] }),
-      }, { repoRoot }),
+        tmpRoot: path.join(repoRoot, "tmp"),
+      }, { repoRoot }), { repoRoot }),
       /missing mandatory angle\(s\) for draft_gate: pr-description/,
     );
   });
@@ -2208,11 +2215,11 @@ test("writeGateFindingsLog surfaces the foreign-angle warning on the result when
   await withAngleContractRepo(async (repoRoot) => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-warn-"));
     try {
-      const result = await writeGateFindingsLog({
+      const result = await writeGateFindingsLog(await seedFaninProvenance({
         repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: "[]",
         provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "r1" }, { angle: "pr-checklist", reviewer: "r2" }, { angle: "made-up-angle", reviewer: "r3" }] }),
         tmpRoot,
-      }, { repoRoot });
+      }, { repoRoot }), { repoRoot });
       assert.equal(result.ok, true);
       assert.match(result.warning, /made-up-angle/);
     } finally {
@@ -3163,6 +3170,24 @@ test("writeGateFindingsLog persists the caller verdict as overallVerdict on a dr
     assert.equal((await write("draft_gate", "inline_single_agent")).overallVerdict, "clean");
     assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, "clean");
     assert.equal((await write("review", "inline_single_agent")).overallVerdict, undefined);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeGateFindingsLog fingerprints every finding of an inline log and adds none to a fan-out finding", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-fp-"));
+  try {
+    const findings = [
+      { severity: "low", angle: "scope", summary: "with a file", files: ["src/a.mjs"], line: 3 },
+      { severity: "low", angle: "docs", summary: "without a file" },
+    ];
+    const write = async (executionMode, input) => JSON.parse(await readFile((await writeGateFindingsLog({
+      repo: "owner/repo", pr: 42, gate: "review", headSha: "abc1234567890abcdef000000000000000000000", verdict: "findings_present", findings: JSON.stringify(input), executionMode, tmpRoot: tmpDir,
+    }, { repoRoot: tmpDir })).path, "utf8")).findings;
+    const supplied = [{ ...findings[0], fingerprint: "0123456789abcdef" }, findings[1]];
+    assert.deepEqual((await write("inline_single_agent", supplied)).map((f) => f.fingerprint), findings.map(fingerprintFinding));
+    assert.deepEqual((await write("fanout_fanin", findings)).map((f) => "fingerprint" in f), [false, false]);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -4510,7 +4535,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) test(`3297: a ${gate} fa
     assert.equal((await writeGateFindingsLog(base)).ok, true, "no judge plan");
     const angles = gate === "draft_gate" ? ["pr-description", "holistic", "kiss", "yagni"] : ["pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria"];
     const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: angles.map((angle, i) => ({ angle, reviewer: `r${i}` })) });
-    assert.equal((await writeGateFindingsLog({ ...base, pr: 29, executionMode: "fanout_fanin", provenance })).ok, true, "no judge plan, fanout_fanin");
+    assert.equal((await writeGateFindingsLog(await seedFaninProvenance({ ...base, pr: 29, contextTmpRoot: tmpDir, provenance }, { repoRoot: tmpDir }))).ok, true, "no judge plan, fanout_fanin");
     const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate, headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
     await mkdir(judgeDir, { recursive: true });
     await writeFile(path.join(judgeDir, "judge-emit-plan.json"), JSON.stringify({ roundId: "j5000-ab" }), "utf8");
@@ -4569,10 +4594,13 @@ test("3297: a --ledger-out act to reject tampering keeps the judge's act, and th
 test("writeGateFindingsLog records a review follow-up's carried angles, priorItems and followed head, and reads them back", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-"));
   const from = "b".repeat(40);
-  const run = (gate, wrapper) => writeGateFindingsLog({
-    repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(wrapper), tmpRoot: dir,
-    executionMode: "inline_single_agent", inlineReason: "test",
-  });
+  // A round with provenance is a fan-out round whose keyed fan-in ledger carries it; one without stays inline.
+  const run = async (gate, { provenance, ...rest }) => {
+    const options = { repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(rest), tmpRoot: dir, contextTmpRoot: dir };
+    return writeGateFindingsLog(provenance
+      ? await seedFaninProvenance({ ...options, provenance }, { repoRoot: dir })
+      : { ...options, executionMode: "inline_single_agent", inlineReason: "test" });
+  };
   const wrapper = {
     overallVerdict: "clean", findings: [],
     provenance: { distinctReviewers: 1, perAngle: [{ angle: "docs", reviewer: "review-d" }, { angle: "coverage", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }, { angle: "scope", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }] },
@@ -4601,6 +4629,7 @@ test("--help names the open human-decision refusal and its recovery (issue 4171)
   const result = await runNodeHelper(writeGateFindingsLogScript, ["--help"]);
   assert.equal(result.code, 0);
   assert.match(result.stdout, /open\s+human-decision records/);
+  assert.match(result.stdout, /a judged round that holds an open act item\s+without pendingHumanDecision is written/);
   assert.match(result.stdout, /operator: answer\s+the decision in an Acceptance criteria, Definition of done,\s+Non-goals or scope row of the spec, then rerun the round/);
 });
 
@@ -4618,4 +4647,249 @@ test("writeGateFindingsLog records followUpFromHead of a review follow-up round 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("3308: the writer refuses a ledger-out stamped by another judge execution and accepts the matching stamp", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-ledger-out-stamp-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const current = "j2000000000000-bbbb";
+    const execDir = path.join(tmpDir, current);
+    await mkdir(execDir, { recursive: true });
+    await writeFile(path.join(execDir, "judge-verdict.json"), JSON.stringify({
+      headSha, scopeDrift: { verdict: "within_scope", rationale: "in scope", driftedAreas: [] },
+      dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }],
+    }), "utf8");
+    await writeFile(path.join(tmpDir, "judge-emit-plan.json"), JSON.stringify(judgePlanFor({ pr: 44, headSha, roundId: current })), "utf8");
+    const findingsFile = path.join(tmpDir, "enriched.json");
+    const write = async (judgeExecution) => {
+      await writeSealed(findingsFile, JSON.stringify({ judgeExecution, findings: [{ severity: "medium", angle: "correctness", summary: "null deref" }] }));
+      // A relative verdict path must bind the same execution id, whatever the caller cwd.
+      return writeGateFindingsLog({ repo: "owner/repo", pr: 44, gate: "pre_approval_gate", headSha, verdict: "findings_present", findingsFile, judgeVerdict: "judge-verdict.json", tmpRoot: tmpDir }, { repoRoot: execDir });
+    };
+    for (const stale of ["j1000000000000-aaaa", null]) {
+      await assert.rejects(() => write(stale), (error) => {
+        assert.match(error.message, new RegExp(`^ledger_out_execution_mismatch: .*${stale}.*${current}`));
+        assert.match(error.recovery, /pass the --ledger-out that judge-pass wrote for this verdict, or rerun judge-pass for it/);
+        return true;
+      });
+    }
+    assert.equal((await write(current)).ok, true);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+const AMEND_HEAD = "a".repeat(40);
+const amendFinding = (extra) => ({ severity: "medium", angle: "dry", summary: "Backoff takes about 0.8 days", recommendation: "Say about 0.8 days", files: ["src/a.mjs"], line: 4, clusterId: 0, judgeDisposition: "act", judgeDetail: "It waits about 0.8 days.", judgeFix: "Correct about 0.8 days.", failingCase: "about 0.8 days", judgeTitle: "about 0.8 days", judgeReason: "about 0.8 days", ...extra });
+const AMEND_FINDINGS = [amendFinding({ fingerprint: fingerprintFinding(amendFinding()) }), amendFinding({ summary: "Retry text is wrong", files: ["src/b.mjs"] })];
+
+async function withAmendLedger(run, findings = AMEND_FINDINGS) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "amend-text-"));
+  try {
+    const tmpRoot = path.join(dir, "tmp");
+    const target = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, tmpRoot };
+    const ledgerPath = path.resolve(dir, buildLogPath(target));
+    const ledger = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, verdict: "findings_present", loggedAt: "2026-12-24T00:00:00.000Z", roundIdentity: { roundId: "r1", completed: true }, findings: structuredClone(findings) };
+    await mkdir(path.dirname(ledgerPath), { recursive: true });
+    await writeSealed(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
+    const amend = async (input, options = {}) => {
+      const amendPath = path.join(dir, "amend.json");
+      await writeFile(amendPath, typeof input === "string" ? input : JSON.stringify(input), "utf8");
+      return writeGateFindingsLog({ ...target, amendText: amendPath, ...options }, { repoRoot: dir });
+    };
+    const change = (finding, from, to) => ({ amendedBy: "operator x", changes: [{ fingerprint: fingerprintFinding(finding), from, to }] });
+    const read = async () => JSON.parse(await readSealed(ledgerPath, { requireSeal: true }));
+    const snapshot = async () => Promise.all((await readdir(path.dirname(ledgerPath))).sort().map(async (name) => [name, await readFile(path.join(path.dirname(ledgerPath), name), "utf8")]));
+    await run({ dir, tmpRoot, target, ledger, ledgerPath, amend, change, read, snapshot });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("--amend-text changes the finding and its cluster's judge text, and no other field", async () => {
+  await withAmendLedger(async ({ ledger, amend, change, read }) => {
+    const [first, second] = AMEND_FINDINGS;
+    await amend(change(second, "wrong", "$& stale"));
+    assert.equal((await read()).findings[1].summary, "Retry text is $& stale");
+    await amend(change(first, "about 0.8 days", "about 1.5 days"));
+    const after = await read();
+    assert.equal(after.findings[0].summary, "Backoff takes about 1.5 days");
+    assert.equal(after.findings[0].recommendation, "Say about 1.5 days");
+    assert.equal(after.findings[0].fingerprint, fingerprintFinding(after.findings[0]));
+    assert.notEqual(after.findings[0].fingerprint, first.fingerprint);
+    assert.equal(after.findings[0].failingCase, "about 1.5 days");
+    for (const f of after.findings) assert.deepEqual([f.judgeTitle, f.judgeDetail, f.judgeFix, f.judgeReason], ["about 1.5 days", "It waits about 1.5 days.", "Correct about 1.5 days.", "about 1.5 days"]);
+    assert.equal(after.findings[1].recommendation, "Say about 0.8 days", "a cluster member keeps its own text");
+    assert.equal(after.findings[1].failingCase, "about 0.8 days", "a cluster member keeps its own text");
+    const untouched = ({ summary, recommendation, failingCase, judgeTitle, judgeDetail, judgeFix, judgeReason, fingerprint, ...rest }) => rest;
+    assert.deepEqual(after.findings.map(untouched), ledger.findings.map(untouched));
+    assert.deepEqual([after.verdict, after.roundIdentity], [ledger.verdict, ledger.roundIdentity]);
+  });
+});
+
+const bothChange = (from, to) => ({ amendedBy: "operator x", changes: AMEND_FINDINGS.map((f) => ({ fingerprint: fingerprintFinding(f), from, to })) });
+
+test("--amend-text replaces the cluster judge text once when two changes of one cluster extend it", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    const input = bothChange("about 0.8 days", "about 0.8 days (19 hours)");
+    input.changes.push(input.changes[0]);
+    await amend(input);
+    const { findings } = await read();
+    for (const f of findings) {
+      assert.deepEqual([f.judgeDetail, f.judgeFix], ["It waits about 0.8 days (19 hours).", "Correct about 0.8 days (19 hours)."]);
+      assert.equal(f.recommendation, "Say about 0.8 days (19 hours)");
+    }
+    assert.deepEqual([findings[0].summary, findings[0].failingCase], ["Backoff takes about 0.8 days (19 hours)", "about 0.8 days (19 hours)"]);
+  });
+});
+
+test("--amend-text leaves the fixed question defer reason, which the review compares exactly", async () => {
+  const question = amendFinding({ severity: "question", judgeDisposition: "defer", judgeDetail: "Is this in the PR?", judgeReason: QUESTION_DEFER_REASON });
+  await withAmendLedger(async ({ amend, change, read, snapshot }) => {
+    await amend(change(question, "the PR", "the pull request"));
+    const [after] = (await read()).findings;
+    assert.deepEqual([after.judgeDetail, after.judgeReason], ["Is this in the pull request?", QUESTION_DEFER_REASON]);
+    const before = await snapshot();
+    await assert.rejects(amend(change(after, "a question never blocks the PR", "x")), /does not hold the text .*judgeReason cannot be amended/);
+    assert.deepEqual(await snapshot(), before);
+  }, [question]);
+});
+
+test("--amend-text accepts a second change whose text sits only in the already-replaced judge text", async () => {
+  await withAmendLedger(async ({ amend, read }) => {
+    await amend(bothChange("It waits", "It sleeps"));
+    for (const f of (await read()).findings) assert.equal(f.judgeDetail, "It sleeps about 0.8 days.");
+  });
+});
+
+test("--amend-text of a recommendation keeps the fingerprint", async () => {
+  await withAmendLedger(async ({ amend, change, read }) => {
+    await amend(change(AMEND_FINDINGS[0], "Say ", "State "));
+    const [first] = (await read()).findings;
+    assert.equal(first.fingerprint, AMEND_FINDINGS[0].fingerprint);
+    assert.equal(first.recommendation, "State about 0.8 days");
+  });
+});
+
+test("--amend-text keeps each earlier version sealed, records the change and leaves round and dispositions as they were", async () => {
+  await withAmendLedger(async ({ dir, tmpRoot, ledgerPath, amend, change, read }) => {
+    const roundArgs = { repo: "owner/repo", pr: 17, gate: "review", headSha: AMEND_HEAD, tmpRoot, repoRoot: dir };
+    const round = await resolveGateRound(roundArgs);
+    const v0 = await readFile(ledgerPath, "utf8");
+    const first = await amend(change(AMEND_FINDINGS[0], "about 0.8 days", "about 1.5 days"));
+    const v1 = await readFile(ledgerPath, "utf8");
+    const second = await amend(change((await read()).findings[0], "about 1.5 days", "about 2 days"));
+    assert.equal(await readSealed(path.resolve(dir, first.originalPath), { requireSeal: true }), v0);
+    assert.equal(await readSealed(path.resolve(dir, second.originalPath), { requireSeal: true }), v1);
+    const { amendments, loggedAt } = await read();
+    assert.deepEqual(amendments.map((a) => [a.amendedBy, a.originalPath, a.changes[0].from, a.changes[0].to]), [
+      ["operator x", first.originalPath, "about 0.8 days", "about 1.5 days"],
+      ["operator x", second.originalPath, "about 1.5 days", "about 2 days"],
+    ]);
+    assert.equal(amendments[1].amendedAt, loggedAt);
+    assert.equal(amendments[0].changes[0].fingerprint, AMEND_FINDINGS[0].fingerprint);
+    assert.equal(await resolveGateRound(roundArgs), round);
+    assert.equal(await findJudgeDispositionForFingerprint({ ...roundArgs, headSha: "b".repeat(40), fp: AMEND_FINDINGS[0].fingerprint, angle: "dry" }), null);
+    assert.deepEqual((await readGateFindingsLedger(ledgerPath)).amendments, amendments);
+  });
+});
+
+test("--amend-text refuses a hand-edited ledger", async () => {
+  await withAmendLedger(async ({ ledgerPath, amend, change }) => {
+    await writeFile(ledgerPath, (await readFile(ledgerPath, "utf8")).replace("0.8", "0.9"), "utf8");
+    await assert.rejects(amend(change(AMEND_FINDINGS[0], "Backoff", "Wait")), { code: "gate_artifact_out_of_band_write" });
+  });
+});
+
+const AMEND_REFUSALS = [
+  { name: "a gate other than review", options: { gate: "draft_gate" }, input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /only a review ledger/, recovery: /--gate review/ },
+  { name: "a missing ledger", remove: "", input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /no sealed live ledger/, recovery: /write the ledger of the round first/ },
+  { name: "a missing seal", remove: ".seal", input: (c) => c(AMEND_FINDINGS[0], "Backoff", "Wait"), message: /no sealed live ledger/, recovery: /write the ledger of the round first/ },
+  { name: "an unknown fingerprint", input: () => ({ amendedBy: "x", changes: [{ fingerprint: "0".repeat(16), from: "a", to: "b" }] }), message: /[0-9a-f]{16} src\/a\.mjs Backoff takes.*src\/b\.mjs Retry text/, recovery: /copy the fingerprint from this list/ },
+  { name: "a from text the finding does not hold", input: (c) => c(AMEND_FINDINGS[0], "absent", "b"), message: /does not hold/, recovery: /copy the text from the ledger at .*review-a+\.json/ },
+  { name: "a change that empties a field", input: (c) => c(AMEND_FINDINGS[1], "Retry text is wrong", " "), message: /empty/, recovery: /copy the text from the ledger at/ },
+  { name: "a good change followed by a bad one", input: (c) => ({ amendedBy: "x", changes: [...c(AMEND_FINDINGS[0], "Backoff", "Wait").changes, { fingerprint: "0".repeat(16), from: "a", to: "b" }] }), message: /unknown fingerprint/, recovery: /copy the fingerprint/ },
+];
+for (const { name, options, remove, input, message, recovery } of AMEND_REFUSALS) {
+  test(`--amend-text refuses ${name}, writes nothing and names a recovery`, async () => {
+    await withAmendLedger(async ({ ledgerPath, amend, change, snapshot }) => {
+      if (remove !== undefined) await rm(`${ledgerPath}${remove}`);
+      const before = await snapshot();
+      await assert.rejects(amend(input(change), options), (error) => {
+        assert.match(error.message, message);
+        assert.match(error.recovery, recovery);
+        return true;
+      });
+      assert.deepEqual(await snapshot(), before);
+    });
+  });
+}
+
+test("--amend-text refuses a malformed amendment file", async () => {
+  await withAmendLedger(async ({ amend, snapshot }) => {
+    const before = await snapshot();
+    const good = { fingerprint: "0".repeat(16), from: "a", to: "b" };
+    for (const [input, message] of [
+      ["{", /as JSON/],
+      [{ changes: [good] }, /amendedBy/],
+      [{ amendedBy: " ", changes: [good] }, /amendedBy/],
+      [{ amendedBy: "x", changes: [] }, /changes list/],
+      [{ amendedBy: "x", changes: [{ ...good, fingerprint: "zz" }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, from: "" }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, to: 1 }] }, /changes\[0\]/],
+      [{ amendedBy: "x", changes: [{ ...good, to: good.from }] }, /changes\[0\].*differs from/],
+      [{ amendedBy: "x", changes: [null] }, /changes\[0\]/],
+    ]) {
+      await assert.rejects(amend(input), (error) => message.test(error.message) && typeof error.usage === "string");
+    }
+    assert.deepEqual(await snapshot(), before);
+  });
+});
+
+test("--amend-text accepts only its own flags and --help documents the file format", () => {
+  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", AMEND_HEAD, "--amend-text", "a.json"];
+  assert.equal(parseWriteGateFindingsLogCliArgs([...base, "--tmp-root", "t", "--jq", ".path"]).amendText, "a.json");
+  for (const extra of [["--verdict", "clean"], ["--findings", "[]"], ["--context-tmp-root", "t"], ["--full-label"]]) {
+    assert.throws(() => parseWriteGateFindingsLogCliArgs([...base, ...extra]), new RegExp(`does not accept ${extra[0]}`));
+  }
+  const help = execFileSync("node", [writeGateFindingsLogScript, "--help"], { encoding: "utf8" });
+  assert.match(help, /--amend-text <path>[\s\S]*"amendedBy"[\s\S]*"fingerprint"/);
+  assert.match(help.replace(/\s+/g, " "), /When no preview exists, a call with an unknown fingerprint lists every finding with its fingerprint and writes nothing\./);
+  assert.ok(help.replace(/\s+/g, " ").includes(`The fixed question reason "${QUESTION_DEFER_REASON}" in judgeReason never changes.`));
+});
+
+test("--amend-text rerun after a crash saves the same original under the same name", async () => {
+  await withAmendLedger(async ({ dir, ledgerPath, amend, change }) => {
+    const v0 = await readFile(ledgerPath, "utf8");
+    const suffix = `.original-${createHash("sha256").update(v0).digest("hex").slice(0, 12)}`;
+    await writeSealed(`${ledgerPath}${suffix}`, v0);
+    const result = await amend(change(AMEND_FINDINGS[0], "Backoff", "Wait"));
+    assert.equal(path.resolve(dir, result.originalPath), `${ledgerPath}${suffix}`);
+    assert.equal(await readSealed(`${ledgerPath}${suffix}`, { requireSeal: true }), v0);
+  });
+});
+
+test("a later full write after --amend-text starts from the given findings and keeps the saved original", async () => {
+  await withAmendLedger(async ({ dir, target, amend, change, read }) => {
+    const { originalPath } = await amend(change(AMEND_FINDINGS[0], "Backoff", "Wait"));
+    await writeGateFindingsLog({ ...target, findings: JSON.stringify(AMEND_FINDINGS), verdict: "findings_present", executionMode: "inline_single_agent" }, { repoRoot: dir });
+    const after = await read();
+    assert.equal(after.amendments, undefined);
+    assert.equal(after.findings[0].summary, AMEND_FINDINGS[0].summary);
+    assert.ok(existsSync(path.resolve(dir, originalPath)));
+  });
+});
+
+test("--amend-text refuses with live_ledger_changed when the live ledger changes after it was read", async () => {
+  await withAmendLedger(async ({ ledgerPath, amend, change }) => {
+    // Holding the live file's write lock parks the amendment after its read and its saved original.
+    await mkdir(`${ledgerPath}.lock`);
+    const rejected = assert.rejects(amend(change(AMEND_FINDINGS[0], "Backoff", "Wait")), { code: "live_ledger_changed" });
+    const saved = async () => (await readdir(path.dirname(ledgerPath))).some((name) => /\.original-[0-9a-f]{12}\.seal$/.test(name));
+    while (!(await saved())) await new Promise((resolve) => setTimeout(resolve, 5));
+    await writeFile(ledgerPath, "{}\n", "utf8");
+    await rm(`${ledgerPath}.lock`, { recursive: true });
+    await rejected;
+  });
 });

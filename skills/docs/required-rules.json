@@ -21,6 +21,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "ADR-RFC-LIFECYCLE",
+      "enforcement": "doc"
+    },
+    {
       "id": "ADR-RFC-TERMINAL",
       "enforcement": "doc"
     },
@@ -289,6 +293,11 @@
       "id": "EPIC-REFINEMENT-SERIAL-PHASE-GATE"
     },
     {
+      "id": "EXTERNAL-REVIEW-JUDGE-BEFORE-FIX",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator runs the judge pass before a --threads-file fixer emission; no script refuses an emission without it (PURPOSE-GUIDANCE-FIRST). The rule body in copilot-pr-followup/SKILL.md owns the steps"
+    },
+    {
       "id": "FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING"
     },
     {
@@ -485,7 +494,7 @@
     {
       "id": "GATE-LEDGER-REJUDGE-SAME-ROUND",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by the CLI parser (rejudge-input-unsupported for --judge-verdict or --spec-authority; --verdict, --provenance and --emit-plan are accepted and not written because the live ledger keeps its own values) and by overlayRejudgeOnLiveLedger in write-gate-findings-log.mjs, which refuses with rejudge-no-live-ledger, rejudge-fingerprint-mismatch, rejudge-field-changed, rejudge-round-incomplete, rejudge-gate-unsupported or live_ledger_changed (the live ledger changed between the read and the write); the rule body in gate-fixer-contract.md owns the clauses"
+      "enforcementNote": "Enforced by the CLI parser (rejudge-input-unsupported for --judge-verdict or --spec-authority; --verdict is accepted and not written because the live ledger keeps its own values) and by overlayRejudgeOnLiveLedger in write-gate-findings-log.mjs, which refuses with rejudge-no-live-ledger, rejudge-fingerprint-mismatch, rejudge-field-changed, rejudge-round-incomplete, rejudge-gate-unsupported or live_ledger_changed (the live ledger changed between the read and the write); the rule body in gate-fixer-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-END-OF-RUN-CONTRACT",
@@ -698,6 +707,11 @@
       "id": "GRILL-COUNT-AC-UNIT-DISPATCH-MODE"
     },
     {
+      "id": "GRILL-SECOND-REFINER",
+      "enforcement": "agent",
+      "enforcementNote": "The grill agent posts the comments, makes the call and checks each claim; no script checks it. The wrapper calls no model without the config key or off a Claude Code lane."
+    },
+    {
       "id": "GRILL-SELF-HOST-PATH",
       "enforcement": "agent",
       "enforcementNote": "The grill agent asks the self-gate question; no script checks the answer."
@@ -805,6 +819,11 @@
       "enforcementNote": "Role dispatch is orchestration behavior, not mechanically checkable."
     },
     {
+      "id": "LOCAL-DEV-METRIC-LOOP",
+      "enforcement": "agent",
+      "enforcementNote": "Agent-run measure-and-fix loop; no script detects metric rows or checks the loop."
+    },
+    {
       "id": "LOCAL-DEV-SELF-CHECK-NO-FANOUT",
       "enforcement": "doc"
     },
@@ -877,6 +896,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "MAIN-AGENT-PI-LANE-HANDOFF",
+      "enforcement": "doc"
+    },
+    {
       "id": "MAIN-AGENT-STATUS-REPLY",
       "enforcement": "doc"
     },
@@ -927,6 +950,9 @@
     },
     {
       "id": "OPS-NO-TIMEOUT-WRAPPER"
+    },
+    {
+      "id": "OPS-NO-PATTERN-KILL"
     },
     {
       "id": "OPS-POLICY-HOOK-DENIAL-RECOVERABLE",
@@ -1206,6 +1232,10 @@
       "enforcement": "runtime"
     },
     {
+      "id": "SPEC-AUTHORITY-SPEC-CHANGE-RECORD",
+      "enforcement": "doc"
+    },
+    {
       "id": "SPEC-AUTHORITY-STALE-REVISION-FAIL-CLOSED",
       "enforcement": "runtime"
     },
@@ -1435,6 +1465,11 @@
       "id": "MAIN-AGENT-ORCHESTRATOR-PUSH",
       "enforcement": "agent",
       "enforcementNote": "Agent discipline across harnesses; the Claude PreToolUse Bash gate additionally denies a main agent git push that bypasses the default-branch guard."
+    },
+    {
+      "id": "MAIN-AGENT-BASE-REFRESH-WORKER",
+      "enforcement": "agent",
+      "enforcementNote": "Agent discipline across harnesses; the orchestrator routes a lone base_not_integrated to a developer refresh order."
     },
     {
       "id": "WORKTREE-WRONG-CHECKOUT-GUARD",

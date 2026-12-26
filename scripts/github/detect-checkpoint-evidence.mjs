@@ -29,7 +29,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
@@ -41,7 +41,8 @@ import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-fi
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
-import { resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
@@ -61,7 +62,9 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>.
+                          Needs the PR head commit locally with a readable .devloops, and refuses a head that
+                          changes the definition of a base mandatory angle unless --skip-fanout-ledger-check is set
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -78,9 +81,12 @@ Optional:
                               executionMode/inlineReason check (including the
                               light-mode inline exception) still applies. Also
                               skips the judge act-list merge checks (open,
-                              unjudged, or unreadable act list). Intended
-                              for server-side/CI callers only; client-side callers
-                              should omit this flag to keep full enforcement.
+                              unjudged, or unreadable act list) and the
+                              edited-log failure (gate_artifact_out_of_band_write:
+                              a seal mismatch of a findings log in the main
+                              checkout). Intended for server-side/CI callers only;
+                              client-side callers should omit this flag to keep
+                              full enforcement.
   --operator-focus-file <path>  Operator focus file of the gate rounds (GATE-EXEC-OPERATOR-FOCUS). The judge
                               act-list check drops each open act item whose fingerprint the file rejects
                               (a "reject:" decision); a "defer" decision or a fixer decline keeps the
@@ -90,6 +96,8 @@ marker's headSha is the current head and differs from the comment summary's
 headSha; carriedFrom names the carry origin head (the fixer commit for a converged
 draft_gate marker). Any converged draft_gate marker emits converged and convergedFromHeadSha
 (the reviewed head that holds the verdict and ledger); a carried one also emits carriedFrom.
+Optional summary field: draftGate.roundStartedAt is the gate context loggedAt read from the
+verdict body's dev-loops:round-started line; the key is absent when the body has no such line.
 Output (stdout, JSON; always includes preMergeGateCheck):
   {
     "ok": true,
@@ -193,7 +201,6 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
       pr: { type: "string" },
-      "require-before-merge": { type: "boolean" },
       "skip-fanout-ledger-check": { type: "boolean" },
       "read-only": { type: "boolean" },
       "base-ref-name": { type: "string" },
@@ -336,6 +343,7 @@ function normalizeGateSummary(summary) {
     surface: normalizeVerdictSurface(summary.surface),
     headSha: summary.headSha,
     ...(summary.converged ? { converged: summary.converged } : {}),
+    ...(summary.roundStartedAt ? { roundStartedAt: summary.roundStartedAt } : {}),
     verdict: summary.verdict,
     findingsSummary: summary.findingsSummary,
     nextAction: summary.nextAction,
@@ -542,12 +550,20 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       if (skipFanoutLedgerCheck) {
         continue;
       }
+      for (const { angle, fields, variants = [] } of gate.weakenedMandatory ?? []) {
+        const variantNote = variants.length > 0 ? ` Differing name variants of ${angle}: ${variants.join(", ")}; remove each one or make it match the base definition.` : "";
+        failures.push(
+          `${gate.name}: base mandatory angle ${angle} differs from the base in: ${fields.join(", ")}; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release.${variantNote}`,
+        );
+      }
       if (!gate.ledgerExists) {
         failures.push(
           `${gate.name}: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (${gate.ledgerPath})`,
         );
         continue;
       }
+      // The seal failure below names the cause; provenance and coverage text would point to the wrong one.
+      if (gate.logEdited) continue;
       // Opt-in provenance enforcement (gates.requireFanoutProvenance), layered on
       // top of fan-out evidence. When off (default) requireProvenance is falsy so
       // NO new failure is added — behavior is byte-identical to today. When on, a
@@ -630,7 +646,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
         const provValid = gate.provenance != null && provenanceConsistencyError(gate.provenance) === null;
         if (mandatoryAngles.length > 0 && !provValid) {
           failures.push(
-            `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; write the ledger with --provenance covering the mandatory angles; ${FANOUT_UNAVAILABLE_MESSAGE}`,
+            `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; ${FANOUT_UNAVAILABLE_MESSAGE}`,
           );
         } else if (provValid) {
           const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(gate.provenance.perAngle, {
@@ -655,6 +671,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       }
     }
   }
+  if (!skipFanoutLedgerCheck) failures.push(...(fanoutEnforcement?.editedLogs ?? []));
   // ADR 0089: the current-head pre_approval_gate ledger's judge act list keeps
   // the round from clean. It runs whether or not requireFanoutEvidence is on,
   // and client-side only: a stateless verifier has no ledger on disk.
@@ -824,9 +841,10 @@ async function readContextUnitBoundInAny(checkouts, contextPath) {
  * first non-null provenance (for a useful diagnostic message) only when NO
  * checkout satisfies, and null only when none is present. Called whenever
  * requireFanoutProvenance is enabled OR the gate's verdict is fanout_fanin —
- * inline verdicts never trigger this read.
+ * inline verdicts never trigger this read. Every copy is read, so a satisfying
+ * earlier copy never skips the seal check of the main checkout's copy.
  */
-async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
+async function readLedgerProvenanceInAny(checkouts, ledgerPath, readLedger, criteria = {}) {
   const {
     requireProvenance = false, mandatoryAngles = [], anglePool = null, rejectForeignAngles = true,
     config = null, gateKey = "draft_gate", hasFullLabel = false, contextUnitBound = DEFAULT_CONTEXT_UNIT,
@@ -847,21 +865,21 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
     return true;
   };
   let firstNonNull = null;
+  let satisfying = null;
   for (const root of checkouts) {
-    const full = path.resolve(root, ledgerPath);
     try {
-      const parsed = JSON.parse(await readFile(full, "utf8"));
+      const parsed = JSON.parse(await readLedger(root, ledgerPath));
       const prov = parsed && typeof parsed === "object" ? parsed.provenance : null;
       if (prov == null) continue; // ledger present but no provenance — keep scanning.
       if (satisfies(prov)) {
-        return prov; // satisfying ledger — prefer it over any earlier failing one.
+        satisfying ??= prov; // satisfying ledger — prefer it over any earlier failing one.
       }
       if (firstNonNull === null) firstNonNull = prov; // remember for diagnostics.
     } catch {
-      // Missing/unreadable/malformed ledger in this checkout — try the next.
+      // Missing/unreadable/malformed/edited ledger in this checkout — try the next.
     }
   }
-  return firstNonNull;
+  return satisfying ?? firstNonNull;
 }
 /**
  * The judge act list of the pre_approval_gate ledger across the enumerated
@@ -873,20 +891,22 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
  * posted pre_approval_gate marker's mode; the ledger's own field defaults to
  * inline when unset, so it never grants the no-judge exemption.
  */
-async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, rejectedActFps = new Set()) {
+async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecutionMode, rejectedActFps = new Set()) {
   let exists = false;
   let unreadable = null;
   let open = null;
   let unjudged = null;
+  const dropped = new Set();
   for (const root of checkouts) {
     const full = path.resolve(root, ledgerPath);
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(full, "utf8"));
+      parsed = JSON.parse(await readLedger(root, ledgerPath));
     } catch (error) {
       if (error?.code !== "ENOENT") {
         exists = true;
-        unreadable ??= { path: full };
+        // An edited log has its own seal failure.
+        if (error?.code !== OUT_OF_BAND_WRITE) unreadable ??= { path: full };
       }
       continue;
     }
@@ -902,13 +922,18 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, reje
       continue;
     }
     // Filtered per copy, so a copy that holds only rejected items never shadows one with a still-open item.
-    const items = listOpenActItems(parsed.findings).filter((f) => !rejectedActFps.has(fingerprintFinding(f)));
+    const items = listOpenActItems(parsed.findings).filter((f) => {
+      const fingerprint = fingerprintFinding(f);
+      if (!rejectedActFps.has(fingerprint)) return true;
+      dropped.add(fingerprint);
+      return false;
+    });
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
     const unjudgedCount = parsed.findings.filter((f) => !f?.judgeDisposition).length;
     if (!unjudged && markerExecutionMode !== "inline_single_agent" && unjudgedCount > 0) unjudged = { path: full, count: unjudgedCount };
   }
-  return exists ? { ledgerPath, unreadable, open, unjudged } : null;
+  return exists ? { ledgerPath, unreadable, open, unjudged, dropped: [...dropped] } : null;
 }
 // The --head-declared-keys value uses the shared strict schema (invalid input is an empty set).
 export { parseHeadDeclaredKeys };
@@ -939,15 +964,15 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
  *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error) — either way the caller decides: the checkpoint
- *   detector falls back to its policy config for the head read
- *   and fails closed with `config_load_failed` for the base read, and merge-pr
+ *   object-store error, or a listed file whose blob is missing) — either way
+ *   the caller decides: the checkpoint detector fails with `config_load_failed`
+ *   for the base read and, with a base ref name, for the head read (without
+ *   one the head read falls back to its policy config), and merge-pr
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — the commit holds no such file, a legitimate state and not a
- *   failure. Limit: a `.devloops` that the tree lists but whose blob is
- *   missing also reads as absent and adds no layer.
+ *   failure.
  */
 export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
@@ -960,10 +985,9 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Absent at this extension for this ref — try the next. cat-file also
-      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // fails for a listed file whose blob is unreadable, so a file is
       // absent only when the tree does not list it. A listed file or a failed
       // tree check falls through to the content read, which fails closed.
-      if (baseName !== ".pi/dev-loop/defaults") continue;
       try {
         const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
           cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
@@ -988,14 +1012,36 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       return { ok: false };
     }
   }
+  return commitResolves(repoRoot, headSha) ? { ok: true, raw: null, path: baseName } : { ok: false };
+}
+
+function commitResolves(repoRoot, sha) {
   try {
-    execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
-      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
+    execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
+      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
     });
-    return { ok: true, raw: null, path: baseName };
+    return true;
   } catch {
-    return { ok: false };
+    return false;
   }
+}
+
+/** The fields of one angle that decide review strength, read with the resolvers the dispatch side calls. */
+function angleStrength(config, gateKey, name) {
+  const { persona, prompt } = resolveReviewerRole(config, name);
+  const entries = [findAngleEntry(config, name), findAngleEntry(config, name, gateKey)];
+  return {
+    persona,
+    prompt,
+    scope: resolveGateAngleScope(config, gateKey, name),
+    model: entries.map((entry) => entry?.model ?? null),
+    tier: entries.map((entry) => entry?.tier ?? null),
+  };
+}
+
+// With a base ref name an unreadable head angle layer fails closed: the policy-config fallback would compare the base with itself.
+function headConfigUnreadable(message) {
+  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message }] }));
 }
 
 /**
@@ -1013,18 +1059,20 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  *
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
- * re-sourced from the head commit. Falls back to `policyConfig` only when the
- * head commit is not resolvable locally; an invalid head `.devloops` throws
- * config_load_failed. With `baseRefName`, an invalid disk
- * `.pi/dev-loop/defaults` throws it too.
+ * re-sourced from the head commit. An invalid head `.devloops` throws
+ * config_load_failed. With `baseRefName`, an empty head SHA, an unresolvable head
+ * commit, an unreadable head `.devloops` and an invalid disk
+ * `.pi/dev-loop/defaults` throw it too. Without `baseRefName`, the first three
+ * fall back to `policyConfig`.
  */
-async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [], baseRefName = null }) {
-  if (typeof headSha !== "string" || headSha.trim().length === 0) {
-    return policyConfig;
-  }
-  const source = readHeadDevloopsSource(repoRoot, headSha);
-  if (!source.ok) {
-    return policyConfig; // head commit unresolvable locally -> fall back.
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, headDeclaredKeys = [], baseRefName = null }) {
+  const hasHead = typeof headSha === "string" && headSha.trim().length > 0;
+  const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : null;
+  if (!source?.ok) {
+    if (!baseRefName) return policyConfig;
+    throw headConfigUnreadable(hasHead && commitResolves(repoRoot, headSha)
+      ? `.devloops at PR head ${headSha} could not be read; fix the head .devloops, push, then rerun the gate round`
+      : `PR head commit "${headSha ?? ""}" cannot be resolved; fetch the PR head with \`git fetch origin pull/${pr}/head\`, then call merge-pr again`);
   }
   let loaded = await loadDevLoopConfig({
     repoRoot,
@@ -1125,18 +1173,38 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
+  // The main checkout's log is read through its seal (ADR 0204). A linked-worktree
+  // copy is read plain: the writer and the quarantine refuse that root, so a
+  // refusal there would have no exit.
+  const mainRoot = resolveMainWorktreeRoot(cwd);
+  const edited = new Map(); // log path -> gate
+  const ledgerReader = (gate) => async (root, ledgerPath) => {
+    const full = path.resolve(root, ledgerPath);
+    if (root !== mainRoot) return readFile(full, "utf8");
+    try {
+      return await readSealed(full);
+    } catch (error) {
+      if (error?.code === OUT_OF_BAND_WRITE) edited.set(full, gate);
+      throw error;
+    }
+  };
   // The act list is read independently of requireFanoutEvidence; `actList` is
   // only added when the current-head pre_approval_gate ledger exists.
   const paHead = preApprovalGateMarker?.headSha ?? currentHeadSha;
   // A carried marker (carriedFrom === its origin head) reads the act list at the origin head, so a carry never loosens the ADR 0089 check.
   const actList = preApprovalGateMarker?.visible && (paHead === currentHeadSha || preApprovalGateMarker.carriedFrom === paHead)
-    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode, rejectedActFps)
+    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), ledgerReader("pre_approval_gate"), preApprovalGateMarker.executionMode, rejectedActFps)
     : null;
-  const withActList = (enforcement) => (actList ? { ...enforcement, actList } : enforcement);
+  // Called after every read, so `edited` is complete. The head comes from the log's file name: a carried log sits at an earlier head.
+  const withLedgerFacts = (enforcement) => {
+    const editedLogs = [...edited].map(([file, gate]) =>
+      `${gate}: ${OUT_OF_BAND_WRITE}: ${file} was edited after its writer sealed it. Recovery: run \`dev-loops-run --repo-root ${shellQuote(mainRoot)} scripts/github/quarantine-gate-findings-log.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${path.basename(file, ".json").slice(gate.length + 1)}\`, then rerun the \`gate write-findings-log\` command of that round in the lane worktree (when its files are gone, run the gate round again; for a draft_gate round on a ready PR, run \`pr convert-to-draft\` first), then rerun the merge check`);
+    return { ...enforcement, ...(actList ? { actList } : {}), ...(editedLogs.length > 0 ? { editedLogs } : {}) };
+  };
   if (config == null || !resolveRequireFanoutEvidence(config)) {
     // Disabled/unavailable return keeps its shape (no requireProvenance key):
     // buildPreMergeGateCheck only reads `gates` inside the `required` block.
-    return withActList({ required: false, gates: [] });
+    return withLedgerFacts({ required: false, gates: [] });
   }
   // Provenance enforcement is opt-in and layered ON TOP of fan-out evidence: it
   // only takes effect while evidence enforcement (above) is active.
@@ -1161,7 +1229,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
@@ -1179,8 +1247,25 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // buildPreMergeGateCheck reads off each gate entry.
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
-    const floor = resolveGateAngleContract(config, gateKey).mandatoryAngles;
-    return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool };
+    const { mandatoryAngles: floor, pool: basePool } = resolveGateAngleContract(config, gateKey);
+    const differing = (a, b) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
+    const matchName = (name) => baseAngleName(name).toLowerCase();
+    // Without a base ref name there is no base config to compare with.
+    const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
+      const base = angleStrength(config, gateKey, angle);
+      // Coverage accepts variant names (case, -delta-at-) and findAngleEntry resolves a name from any gate key, so compare each variant
+      // from the head pool and every gate section, unless the base pools or defines that name with the same values.
+      const headNames = ["draft", "preApproval", "spike"].flatMap((key) => {
+        const { angles, excludeAngles } = resolveGateConfig(angleConfig, key);
+        return [...(angles ?? []), ...excludeAngles];
+      });
+      const variants = [...new Set([...(pool ?? []), ...headNames])].filter((v) => v !== angle && matchName(v) === matchName(angle)
+        && !((basePool?.includes(v) || findAngleEntry(config, v)) && differing(angleStrength(config, gateKey, v), angleStrength(angleConfig, gateKey, v)).length === 0));
+      const fields = [...new Set([angle, ...variants].flatMap((name) => differing(base, angleStrength(angleConfig, gateKey, name))))];
+      const differingVariants = variants.filter((name) => differing(base, angleStrength(angleConfig, gateKey, name)).length > 0);
+      return fields.length > 0 ? [{ angle, fields, variants: differingVariants }] : [];
+    });
+    return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
   };
   const GATE_ANGLE_CONFIG = {
     draft_gate: buildAngleFields("draft"),
@@ -1262,7 +1347,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ? await readContextUnitBoundInAny(checkouts, buildGateContextPath({ repo, pr, gate: spec.name, headSha, tmpRoot: "tmp" }))
       : DEFAULT_CONTEXT_UNIT;
     const provenance = readProvenance
-      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, {
+      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), {
         requireProvenance, rejectForeignAngles, ...angleFields, config: angleConfig, gateKey: spec.name, hasFullLabel, contextUnitBound,
       })
       : null;
@@ -1276,6 +1361,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...(lightTrack ? { lightTrack } : {}),
       ledgerPath,
       ledgerExists: await ledgerExistsInAny(checkouts, ledgerPath),
+      ...(edited.has(path.resolve(mainRoot, ledgerPath)) ? { logEdited: true } : {}),
       provenance,
       contextUnitBound,
       // The dispatch units THIS ledger's own angles (fresh and carried) resolve to
@@ -1289,7 +1375,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...angleFields,
     });
   }
-  return withActList({ required: true, requireProvenance, rejectForeignAngles, lightMode, hasFullLabel, gates });
+  return withLedgerFacts({ required: true, requireProvenance, rejectForeignAngles, lightMode, hasFullLabel, gates });
 }
 // Internal gatherer — carries the raw reviews/comments facts (comments carry
 // FULL PR comment bodies) that buildPreMergeGateCheck needs. NOT exported:
@@ -1304,7 +1390,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
 export const carriedFanoutMarker = (candidate, carried) => (carried.convergedFromHeadSha
   ? { ...candidate, headSha: carried.carriedFrom, convergedFromHeadSha: candidate.headSha, carriedFrom: carried.carriedFrom }
   : { ...candidate, carriedFrom: carried.carriedFrom });
-async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo } = {}) {
+async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false, readOnly = false } = {}) {
   const runnerOwnership = await ensureAsyncRunnerOwnership({
     repo: options.repo,
     pr: options.pr,
@@ -1324,7 +1410,8 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     pr: options.pr,
     cwd,
   });
-  if (!staleRunnerDetection.ok) {
+  // A read-only caller (the loop board) reports the unit; it proceeds with no merge or write.
+  if (!staleRunnerDetection.ok && !readOnly) {
     const error = new Error(staleRunnerDetection.message);
     error.staleRunner = staleRunnerDetection;
     throw error;
@@ -1383,8 +1470,8 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // maintainer-association author, Copilot, or the authenticated viewer (the
   // gate poster's own identity, which may be a bot). The viewer lookup runs
   // only when an untrusted candidate exists; a failed lookup trusts by
-  // association only.
-  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild });
+  // association only, unless the caller sets requireViewer.
+  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild, requireViewer });
   // Size-budget facts: every review/comment still counts toward blocking
   // (CHANGES_REQUESTED fails closed), but only association-trusted entries can
   // supply the human approval (`trusted`, read by anyFreshHumanApproval).
@@ -1623,8 +1710,8 @@ async function main() {
     const evidenceState = deriveEvidenceState(result, preMergeGateCheck);
     // reviews/comments are raw size-budget-gate input facts (comments carry
     // FULL PR comment bodies) consumed internally by buildPreMergeGateCheck
-    // above; they are never read from the CLI's own JSON output by any
-    // consumer (merge-pr.mjs reads only preMergeGateCheck.failures), so they
+    // above; no consumer reads them from the CLI's own JSON output (merge-pr.mjs
+    // reads the failures, the gate markers and fanoutEnforcement), so they
     // are excluded here to keep emitted output bounded regardless of how many
     // comments the PR has accumulated.
     const { reviews: _reviews, comments: _comments, ...serializableResult } = result;
@@ -1638,6 +1725,8 @@ async function main() {
         currentHeadSha: result.currentHeadSha,
         // Size facts survive a size-approval failure so merge-pr --check can still name the escalated class.
         preApprovalGateMarker: result.preApprovalGateMarker,
+        // The gate entries survive so merge-pr can verify --lightweight against the pre_approval_gate light-dispatch facts.
+        fanoutEnforcement: { gates: result.fanoutEnforcement?.gates ?? [] },
         // The latest trusted verdict heads survive a failed check so a follow-up reviewer can bound its delta.
         draftGate: result.draftGate,
         preApprovalGate: result.preApprovalGate,

@@ -16,8 +16,18 @@ export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   "scripts/loop/ui-review-capture.mjs",
   "test/playwright/harness/webkit-smoke-harness.mjs",
   "test/playwright/inspect-run-viewer.spec.mjs",
+  "test/playwright/harness/inspect-run-viewer-harness.mjs",
+  "test/playwright/harness/deck-fit-harness.mjs",
+  // The viewer smoke job also runs the UI review drive spec.
+  "test/playwright/ui-review-drive.spec.mjs",
+  "scripts/loop/ui-review-drive.mjs",
+  "packages/core/src/loop/ui-review-drive.mjs",
+  // So does the usability driver spec.
+  "test/playwright/usability-driver.spec.mjs",
+  "scripts/loop/usability-driver.mjs",
 ]);
 export const INSPECT_RUN_VIEWER_RELEVANT_PREFIXES = Object.freeze([
+  ".github/actions/playwright-webkit/",
   "scripts/loop/inspect-run-viewer/",
   "test/playwright/fixtures/",
 ]);

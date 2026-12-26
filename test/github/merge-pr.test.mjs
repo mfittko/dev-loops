@@ -6,7 +6,7 @@ import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
-import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { OPERATOR_PATH_RECOVERY } from "../../scripts/github/_operator-path-commits.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -134,6 +135,7 @@ function makeRuntime({
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
+      checkOperatorPathCommits: () => null,
       detectInternalOnlyPr: async () => (prFilesCode ? { ok: false, error: "files read failed" } : { ok: true, internalOnly: detectorInternalOnly, files: prFiles }),
       readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds }, ...configExtra }, errors: [] }),
@@ -177,13 +179,13 @@ test("a missing or malformed operator focus file refuses before any merge write,
   try {
     const malformed = path.join(dir, "bad.json");
     await writeFile(malformed, "{not json");
-    for (const file of [path.join(dir, "missing.json"), malformed]) {
+    for (const file of [path.join(dir, "missing.json"), malformed, path.join(dir, "focus $(x) it's.json")]) {
       for (const check of [false, true]) {
         const { runtime, calls } = makeRuntime();
         let threw = null;
         try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
         assert.match(threw?.message, /operator focus file/);
-        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(file)}, fix the file, then run merge-pr again`);
         assert.equal(mergeCalls(calls).length, 0);
         assert.equal(calls.ghJson.length, 0);
       }
@@ -198,6 +200,28 @@ test("a missing or malformed operator focus file refuses before any merge write,
 });
 
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
+
+test("merge and --check list the act items the focus file dropped, with the decision text", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-"));
+  try {
+    const file = path.join(dir, "focus.json");
+    await writeFile(file, JSON.stringify({ items: [{ fingerprint: "F", decision: "reject: not real" }] }));
+    for (const check of [false, true]) {
+      const evidence = { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] };
+      // G has no focus item: the file changed between the two reads.
+      const { runtime } = makeRuntime({ evidence: { ...evidence, droppedActFps: ["F", "G"] } });
+      const result = await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.deepEqual(result.droppedActItems, [{ fingerprint: "F", decision: "reject: not real" }, { fingerprint: "G", decision: null }]);
+      const bare = await mergePr(baseOptions({ check }), makeRuntime().runtime);
+      assert.deepEqual(bare.droppedActItems, []);
+      const noKey = await mergePr(baseOptions({ operatorFocusFile: file, check }), makeRuntime().runtime);
+      assert.deepEqual(noKey.droppedActItems, []);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("adr_tripwire refuses a block, never merging", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
@@ -264,13 +288,13 @@ test("deferral_target_closing passes a last slice (no reopen line names the issu
   }
 });
 
-test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second follow-up issue is filed", async () => {
+test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second deferral record is posted", async () => {
   const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { state: "MERGED", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" } });
   runtime.postMergeSteps.deferralFollowUp = async () => { calls.postMerge.push("deferralFollowUp"); return { ok: true }; };
   await assert.rejects(() => mergePr(baseOptions(), runtime), /mergeable/);
   assert.equal(mergeCalls(calls).length, 0);
   assert.deepEqual(calls.postMerge, []);
-  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "create"), false);
+  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "comment"), false);
 });
 
 test("deferral_target_closing: --check lists it with the other failures", async () => {
@@ -371,6 +395,48 @@ test("usage text lists secret_scan among the preconditions", async () => {
   const out = [];
   assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
   assert.match(out.join(""), /adr_tripwire,\s+secret_scan,/);
+});
+
+const OPERATOR_PATH_REFUSAL = { reason: `commit ${HEAD} "fix(x): y" changes ".claude/hooks/a.mjs"`, recovery: OPERATOR_PATH_RECOVERY };
+
+test("operator_path_commit refuses the merge after the secret scan, with the check's commit and top-level recovery", async () => {
+  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  const seen = [];
+  runtime.readMergeDiff = () => { seen.push("secret_scan"); return ""; };
+  runtime.checkOperatorPathCommits = (opts) => { seen.push({ base: opts.base, head: opts.head }); return OPERATOR_PATH_REFUSAL; };
+  const error = await mergePr(baseOptions(), runtime).then(() => null, (e) => e);
+  assert.match(error.message, /operator_path_commit/);
+  assert.equal(error.mergePrFailure.failures[0].precondition, "operator_path_commit");
+  assert.ok(error.mergePrFailure.failures[0].reason.includes(HEAD));
+  assert.equal(error.mergePrFailure.recovery, OPERATOR_PATH_RECOVERY);
+  assert.deepEqual(seen, ["secret_scan", { base: "origin/main", head: HEAD }]);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("operator_path_commit lets the merge proceed when the check passes", async () => {
+  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  const seen = [];
+  runtime.checkOperatorPathCommits = (opts) => { seen.push(opts.head); return null; };
+  assert.equal((await mergePr(baseOptions({ stableRelease: false }), runtime)).merged, true);
+  assert.deepEqual(seen, [HEAD]);
+  assert.equal(mergeCalls(calls).length, 1);
+});
+
+test("--check reports operator_path_commit, ending in the recovery, with the other failures and exits 0", async () => {
+  const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
+  runtime.readMergeDiff = () => secretDiff(`T="${SCAN_TOKEN}"`);
+  runtime.checkOperatorPathCommits = () => OPERATOR_PATH_REFUSAL;
+  const stdout = captureStream();
+  assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--check"], { ...runtime, stdout }), 0);
+  const { failures } = JSON.parse(stdout.get());
+  assert.ok(failures.some((f) => f.precondition === "secret_scan"));
+  assert.ok(failures.find((f) => f.precondition === "operator_path_commit").reason.endsWith(OPERATOR_PATH_RECOVERY));
+});
+
+test("usage text lists operator_path_commit among the preconditions", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /secret_scan,\s+operator_path_commit,/);
 });
 
 test("usage text names the orchestrator as the only actor of --check", async () => {
@@ -696,16 +762,22 @@ test("merge-pr refuses copilot_gate_disabled when its patterns match but the det
   await expectCopilotRefusal("detector and merged patterns disagree", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"], detectorInternalOnly: false });
 });
 
-test("a no-current-head-review refusal names --lightweight only when the composed cap is lower and the flag is absent", async () => {
+const reasonOf = (threw) => threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence").reason;
+
+test("a no-current-head-review refusal names --lightweight only for a light-dispatched PR, a lower composed cap and an absent flag", async () => {
   const LIGHTWEIGHT_REMEDY = "--lightweight";
-  const reasonOf = (threw) => threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence").reason;
   const stale = { reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
-  const named = await expectCopilotRefusal("composed cap lower, flag absent", { maxCopilotRounds: 3, ...stale });
+  const named = await expectCopilotRefusal("light entry, composed cap lower, flag absent", { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, ...stale });
   assert.ok(reasonOf(named).includes(LIGHTWEIGHT_REMEDY));
   assert.ok(named.message.includes(LIGHTWEIGHT_REMEDY));
-  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3 }, { lightweight: true });
+  const fullEntry = evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false });
+  const notLight = await expectCopilotRefusal("full_fanout entry, flag absent", { maxCopilotRounds: 3, evidence: fullEntry, ...stale });
+  assert.ok(!reasonOf(notLight).includes(LIGHTWEIGHT_REMEDY));
+  const noEntry = await expectCopilotRefusal("no entry, flag absent", { maxCopilotRounds: 3, ...stale });
+  assert.ok(!reasonOf(noEntry).includes(LIGHTWEIGHT_REMEDY));
+  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE }, { lightweight: true });
   assert.ok(!reasonOf(flagPassed).includes(LIGHTWEIGHT_REMEDY));
-  const equalCap = await expectCopilotRefusal("composed cap equals full cap", { maxCopilotRounds: 1 });
+  const equalCap = await expectCopilotRefusal("composed cap equals full cap", { maxCopilotRounds: 1, evidence: LIGHT_EVIDENCE });
   assert.ok(!reasonOf(equalCap).includes(LIGHTWEIGHT_REMEDY));
 });
 
@@ -716,20 +788,44 @@ test("parse: --lightweight is a boolean flag that honors =false", () => {
   assert.equal(parseMergePrCliArgs([...argv, "--lightweight=false"]).lightweight, false);
 });
 
+// Gate evidence whose pre_approval_gate entry re-derived light dispatch from the merge-base diff.
+const evidenceWithPreApproval = (entry) => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], preApprovalGateEntry: entry });
+const LIGHT_EVIDENCE = evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true });
+
 test("--lightweight composes the round cap: a composed cap of 0 disables the Copilot gate", async () => {
-  const overrides = { maxCopilotRounds: 3, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "copilot_gate_disabled");
   await expectCopilotRefusal("full-PR cap is not composed", overrides);
 });
 
-test("--lightweight composes the round cap: the composed cap drives the round-cap fallback", async () => {
-  const overrides = { maxCopilotRounds: 3, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
+test("--lightweight composes the round cap: an inline_single_agent entry under threshold merges under the lightweight cap", async () => {
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "round_cap_clean_fallback");
   await expectCopilotRefusal("full-PR cap not reached", overrides);
+});
+
+test("--lightweight is ignored unless the pre_approval_gate entry shows light dispatch without an operator light track: full cap, no fallback, no at-cap carry", async () => {
+  // One 🟡 round on an earlier head with its thread closed: under the lightweight cap (1) it would carry or fall back; under the full cap (3) it refuses.
+  const yellow = withNodeId(copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z"), "PRR_y");
+  for (const [label, evidence, ignoredNote] of [
+    ["full_fanout entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false }), 'has executionMode "fanout_fanin" and scopeUnderThreshold false'],
+    ["inline entry over threshold", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: false }), 'has executionMode "inline_single_agent" and scopeUnderThreshold false'],
+    ["operator light-track entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true, lightTrack: { granted: true, source: "issue #1" } }), "carries a granted operator light track"],
+    ["missing entry", evidenceWithPreApproval(null), "is missing or unreadable"],
+    ["no entry field", { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] }, "is missing or unreadable"],
+    ["unreadable entry", evidenceWithPreApproval("not an entry"), "is missing or unreadable"],
+  ]) {
+    const threw = await expectCopilotRefusal(label, { maxCopilotRounds: 3, evidence, reviews: [yellow] }, { lightweight: true });
+    assert.equal(threw.mergePrFailure.copilotConvergenceState, "no_current_head_review", label);
+    assert.equal(threw.mergePrFailure.copilotCarriedConvergence ?? null, null, label);
+    // The refusal names why the flag was ignored and never repeats the --lightweight remedy.
+    assert.ok(reasonOf(threw).includes(`--lightweight was ignored and the full round cap applies: the pre_approval_gate entry ${ignoredNote}`), `${label}: ${reasonOf(threw)}`);
+    assert.ok(!reasonOf(threw).includes("re-run merge-pr with --lightweight"), label);
+  }
 });
 
 const MID_HEAD = "1".repeat(40);

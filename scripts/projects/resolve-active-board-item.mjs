@@ -48,7 +48,7 @@
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { runChild as defaultRunChild, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { EMPTY_NEXT_UP_MESSAGE } from "@dev-loops/core/loop/queue-board-ordering";
@@ -72,7 +72,7 @@ const NEXT_UP_COLUMN = "Next Up";
 // operators see one string regardless of which layer detects it.
 const EMPTY_QUEUE_REASON = EMPTY_NEXT_UP_MESSAGE;
 
-const USAGE = `Usage: dev-loops queue resolve-active --repo <owner/name> [--project <number|id>]
+const USAGE = `Usage: dev-loops queue resolve-active --repo <owner/name> [--project <number|id>] [--next-up]
 
 Resolve the board's single continue target for bare \`/loop-continue\`:
 continues the one "${IN_PROGRESS_COLUMN}" item; if there is none, picks the HEAD
@@ -85,6 +85,9 @@ Options:
   --project <number|id>   Project number (integer) or node ID. When omitted,
                           resolved from .devloops tracker.board number /
                           title.
+  --next-up               Ignore "${IN_PROGRESS_COLUMN}" entirely and resolve
+                          straight from the "${NEXT_UP_COLUMN}" HEAD (the
+                          unattended-start pickup path). Takes no value.
   --help, -h              Show this help.
 
 Output (stdout):
@@ -119,6 +122,7 @@ function parseCliArgs(argv) {
     options: {
       repo: { type: "string" },
       project: { type: "string" },
+      "next-up": { type: "boolean" },
       help: { type: "boolean", short: "h" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -146,6 +150,12 @@ function parseCliArgs(argv) {
         break;
       case "project":
         args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
+        break;
+      case "next-up":
+        if (token.value !== undefined) {
+          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
+        }
+        args.nextUp = true;
         break;
       default: {
         if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
@@ -396,6 +406,12 @@ async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = 
 }
 
 async function main(args, { env = process.env, runChild = defaultRunChild, cwd = process.cwd() } = {}) {
+  // --next-up: the unattended-start pickup path. Ignore In Progress entirely
+  // (it holds no ownership opinion for this flag) and resolve straight from
+  // the Next Up HEAD, skipping the In Progress listing read altogether.
+  if (args.nextUp) {
+    return resolveNextUpHead(args, { env, runChild, cwd });
+  }
   // Resolve the in_progress column name through the SAME statusColumns mapping
   // board-sync uses: a repo that renamed In Progress gets its
   // configured column queried, not the literal default. Fail CLOSED on a
@@ -433,6 +449,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   }
   if (args.help) {
     stdout.write(USAGE);
+    return;
+  }
+  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
 

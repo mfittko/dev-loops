@@ -52,8 +52,8 @@ import {
   commandContainsInlineInterpreter,
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
-  commandNamesMergeScript,
   commandRunsHarnessCli,
+  commandKillsByPattern,
 } from "./bash-command-classify.mjs";
 
 /**
@@ -116,8 +116,8 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Three denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
- * deny, the subagent merge-pr deny and the subagent `claude`/`pi` command deny — so they
+ * Two denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny and the subagent `claude`/`pi` command deny — so they
  * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
  * does not own.
  */
@@ -126,6 +126,7 @@ export const BASH_GATE_RULES = Object.freeze([
   "OPS-NO-INLINE-INTERPRETER",
   "COPILOT-FOLLOWUP-WAIT-TOOLS",
   "OPS-NO-TIMEOUT-WRAPPER",
+  "OPS-NO-PATTERN-KILL",
   "OPERATOR-DECISION-RECORDER",
   "SUBISSUE-NO-ADHOC-BYPASS",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
@@ -164,8 +165,9 @@ export const RAW_GH_WRAPPERS = Object.freeze([
  */
 export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170",
+  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
+  "OPS-NO-PATTERN-KILL": "stop a background task by its id, or run `kill <pid>` with a PID that you started",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER": "use scripts/github/reply-resolve-review-thread.mjs or reply-resolve-review-threads.mjs",
@@ -192,7 +194,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "MAIN_AGENT_FIXER_VIA_COORDINATOR": "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order",
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
-  MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
+  SUBAGENT_HARNESS_CLI: "skip the command, read a version or flag fact in the public documentation, and hand back only a step that needs a session",
 });
 
 /**
@@ -211,7 +213,6 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
   FIXER_MUTATION_BOUNDARY: { class: "escalate", reason: "authority: a fixer mutates only inside its work order's grant." },
   "MERGE-ASK-APPROVAL": { class: "escalate", reason: "authority: only the operator answers the approval question." },
-  SUBAGENT_HARNESS_CLI: { class: "escalate", reason: "authority: a nested harness session counts as the main session, so only the main session starts one." },
   HOOK_GUARD_FAILED: { class: "process-change", reason: "the hook failed or lacked a fact, so the hook or its caller needs a fix." },
 });
 
@@ -263,25 +264,6 @@ const ADAPTER_FACTS = Object.freeze([
 ]);
 
 /**
- * Merge ownership (issue 2500, `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): `merge-pr.mjs` is orchestrator-owned, so any subagent role is denied a Bash command whose text names it, `--check`, shell reads and heredocs included.
- * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after each backslash-newline is deleted and quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It denies when either view matches: the plain text, or the text with each `$'...'` span decoded first (`merge$'\x2d'pr`). It parses no shell grammar and has no exemption.
- * A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) is allowed (ADR 0297). The compliant form is the Read tool.
- * The top-level session (role null) keeps every form. Keys on the role name alone.
- * ponytail: ceiling: a name assembled at run time by a variable, a command substitution, a glob or a brace expansion (`m=merge; ...$m-pr`, `merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
- * @param {{command: string, role: string|null|undefined}} params
- * @returns {{ruleId: null, reason: string}|null}
- */
-export function decideMergePrOwnerDeny({ command, role }) {
-  if (typeof role !== "string" || typeof command !== "string" || !commandNamesMergeScript(command)) return null;
-  return {
-    ruleId: null,
-    reason: withHookMarker("MERGE_PR_OWNER",
-      `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run merge-pr: scripts/github/merge-pr.mjs, \`--check\` included, is owned by the orchestrator (main agent). ` +
-      "Hand back the merge-ready evidence instead; the orchestrator runs `merge-pr.mjs --check` and the merge."),
-  };
-}
-
-/**
  * ADR 3897: a subagent may not run `claude` or `pi`. The nested session sends no subagent fields, so its hook would grant it a merge.
  * The top-level session (role null) keeps both.
  * @param {{command: string, role: string|null|undefined}} params
@@ -293,7 +275,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
     ruleId: null,
     reason: withHookMarker("SUBAGENT_HARNESS_CLI",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run \`claude\` or \`pi\`: a nested harness session counts as the main session. ` +
-      "Hand back the step instead; the orchestrator runs it. An operator whose main thread started with `--agent` runs it in a terminal."),
+      "Skip the command and read a version or flag fact in the public documentation. Hand back only a step that needs a session; the orchestrator runs it. An operator whose main thread started with `--agent` runs it in a terminal."),
   };
 }
 
@@ -317,7 +299,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
- *     writes, `git stash`) and the coordinator verify boundary.
+ *     writes, `git stash`, kill by name or pattern) and the coordinator verify boundary.
  *
  * @param {Object} params
  * @param {string} params.command - The Bash command string.
@@ -336,7 +318,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  * @param {{passed: boolean, error: string|null}|null} [params.readyGate] - Draft-gate evidence
  *   probe result for the command's PR; null when the adapter did not probe.
  * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
- *   `ruleId` is null for the three inline denies that carry no registered rule ID and for the
+ *   `ruleId` is null for the two inline denies that carry no registered rule ID and for the
  *   missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
@@ -354,7 +336,7 @@ const SHELL_WRITE_VERB = { write: "writes", copy: "copies to", remove: "removes"
 /**
  * OPS-EDITOR-TOOL-WRITES (issue 2683), the last rule: a shell write by a coordinator (under `enforceCoordinator`) or a developer or fixer (always on).
  * The adapter supplies `shellWrites`, each target classified as `{ path, op, unresolvable, repoMutation, existingFile }` (absent means none, so an adapter without the fact, such as Pi, never denies).
- * A coordinator is denied a repo-mutating write or copy, the removal of an existing file and a script run under `tmp/`.
+ * A coordinator is denied a repo-mutating write or copy, the removal of an existing file and a script run the adapter classified (under `tmp/`, or outside the sanctioned roots).
  * A worker is denied a repo-mutating write, a copy over an existing file (the hook resolves a directory destination to `<dir>/<basename>`) and a copy under a `.git` segment (`gitDir`); its rename to a new path and `rm` stay (WORKTREE-NONINTERACTIVE-FILE-OPS).
  * An unresolvable target is denied for either role, except a worker `rm`. A coordinator deny keeps the COORDINATOR_DELEGATION_BOUNDARY marker, so its `ruleId` is null.
  */
@@ -370,8 +352,11 @@ function decideShellWriteDeny({ role = null, enforceCoordinator = false, shellWr
   if (!target) return null;
   const what = `${SHELL_WRITE_VERB[target.op]} ${JSON.stringify(target.path)} from the shell`;
   const literal = target.unresolvable ? " The target cannot be resolved to a literal path, so rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`." : "";
+  const remedy = target.op === "run"
+    ? "A coordinator runs scripts only from the sanctioned roots (a repository outside its `tmp/`, or the dev-loops toolchain root): run `dev-loops-run --repo-root <checkout> scripts/<path>`, or delegate the work to a fresh developer worker."
+    : "Delegate this edit to a fresh developer worker instead of writing it directly.";
   return coordinator
-    ? { ruleId: null, reason: withHookMarker("COORDINATOR_DELEGATION_BOUNDARY", `Coordinator write boundary: this command ${what}.${literal} Delegate this edit to a fresh developer worker instead of writing it directly. See skills/docs/main-agent-contract.md.`) }
+    ? { ruleId: null, reason: withHookMarker("COORDINATOR_DELEGATION_BOUNDARY", `Coordinator write boundary: this command ${what}.${literal} ${remedy} See skills/docs/main-agent-contract.md.`) }
     : { ruleId: "OPS-EDITOR-TOOL-WRITES", reason: `OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command ${what}.${literal} Write the file with the Edit or Write tool.` };
 }
 
@@ -404,10 +389,6 @@ function decideBashGateDenyUnmarked(facts) {
     if (denied) return denied;
   }
 
-  const mergeOwner = decideMergePrOwnerDeny({ command, role });
-  if (mergeOwner) {
-    return mergeOwner;
-  }
   const harnessCli = decideSubagentHarnessCliDeny({ command, role });
   if (harnessCli) return harnessCli;
 
@@ -480,7 +461,11 @@ function decideBashGateDenyUnmarked(facts) {
         "sleep <s>; done` with integer <n> and <s>, <n> times <s> at most 170, and only for/break/sleep/test/[/grep/pgrep/jq/echo " +
         "commands) — nohup/disown/tmux/screen detach, other while-sleep-poll loops, and bare-`&` " +
         "backgrounding of a probe/wait script are barred for the coordinator and every subagent (a " +
-        "backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+        "backgrounded wait orphans under Claude Code, which has no async wake to join it). Every word of the " +
+        "loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option " +
+        "such as `--quiet` makes it an unbounded loop. A command that only names a detach word inside a " +
+        "pattern, such as an awk program, is denied too: search with rg or grep, or put the awk program in a " +
+        "file and run awk -f prog.awk.",
     };
   }
 
@@ -493,6 +478,17 @@ function decideBashGateDenyUnmarked(facts) {
         "OPS-NO-TIMEOUT-WRAPPER: do not wrap sanctioned dev-loops commands in `timeout N`: it is blocked because the wrapper hides the " +
         "`dev-loops-run` head from operator allow rules. Run the command bare. Wait/probe tools bound " +
         "themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout.",
+    };
+  }
+
+  // OPS-NO-PATTERN-KILL: a name or pattern matches the processes of every lane on the machine.
+  if (inManagedRepo && commandKillsByPattern(command)) {
+    return {
+      ruleId: "OPS-NO-PATTERN-KILL",
+      reason:
+        "OPS-NO-PATTERN-KILL: `killall` and `pkill` (except `pkill -P <literal pid>`) select processes by name or pattern, " +
+        "which also stops the runs of other sessions on this machine. Stop only a process you started: stop a background task " +
+        "by its id, or list candidates with `pgrep -fl <pattern>`, confirm the working directory, then run `kill <pid>`.",
     };
   }
 

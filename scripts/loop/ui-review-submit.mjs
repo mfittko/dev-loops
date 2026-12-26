@@ -20,7 +20,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { submitPendingReview } from "../github/_gate-finding-surface.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const GH_TIMEOUT_MS = 60_000;
 const HEAD_RE = /^[0-9a-f]{40}$/u;
@@ -46,7 +46,7 @@ Optional:
   --out <p>             Also write the result JSON to <p> (no shell redirect).
   -h, --help            Show this help.
 Output (stdout, JSON):
-  { ok, action: "preview"|"submitted", pr, reviewId, reviewUrl, previewBody?, previewSha256?, verified? }
+  { ok, action: "preview"|"submitted", pr, reviewId, reviewNodeId, reviewUrl, previewBody?, previewSha256?, verified? }
 Refusal (stderr, JSON, exit 1):
   { ok: false, error, recovery, reason, observed? }, reason is one of not_pending, head_mismatch, review_head_mismatch, author_mismatch, body_refused, preview_mismatch, verification_failed, comments_unreadable.
 
@@ -135,6 +135,11 @@ export async function runCli(
 ) {
   const options = parseUiReviewSubmitCliArgs(argv);
   if (options.help) { stdout.write(`${USAGE}\n`); return; }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
+    return;
+  }
 
   let summary;
   try {
@@ -207,7 +212,7 @@ export async function runCli(
   const body = composeBody(summary, typeof review.body === "string" ? review.body : "");
   guard(body, `The summary is clean, so the refused line comes from the original report body of review ${options.reviewId}. Open ${reviewUrl} and discard the stale pending review, then ${restage}.`);
   const previewSha256 = previewHash({ reviewId: options.reviewId, head: options.head, body });
-  const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewUrl };
+  const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewNodeId: review.node_id, reviewUrl };
 
   let result;
   if (options.confirmedPreview === undefined) {

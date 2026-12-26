@@ -204,8 +204,8 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // duplicate-imperative-sentence scan blocks copied restatements. Non-owners may
   // summarize the owner without a pinned copied sentence.
 
-  assert.match(reviewTemplate, /resolveGateAngles/i);
-  assert.match(copilotFollowupSkill, /resolveGateAngles/i);
+  assert.match(reviewTemplate, /cli\/index\.mjs gates/);
+  assert.match(copilotFollowupSkill, /`resolvedAngles` of the gate-context bundle/);
   assert.match(reviewTemplate, /configured angle checks/i);
   assert.ok(extractRelativeMarkdownLinks(copilotFollowupSkill).some(({ rawTarget }) =>
     rawTarget === "../docs/gate-review-sub-loop-contract.md"));
@@ -220,7 +220,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
   const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
   assertClaims(focus, [
-    ["pre-approval gate", "`resolveGateAngles(config, \"preApproval\")`"],
+    ["pre-approval gate", "cli/index.mjs gates"],
     ["configured angle", "fresh context", "parallel"],
     ["parallel", "impractical", "limitation", "verdict"],
   ], "review agent angle duties");

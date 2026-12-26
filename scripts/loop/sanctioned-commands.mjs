@@ -40,6 +40,7 @@ export const SANCTIONED_COMMANDS = Object.freeze({
     "gate-coordination": "scripts/loop/detect-pr-gate-coordination-state.mjs",
     "agent-stall": "scripts/loop/detect-agent-stall.mjs",
     "size-budget": "scripts/loop/check-size-budget.mjs",
+    "generic-read": "scripts/github/gh-read.mjs",
     // Its only write is the pull receipt (delivery evidence), so a read-only
     // worker role pulls through it without an unrestricted shell (ADR 0106).
     "work-order-pull": "scripts/github/pull-work-order.mjs",
@@ -94,7 +95,7 @@ export const SANCTIONED_COMMANDS = Object.freeze({
   // sanctioned wrapper (scripts/github/merge-pr.mjs --human-approved-by <login>);
   // raw `gh pr merge` is forbidden (RAW-GH-PR-MERGE-BYPASS in anti-patterns.md).
   orchestratorOwned: Object.freeze([
-    "pr merge via scripts/github/merge-pr.mjs --human-approved-by <login> (raw gh pr merge forbidden; the Bash gate denies any subagent a command that runs merge-pr, `--check` included)",
+    "pr merge via scripts/github/merge-pr.mjs --human-approved-by <login> (raw gh pr merge forbidden; the wrapper refuses a subagent merge run with `merge_owner_required`, and a subagent never runs `--check`)",
     "board status transitions (move-queue-item / sync-item-status.mjs; current batch model)",
     "board-item removal via scripts/projects/remove-queue-item.mjs (undo of a wrong queue add only; raw deleteProjectV2Item forbidden)",
     "issue creation via scripts/github/create-issue.mjs (the dev-loop child emits prio-routed findings; the orchestrator files/routes them; #2173 tracks the deterministic child-origin enforcement check)",

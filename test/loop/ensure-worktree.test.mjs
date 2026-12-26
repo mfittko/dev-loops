@@ -11,6 +11,7 @@ import {
   parseEnsureWorktreeCliArgs,
   runCli,
 } from "../../scripts/loop/ensure-worktree.mjs";
+import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mjs";
 
 // Scrubbed at the PROCESS level, not just the test's own git() helper: the
 // module under test (ensureWorktree's installGuard) spawns its own git
@@ -109,14 +110,62 @@ function publishBranch(git, branch, message, startPoint) {
 // ---------------------------------------------------------------------------
 
 test("parseEnsureWorktreeCliArgs: requires a selector", () => {
-  assert.throws(() => parseEnsureWorktreeCliArgs(["--repo-root", "/r"]), /issue|pr/);
+  assert.throws(() => parseEnsureWorktreeCliArgs(["--repo-root", "/r"]), /--issue, --pr or --slug/);
 });
 
-test("parseEnsureWorktreeCliArgs: rejects both selectors", () => {
-  assert.throws(
-    () => parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--issue", "1", "--pr", "2"]),
-    /exactly one/,
-  );
+test("parseEnsureWorktreeCliArgs: rejects two selectors", () => {
+  for (const pair of [["--issue", "1", "--pr", "2"], ["--slug", "x", "--issue", "1"], ["--slug", "x", "--pr", "2"], ["--slug", "", "--pr", "2"]]) {
+    assert.throws(
+      () => parseEnsureWorktreeCliArgs(["--repo-root", "/r", ...pair]),
+      /exactly one of --issue, --pr or --slug/,
+    );
+  }
+});
+
+test("parseEnsureWorktreeCliArgs: --slug is kept verbatim, an empty or missing value included", () => {
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug", "x"]).slug, "x");
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug", ""]).slug, "");
+  assert.equal(parseEnsureWorktreeCliArgs(["--repo-root", "/r", "--slug"]).slug, "");
+});
+
+test("runCli: a rejected --slug refuses with the recovery and creates no worktree or branch", async () => {
+  const repo = makeRepo();
+  try {
+    for (const slug of ["../x", "a/b", ".x", ""]) {
+      await assert.rejects(
+        runCli(["--repo-root", repo.root, "--slug", slug]),
+        (err) => /invalid slug/.test(err.message) && /matches/.test(err.recovery),
+      );
+    }
+    assert.equal(existsSync(path.join(repo.root, "tmp")), false);
+    assert.equal(repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads").trim(), "main");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: --slug creates and provisions a worktree that branch cleanup removes", async () => {
+  const repo = makeRepo({ devloops: "version: 1\nworktree:\n  entries:\n    - path: secret.env\n      mode: copy\n" });
+  try {
+    writeFileSync(path.join(repo.root, ".gitignore"), "secret.env\n");
+    writeFileSync(path.join(repo.root, "secret.env"), "hi");
+    repo.git("add", "-A");
+    repo.git("commit", "-q", "-m", "ignore");
+    repo.git("fetch", "-q", "origin");
+
+    const res = await ensureWorktree({ repoRoot: repo.root, slug: "x" });
+    assert.equal(res.path, path.join(repo.root, "tmp/worktrees/dev-loops/x"));
+    assert.equal(res.created, true);
+    assert.equal(res.provision.summary.copied, 1);
+    assert.equal(res.guard.ok, true);
+    assert.equal(res.commitMsgGuard.ok, true);
+    const headSha = repo.git("rev-parse", "refs/heads/x").trim();
+
+    cleanupWorktree({ repoRoot: repo.root, branch: "x", headSha });
+    assert.equal(existsSync(res.path), false);
+  } finally {
+    repo.cleanup();
+  }
 });
 
 test("parseEnsureWorktreeCliArgs: leaves base undefined when --base is omitted (ensureWorktree auto-detects it)", () => {
@@ -165,24 +214,6 @@ test("ensure: creates at the canonical namespaced path and provisions", async ()
 // default branch instead of a hardcoded "origin/main"; an explicit --base
 // (as the resolver/skill injects for a configured workflow.baseBranch) wins.
 // ---------------------------------------------------------------------------
-
-test("ensure: no --base auto-detects the repo's real default branch (unset-config no-regression)", async () => {
-  const repo = makeRepo();
-  try {
-    // makeRepo() creates the repo on "main" — auto-detect must land on
-    // "origin/main", the same value the old hardcoded default always used.
-    const res = await ensureWorktree({ repoRoot: repo.root, issue: 1368 });
-    assert.equal(res.ok, true);
-    assert.equal(res.created, true);
-    // Regression-catch the missing origin/ prefix: the auto-detected default must
-    // be the origin/-prefixed ref, not a bare local "main". (A self-referential
-    // origin re-syncs origin/main to local main on every fetch, so a SHA compare
-    // can't distinguish them — assert the resolved base ref directly.)
-    assert.equal(res.base, "origin/main", "auto-detected default base must be origin/-prefixed");
-  } finally {
-    repo.cleanup();
-  }
-});
 
 test("ensure: an explicit --base (a configured workflow.baseBranch) wins over auto-detect", async () => {
   const repo = makeRepo();
@@ -330,34 +361,6 @@ test("ensure: reports a conflict when a different branch occupies the path", asy
 });
 
 // ---------------------------------------------------------------------------
-// Branch already exists (worktree removed but ref left behind) → reuse the branch
-// ---------------------------------------------------------------------------
-
-test("ensure: reuses an existing branch when no worktree occupies it", async () => {
-  const repo = makeRepo();
-  try {
-    // Leave a branch behind without a worktree (the common removed-worktree case):
-    // create it, add+remove a worktree so the branch ref survives.
-    const stale = path.join(repo.root, "tmp/worktrees/dev-loops/issue-11");
-    repo.git("worktree", "add", "-b", "issue-11", stale, "main");
-    repo.git("worktree", "remove", "--force", stale);
-    repo.git("worktree", "prune");
-    assert.ok(!existsSync(stale), "worktree dir gone");
-    // Branch ref still exists.
-    assert.match(repo.git("rev-parse", "--verify", "--quiet", "refs/heads/issue-11"), /\w/);
-
-    // ensure must attach to the existing branch (no -b), not fail.
-    const res = await ensureWorktree({ repoRoot: repo.root, issue: 11 }, { provision: () => ({ ok: true, summary: {} }) });
-    assert.equal(res.ok, true);
-    assert.equal(res.created, true);
-    assert.equal(res.path, stale);
-    assert.ok(existsSync(stale), "worktree recreated on the existing branch");
-  } finally {
-    repo.cleanup();
-  }
-});
-
-// ---------------------------------------------------------------------------
 // Branch provisioning origin: reuse an existing `origin/<branch>` instead of
 // forking a fresh branch off base when no LOCAL branch of that name exists.
 // A worktree created off base with a matching remote branch left behind used
@@ -373,6 +376,10 @@ test("ensure: neither local nor remote branch exists — created off resolved ba
     assert.equal(res.ok, true);
     assert.equal(res.created, true);
     assert.equal(res.branchOrigin, "created-from-base");
+    // Regression-catch the missing origin/ prefix: the auto-detected default must
+    // be the origin/-prefixed ref, not a bare local "main". (A self-referential
+    // origin re-syncs origin/main to local main on every fetch, so a SHA compare
+    // can't distinguish them — assert the resolved base ref directly.)
     assert.equal(res.base, "origin/main");
     assert.equal(res.diverged, undefined);
   } finally {
@@ -393,6 +400,8 @@ test("ensure: local branch already exists — re-attached (unchanged), even alon
     assert.equal(res.created, true);
     assert.equal(res.branchOrigin, "reused-local");
     assert.equal(res.base, "issue-2002");
+    assert.equal(res.path, stale);
+    assert.ok(existsSync(stale), "worktree recreated on the existing branch");
     // makeRepo()'s origin is self-referential, so ensureWorktree's own fetch
     // pulls the just-created local branch into refs/remotes/origin/issue-2002
     // at the SAME sha — same-SHA is not divergence, so this must read undefined
@@ -1300,23 +1309,6 @@ test("ensure: with every guarded hook slot foreign, guard reports nothing enforc
   }
 });
 
-test("ensure: refuses to install when core.hooksPath points git elsewhere", async () => {
-  const repo = makeRepo();
-  try {
-    repo.git("config", "core.hooksPath", ".husky");
-    const res = await ensureWorktree({ repoRoot: repo.root, issue: 1452 });
-    assert.equal(res.ok, true, "worktree still created — the guard is best-effort");
-    assert.equal(res.guard.ok, false);
-    assert.match(res.guard.reason, /core\.hooksPath/);
-    assert.ok(
-      !existsSync(path.join(repo.root, ".git", "hooks", "pre-commit")),
-      "no hook written where git would never read it",
-    );
-  } finally {
-    repo.cleanup();
-  }
-});
-
 // PR 1506 survivor: the JSON.stringify escaping of core.hooksPath inside the
 // two refusal reasons has no regression pin. Reverting to a plain template
 // interpolation (dropping the `\"` and `\\` escapes) leaves the suite green.
@@ -1423,7 +1415,7 @@ test("ensure: no bun.lock skips the install", async () => {
   const repo = makeRepo();
   try {
     const created = await ensureWorktree({ repoRoot: repo.root, issue: 24 }, { installDeps: () => assert.fail("must not install") });
-    assert.deepEqual(created.deps, { ok: true, ran: false, reason: "no bun.lock" });
+    assert.deepEqual(created.deps, { ok: true, ran: false, reason: "no bun.lock or pnpm-lock.yaml" });
   } finally {
     repo.cleanup();
   }
@@ -1667,19 +1659,6 @@ test("ensure: an unresolvable base skips the sync with one WARN and no baseSync"
   }
 });
 
-test("ensure: reuse with unchanged deps does not install and reports no deps", async () => {
-  const repo = makeRepo();
-  try {
-    commitBunLock(repo);
-    await ensureWorktree({ repoRoot: repo.root, issue: 25 }, { installDeps: () => ({ ok: true }) });
-    const reused = await ensureWorktree({ repoRoot: repo.root, issue: 25 }, { installDeps: () => assert.fail("must not install on reuse") });
-    assert.equal(reused.reused, true);
-    assert.equal(reused.deps, undefined);
-  } finally {
-    repo.cleanup();
-  }
-});
-
 test("ensure: a filesystem error in the deps stamp never throws and reports stampWritten false", async () => {
   const repo = makeRepo();
   try {
@@ -1791,6 +1770,7 @@ test("ensure: a reused worktree reinstalls when the lockfile changed since the l
     commitBunLock(repo);
     const created = await ensureWorktree({ repoRoot: repo.root, issue: 26 }, { installDeps: () => ({ ok: true }) });
     const unchanged = await ensureWorktree({ repoRoot: repo.root, issue: 26 }, { installDeps: () => assert.fail("must not install when deps are unchanged") });
+    assert.equal(unchanged.reused, true);
     assert.equal(unchanged.deps, undefined);
     writeFileSync(path.join(created.path, "bun.lock"), `${BUN_LOCK}\n// new dep\n`);
     const calls = [];

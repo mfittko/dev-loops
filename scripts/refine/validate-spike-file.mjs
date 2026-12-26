@@ -5,8 +5,7 @@ import { formatCliError } from "../_core-helpers.mjs";
 import {
   DEFAULT_USAGE_SUFFIX,
   checkBaseSections,
-  parseCheckerCliArgs,
-  writeCheckerOutput,
+  runChecker,
   isDirectCliRun,
 } from "./_refine-helpers.mjs";
 
@@ -68,15 +67,7 @@ export function validateSpikeExplorationSections(markdownText) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseCheckerCliArgs(argv, USAGE, "validate-spike-file");
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const markdownText = await readFile(options.input, "utf8");
-  const result = validateSpikeFile(markdownText);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+  return runChecker(argv, { usage: USAGE, name: "validate-spike-file", load: (file) => readFile(file, "utf8"), check: validateSpikeFile, stdout });
 }
 
 if (isDirectCliRun(import.meta.url)) {

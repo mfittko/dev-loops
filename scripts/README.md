@@ -106,7 +106,7 @@ Required:
 - `--pr <number>`
 
 Optional:
-- `--force-rerequest-review` — bypass the round cap when new commits exist since the last Copilot review. Refused with `no_changes_since_last_review` when the PR head has not changed since the last review. No-op when the round cap has not been reached. Normal requests now automatically re-open at round cap when the head changed, all prior feedback is resolved, and current GitHub CI is green.
+- `--force-rerequest-review` — bypass the round cap when new commits exist since the last Copilot review. Refused with `no_changes_since_last_review` when the PR head has not changed since the last review, below the cap as well as at it. Normal requests now automatically re-open at round cap when the head changed, all prior feedback is resolved, and current GitHub CI is green.
 
 Contract:
 - checks `requested_reviewers` first so an existing Copilot request is detected without mutating PR state again
@@ -345,10 +345,14 @@ Contract:
 - `--timeout 0` performs a single immediate recheck and returns `idle` if unchanged
 
 Success output shape:
-- `{ "ok": true, "status": "changed"|"timeout"|"idle", "repo": "owner/name", "pr": 17, "attempts": 1, "newComments": [...], "newReviews": [...], "newIssueComments": [...] }`
+- `{ "ok": true, "status": "changed"|"timeout"|"idle"|"no_review_pending", "repo": "owner/name", "pr": 17, "attempts": 1, "newComments": [...], "newReviews": [...], "newIssueComments": [...] }`
 
 Failure behavior:
 - malformed arguments and `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+
+### `scripts/github/wait-issue-comment.mjs`
+
+Wait for a new comment of a trusted author on a GitHub issue (the `discussion` role). `--help` lists the flags and the output shape.
 
 ### `scripts/loop/watch-initial-copilot-pr.mjs`
 
@@ -396,7 +400,7 @@ Required:
 - `--repo <owner/name>`
 
 Optional:
-- `--auto-resume` — inspect documented pi-subagents async/session artifacts on disk, detect orphaned open PR follow-up runs, and emit deterministic resume plans without executing `subagent({ action: "resume" })`
+- `--auto-resume` — inspect documented pi-subagents async/session artifacts on disk, detect orphaned open PR follow-up runs, and emit deterministic resume plans without executing `subagent_resume`
 
 Contract:
 - lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
@@ -602,10 +606,10 @@ Release-on-death & dead-claim supersession (#1706):
 - Anti-trap: a fresh heartbeat on a runner-coordination claim/lock is not proof of a live driver. The
   claim may be held by a completed/control run that claimed at takeover then ended without releasing,
   yet the heartbeat still reads fresh — which this rc.6 drive saw as repeated false "live owner /
-  standing down" stalls. LIVE means a subagent run verified via `subagent status` (a harness command,
-  not a repo script or CLI) showing an actively-updating `EXECUTING` child (a workflow child active
+  standing down" stalls. LIVE means a subagent run verified via the harness's status command (on Pi the
+  `subagent_status` tool; not a repo script or CLI) showing an actively-updating `EXECUTING` child (a workflow child active
   now with a recent update). Before any stand-down or dispatch decision, confirm real execution via
-  `subagent status`; never trust the claim heartbeat alone. Only genuinely-executing runs count as a
+  that command; never trust the claim heartbeat alone. Only genuinely-executing runs count as a
   live owner.
 
 ### `scripts/loop/detect-agent-stall.mjs`
@@ -651,7 +655,7 @@ Contract:
 - returns `cycleDisposition: "terminal"` only when handoff routed to `stop`
 
 Success output shape:
-- `{ "ok": true, "handoffAction": "watch"|"fix"|"stop", "state": "...", "allowedTransitions": [...], "nextAction": "...", "snapshot": {...}, "reviewRequestStatus"?: "...", "watchArgs"?: { ... }, "watchTimeoutPolicy"?: { "classification": "external_healthy_wait", "minimumTimeoutMs": 1800000, "defaultTimeoutMs": 1800000 }, "watchStatus"?: "changed"|"timeout"|"idle", "watch"?: { ... }, "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done", "cycleDisposition": "pending"|"needs_followup"|"terminal", "terminal": true|false }`
+- `{ "ok": true, "handoffAction": "watch"|"fix"|"stop", "state": "...", "allowedTransitions": [...], "nextAction": "...", "snapshot": {...}, "reviewRequestStatus"?: "...", "watchArgs"?: { ... }, "watchTimeoutPolicy"?: { "classification": "external_healthy_wait", "minimumTimeoutMs": 1800000, "defaultTimeoutMs": 1800000 }, "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... }, "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done", "cycleDisposition": "pending"|"needs_followup"|"terminal", "terminal": true|false }`
 
 Failure behavior:
 - malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
@@ -846,7 +850,10 @@ Optional:
   main worktree, invisible to a stateless remote verifier); the comment-derived executionMode/inlineReason
   check (including the light-mode inline exception) still applies. The flag
   also skips the judge act-list merge checks (open, unjudged, or unreadable act
-  list), which otherwise run even with `requireFanoutEvidence` off. Used by the
+  list) and the edited-log failure (`gate_artifact_out_of_band_write`, a seal
+  mismatch of a findings log in the main checkout). With `requireFanoutEvidence`
+  off and no flag, the act-list checks still run and the edited-log failure
+  covers the `pre_approval_gate` log only. Used by the
   `gate-evidence` CI check (`.github/workflows/gate-evidence.yml`); client-side
   callers should omit it.
 

@@ -6,6 +6,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   GATE_CONFIG_KEY,
   applyJudgeDispositions,
+  isFixerActItem,
   isOpenActItem,
   assertNoProjectedForbiddenDefer,
   normalizeSeverity,
@@ -20,8 +21,10 @@ import {
 } from "@dev-loops/core/loop/finding-cluster";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import {
+  HUMAN_DECISION_RECOVERY,
   SPEC_AUTHORITY_OUTCOMES,
   buildRevisionIdentity,
+  markPendingHumanDecisions,
   rejectFindingConflicts,
   resolveAffectedCriteria,
   resolveCriterionInvalidation,
@@ -34,13 +37,14 @@ import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-fin
 import { resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mjs";
-import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { resolveFindingsInput } from "../github/_findings-input.mjs";
-import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mjs";
+import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mjs";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
@@ -52,6 +56,8 @@ import {
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
+  preflightJqFilter,
 } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 
@@ -98,11 +104,13 @@ Inputs:
                                pr_scope --spec-file is accepted (lifecycle gates refuse it).
   --out <path>                 Write the fixer's ACT list (enriched findings with
                                judgeDisposition === "act", never an evidence-only
-                               remedy; counts.act and actCount exclude those too) to this path as JSON.
-  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift }
-                               to this path as JSON; overallVerdictBasis is
+                               remedy or a finding marked pendingHumanDecision;
+                               counts.act and actCount exclude those too) to this path as JSON.
+  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift, judgeExecution }
+                               to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
+                               verdict's execution directory id (null outside one); overallVerdictBasis is
                                "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the stdout result
-                               carries overridden ({ index, applied, reason })
+                               carries overridden ({ index, judged, applied, reason })
                                when a judge act or defer cluster was changed by a later step, and questions
                                ([{ fingerprint, summary }] for each question finding the round
                                disposes defer; omitted when none), so the durable disposition ledger
@@ -117,18 +125,19 @@ Inputs:
                                spec issue target only; a PR target posts no comment and
                                followUpIssueNumber records the PR number (a folded defer
                                is recorded by its Details marker in the Deferred group, a
+                               finding without a thread by its visible body entry and marker, a
                                stamped thread by its thread marker plus resolving reply). This tool never
                                creates an issue. A re-run does not append a fingerprint
                                the target already lists. A target that came from the
                                closing relationship is released after its comment when a
                                Non-goals reopen line in the PR body names it (a non-last
                                slice): the PR body stops closing it (ADR 3892). A last
-                               slice keeps its closing reference (ADR 4122; merge-pr files
-                               a follow-up issue after the merge). The result carries
+                               slice keeps its closing reference (ADR 4122; merge-pr records
+                               the findings on the release issue). The result carries
                                closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
                                ledger writer's --tmp-root. A draft_gate or pre_approval_gate
-                               stop for a human spec decision writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
+                               round with a spec_cannot_decide finding writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
                                under this root. Default: the main checkout's tmp/.
   --context-tmp-root <path>    Root of the round's gate-context bundle and keyed emit plan; pass the
                                ledger writer's --context-tmp-root. Default: tmp/.
@@ -151,10 +160,14 @@ Immutable spec-authority enforcement (opt-in; enabled by --spec-file):
   --spec-authority-verdict <p> The judge's whole-spec authority verdict artifact.
                                Required with --spec-file. Validated against the
                                computed specDigest, --head-sha, --content-digest,
-                               and the finding count. A spec_cannot_decide outcome
-                               FAILS CLOSED (exit 1) with humanDecisionRequired so
-                               the loop stops at the human-spec-decision state
-                               instead of feeding the fixer. A finding_conflicts
+                               and the finding count. A spec_cannot_decide finding
+                               stays an open act item marked pendingHumanDecision,
+                               left out of --out and the act counts; the pass exits 0
+                               with specAuthority.humanDecisionRequired true. When
+                               no decidable open act cluster remains, the pass FAILS CLOSED
+                               (exit 1) with humanDecisionRequired and an operator
+                               recovery, and writes no --out or --ledger-out, so the loop
+                               stops at the human-spec-decision state. A finding_conflicts
                                outcome removes that finding from the act list (it
                                cannot authorize a fix) even if its relevance
                                disposition was 'act'.
@@ -337,9 +350,8 @@ export function validateCliArgs(options) {
   options.judgeVerdict = requireValue(options.judgeVerdict, "--judge-verdict", parseError);
   // --judge-plan is enforced by judgePassCli (verifyJudgeDelivery), so an omitted flag still fails closed.
   if (options.judgePlan !== undefined) options.judgePlan = requireValue(options.judgePlan, "--judge-plan", parseError);
-  // Every configured path flag must be pairwise distinct: inputs must never be
-  // clobbered by an output, and --out must never be silently deduped against
-  // --ledger-out (which would yield no act list with no warning).
+  // Every configured path flag must be pairwise distinct: no output may overwrite
+  // an input or another output (--out would replace the sealed --ledger-out file).
   // Spec-authority enforcement is opt-in via --spec-file, but once opted in the
   // content-digest identity and the whole-spec verdict are BOTH mandatory — a
   // half-configured authority gate must fail closed, not silently skip.
@@ -390,9 +402,10 @@ export function validateCliArgs(options) {
   const pathFlags = ["findingsFile", "judgeVerdict", "judgePlan", "out", "ledgerOut", "specFile", "specAuthorityVerdict", "priorApprovals", "approvalsOut", "carryForwardProof", "changedPaths", "coverageMap"].filter(
     (k) => options[k] !== undefined,
   );
+  const resolved = (k) => realpathNearestExisting(path.resolve(options.repoRoot ?? "", options[k]));
   for (let i = 0; i < pathFlags.length; i += 1) {
     for (let j = i + 1; j < pathFlags.length; j += 1) {
-      if (options[pathFlags[i]] === options[pathFlags[j]]) {
+      if (resolved(pathFlags[i]) === resolved(pathFlags[j])) {
         const flag = (k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
         throw parseError(`${flag(pathFlags[i])} and ${flag(pathFlags[j])} must be different paths`);
       }
@@ -483,12 +496,12 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
  * The ONE counting rule shared by runJudgePass and the spec-authority act-list
  * recount, so the two cannot drift.
  * @param {Array<{judgeDisposition?: string}>} enriched
- * @returns {{ act: number, defer: number, reject: number }} act excludes evidence-only remedies
+ * @returns {{ act: number, defer: number, reject: number }} act excludes evidence-only remedies and pending human decisions
  */
 function countByDisposition(enriched) {
   const counts = { act: 0, defer: 0, reject: 0 };
   for (const f of enriched) {
-    if (isOpenActItem(f)) counts.act += 1;
+    if (isFixerActItem(f)) counts.act += 1;
     else if (f.judgeDisposition === "defer") counts.defer += 1;
     else if (f.judgeDisposition === "reject") counts.reject += 1;
   }
@@ -520,7 +533,8 @@ function validateFindingsArray(parsed, flagLabel) {
  * (act/defer/reject — the one-line reject audit entry keys on it too), then
  * post every `defer` disposition as ONE batched comment on the linked spec
  * issue target. A PR target posts no comment (a folded defer is recorded by
- * its Details marker, a stamped thread by its thread marker plus resolving reply).
+ * its Details marker, a finding without a thread by its visible body entry and
+ * marker, a stamped thread by its thread marker plus resolving reply).
  * Never creates an issue. Mutates `enriched` in place (each element
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
@@ -575,8 +589,8 @@ async function readJsonArtifact(artifactPath, label, parseErr) {
  * the complete criterion set.
  *
  * Returns the resolved outcomes so the caller can ENFORCE them on the fixer act
- * list (a finding_conflicts finding is dropped — it cannot authorize a fix) and
- * fail closed on a spec_cannot_decide (human-spec-decision state). When
+ * list (a finding_conflicts finding is dropped — it cannot authorize a fix, and a
+ * spec_cannot_decide finding is held back as a pending human decision). When
  * --prior-approvals is supplied, computes resolveCriterionInvalidation against
  * the prior clean round's approval record so a changed revision stales the
  * right approvals (a new specDigest stales all; a fixer push stales affected
@@ -894,7 +908,7 @@ export async function judgePassCli(
   const pinned = await verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot ?? resolveGateArtifactTmpRoot(resolvedRoot));
   const { findings, overallVerdict: ledgerVerdict } = await resolvePayload(options, resolvedRoot);
   // The Copilot body finding is one more cluster for the judge to dispose; the spec-authority check below still covers the findings read only.
-  const judged = await withPinnedCopilotBodyCluster(findings, pinned.order);
+  const judged = await withPinnedJudgeClusters(findings, pinned.order);
   const judgeVerdict = await readJsonArtifact(
     path.resolve(resolvedRoot, options.judgeVerdict),
     "--judge-verdict",
@@ -907,39 +921,15 @@ export async function judgePassCli(
 
   // Only the pinned work order's sliceLinkageIssues arm the coercion; the emitter already read the spec and PR body Non-goals.
   if (rejectClosingRefRemoval(result.enriched, pinned.sliceLinkageIssues) > 0) {
-    result.act = result.enriched.filter(isOpenActItem);
+    result.act = result.enriched.filter(isFixerActItem);
     result.counts = countByDisposition(result.enriched);
   }
 
-  // Immutable spec-authority gate (opt-in via --spec-file). A spec_cannot_decide
-  // outcome fails closed here so the loop stops at the human-spec-decision state
-  // and never writes an act list from an undecidable spec.
+  // Immutable spec-authority gate (opt-in via --spec-file).
   const specAuthority = await enforceSpecAuthority(options, findings, resolvedRoot, pinned.order);
   if (specAuthority && (specAuthority.specDigest !== pinned.specDigest || specAuthority.contentDigest !== pinned.contentDigest)) {
     throw new Error(`--spec-file/--content-digest (${specAuthority.specDigest}, ${specAuthority.contentDigest}) differ from the judge work order's pinned authority (${pinned.specDigest}, ${pinned.contentDigest}); re-emit the judge work order and re-run the judge`);
   }
-  if (specAuthority && specAuthority.humanDecisionRequired) {
-    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun stops again and rewrites it.
-    // The reader skips the review gate, so a review stop writes no record.
-    if (options.gate !== "review") {
-      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
-      await mkdir(path.dirname(recordPath), { recursive: true });
-      const tempPath = `${recordPath}.${process.pid}.tmp`;
-      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
-      await rename(tempPath, recordPath);
-    }
-    return {
-      ok: false,
-      humanDecisionRequired: true,
-      gate: options.gate,
-      repo: options.repo,
-      pr: Number(options.pr),
-      headSha: result.headSha,
-      specAuthority,
-      reason: `SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: the pass is blocked and cannot emit an act list — ${specAuthority.humanDecisionIndices.length} finding(s) need a human spec decision (indexes: ${specAuthority.humanDecisionIndices.join(", ")}); stop at the human-spec-decision state`,
-    };
-  }
-
   // Spec-authority outcomes ENFORCE against the act list, not just record it:
   //  - `finding_conflicts`: the finding conflicts with the spec and is rejected
   //    regardless of its relevance disposition (act OR defer) — it must neither
@@ -957,8 +947,36 @@ export async function judgePassCli(
       }
     }
     for (const { index, ...scope } of specAuthority.remediationScopes) Object.assign(result.enriched[index], scope);
-    result.act = result.enriched.filter(isOpenActItem);
+    markPendingHumanDecisions(result.enriched, specAuthority.humanDecisionIndices);
+    result.act = result.enriched.filter(isFixerActItem);
     result.counts = countByDisposition(result.enriched);
+  }
+
+  if (specAuthority?.humanDecisionRequired) {
+    // Written on the partial path and on the stop: the record keeps every later round at this spec digest non-clean.
+    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun rewrites it.
+    // The reader skips the review gate, so a review round writes no record.
+    if (options.gate !== "review") {
+      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
+      await mkdir(path.dirname(recordPath), { recursive: true });
+      const tempPath = `${recordPath}.${process.pid}.tmp`;
+      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
+      await rename(tempPath, recordPath);
+    }
+    // No decidable open act cluster: nothing can move until the operator answers.
+    if (result.act.length === 0) {
+      return {
+        ok: false,
+        humanDecisionRequired: true,
+        gate: options.gate,
+        repo: options.repo,
+        pr: Number(options.pr),
+        headSha: result.headSha,
+        specAuthority,
+        reason: `SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: the pass is blocked and cannot emit an act list — ${specAuthority.humanDecisionIndices.length} finding(s) need a human spec decision (indexes: ${specAuthority.humanDecisionIndices.join(", ")}); stop at the human-spec-decision state`,
+        recovery: HUMAN_DECISION_RECOVERY,
+      };
+    }
   }
 
   // A "clean" ledger verdict means no finding at a BLOCKING severity remains
@@ -973,7 +991,7 @@ export async function judgePassCli(
   // compute overallVerdict, so the two cannot disagree on what "blocking" means.
   const { blockingSeverities, trackerProvider } = await resolveGateSettings(options, resolvedRoot);
   // A failOpen promotion (ADR 0188) raised a low to medium after the consolidator computed overallVerdict, so check the ORIGINAL severities.
-  const actAtInputSeverity = result.enriched.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: judged[i]?.severity ?? f.severity } }] : []));
+  const actAtInputSeverity = result.enriched.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(judged[i], judgeVerdict, f.severity) } }] : []));
   // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead.
   assertCleanImpliesNoBlockingAct(ledgerVerdict, actAtInputSeverity.filter((a) => a.i < findings.length).map((a) => a.f), blockingSeverities);
   const overallVerdict = raiseVerdictForActedCopilotBlock(ledgerVerdict, actAtInputSeverity.filter((a) => a.i >= findings.length).map((a) => a.f.severity), blockingSeverities);
@@ -990,9 +1008,9 @@ export async function judgePassCli(
 
   // A `defer` disposition is recorded as one batched comment on a linked spec
   // issue target, never only the ephemeral tmp ledger, and never a new issue.
-  // A PR target posts no comment: a folded defer's Details marker, a stamped
-  // thread's marker plus reply
-  // is the record. Idempotent across re-runs via the target's listed fingerprints.
+  // A PR target posts no comment: a folded defer's Details marker, the visible
+  // body entry and marker of a finding without a thread, or a stamped thread's
+  // marker plus reply is the record. Idempotent across re-runs via the target's listed fingerprints.
   // The review gate keeps one visible surface (the review body), so its defers post no comment.
   let closingRelationship;
   if (options.gate === "review") {
@@ -1027,14 +1045,13 @@ export async function judgePassCli(
   // finding, one per reviewer report.
   const dedupedAct = dedupeActListByCluster(result.act, result.clusters, result.enriched);
 
-  const written = new Set();
   if (options.ledgerOut) {
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     const ledgerRecord = {
-      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift,
+      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift, judgeExecution,
     };
-    await writeFile(
+    await writeSealed(
       ledgerPath,
       JSON.stringify(
         specAuthorityIdentity ? stampSpecAuthorityIdentity(ledgerRecord, specAuthorityIdentity) : ledgerRecord,
@@ -1042,20 +1059,17 @@ export async function judgePassCli(
         2,
       ) + "\n",
     );
-    written.add(ledgerPath);
   }
   if (options.out) {
     const outPath = path.resolve(resolvedRoot, options.out);
-    if (!written.has(outPath)) {
-      await mkdir(path.dirname(outPath), { recursive: true });
-      // ALWAYS a bare act-list array (byte-identical to before spec-authority
-      // was introduced), spec-authority engaged or not: the fix pass consumes
-      // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
-      // -contract.md). AC1's durable fixer-facing record of the pinned
-      // revision identity is carried by the STAMPED --ledger-out above, never
-      // by --out.
-      await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
-    }
+    await mkdir(path.dirname(outPath), { recursive: true });
+    // ALWAYS a bare act-list array (byte-identical to before spec-authority
+    // was introduced), spec-authority engaged or not: the fix pass consumes
+    // ONLY --out's act list (skills/dev-loop/SKILL.md, gate-review-sub-loop
+    // -contract.md). AC1's durable fixer-facing record of the pinned
+    // revision identity is carried by the STAMPED --ledger-out above, never
+    // by --out.
+    await writeFile(outPath, JSON.stringify(dedupedAct, null, 2) + "\n");
   }
 
   // GATE-EXEC-LOW-ROUND-FLOOR: name each judge `act` or `defer` cluster a later step changed (derived, no state).
@@ -1063,7 +1077,7 @@ export async function judgePassCli(
   for (const d of judgeVerdict.dispositions) {
     if (d.disposition === "reject") continue;
     const changed = result.enriched.find((f, i) => (Number.isInteger(f.clusterId) ? f.clusterId : i) === d.index && f.judgeDisposition !== d.disposition);
-    if (changed) overridden.push({ index: d.index, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
+    if (changed) overridden.push({ index: d.index, judged: d.disposition, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
   }
 
   const questions = questionsForHandback(result.enriched);
@@ -1099,6 +1113,11 @@ function main() {
   }
   if (opts.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(opts.fields, { jq: opts.jq, silent: opts.silent }) ?? preflightJqFilter(opts.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   const mismatch = opts.repoRoot && toolchainRootMismatch(path.resolve(opts.repoRoot), "scripts/loop/judge-pass.mjs");

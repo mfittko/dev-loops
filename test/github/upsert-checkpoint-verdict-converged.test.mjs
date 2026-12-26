@@ -6,10 +6,12 @@ import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items
 // updates the comment at A to clean with the Converged field while the PR head is the fixer commit. Everything
@@ -58,7 +60,7 @@ const existingBody = () => [
 ].join("\n");
 
 // Answers every gh call; the PR head is the fixer commit and the draft_gate review lives at A.
-function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "" }) {
+function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
   const prJson = JSON.stringify({
     number: 17, state: prState, isDraft: true, headRefOid: currentHead, baseRefName: "main", body: liveBody,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -69,6 +71,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: ownShas, stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
     // The closing reference of a release fixture: a refined linked issue.
     if (a.startsWith("issue view")) return { code: 0, stdout: JSON.stringify({ number: 9, body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n\n## Non-goals\n\n- n/a\n" }) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews/55") && a.includes("PUT")) {
@@ -78,7 +81,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
     if (a.includes("pulls/17/reviews") && a.includes("-X POST")) throw new Error("a converged post must update the review at A, never create one");
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threadNodes } } } } })}\n`, stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: `${JSON.stringify(reviews)}\n`, stderr: "" };
@@ -121,7 +124,7 @@ async function post(tempDir, { findings, converged, extraArgs = [], runChildOpti
     });
     return { result, body: puts.join("\n") };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error), puts };
+    return { error: error instanceof Error ? error.message : String(error), recovery: error?.recovery, puts };
   }
 }
 
@@ -232,7 +235,7 @@ const EDITED_BODY = `${DEFAULT_TEST_PR_BODY}\nEdited for the cap round.`;
 async function writeReviewedRead(root, body, { tmpRoot = "tmp", retained = body } = {}) {
   const id = { repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, tmpRoot };
   const ctx = path.resolve(root, buildGateContextPath(id));
-  const file = path.resolve(root, buildGateArtifactPath({ ...id, suffix: `.pr-body-${prBodySha256(body).slice(0, 12)}.md` }));
+  const file = path.resolve(root, buildGateArtifactPath({ ...id, suffix: prBodyReadSuffix(prBodySha256(body)) }));
   await mkdir(path.dirname(ctx), { recursive: true });
   await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(body) }] }), "utf8");
   await rm(file, { force: true });
@@ -240,12 +243,12 @@ async function writeReviewedRead(root, body, { tmpRoot = "tmp", retained = body 
   return async () => { await rm(ctx, { force: true }); await rm(file, { force: true }); };
 }
 
-async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, retained, contextTmpRoot, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness }) {
+async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, retained, contextTmpRoot, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness, extraArgs = [] }) {
   const ledgerPath = ledgerTmpRoot ? path.join(ledgerTmpRoot, "gate-findings", "owner-repo", "pr-17", "ledger.json") : undefined;
   const cleanup = await writeReviewedRead(capOnRoot, reviewedBody, { tmpRoot: contextTmpRoot, retained });
   let out;
   await withPriorRounds(priorRounds, async () => {
-    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, extraArgs: contextTmpRoot ? ["--context-tmp-root", contextTmpRoot] : [], runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
+    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, extraArgs: [...extraArgs, ...(contextTmpRoot ? ["--context-tmp-root", contextTmpRoot] : [])], runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
   }, ledgerTmpRoot);
   await cleanup();
   return out;
@@ -265,6 +268,40 @@ test("body-only: a checkbox tick alone refuses body_unchanged and makes no PUT",
     assert.notEqual(TICKED_BODY, DEFAULT_TEST_PR_BODY);
     await assertRefused(tempDir, "body_unchanged", { runChildOptions: { liveBody: TICKED_BODY } });
   }, { prefix: "dev-loops-converged-tick-" });
+});
+
+test("3056: body-only: an open human-decision record refuses the converged post and makes no PUT", async () => {
+  const specDigest = `sha256:${"d".repeat(64)}`;
+  const recordPath = path.join(capOnRoot, "tmp", "gate-human-decisions", "owner-repo", "pr-17", `draft_gate-${A}.json`);
+  await mkdir(path.dirname(recordPath), { recursive: true });
+  await writeFile(recordPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, specDigest, findings: [{ fingerprint: "f".repeat(16), rationale: "undecidable row" }] }));
+  try {
+    await withTempDir(async (tempDir) => {
+      const identity = path.join(tempDir, "spec-identity.json");
+      await writeFile(identity, JSON.stringify({ specDigest, headSha: A, contentDigest: `sha256:${"c".repeat(64)}`, checkedCriteria: ["ac:1"] }));
+      const { error, puts } = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], extraArgs: ["--spec-authority", identity], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(error, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted/);
+      assert.equal(puts.length, 0);
+      // No known spec digest: the record cannot be proven inert.
+      const unpinned = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(unpinned.error, /no clean verdict is posted/);
+      assert.match(unpinned.recovery, new RegExp(`dev-loops gate upsert-verdict --repo owner/repo --pr 17 --gate draft_gate --head-sha ${A} --verdict clean --spec-authority <`));
+      assert.match(unpinned.recovery, /--converged-json <path>/);
+      assert.match(unpinned.recovery, /--operator-focus-file <path>/);
+      assert.equal(unpinned.puts.length, 0);
+      // A record only under the explicit ledger root also blocks.
+      await rm(recordPath);
+      const ledgerRoot = path.join(tempDir, "main", "tmp");
+      const rootedPath = path.join(ledgerRoot, "gate-human-decisions", "owner-repo", "pr-17", `draft_gate-${A}.json`);
+      await mkdir(path.dirname(rootedPath), { recursive: true });
+      await writeFile(rootedPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, specDigest, findings: [{ fingerprint: "f".repeat(16), rationale: "undecidable row" }] }));
+      const rooted = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], ledgerTmpRoot: ledgerRoot, extraArgs: ["--spec-authority", identity], runChildOptions: { liveBody: `${DEFAULT_TEST_PR_BODY}\nA real edit.` } });
+      assert.match(rooted.error, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT\); no clean verdict is posted/);
+      assert.equal(rooted.puts.length, 0);
+    }, { prefix: "dev-loops-converged-open-decision-" });
+  } finally {
+    await rm(recordPath, { force: true });
+  }
 });
 
 test("body-only: a tick plus a real PR-body edit posts the converged record", async () => {
@@ -315,7 +352,7 @@ test("body-only: a ledger whose composed verdict is not clean (blocked) refuses 
   await withTempDir(async (tempDir) => {
     const findings = [bodyFinding("low", 1)];
     const { error, puts } = await bodyOnlyPost(tempDir, { findings, overallVerdict: "blocked" });
-    assert.match(error, /needs a clean composed verdict over a validated body-only act list/);
+    assert.match(error, /needs a clean composed verdict over a validated body-only or low-only post/);
     assert.deepEqual(puts, []);
   }, { prefix: "dev-loops-converged-unjudged-" });
 });
@@ -674,3 +711,71 @@ test("carry: a changed PR blob, a hand-resolved merge, a non-ancestor F, a criss
     }
   }, { prefix: "dev-loops-converged-carry-refuse-" });
 });
+
+// The low-only post { fixerCommit }: the poster reads the act items from the ledger of A and the fixer handoff itself.
+async function lowOnlyPost(tempDir, { findings, fixed = FIX, runChildOptions = {}, reviewedRead = true, ledgerPath, focus }) {
+  const extraArgs = [];
+  if (focus) {
+    extraArgs.push("--operator-focus-file", path.join(tempDir, "focus.json"));
+    await writeFile(extraArgs[1], JSON.stringify({ items: focus }), "utf8");
+  }
+  const planDir = path.join(repoRoot, "tmp", "gate-fixer");
+  await rm(planDir, { recursive: true, force: true });
+  await writeFixerDelivery(repoRoot, { repo: "owner/repo", pr: 17, reviewed: A, fixed, actList: findings });
+  const cleanup = reviewedRead ? await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY) : async () => {};
+  try {
+    return await post(tempDir, { findings, converged: { fixerCommit: FIX }, runChildOptions, ledgerPath, extraArgs });
+  } finally {
+    await cleanup();
+    await rm(planDir, { recursive: true, force: true });
+  }
+}
+
+test("low-only: the post updates the comment at A to clean with the Converged line naming F", async () => {
+  await withTempDir(async (tempDir) => {
+    const { result, body, error } = await lowOnlyPost(tempDir, { findings: [finding("low", 1), finding("nit", 2)] });
+    assert.equal(error, undefined);
+    assert.equal(result.action, "updated");
+    assert.match(body, /\*\*Verdict:\*\* clean/);
+    assert.ok(body.includes("**Converged:** fixer") && body.includes(FIX), body);
+  }, { prefix: "dev-loops-lowonly-post-" });
+});
+
+test("low-only: a medium the coordinator declined on its thread is not accepted", async () => {
+  await withTempDir(async (tempDir) => {
+    const medium = finding("medium", 2);
+    const threadNodes = [{ id: "PRRT_d", isResolved: true, isOutdated: false, path: "f2.mjs", line: 2, comments: { nodes: [
+      { id: "PRRC_d1", databaseId: 8001, authorAssociation: "OWNER", body:buildFindingMarker({ fp: fingerprintFinding(medium), severity: "medium", angle: "correctness", round: 1 }), author: { login: "gate-bot", __typename: "Bot" } },
+      { id: "PRRC_d2", databaseId: 8002, authorAssociation: "OWNER",body: "Not changed: does not reproduce.", createdAt: "2026-10-21T00:00:00.000Z", author: { login: "gate-bot", __typename: "Bot" } },
+    ] } }];
+    // The canonical ledger: its loggedAt dates the round the decline reply must follow.
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-17");
+    await mkdir(dir, { recursive: true });
+    try {
+      const { body, error } = await lowOnlyPost(tempDir, { findings: [finding("low", 1), medium], runChildOptions: { threadNodes }, ledgerPath: path.join(dir, `draft_gate-${A}.json`) });
+      assert.equal(error, undefined);
+      assert.match(body, /\*\*Verdict:\*\* clean/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, { prefix: "dev-loops-lowonly-declined-" });
+});
+
+for (const [label, opts, refusal, recovery] of [
+  ["an accepted finding above low", { findings: [finding("low", 1), finding("medium", 2)] }, /^above_low:/, /next draft_gate round/],
+  ["no delivered fix", { findings: [finding("low", 1)], fixed: null }, /^no_delivered_fix:/, /next draft_gate round/],
+  ["an accepted PR-body finding with an unchanged body", { findings: [finding("low", 1), bodyFinding("low", 2)] }, /^body_unchanged:/, /edit the PR body/],
+  ["a posted blocked verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "blocked") } }, /needs a posted findings_present/, /follow its `nextAction`/],
+  ["a posted clean verdict", { findings: [finding("low", 1)], runChildOptions: { body: existingBody().replace("findings_present", "clean") } }, /needs a posted findings_present/, /follow its `nextAction`/],
+  ["a finding above low beside a focus file", { findings: [finding("medium", 2)], focus: [{ fingerprint: "f".repeat(16), decision: "defer" }] }, /^above_low:/, /--operator-focus-file .*focus\.json.*next draft_gate round/],
+  ["an accepted PR-body finding with an unrecorded reviewed body", { findings: [finding("low", 1), bodyFinding("low", 2)], reviewedRead: false }, /^body_read_unrecorded:/, /next draft_gate round/],
+]) {
+  test(`low-only: ${label} refuses with a recovery and posts nothing`, async () => {
+    await withTempDir(async (tempDir) => {
+      const out = await lowOnlyPost(tempDir, opts);
+      assert.match(out.error ?? "", refusal);
+      assert.match(out.recovery ?? "", recovery);
+      assert.deepEqual(out.puts, []);
+    }, { prefix: "dev-loops-lowonly-refuse-" });
+  });
+}

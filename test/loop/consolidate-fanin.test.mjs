@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rm,symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm,symlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -635,6 +635,21 @@ test("consolidateGateFanin keeps today's behavior when the context holds no veri
     await consolidateGateFanin(options);
     assert.deepEqual(JSON.parse(await readFile(ledgerOut, "utf8")).verifiedItems, ["AC9", "Checked label", "ac:11", "Open label"]);
     await consolidateGateFanin({ ...options, pr: 43 });
+  });
+});
+
+test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 before it writes any output", async () => {
+  await withFindingsDir({ "correctness.json": { angle: "correctness", verdict: "clean", findings: [], headSha: VERIFIED_HEAD } }, async (dir) => {
+    const out = path.join(dir, "out", "findings.json");
+    const ledgerOut = path.join(dir, "out", "ledger.json");
+    const { code, stderr } = await runNode(
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      ["--findings-dir", dir, "--gate", "review", "--head-sha", VERIFIED_HEAD, "--repo", "owner/repo", "--pr", "45", "--tmp-root", path.join(dir, "tmp"), "--out", out, "--ledger-out", ledgerOut, "--jq", "{a:.b}"],
+    );
+    assert.equal(code, 2, stderr);
+    assert.match(stderr, /--jq \(BASE-JQ-OUTPUT-GUARANTEE\)/);
+    assert.equal(existsSync(out), false);
+    assert.equal(existsSync(ledgerOut), false);
   });
 });
 
@@ -1289,10 +1304,10 @@ function matchingEmitPlan() {
 async function writeEmitPlanReceipt(receiptTmpRoot, unit = matchingEmitPlan().units[0], receipt = unit) {
   const { workOrderRef, workOrderDigest, executionIdentity } = receipt;
   const pulledAt = new Date(Date.now() - 60_000);
-  const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
   // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
   await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
-  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef, unit.executionIdentity);
   await writeJson(templatePath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
   // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await utimes(receiptPath, pulledAt, pulledAt);
@@ -1394,9 +1409,9 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
 test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
   const unit = matchingEmitPlan().units[0];
   for (const [mutate, reason] of [
-    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef)), /template_receipt_missing/],
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/],
     [async (planDir) => {
-      const file = templateReceiptPath(planDir, unit.workOrderRef);
+      const file = templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity);
       await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
     }, /template_receipt_mismatch/],
   ]) {
@@ -4890,7 +4905,7 @@ async function assertWriterAccepts({ root, base, ledgerOut }, expectedReviewers)
   assert.equal(JSON.stringify(ledger.provenance).includes('"group":null'), false);
   const written = await writeGateFindingsLog({
     repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-    findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
+    findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
   }, { repoRoot: root });
   assert.equal(written.ok, true);
   assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
@@ -5010,9 +5025,10 @@ test("#2526: zero-unit carried-only derived provenance (full identity) is accept
     assert.deepEqual(ledger.provenance.perAngle.map((e) => [e.angle, e.reviewer, e.model, e.dispatchId]), planEntries.map((e) => [e.angle, "rev-x", "m1", "d1"]));
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, emitPlan: planPath, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 
@@ -5110,9 +5126,10 @@ test("#2526: a declared carried angle with a prior-head clean artifact derives c
     assert.deepEqual(ledger.provenance.perAngle, [{ angle: "coverage", reviewer: "rev-x", carriedFromHead: PRIOR_HEAD, carriedVerdict: "clean" }]);
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-      findingsFile: ledgerOut, emitPlan: planPath, tmpRoot: path.join(root, "ledgers"),
+      findingsFile: ledgerOut, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
     }, { repoRoot: root });
     assert.equal(written.ok, true);
+    assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
   });
 });
 
@@ -5178,7 +5195,7 @@ test("write-gate-findings-log refuses a changed or missing angle artifact, names
       await mutate(path.join(base.findingsDir, "coverage.json"));
       const tmpRoot = path.join(root, "ledgers");
       await assert.rejects(
-        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot, contextTmpRoot: root }, { repoRoot: root }),
+        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, tmpRoot, contextTmpRoot: root }, { repoRoot: root }),
         (err) => new RegExp(`coverage \\(${state}`).test(err.message) && /GATE-EXEC-ROUND-RETIREMENT/.test(err.message) && /emit-fanout-dispatch\.mjs --repo owner\/repo --pr 42 --gate draft_gate/.test(err.recovery),
       );
       assert.equal(existsSync(path.resolve(root, buildLogPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, tmpRoot }))), false);
@@ -5187,7 +5204,7 @@ test("write-gate-findings-log refuses a changed or missing angle artifact, names
 });
 
 const writeLogFrom = (root, base, findingsFile) => writeGateFindingsLog(
-  { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root }, { repoRoot: root });
+  { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root }, { repoRoot: root });
 
 test("the written findings log carries the artifact digests fan-in recorded", async () => {
   await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base, ledgerOut }) => {
@@ -5278,3 +5295,19 @@ test("a blocked artifact and a declared-carried angle need no execution stamp", 
   });
 });
 
+
+test("the toolchain_root_mismatch refusal names its rerun as recovery", async () => {
+  await withTempDir(async (dir) => {
+    await mkdir(path.join(dir, "scripts"), { recursive: true });
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
+    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url));
+    // The absolute-script launcher form keeps the cwd, so relative argv paths still resolve.
+    const real = await realpath(dir);
+    for (const root of [dir, "."]) {
+      const run = await runNode(script, ["--findings-dir", dir, "--repo-root", root], { cwd: dir });
+      assert.equal(run.code, 1, run.stderr);
+      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mjs");
+      assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
+    }
+  });
+});

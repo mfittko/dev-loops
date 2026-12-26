@@ -16,7 +16,9 @@ import { detectCopilotSessionActivity } from "./detect-copilot-session-activity.
 import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
-import { isClaudeHarness, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { ghJson } from "@dev-loops/core/github/gh";
+import { spawnWatch } from "./watch-initial-copilot-pr.mjs";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";
 import { parseArgs } from "node:util";
@@ -45,7 +47,7 @@ Output (stdout, JSON):
     "watchTimeoutPolicy"?: { "classification": "...", "minimumTimeoutMs": N, "defaultTimeoutMs": N },
     "contractTrace"?: { ... },
     "sessionActivity"?: { ... },
-    "watchStatus"?: "changed"|"timeout"|"idle", "watch"?: { ... },
+    "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... },
     "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done",
     "cycleDisposition": "pending"|"needs_followup"|"terminal",
     "roundCapCleanEligible": true|false,
@@ -77,21 +79,7 @@ function rejectRemovedFlag(token) {
   );
 }
 async function fetchPrHeadBranch({ repo, pr }, { env, ghCommand, runChild = defaultRunChild }) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefName"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
-  }
+  const payload = await ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName"], { env, ghCommand, runChild });
   if (typeof payload.headRefName !== "string" || payload.headRefName.trim().length === 0) {
     throw new Error("Missing required PR facts: headRefName");
   }
@@ -99,58 +87,12 @@ async function fetchPrHeadBranch({ repo, pr }, { env, ghCommand, runChild = defa
 }
 export async function watchWorkflowRun(
   { repo, runId, timeoutMs = null },
-  {
-    env,
-    ghCommand,
-    spawnImpl = spawnRecorded,
-    setTimeoutImpl = setTimeout,
-    clearTimeoutImpl = clearTimeout,
-  },
+  deps,
 ) {
+  const { env, ghCommand } = deps;
   // No await for an attested stub: spawn must stay synchronous with the call.
   if (ghCommand === "gh" && !isUnpaced(env)) await takeGhSlot({ env });
-  return new Promise((resolve, reject) => {
-    const child = spawnImpl(
-      ghCommand,
-      ["run", "watch", String(runId), "--repo", repo],
-      { env, stdio: ["ignore", "ignore", "pipe"] },
-    );
-    let stderr = "";
-    let timedOut = false;
-    let spawnError = null;
-    let timeoutId = null;
-    child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-    if (Number.isInteger(timeoutMs) && timeoutMs >= 0) {
-      timeoutId = setTimeoutImpl(() => {
-        timedOut = true;
-        child.kill("SIGTERM");
-      }, timeoutMs);
-    }
-    child.on("error", (error) => {
-      spawnError = error;
-    });
-    child.on("close", (code) => {
-      if (timeoutId !== null) {
-        clearTimeoutImpl(timeoutId);
-      }
-      if (timedOut) {
-        resolve({ status: "timed_out" });
-        return;
-      }
-      if (spawnError !== null) {
-        reject(spawnError);
-        return;
-      }
-      if (code !== 0) {
-        const detail = stderr.trim() || `exit code ${code}`;
-        reject(new Error(`gh command failed: ${detail}`));
-        return;
-      }
-      resolve({ status: "completed" });
-    });
-  });
+  return spawnWatch({ repo, runId, timeoutMs }, deps);
 }
 function determineWatchTimeout(defaultTimeoutMs) {
   return enforceExternalHealthyWaitTimeout({
@@ -586,7 +528,7 @@ export async function runWatchCycle(
     : null;
   // Sourced from the existing run-context harness-detection seam, not a new
   // per-harness branch in this loop.
-  const harness = isClaudeHarness(env) ? "claude" : "pi";
+  const harness = resolveRuntimeHarness(env);
   const result = {
     ok: true,
     handoffAction: handoff.action,
@@ -759,7 +701,10 @@ export async function runWatchCycle(
   // (Copilot review finding). The pre-watch exclusivity gate above is the
   // only enforcement boundary on this path; AC 3 (current-head-validated
   // post-watch transition) is CI-only.
-  result.cycleDisposition = watch.status === "changed" ? "needs_followup" : "pending";
+  // no_review_pending is a followup disposition like "changed", not a quiet
+  // "keep waiting" outcome: no further poll can turn up a Copilot review, so
+  // the caller must re-detect and act rather than re-enter the watch.
+  result.cycleDisposition = watch.status === "changed" || watch.status === "no_review_pending" ? "needs_followup" : "pending";
   result.terminal = false;
   result.contractTrace = buildWatchCycleContractTrace({
     handoff,

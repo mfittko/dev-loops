@@ -15,7 +15,7 @@ import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mjs";
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { normalizeCheckBucket } from "./ready-for-review.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
 Optional/manual recovery tool for an already non-draft PR when you want to
@@ -33,6 +33,13 @@ write-findings-log\`, then \`dev-loops pr ready-for-review\` (or \`dev-loops pr
 restore-ready\` if CI is blocking) — instead of reconciling.
 Fail-closed guards:
   - Refuses to reconcile if any draft_gate evidence already exists on the PR.
+  - Refuses ("reviews read failed") and writes nothing when the PR reviews cannot
+    be read. Recovery: rerun the command once the reviews read succeeds.
+  - Refuses ("Viewer lookup failed") and writes nothing when a comment or review
+    needs the viewer lookup and \`gh api user\` fails. Recovery: make
+    \`gh api user\` return the login that posts gate verdicts (check it with
+    \`gh auth status\`; an installation token such as GITHUB_TOKEN cannot read
+    it), then rerun the command.
   - Requires CI to be green on the current head SHA before posting the
     reconciling gate comment unless config disables \`gates.draft.requireCi\`.
   - Refuses when the PR does not qualify for the light-mode inline carve-out
@@ -56,6 +63,7 @@ Output (stdout, JSON):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  { "ok": false, "error": "...", "recovery": "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR was reconciled and gate evidence posted
@@ -191,11 +199,17 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
   const draftGateConfig = resolveGateConfig(config, "draft");
   const initialEvidence = await detectCheckpointEvidence(
     { repo: options.repo, pr: options.pr },
-    { env, ghCommand, runChild, cwd: repoRoot }
+    { env, ghCommand, runChild, cwd: repoRoot, requireViewer: true }
   );
   const headSha = initialEvidence.currentHeadSha;
   if (!headSha) {
     throw new Error(`Could not resolve current head SHA for PR #${options.pr}`);
+  }
+  if (initialEvidence.reviewsReadFailed === true) {
+    throw Object.assign(
+      new Error(`PR #${options.pr} reviews read failed, so existing draft_gate evidence is unknown. Refusing to write.`),
+      { recovery: `rerun dev-loops-run scripts/github/reconcile-draft-gate.mjs --repo ${options.repo} --pr ${options.pr} once the PR reviews can be read` },
+    );
   }
   if (initialEvidence.draftGate?.visible) {
     throw new Error(
@@ -281,6 +295,11 @@ async function main() {
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   try {

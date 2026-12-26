@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-02
+Accepted — 2026-11-02 ([PR 3001](https://github.com/mfittko/dev-loops/pull/3001))
 
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the `emit-fixer-work-order.mjs` refusal for resolved threads is deleted, and `GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE` has `enforcement: agent`.
 

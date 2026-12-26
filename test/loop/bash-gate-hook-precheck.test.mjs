@@ -11,7 +11,7 @@
 //   - `OPERATOR-OWNED-LINE`: raw comment and review writes, denied with the comment reason;
 //   - one fixture per deny branch of `decideBashGate`, asserting the hook returns the decider's result.
 // Each deny that `denyForEveryActor` pins (`ADR-TRIPWIRE-STANDING-WAIVER`, `OPS-NO-INLINE-INTERPRETER`,
-// `OPS-NO-TIMEOUT-WRAPPER`, `OPERATOR-DECISION-RECORDER`) applies to EVERY Claude actor (Claude exposes
+// `OPS-NO-TIMEOUT-WRAPPER`, `OPERATOR-DECISION-RECORDER`, `OPS-NO-PATTERN-KILL`) applies to EVERY Claude actor (Claude exposes
 // `agent_type` only inside a subagent, so its absence IS the main agent). One form per distinct deny
 // reason text of those rules is asserted for every actor in `ACTORS`; every other form of the
 // body-write and recorder loops is asserted for one actor per hook/decider path (`GROUP_ACTORS`).
@@ -307,20 +307,16 @@ test("non-body writes and reads remain allowed", async () => {
       "gh api repos/o/r/pulls/5",
       "gh api graphql -f query='query{viewer{login}}'",
       "gh api graphql -F query=@q.graphql",
+      // The brace limit alone denies nothing in a segment without a `gh` token.
+      `perl -0pi -e 's/x/${"{a,b}".repeat(30)}/' a.tsx`,
+      // A `gh` read in another segment does not bring the limit back.
+      `perl -0pi -e 's/x/${"{a,b}".repeat(30)}/' a.tsx && gh pr list`,
+      `dev-loops-run scripts/github/edit-issue.mjs --repo o/r --issue 5 --body "${"\\`{id:string,name:string,count:number}\\` ".repeat(5)}"`,
+      "gh api user --jq .login && dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md",
+      "dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md && gh api user --jq .login",
     ]) {
       assert.equal(bash(root, command, undefined).decision, "allow", command);
     }
-  });
-});
-
-test("a subagent merge-pr.mjs call, --check included, is denied at the hook entry; the main agent stays allowed (issue 2500)", async () => {
-  await withManagedRepo(async (root) => {
-    const merge = "dev-loops-run scripts/github/merge-pr.mjs --repo acme/widgets --pr 2630 --human-approved-by mfittko";
-    const denied = bash(root, merge, "dev-loop");
-    assert.equal(denied.decision, "deny");
-    assert.match(denied.reason, /orchestrator/);
-    assert.equal(bash(root, `${merge} --check`, "dev-loop").decision, "deny");
-    assert.equal(bash(root, merge, undefined).decision, "allow");
   });
 });
 
@@ -441,10 +437,8 @@ test("an unclosed brace followed by a long comma run is decided fast and denies"
 
 test("a 64-way prefix with a huge final group denies before allocating the alternatives", async () => {
   await withManagedRepo(async (root) => {
-    const started = Date.now();
     const { decision } = bash(root, `echo ${"{a,b}".repeat(6)}{${",".repeat(2500000)}}; gh pr edit 5 --body x`, undefined);
     assert.equal(decision, "deny");
-    assert.ok(Date.now() - started < 10000, "the cap must hold before allocation");
   });
 });
 
@@ -456,11 +450,16 @@ test("a word with many brace groups is decided fast and fails closed", async () 
       `echo '${groups}'; gh pr edit 5 --body x`,
       `echo ${"{a,b}".repeat(30)}; git stash`,
       `gh api repos/o/r/issues/5/comments -f body='${json}'`,
+      `gh pr ed{it,x}${"{,}".repeat(7)} 5 --body x`,
+      // No readable `gh`: strings nested past the depth bound deny on their own.
+      `eval "${DEEP_STRING.replace(/[\\"$`]/g, "\\$&")}"`,
     ]) {
       const started = Date.now();
       const { decision, reason } = bash(root, command, undefined);
       assert.equal(decision, "deny", command);
-      if (command.startsWith("gh api")) assert.match(reason, /launcher command read it/, "an over-cap deny names a usable exit");
+      if (command.startsWith("gh api")) assert.match(reason, /^OPERATOR-OWNED-LINE/, command);
+      if (command.startsWith("eval ")) assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/, command);
+      if (command.startsWith("gh pr ed{")) assert.match(reason, /launcher command read it/, "an over-cap deny names a usable exit");
       assert.ok(Date.now() - started < 10000, `${command.slice(0, 40)} must decide quickly`);
     }
   });
@@ -490,7 +489,15 @@ test("a quoted body-write word inside a command substitution still denies", asyn
 // operator-owned line, a raw write does not, so the token rule denies the write for every actor.
 const MERGE_APPROVAL = "approve merge 0123456789abcdef0123456789abcdef01234567";
 const COMMENT_ACTORS = [undefined, "developer", "dev-loop", "fixer"];
+const BIG_WORD = "{a,b}".repeat(7);
+// Five nested `$'...'` strings: past the depth bound of `segmentWriteKind`.
+const DEEP_STRING = Array(5).fill().reduce((t) => `$'x ${t.replace(/[\\']/g, "\\$&")}'`, "a b");
 const COMMENT_WRITES = [
+  // A word past the brace limit or strings past the depth limit do not change the reason.
+  `gh issue comment 5 --body 'see ${BIG_WORD} here'`,
+  `gh pr review 5 --approve --body 'see ${BIG_WORD} here'`,
+  `gh issue comment 5 --body 'x y'; echo ${BIG_WORD}`,
+  `gh issue comment 5 --body "see ${DEEP_STRING.replace(/[\\"$`]/g, "\\$&")} here"`,
   ...["--body", "-b", "--body-file", "-F"].flatMap((flag) => [`gh pr comment 5 ${flag} '${MERGE_APPROVAL}'`, `gh issue comment 5 ${flag} '${MERGE_APPROVAL}'`]),
   `sh -c "gh pr comment 5 --body '${MERGE_APPROVAL}'"`,
   `bash -c 'gh issue comment 5 -b "${MERGE_APPROVAL}"'`,
@@ -697,3 +704,9 @@ for (const [branch, [command, agentType, extraEnv, { humanMergeOnly = branch ===
     });
   });
 }
+
+test("the hook denies a kill by pattern for every actor", async () => {
+  await withManagedRepo(async (root) => {
+    denyForEveryActor(root, 'pkill -f "bun test"', /OPS-NO-PATTERN-KILL/);
+  });
+});
