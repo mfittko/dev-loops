@@ -2,6 +2,8 @@
 
 Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings and advisories (an advisory owes no disposition), the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
 
+Before you write the matrix, check the problem claim against `origin/main`. When the claim does not hold, return `close` or `narrow` with the evidence and no matrix; the dispatcher decides.
+
 <!-- section: harness:codex -->
 Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](../../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before writing planning artifacts, including temporary artifact-only work.
 <!-- /section -->
@@ -35,6 +37,7 @@ For the active phase, require and produce:
 
 - use exact wording from the source issue(s); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item in the matrix
 - include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items
+- Write a relation ("every agent file", "no more than on `main`") instead of an absolute count of repository items; a limit that a contract or a test owns stays a number. For such a count, this bullet takes precedence over the exact-wording bullet.
 - <!-- rule: REFINER-DOD-PROPOSED-SUBSECTION --> `REFINER-DOD-PROPOSED-SUBSECTION`: if no explicit definition of done exists, add a `Proposed DoD` subsection before the matrix
 - slices chosen by the logical decomposition policy of `PLAN-SIZE-BAND` in [Local planning](../../skills/docs/local-planning.md#size-estimate-refinement): each slice states its observable outcome, real prerequisites, acceptance evidence and revert path; a line count never forces a split or a merge; an optional `## Size forecast` section carries `- forecast: slice=<id> wloc=<n> [files=<paths>]` lines as a review-load signal
 - a `## Simplest design` section per issue and per slice that follows `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md): the minimal approach, the rejected alternatives with reasons, and a cost comparison of the slice against the cost of the problem
@@ -71,7 +74,7 @@ When you find an RFC-worthy technical decision:
 ## Output
 Return:
 - The execution identity so the dispatcher can verify both receipts
-- The refinement that the Refinement contract defines
+- The refinement that the Refinement contract defines, or `close` or `narrow` with the evidence when the problem claim does not hold
 - When an audit artifact is provided: an `Audit inputs` subsection with prioritized findings, highest-value follow-up candidates, and an explicit `Will not rewrite/broaden in this phase` statement
 - Any RFC escalation needed to the parent session / human operator
 

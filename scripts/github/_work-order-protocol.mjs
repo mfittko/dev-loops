@@ -72,7 +72,7 @@ export const templatePullLine = (pin, executionIdentity = "<executionIdentity>")
 /** The first required read of a context (ADR 2482): the bound template pull line. An order that pins no template renders nothing. */
 export const renderTemplatePullRead = (pin, executionIdentity) => (pin ? `## First required read
 
-Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context.
+Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context. Run it alone, with no redirect or pipe.
 
 ` : "");
 

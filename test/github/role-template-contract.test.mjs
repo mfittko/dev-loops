@@ -142,7 +142,7 @@ for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
-  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template/g)];
+  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template it prints together with this context\. Run it alone, with no redirect or pipe\./g)];
   assert.equal(lines.length, 1, "the context names its bound template pull line once");
   return lines[0][1];
 };
@@ -525,7 +525,7 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
     const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
     assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
     assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);
-    assert.equal(printed.includes('--ci-file "$F/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
+    assert.equal(printed.includes('--ci-file "<F>/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
   }
   assert.throws(() => assertPinnedKeys({ role: "gate-coordinator", path: path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), keys: ["gate:bogus"] }), { refusal: "role_template_key_unknown" });
 });
