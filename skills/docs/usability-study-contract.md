@@ -16,7 +16,7 @@ A stopped run also leaves a worktree. It needs the same teardown.
 
 ## Drive
 
-The library `scripts/loop/usability-driver.mjs` exports `openUsabilityTester`. Before a browser opens, it checks that the start URL has the origin of the provisioned ready URL. A mismatch stops the drive and names the provisioned URL as the recovery. Redirects that the app starts are allowed.
+The library `scripts/loop/usability-driver.mjs` exports `openUsabilityTester`. Before a browser opens, it checks that the start URL has the origin of the provisioned ready URL. A mismatch stops the drive and names the provisioned URL as the recovery. Redirects that the app starts are allowed. `login()` stops when `uiReview.login.loginUrl` does not have the origin of the provisioned ready URL. A login page on that origin may redirect to another origin.
 
 Each tester has a persistent WebKit profile in `<worktree>/tmp/usability-profile`. A storage preflight writes and reads a 5 MiB IndexedDB Blob. A refused write or a full quota stops the drive with a clear message.
 
