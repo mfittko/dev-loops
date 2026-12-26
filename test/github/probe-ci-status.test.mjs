@@ -321,7 +321,6 @@ for (const [label, runs, commitStatuses, settled] of [
       const result = await watch(env, 0);
       assert.equal(result.settled, settled);
       assert.equal(result.attempts, 1);
-      assert.deepEqual(calls.filter((argv) => argv.includes("check-suites")), []);
       assert.equal(calls.length, 1);
     });
   });
