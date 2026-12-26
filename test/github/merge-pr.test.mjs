@@ -553,11 +553,66 @@ test("a config load/validation error fails closed (cannot verify humanMergeOnly 
 function baseConfigRuntime(baseConfig, overrides) {
   const made = makeRuntime(overrides);
   const refs = [];
-  made.runtime.readDevloopsSource = (_root, ref) => { refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
+  // The stable-release detection reads root files through the same reader, at the head too.
+  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => { if (file.includes("dev")) refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
   const headConfig = { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } };
   made.runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : headConfig, errors: [] });
   return { ...made, refs };
 }
+
+// Root files per ref: `origin/main` is the base, any other ref is the head. A missing key is an absent file.
+function releaseRuntime(base, head) {
+  const made = makeRuntime();
+  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => ({ ok: true, raw: (ref === "origin/main" ? base : head)[file] ?? null, path: file });
+  return made;
+}
+const rootFiles = (version, entries = "- a") => ({ "package.json": JSON.stringify({ version }), "CHANGELOG.md": `# Changelog\n\n## 1.3.0\n\n${entries}\n` });
+const checkOf = async (runtime, argv = ["--standing-authorization"]) => {
+  const stdout = captureStream();
+  assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", ...argv], { ...runtime, stdout }), 0);
+  return JSON.parse(stdout.get());
+};
+
+for (const [name, base, head, mergeClass] of [
+  ["a prerelease to stable version bump", rootFiles("1.4.0-pre.2"), rootFiles("1.4.0"), "escalated"],
+  ["new entries under an unchanged stable version", rootFiles("1.3.0"), rootFiles("1.3.0", "- a\n- b"), "escalated"],
+  ["a stable to prerelease bump", rootFiles("1.3.0"), rootFiles("1.4.0-pre.1"), "drain"],
+  ["a changes/ fragment alone", rootFiles("1.3.0"), { ...rootFiles("1.3.0"), "changes/x.md": "- x" }, "drain"],
+  ["no root package.json", { "CHANGELOG.md": "## 1.3.0\n\n- a\n" }, { "CHANGELOG.md": "## 1.3.0\n\n- b\n" }, "drain"],
+  ["no root CHANGELOG.md", { "package.json": '{"version":"1.3.0"}' }, { "package.json": '{"version":"1.3.0"}' }, "drain"],
+  ["a package.json without a version", { "package.json": "{}" }, { "package.json": "{}" }, "drain"],
+  ["invalid package.json JSON", rootFiles("1.3.0"), { ...rootFiles("1.3.0"), "package.json": "{" }, "escalated"],
+]) {
+  test(`without --stable-release, ${name} gives merge class ${mergeClass}`, async () => {
+    const result = await checkOf(releaseRuntime(base, head).runtime);
+    assert.equal(result.mergeClass, mergeClass);
+    // A standing authorization satisfies the drain class only.
+    assert.equal(result.failures.some((f) => f.precondition === "merge_approval"), mergeClass === "escalated");
+  });
+}
+
+test("a failed root file read raises the merge class to escalated", async () => {
+  const { runtime } = makeRuntime();
+  runtime.readDevloopsSource = (_root, _ref, file) => (file === "CHANGELOG.md" ? { ok: false } : { ok: true, raw: null, path: ".devloops" });
+  assert.equal((await checkOf(runtime)).mergeClass, "escalated");
+});
+
+test("--stable-release alone still gives merge class escalated", async () => {
+  const { runtime } = releaseRuntime({}, {});
+  assert.equal((await checkOf(runtime, ["--standing-authorization", "--stable-release"])).mergeClass, "escalated");
+});
+
+test("a PR that is only behind its base fails base_not_integrated alone, in --check and before a merge", async () => {
+  const behind = () => {
+    const made = makeRuntime({ prView: { mergeStateStatus: "BEHIND", body: "b" } });
+    made.runtime.isAncestor = () => false;
+    return made;
+  };
+  assert.deepEqual((await checkOf(behind().runtime)).failures.map((f) => f.precondition), ["base_not_integrated"]);
+  const { runtime, calls } = behind();
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
 
 test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 still needs the Copilot review", async () => {
   const { runtime, refs } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
@@ -604,8 +659,8 @@ test("merge reads the base defaults layer, so a disk maxCopilotRounds 0 still ne
     await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n");
     const { runtime } = makeRuntime({ detectorInternalOnly: false });
     runtime.loadConfig = (options) => loadDevLoopConfig({ ...options, repoRoot: dir });
-    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults file.
-    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults"
+    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults or root release file.
+    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName !== undefined
       ? { ok: true, raw: null, path: baseName }
       : { ok: true, raw: "version: 1\nautonomy:\n  humanMergeOnly: false\n", path: ".devloops.yaml" });
     let threw = null;

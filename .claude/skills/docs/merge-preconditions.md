@@ -73,7 +73,7 @@ CLOSED** naming the conflicted paths; resolve those by hand.
 <!-- rule: MERGE-PRECOND-REQUIRED -->
 Before merge, ALL of the following MUST hold:
 
-1. ✅ Conflict-free with base (`mergeable: MERGEABLE`; not `CONFLICTING`/`DIRTY`/`BEHIND`/`UNKNOWN`)
+1. ✅ Conflict-free with base (`mergeable: MERGEABLE`; not `CONFLICTING`/`DIRTY`/`UNKNOWN`; a head that is only behind its base fails item 13)
 2. ✅ CI green (`success`) on current head. The bounded zero-suite `crediblyGreen`
    exception never substitutes for this: `evaluatePrGateCoordination` fails it closed
    identically to a real CI failure at the pre-approval and final-approval boundaries
@@ -150,7 +150,7 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   orchestrator passes `--standing-authorization` only for a recorded standing authorization.
   During a drain the orchestrator merges one eligible PR at a time and reruns `--check` after each merge against the updated base before proceeding.
   Absent that flag, a drain merge also requires a fresh operator approval. A
-  **stable-release** (`--stable-release`), **size-escalated** (`gates.size` outcome
+  **stable-release** (detected, or `--stable-release`), **size-escalated** (`gates.size` outcome
   `escalate`/`block`), or **T1-touching** merge is escalated: a standing
   authorization does NOT satisfy it — a fresh per-merge operator approval is required.
   Under signed Claude enforcement, escalations require a signed Claude ask under `MERGE-ASK-APPROVAL` for comment approval. All independent checks still apply, including size approval when required.
@@ -183,7 +183,11 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   it (operator decision, 2026-10-09). The ask hook is also a writer: it posts the marker from an exact `Yes` to the Copilot disposition question (ADR 3300).
 - **Stable-release safety.** The wrapper only merges the PR to its base. It NEVER tags
   or publishes and does NOT satisfy the operator-owned stable-release approval gate;
-  `--stable-release` only raises the approval requirement.
+  a stable release only raises the approval requirement. The wrapper detects one without
+  the flag when, between `origin/<base>` and the head, the root `package.json` version
+  changes to one without a prerelease suffix, or the `CHANGELOG.md` section of such a
+  version changes. A failed read or parse of either file also raises the class; an absent
+  file does not.
 - Raw `gh pr merge` is forbidden — see `RAW-GH-PR-MERGE-BYPASS` in
   [Anti-patterns](anti-patterns.md).
 
