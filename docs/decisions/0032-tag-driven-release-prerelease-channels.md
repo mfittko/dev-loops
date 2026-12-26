@@ -4,6 +4,8 @@
 
 Accepted — 2026-07-14 ([PR 1347](https://github.com/mfittko/dev-loops/pull/1347))
 
+Amended by [4558](./4558-gh-wire-release-tag-and-approval.md): `@dev-loops/gh-wire` releases from `gh-wire-v*` tags through its own workflow, and its prereleases may also ship from `integration/v2`.
+
 ## Context
 
 Releasing needed to be reproducible from a single operator action, without hand-built GitHub Releases or manual npm publishes; the automated tag-to-Release flow landed via [issue 996](https://github.com/mfittko/dev-loops/issues/996) ([PR 997](https://github.com/mfittko/dev-loops/pull/997), commit `d29bad52`). The first cut relied on event chaining — `on: release` triggering the npm publish — which silently skipped publishing because a `GITHUB_TOKEN`-created Release never emits the `release` event; [issue 1187](https://github.com/mfittko/dev-loops/issues/1187) ([PR 1188](https://github.com/mfittko/dev-loops/pull/1188), commit `8cda46da`) replaced it with an explicit `workflow_dispatch`. The pipeline was also stable-only: `npm publish` defaulted to the `latest` dist-tag and every Release was marked `--latest`, so a `v1.0.0-rc.N` tag would have hijacked the default install — the opposite of an opt-in release candidate. The 1.0 approach (rc soak with consumers before a stable tag) made a safe prerelease channel a prerequisite, delivered via [issue 1346](https://github.com/mfittko/dev-loops/issues/1346) ([PR 1347](https://github.com/mfittko/dev-loops/pull/1347), commit `ae5c20a0`). The resulting flow is documented in `skills/docs/release-runbook.md`.

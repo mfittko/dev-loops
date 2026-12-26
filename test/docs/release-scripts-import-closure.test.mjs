@@ -26,8 +26,9 @@ import { test } from "bun:test";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RELEASE_DIR = path.join(REPO_ROOT, "scripts", "release");
 
-// The four release scripts release.yml / npm-publish.yml invoke with bare node.
+// The release scripts the release workflows invoke with bare node.
 const RELEASE_ENTRIES = [
+  "assert-gh-wire-release.mjs",
   "verify-release-approval.mjs",
   "assert-core-dependency-version.mjs",
   "extract-changelog-section.mjs",

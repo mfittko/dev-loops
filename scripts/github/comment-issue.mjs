@@ -52,7 +52,7 @@ the runtime environment in the order Claude Code, Codex, Pi, or \`*Posted throug
 evidence. The variables are inherited: a Pi or Codex session started from a Claude Code shell is named
 Claude Code, and a Pi session started from a Codex shell is named Codex. The line is no proof of identity
 and no approval, and a comment without it proves nothing about its author. Do not add your own signature line.
-Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
+Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release [gh-wire] v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
 Ownership: a grill results comment on an issue assigned to another human (also co-assigned with you) is

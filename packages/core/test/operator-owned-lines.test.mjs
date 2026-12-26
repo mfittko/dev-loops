@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { OPERATOR_OWNED_LINES, findOperatorOwnedLineRefusal } from "../src/github/operator-owned-lines.mjs";
+import { OPERATOR_OWNED_LINES, findOperatorOwnedLineRefusal, wrapOperatorOwnedPhrases } from "../src/github/operator-owned-lines.mjs";
 import { guardCommentBodyNoIssuePrIds } from "../src/github/comment-id-guard.mjs";
 import { parseCopilotBodyDispositionMarker } from "../src/github/copilot-body-disposition-marker.mjs";
 import { verifyFreshHumanApproval } from "../src/loop/merge-approval.mjs";
@@ -144,6 +144,18 @@ test("operator marker: refused after a fix marker, refused for every match, fix 
   for (const body of [`\`\`\`\n${operatorMarker()}\n\`\`\``, `inline \`${operatorMarker()}\``, `> ${operatorMarker()}`]) {
     assert.equal(findOperatorOwnedLineRefusal(body), null, body);
   }
+});
+
+test("approve-release covers the gh-wire approval text for the refusal and the wrap", () => {
+  const body = "approve release gh-wire v1.2.3";
+  for (const text of [body, "Looks good.\n\napprove release gh-wire v1.2.3\n", "approve `x` release gh-wire v1.2.3"]) {
+    assert.match(findOperatorOwnedLineRefusal(text), /OPERATOR-OWNED-LINE: .*gh-wire/, text);
+    assert.equal(findOperatorOwnedLineRefusal(wrapOperatorOwnedPhrases(text)), null, text);
+  }
+  const state = resolveApprovalState({ version: "1.2.3", packageName: "gh-wire", operator: "op", releaseRef: "2026-01-01T00:00:00Z", comments: [{ author: "op", body, createdAt: "2026-02-01T00:00:00Z" }] });
+  assert.equal(state.approved, true);
+  assert.throws(() => guardCommentBodyNoIssuePrIds(body, { standingAuthorization: true }), /OPERATOR-OWNED-LINE/);
+  assert.equal(findOperatorOwnedLineRefusal("`approve release gh-wire v1.2.3`"), null);
 });
 
 test("adr-tripwire-allow: the registry line match agrees with the waiver reader on a sample set", () => {

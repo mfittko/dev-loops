@@ -233,7 +233,7 @@ function guardFallbackBodyNoIssuePrIds(body, ctx) {
 // the core registry over shared fixtures, so drift fails CI.
 const OWNED_APPROVE_MERGE_RE = /^[ \t>*-]*approve\s+merge(?:\s|$)/imu;
 const OWNED_APPROVE_LIGHT_TRACK_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu;
-const OWNED_APPROVE_RELEASE_RE = /\bapprove\s+release\s+v?\d/i;
+const OWNED_APPROVE_RELEASE_RE = /\bapprove\s+release\s+(?:gh-wire\s+)?v?\d/i;
 const OWNED_WAIVER_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
 const OWNED_OPERATOR_MARKER_RE = /<!--\s*dev-loops:copilot-body-disposition\s+review=\S+\s+head=[0-9a-fA-F]{40}\s+operator\s*-->/;
 

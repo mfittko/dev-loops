@@ -33,13 +33,14 @@ import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { resolveNpmDistTag } from "./resolve-npm-dist-tag.mjs";
 import { isDirectCliRun } from "../lib/direct-run.mjs";
 
-const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]
+const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--package <name>] [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]
 Fail-closed operator-approval gate for STABLE releases (#1901, #1941). A stable
 version requires a top-level issue comment by the operator stating "approve
 release v<version>" — not quoted in a code span / handoff text, not negated, and
 posted AFTER the release commit being tagged (default: git HEAD committer date;
-override with --release-commit-date). Prereleases pass through unchanged. Exit 0
-pass, 1 refusal/gh failure, 2 usage.
+override with --release-commit-date). With --package <name> (gh-wire) the only
+accepted text is "approve release <name> v<version>". Prereleases pass through
+unchanged. Exit 0 pass, 1 refusal/gh failure, 2 usage.
 ${JQ_OUTPUT_USAGE}`;
 
 function escapeRegExp(s) {
@@ -185,13 +186,16 @@ function isGenuineApprovalAssertion(body, pattern) {
  * prerelease of the same X.Y.Z, e.g. `v1.0.0-rc.7` ≠ `v1.0.0`), or a comment
  * by anyone else — does not match, so the gate fails closed.
  */
-function approvalPattern(version) {
+function approvalPattern(version, packageName) {
+  // A package release has its own text, `approve release <package> v<version>`, with a required `v`.
+  // Neither form matches the other, so one approval never releases both.
+  const target = packageName ? `${escapeRegExp(packageName)}\\s+v` : "v?";
   // The trailing boundary refuses version extensions: another digit, a
   // `.digit` (v1.0.0.1), a `-` prerelease continuation (v1.0.0-rc.7), or any
   // word character glued to the version. The leading `\b` refuses the
   // unapprove/disapprove prefixes ("unapprove release …" has no word boundary
   // before "approve").
-  return new RegExp(`\\bapprove\\s+release\\s+v?${escapeRegExp(version)}(?![\\w-])(?!\\.\\d)`, "i");
+  return new RegExp(`\\bapprove\\s+release\\s+${target}${escapeRegExp(version)}(?![\\w-])(?!\\.\\d)`, "i");
 }
 
 /**
@@ -212,9 +216,10 @@ function approvalPattern(version) {
  * @param {string} p.operator — operator login (case-insensitive compare)
  * @param {Array<{author: string, body: string, createdAt?: string}>} p.comments — candidate comments
  * @param {string} p.releaseRef — ISO timestamp of the release commit being approved
+ * @param {string | null} [p.packageName] — package with its own approval text (null: dev-loops)
  * @returns {{ applies: boolean, approved: boolean, refusal: string | null }}
  */
-export function resolveApprovalState({ version, operator, comments, releaseRef }) {
+export function resolveApprovalState({ version, operator, comments, releaseRef, packageName = null }) {
   if (typeof version !== "string" || version.trim().length === 0) {
     throw new Error("version must be a non-empty string");
   }
@@ -231,7 +236,8 @@ export function resolveApprovalState({ version, operator, comments, releaseRef }
   if (!Number.isFinite(releaseEpoch)) {
     throw new Error("releaseRef must be a parseable ISO timestamp of the release commit being approved — fail closed");
   }
-  const pattern = approvalPattern(version);
+  const pattern = approvalPattern(version, packageName);
+  const release = releaseName(version, packageName);
   const operatorLower = operator.trim().toLowerCase();
   const genuine = (Array.isArray(comments) ? comments : []).filter(
     (c) =>
@@ -263,15 +269,15 @@ export function resolveApprovalState({ version, operator, comments, releaseRef }
   // unverifiable message when the only matches lack a parseable created_at.
   let refusal;
   if (stale.length > 0) {
-    refusal = `stable release v${version} blocked: the only matching operator approval(s) predate the release commit being tagged (stale). `
+    refusal = `stable release ${release} blocked: the only matching operator approval(s) predate the release commit being tagged (stale). `
       + `An approval carried over from a prior or reverted cut does NOT authorize this release; `
-      + `the operator (@${operator}) must post a fresh "approve release v${version}" AFTER the current release commit.`;
+      + `the operator (@${operator}) must post a fresh "approve release ${release}" AFTER the current release commit.`;
   } else if (unverifiable.length > 0) {
-    refusal = `stable release v${version} blocked: a matching operator approval was found but its freshness cannot be verified — the comment has no parseable created_at timestamp, `
-      + `so the gate cannot confirm it post-dates the release commit. Fail closed: the operator (@${operator}) must post a fresh "approve release v${version}" whose timestamp is resolvable.`;
+    refusal = `stable release ${release} blocked: a matching operator approval was found but its freshness cannot be verified — the comment has no parseable created_at timestamp, `
+      + `so the gate cannot confirm it post-dates the release commit. Fail closed: the operator (@${operator}) must post a fresh "approve release ${release}" whose timestamp is resolvable.`;
   } else {
-    refusal = `stable release v${version} blocked: no explicit operator release approval record found. `
-      + `Expected an issue comment by the operator (@${operator}) stating "approve release v${version}" `
+    refusal = `stable release ${release} blocked: no explicit operator release approval record found. `
+      + `Expected an issue comment by the operator (@${operator}) stating "approve release ${release}" `
       + `(as a top-level assertion, not quoted in a code span or handoff text, posted after the release commit), `
       + `or the operator running the publish commands themselves. Blanket merge authorizations and `
       + `generic continue instructions do NOT satisfy this gate.`;
@@ -424,7 +430,12 @@ export function resolveReleaseCommitDate({ override = null, gitCommand = "git", 
   return date;
 }
 
-export function verifyReleaseApproval({ version, repo, operator = null, releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync } = {}) {
+/** `v<version>`, or `<package> v<version>`: the words after `approve release`. */
+function releaseName(version, packageName) {
+  return packageName ? `${packageName} v${version}` : `v${version}`;
+}
+
+export function verifyReleaseApproval({ version, repo, packageName = null, operator = null,releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync } = {}) {
   version = version.trim();
   const distTag = resolveNpmDistTag(version); // throws on garbage -> usage error upstream
   if (distTag !== "latest") {
@@ -448,21 +459,25 @@ export function verifyReleaseApproval({ version, repo, operator = null, releaseC
     throw new Error(`operator login "${operatorLogin}" is not a valid GitHub login shape — fail closed`);
   }
   const comments = fetchApprovalCandidates({ repo, operator: operatorLogin, ghCommand, runChild });
-  const decision = resolveApprovalState({ version, operator: operatorLogin, comments, releaseRef });
+  const decision = resolveApprovalState({ version, operator: operatorLogin, comments, releaseRef, packageName });
   if (!decision.approved) {
     return { ok: false, applies: true, refusal: decision.refusal };
   }
-  return { ok: true, applies: true, message: `operator release approval for v${version} verified (comment by @${operatorLogin}).` };
+  return { ok: true, applies: true, message: `operator release approval for ${releaseName(version, packageName)} verified (comment by @${operatorLogin}).` };
 }
 
 function parseArgs(argv) {
-  const options = { version: null, repo: null, operator: null, releaseCommitDate: null, jq: undefined, silent: false };
+  const options = { version: null, repo: null, packageName: null, operator: null,releaseCommitDate: null, jq: undefined, silent: false };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === "--version") {
       options.version = argv[++i] ?? null;
     } else if (token === "--repo") {
       options.repo = argv[++i] ?? null;
+    } else if (token === "--package") {
+      // A missing or malformed name must not fall back to the dev-loops approval text.
+      options.packageName = argv[++i] ?? "";
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(options.packageName)) usageError("--package requires a package name such as gh-wire");
     } else if (token === "--operator") {
       options.operator = argv[++i] ?? null;
     } else if (token === "--release-commit-date") {
@@ -497,7 +512,7 @@ async function main() {
 
   let result;
   try {
-    result = verifyReleaseApproval({ version: options.version, repo: options.repo, operator: options.operator, releaseCommitDate: options.releaseCommitDate });
+    result = verifyReleaseApproval({ version: options.version, repo: options.repo, packageName: options.packageName, operator: options.operator, releaseCommitDate: options.releaseCommitDate });
   } catch (err) {
     // Version parse errors are usage errors; gh/network failures below are
     // enforcement failures (exit 1). resolveNpmDistTag throws on garbage.
