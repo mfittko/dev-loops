@@ -17,14 +17,14 @@ function row(task) {
   const ref = /\bPR \d+(?: @[0-9a-f]{7}\b)?/.exec(clean(task.description));
   const cells = ref ? [`${agent} ${ref[0]}`] : [agent, clean(task.description) || clean(task.label)];
   cells.push(clean(task.model));
-  const use = Number.isFinite(task.tokenCount) && task.contextWindowSize > 0 ? task.tokenCount / task.contextWindowSize : null;
-  if (use !== null) cells.push(`ctx ${Math.floor(use * 100)}%`);
+  const pct = Number.isFinite(task.tokenCount) && task.contextWindowSize > 0 ? Math.floor((task.tokenCount * 100) / task.contextWindowSize) : null;
+  if (pct !== null) cells.push(`ctx ${pct}%`);
   const samples = Array.isArray(task.tokenSamples) ? task.tokenSamples : [];
   const delta = samples.at(-1) - samples.at(-2);
   if (Number.isFinite(delta)) cells.push(delta < 0 ? `${delta}` : `+${delta}`);
-  const elapsed = Date.now() - new Date(task.startTime).getTime();
+  const elapsed = task.startTime ? Date.now() - new Date(task.startTime).getTime() : NaN;
   if (elapsed >= 0) cells.push(duration(elapsed));
-  if (use >= 0.8) cells.push("ctx-high");
+  if (pct >= 80) cells.push("ctx-high");
   const last = samples.slice(-4);
   if (task.status === "running" && last.length === 4 && last.every((n) => n === last[0])) cells.push("idle");
   return cells.filter(Boolean).join("  ");

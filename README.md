@@ -101,7 +101,7 @@ The plugin also replaces each row of the built-in agent panel through `subagentS
 - `ctx-high` at or above 80 % context use;
 - `idle` for a running agent whose last 4 token samples are equal.
 
-To turn the rows off, set your own `subagentStatusLine` in your user `~/.claude/settings.json`, which overrides the plugin default. The command `true` prints nothing, so the built-in rows return: `"subagentStatusLine": { "type": "command", "command": "true" }`.
+To turn the rows off, set your own `subagentStatusLine` in your user `~/.claude/settings.json`, which overrides the plugin default. The command `true` prints nothing, so the built-in rows return: `"subagentStatusLine": { "type": "command", "command": "true" }`. Claude Code marks `subagentStatusLine` as deprecated, the public changelog of 2.1.323 reports its removal, and a version without it shows the built-in rows.
 
 The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 

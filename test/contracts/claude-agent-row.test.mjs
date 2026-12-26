@@ -50,6 +50,12 @@ test("runtime formats seconds and minutes, and a future start time shows none", 
   assert.match(content(task({ startTime: Date.now() + 60_000 })), / {2}\+2000$/);
 });
 
+test("a null, 0, false or missing start time shows no runtime", () => {
+  for (const startTime of [null, 0, false, undefined]) {
+    assert.match(content(task({ startTime })), / {2}\+2000$/);
+  }
+});
+
 test("ctx-high flags at and above 80 %, not below", () => {
   assert.match(content(task({ tokenCount: 160_000 })), / ctx 80% .* ctx-high$/);
   assert.match(content(task({ tokenCount: 190_000 })), / ctx 95% .* ctx-high$/);
