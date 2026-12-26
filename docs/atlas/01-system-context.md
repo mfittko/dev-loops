@@ -89,7 +89,7 @@ architecture-beta
 
 Type: `block-beta`
 
-The runtime layers from the harness surfaces down to external tools. The insight: the stack is mostly top-down, with three known skips. The Pi extension imports seven core subpaths (`config`, `harness` and five `loop/*` modules) and one script module (`scripts/loop/inspect-run-viewer/managed-instance.mjs`), counted with `grep -hoE "from ['\"][^'\"]+['\"]" extension/*.ts extension/*.mjs`. `lib/dev-loops-core.mjs` dynamically imports `scripts/loop/print-gates.mjs`. The Claude hooks skip the launcher and use vendored core copies. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `.claude/hooks/hooks.json` and `packages/core/package.json` (dependencies `yaml`, `zod`, `@secretlint/core`).
+The runtime layers from the harness surfaces down to external tools. The insight: the stack is mostly top-down, with three known skips. The Pi extension imports seven core subpaths (`config`, `harness` and five `loop/*` modules) and one script module (`scripts/loop/inspect-run-viewer/managed-instance.mjs`), counted with `grep -hoE "from ['\"][^'\"]+['\"]" extension/*.ts extension/*.mjs`. `lib/dev-loops-core.mjs` dynamically imports `scripts/loop/print-gates.mjs`. The Claude hooks skip the launcher and use vendored core copies. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `.claude/hooks/hooks.json` and `packages/core/package.json` (dependencies `@dev-loops/gh-wire`, `yaml`, `zod`, `@secretlint/core`).
 
 ```mermaid
 block-beta
@@ -99,6 +99,7 @@ block-beta
   F["cli/index.mjs namespace router"]:3
   G["scripts: github, loop, projects, refine, docs, release"]:3
   H["@dev-loops/core: loop, github, config, tracker, harness"]:3
+  L["@dev-loops/gh-wire"]:3
   I["gh CLI"] J["git"] K["yaml, zod, secretlint"]
 ```
 
