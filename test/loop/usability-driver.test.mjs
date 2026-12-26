@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterAll as after, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,13 +18,19 @@ const tempDir = () => {
 const APP = "http://127.0.0.1:4999/";
 
 function fakeBrowser({ preflight = { quota: 100, usage: 1 } } = {}) {
-  const seen = { launches: [], gotos: [], shots: [], closed: 0, viewports: [] };
+  const seen = { launches: [], gotos: [], shots: [], closed: 0, viewports: [], probeClosed: 0 };
   let viewport = { width: 390, height: 844 };
-  const page = {
+  const probePage = {
     route: async () => {},
-    unroute: async () => {},
+    goto: async () => {},
+    evaluate: async () => preflight,
+    close: async () => { seen.probeClosed += 1; },
+  };
+  const page = {
     goto: async (url) => { seen.gotos.push(url); },
-    evaluate: async (fn, arg) => (arg?.bytes ? preflight : ""),
+    evaluate: async () => "",
+    click: async () => {},
+    waitForSelector: async () => {},
     screenshot: async (options) => { seen.shots.push(options); },
     locator: () => ({ ariaSnapshot: async () => "- main" }),
     viewportSize: () => viewport,
@@ -32,7 +38,7 @@ function fakeBrowser({ preflight = { quota: 100, usage: 1 } } = {}) {
   };
   const launch = async (options) => {
     seen.launches.push(options);
-    return { pages: () => [page], close: async () => { seen.closed += 1; }, addInitScript: async () => {} };
+    return { pages: () => [page], newPage: async () => probePage, close: async () => { seen.closed += 1; }, addInitScript: async () => {} };
   };
   return { seen, launch };
 }
@@ -70,14 +76,46 @@ test("the profile is the tester's own directory inside its worktree, and a symli
   const tester = await open({ worktreePath }, { launch });
   await tester.close();
   assert.equal(seen.launches[0].userDataDir, profileDirFor({ worktreePath }));
-  assert.equal(readFileSync(path.join(profileDirFor({ worktreePath }), ".gitignore"), "utf8"), "*\n");
 
   const linked = tempDir();
   const shared = tempDir();
-  mkdirSync(path.join(shared, "usability-profile"));
   symlinkSync(shared, path.join(linked, "tmp"));
   await assert.rejects(open({ worktreePath: linked }, { launch }), /outside the worktree/u);
   assert.equal(seen.launches.length, 1);
+  assert.deepEqual(readdirSync(shared), []); // refused before anything was created
+});
+
+test("an unreadable capture directory fails before a browser opens", async () => {
+  const { seen, launch } = fakeBrowser();
+  const outputDir = tempDir();
+  writeFileSync(path.join(outputDir, "named-states"), "");
+  await assert.rejects(open({ worktreePath: tempDir(), outputDir }, { launch }), /ENOTDIR/u);
+  assert.equal(seen.launches.length, 0);
+});
+
+test("the storage preflight runs in a temporary page that is closed", async () => {
+  const { seen, launch } = fakeBrowser();
+  const tester = await open({ worktreePath: tempDir() }, { launch });
+  await tester.close();
+  assert.equal(seen.probeClosed, 1);
+  assert.deepEqual(seen.gotos, [APP]);
+});
+
+test("login submits credentials only to a login URL on the provisioned origin", async () => {
+  const recipe = (loginUrl) => `version: 1\nuiReview:\n  login:\n    loginUrl: ${loginUrl}\n    submitSelector: "#go"\n    successSelector: "#ok"\n`;
+  for (const [loginUrl, allowed] of [["http://127.0.0.1:5000/login", false], [`${APP}login`, true]]) {
+    const { seen, launch } = fakeBrowser();
+    const worktreePath = tempDir();
+    writeFileSync(path.join(worktreePath, ".devloops"), recipe(loginUrl));
+    const tester = await open({ worktreePath }, { launch });
+    if (allowed) {
+      assert.equal((await tester.login()).ok, true);
+    } else {
+      await assert.rejects(tester.login(), (err) => /^login URL/u.test(err.message) && /uiReview\.login\.loginUrl.*http:\/\/127\.0\.0\.1:4999/u.test(err.recovery));
+    }
+    assert.equal(seen.gotos.includes(loginUrl), allowed);
+    await tester.close();
+  }
 });
 
 test("a refused Blob write or a full quota stops with a clear message and closes the browser", async () => {

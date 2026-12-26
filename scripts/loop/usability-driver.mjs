@@ -3,10 +3,11 @@
  * per provisioned tester, a storage preflight, viewport captures with axe and
  * the small helpers every tester needs.
  */
-import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mjs";
 import { authenticate } from "./ui-review-drive.mjs";
 
@@ -22,37 +23,38 @@ function stop(message, recovery) {
   return Object.assign(new Error(`${message}. Recovery: ${recovery}`), { recovery });
 }
 
-function requireStartOrigin(startUrl, readyUrl) {
-  let start = null;
+function requireAppOrigin(url, readyUrl, label, recovery) {
+  let parsed = null;
   try {
-    start = new URL(startUrl);
+    parsed = new URL(url);
   } catch {
     // reported as a mismatch below
   }
-  if (!start || !["http:", "https:"].includes(start.protocol) || start.origin !== new URL(readyUrl).origin) {
-    throw stop(`start URL ${JSON.stringify(startUrl)} is not on the provisioned app`, `start the drive at the provisioned URL ${readyUrl}`);
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.origin !== new URL(readyUrl).origin) {
+    throw stop(`${label} ${JSON.stringify(url)} is not on the provisioned app`, recovery);
   }
 }
 
-/** The tester's profile directory, created inside its worktree and self-ignored
- * so that it never blocks the worktree removal. */
+/** The tester's profile directory, created inside its worktree. */
 function createProfileDir(provisionResult) {
   const { worktreePath } = provisionResult;
   if (!statSync(worktreePath, { throwIfNoEntry: false })?.isDirectory()) {
     throw stop(`the provisioned worktree ${worktreePath} does not exist`, "run usability-provision again");
   }
   const profileDir = profileDirFor(provisionResult);
-  mkdirSync(profileDir, { recursive: true });
-  if (!realpathSync(profileDir).startsWith(realpathSync(worktreePath) + path.sep)) {
+  // Checked before mkdir, so a symlinked tmp creates nothing outside the worktree.
+  if (!realpathNearestExisting(profileDir).startsWith(`${realpathNearestExisting(worktreePath)}/`)) {
     throw stop(`the profile directory ${profileDir} resolves outside the worktree`, "remove the tmp symlink from the target branch, then provision again");
   }
-  writeFileSync(path.join(profileDir, ".gitignore"), "*\n");
+  mkdirSync(profileDir, { recursive: true });
   return profileDir;
 }
 
-// Runs on a blank routed page of the app origin, so the app cannot interfere.
-async function preflightStorage(page, origin) {
+// Runs in its own page on a routed blank document of the app origin. A service
+// worker that the app registered earlier in this profile can still answer it.
+async function preflightStorage(context, origin) {
   const url = `${origin}${PREFLIGHT_PATH}`;
+  const page = await context.newPage();
   await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await page.goto(url);
   const result = await page.evaluate(async ({ bytes, timeoutMs }) => {
@@ -81,7 +83,7 @@ async function preflightStorage(page, origin) {
     const timeout = new Promise((resolve) => setTimeout(() => resolve({ error: { name: "TimeoutError", message: `no answer within ${timeoutMs} ms` } }), timeoutMs));
     return Promise.race([work().catch((e) => ({ error: { name: e?.name, message: String(e?.message ?? e) } })), timeout]);
   }, { bytes: PREFLIGHT_BYTES, timeoutMs: PREFLIGHT_TIMEOUT_MS });
-  await page.unroute(url);
+  await page.close();
   if (result.error) {
     const what = result.error.name === "QuotaExceededError"
       ? "the browser storage quota cannot hold a 5 MiB Blob"
@@ -128,17 +130,18 @@ export async function openUsabilityTester(
   }
   const { worktreePath } = provisionResult;
   const { readyUrl } = provisionResult.boot;
-  requireStartOrigin(startUrl, readyUrl);
+  requireAppOrigin(startUrl, readyUrl, "start URL", `start the drive at the provisioned URL ${readyUrl}`);
   normalizeViewportSegment(viewport);
   if (!outputDir) throw new Error("outputDir is required");
 
+  let number = lastCaptureNumber(outputDir);
   const userDataDir = createProfileDir(provisionResult);
   const context = await launch({ repoRoot: worktreePath, userDataDir, contextOptions: viewport ? { viewport } : {} });
   let page;
   let storage;
   try {
     page = context.pages()[0] ?? await context.newPage();
-    storage = await preflightStorage(page, new URL(readyUrl).origin);
+    storage = await preflightStorage(context, new URL(readyUrl).origin);
     if (stubMedia) await context.addInitScript(stubGetUserMedia);
     await page.goto(startUrl);
   } catch (err) {
@@ -147,7 +150,6 @@ export async function openUsabilityTester(
   }
 
   const captures = [];
-  let number = lastCaptureNumber(outputDir);
   let axeSkipReason = null;
 
   async function capture(name, { interactionState } = {}) {
@@ -184,6 +186,7 @@ export async function openUsabilityTester(
       const { config } = await loadDevLoopConfig({ repoRoot: worktreePath });
       const recipe = resolveUiReviewDriveRecipe(config);
       if (!recipe) throw stop("no uiReview.login recipe in the target", "declare uiReview.login in the .devloops of the target");
+      requireAppOrigin(recipe.login.loginUrl, readyUrl, "login URL", `set uiReview.login.loginUrl in the .devloops of the target to a URL on ${new URL(readyUrl).origin}, commit and push it, then provision again`);
       return authenticate({ page, login: recipe.login, interstitials: recipe.interstitials });
     },
     async pickFiles(selector, files) {

@@ -104,6 +104,36 @@ test("a recipe without rowTeardown.withWorktree is refused before the app boots,
   }
 });
 
+test("a failed pin leaves no temporary local branch and no mirror ref", async () => {
+  const { root } = await fixture();
+  runGitFixture(root, ["checkout", "-b", "feature/broken", "feature/x"]);
+  writeFileSync(path.join(root, ".gitattributes"), "feature.txt filter=boom\n");
+  runGitFixture(root, ["add", "-A"]);
+  runGitFixture(root, ["commit", "-m", "feat: broken"]);
+  runGitFixture(root, ["push", "origin", "feature/broken"]);
+  runGitFixture(root, ["checkout", "main"]);
+  // The fetch succeeds and the checkout of the fetched mirror then fails.
+  runGitFixture(root, ["config", "filter.boom.smudge", "false"]);
+  runGitFixture(root, ["config", "filter.boom.required", "true"]);
+  for (const target of [{ branch: "feature/broken" }, { pr: 99 }]) {
+    const result = await provisionUsabilityTester({ repoRoot: root, ...target });
+    assert.equal(result.findings[0].kind, "pr-head-unpinned", JSON.stringify(target));
+  }
+  assert.equal(runGitFixture(root, ["branch", "--list", "usability-*"]).trim(), "");
+  assert.equal(runGitFixture(root, ["for-each-ref", "refs/dev-loops/usability"]).trim(), "");
+});
+
+test("a failed dependency install names teardown and a fresh provision as the recovery", async () => {
+  const { root } = await fixture();
+  const result = await provisionUsabilityTester({ repoRoot: root, branch: "feature/x" }, {
+    detectDepDelta: async () => ({ changed: true, detail: "lock differs" }),
+    installDeps: async () => ({ ok: false, detail: "boom" }),
+  });
+  assert.equal(result.findings[0].recovery, result.recovery);
+  assert.match(result.recovery, /target branch.*ui-review-teardown --repo-root .*--provision-result .*--confirm.*CI=true/u);
+  assert.doesNotMatch(result.recovery, /node_modules so that/u);
+});
+
 test("a branch that origin does not have, or an invalid name, is refused before a worktree exists", async () => {
   const { root } = await fixture();
   await assert.rejects(provisionUsabilityTester({ repoRoot: root, branch: "nope" }), /not on origin.*push/u);

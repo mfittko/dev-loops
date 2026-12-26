@@ -117,24 +117,24 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
   const slug = `usability-${randomUUID().slice(0, 8)}`;
   const branchRef = `refs/dev-loops/usability/${slug}`;
 
-  // The worktree starts on a throwaway local branch named after the slug; drop it
-  // and the fetch mirror once HEAD is detached on the target.
-  const pin = async ({ worktreePath }) => {
-    const result = pr === undefined
-      ? await pinRemoteRef({ worktreePath, remoteRef: `refs/heads/${target}`, localRef: branchRef })
-      : await pinPrHead({ worktreePath, pr });
-    if (result.ok) {
-      try {
-        git(worktreePath, ["branch", "-D", slug]);
-        if (pr === undefined) git(worktreePath, ["update-ref", "-d", branchRef]);
-      } catch (err) {
-        process.stderr.write(`[usability-provision] WARN could not drop the temporary ref of ${slug}: ${err.message}\n`);
-      }
+  const bestEffort = (worktreePath, ...commands) => {
+    try {
+      for (const args of commands) git(worktreePath, args);
+    } catch (err) {
+      process.stderr.write(`[usability-provision] WARN could not drop the temporary ref of ${slug}: ${err.message}\n`);
     }
+  };
+  // The worktree starts on a throwaway local branch named after the slug; drop it
+  // before the pin, and the fetch mirror after it, so a failed pin leaves neither.
+  const pin = async ({ worktreePath }) => {
+    bestEffort(worktreePath, ["checkout", "--quiet", "--detach"], ["branch", "-D", slug]);
+    if (pr !== undefined) return pinPrHead({ worktreePath, pr });
+    const result = await pinRemoteRef({ worktreePath, remoteRef: `refs/heads/${target}`, localRef: branchRef });
+    bestEffort(worktreePath, ["update-ref", "-d", branchRef]);
     return result;
   };
 
-  return provisionAndBoot(
+  const result = await provisionAndBoot(
     { repoRoot: root, pr, branch: target, ackDestructiveMigration },
     {
       ensureWorktree: () => ensureWorktreeNoInstall({ repoRoot: root, slug }),
@@ -152,6 +152,12 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
       ...seams,
     },
   );
+
+  // Every run makes a new worktree, so the core's repair-in-place recovery does not apply here.
+  const failedInstall = result.findings.find((finding) => finding.kind === "dep-install");
+  if (!failedInstall) return result;
+  failedInstall.recovery = "read depInstall.detail, fix the cause on the target branch or in the environment, remove this worktree with `loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm` and run provision again; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that run";
+  return { ...result, recovery: failedInstall.recovery };
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {

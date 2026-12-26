@@ -6,7 +6,13 @@ Canonical owner of the prose of the usability study rule catalog and of its prov
 
 `dev-loops-run --repo-root <checkout> scripts/loop/usability-provision.mjs --repo-root <checkout> (--pr <n> | --branch <name>)` provisions one tester. Each run creates a new worktree `tmp/worktrees/dev-loops/usability-<id>`, pins it to the PR head or to the branch head on origin, and boots the app with the `uiReview.run` recipe. A branch that origin does not have is refused. Push it first.
 
-Testers share no data set. The recipe must keep the review database inside the worktree and set `uiReview.run.rowTeardown.withWorktree: true`. Without it the run stops before migration and boot, and its `recovery` names the fix. Testers run one after another. Remove each tester with `loop ui-review-teardown --confirm` before the next one starts.
+Testers share no data set. The recipe must keep the review database inside the worktree and set `uiReview.run.rowTeardown.withWorktree: true`. Without it the run stops before migration and boot, and its `recovery` names the fix. Testers run one after another.
+
+Pass `--out <file>` to each run, with a new file every time. The driver and the teardown read it. Remove each tester before the next one starts:
+
+`dev-loops-run --repo-root <checkout> scripts/loop/ui-review-teardown.mjs --repo-root <checkout> --provision-result <file> --confirm`
+
+A stopped run also leaves a worktree. It needs the same teardown.
 
 ## Drive
 

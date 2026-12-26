@@ -2,7 +2,8 @@
  * Provision + boot orchestrator for the ui_review route (Stage 1).
  *
  * Provisions an isolated worktree for a PR head (or, for the usability study,
- * a branch head) and boots the branch's app to a ready state, then hands off a booted app for the running-app review stages.
+ * a branch head) and boots the branch's app to a ready state, then hands off a
+ * booted app for the running-app review stages.
  * The orchestration is a fail-closed sequence:
  *
  *   1. create-or-reuse the PR worktree (fetch before) and provision it
@@ -75,7 +76,7 @@ export async function provisionAndBoot(
     applyMigrations,
     bootApp,
     probe,
-    probeTimeout =(ms) => {
+    probeTimeout = (ms) => {
       let t;
       const p = /** @type {Promise<false> & {clear?:()=>void}} */ (
         new Promise((resolve) => {
@@ -107,7 +108,7 @@ export async function provisionAndBoot(
   let headSha = null;
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
-  const base =() => ({ pr, branch: branch ?? null, headSha, findings, logs });
+  const base = () =>({ pr, branch: branch ?? null, headSha, findings, logs });
   const stop = (stopReason, finding, extra = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
