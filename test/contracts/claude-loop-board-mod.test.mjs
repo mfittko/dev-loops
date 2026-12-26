@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { newToasts, register, renderBoard } from "../../.claude/hooks/loop-board.mjs";
+import { agentRowLabel, newToasts, register, renderBoard } from "../../.claude/hooks/loop-board.mjs";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 
 const hooksDir = path.resolve(fileURLToPath(new URL("../../.claude/hooks/", import.meta.url)));
@@ -123,7 +123,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function load(session) {
   const hooks = {};
   register((event, matcher, hook) => {
-    hooks[event] = hook ? { matcher, hook } : { hook: matcher };
+    hooks[matcher.component === "AgentRow" ? "agentRow" : event] = hook ? { matcher, hook } : { hook: matcher };
   });
   await hooks["session.start"].hook(session.$, {}, async () => ({}));
   const run = async (args = "") => {
@@ -329,4 +329,70 @@ test("hooks.json declares the mod module next to the hooks", () => {
   assert.deepEqual(Object.keys(config).sort(), ["hooks", "modules"]);
   assert.deepEqual(config.modules, ["./loop-board.mjs"]);
   assert.ok(fs.existsSync(path.join(hooksDir, "loop-board.mjs")));
+});
+
+// The documented AgentRow props the label reads.
+const agent = (over = {}) => ({
+  description: "fixer PR 12 @abc1234",
+  label: "Running tests",
+  model: "claude-opus-5",
+  tokenCount: 50_000,
+  contextWindowSize: 200_000,
+  tokenSamples: [40_000, 48_000, 50_000],
+  status: "running",
+  ...over,
+});
+
+test("the agent row label shows PR, short SHA, model, context % and token trend", () => {
+  assert.equal(agentRowLabel(agent()), "PR 12 @abc1234  claude-opus-5  ctx 25%  +2000");
+  assert.equal(agentRowLabel(agent({ description: "coordinator PR 7", tokenSamples: [60_000, 50_000] })), "PR 7  claude-opus-5  ctx 25%  -10000");
+});
+
+test("the agent row label flags ctx-high at and above 80 %, not below", () => {
+  assert.equal(agentRowLabel(agent({ tokenCount: 160_000 })), "PR 12 @abc1234  claude-opus-5  ctx 80%  +2000  ctx-high");
+  assert.match(agentRowLabel(agent({ tokenCount: 190_000 })), / ctx 95% .* ctx-high$/);
+  assert.equal(agentRowLabel(agent({ tokenCount: 159_999 })), "PR 12 @abc1234  claude-opus-5  ctx 79%  +2000");
+});
+
+test("the agent row label flags idle for a running agent whose last 4 token samples are equal, and nothing less", () => {
+  assert.match(agentRowLabel(agent({ tokenSamples: [1, 9, 9, 9, 9] })), / {2}\+0 {2}idle$/);
+  for (const over of [{ tokenSamples: [9, 9, 9] }, { tokenSamples: [8, 9, 9, 9] }, { tokenSamples: [9, 9, 9, 9], status: "completed" }]) {
+    assert.doesNotMatch(agentRowLabel(agent(over)), /idle/);
+  }
+});
+
+test("the agent row label leaves out a missing model, context window or token trend", () => {
+  assert.equal(agentRowLabel(agent({ model: undefined })), "PR 12 @abc1234  ctx 25%  +2000");
+  for (const contextWindowSize of [undefined, 0]) {
+    assert.equal(agentRowLabel(agent({ contextWindowSize, tokenCount: 190_000 })), "PR 12 @abc1234  claude-opus-5  +2000");
+  }
+  for (const tokenCount of [0, undefined]) {
+    assert.equal(agentRowLabel(agent({ tokenCount })), "PR 12 @abc1234  claude-opus-5  +2000");
+  }
+  for (const tokenSamples of [[], [50_000], undefined]) {
+    assert.equal(agentRowLabel(agent({ tokenSamples })), "PR 12 @abc1234  claude-opus-5  ctx 25%");
+  }
+});
+
+test("without a description ref the agent row label starts with the label of Claude Code", () => {
+  for (const description of ["coordinator work order", undefined]) {
+    assert.equal(agentRowLabel(agent({ description })), "Running tests  claude-opus-5  ctx 25%  +2000");
+  }
+});
+
+test("control characters never reach the agent row label", () => {
+  assert.equal(agentRowLabel(agent({ description: undefined, label: "a\u001b[2J\nb", model: "m\u0007", tokenSamples: [] })), "a [2J b  m   ctx 25%");
+});
+
+test("the AgentRow hook changes only label and makes no call on $", async () => {
+  const mod = await load(stubSession(async () => ran(boardOf([]))));
+  assert.deepEqual(mod.hooks.agentRow.matcher, { component: "AgentRow" });
+  const touched = [];
+  const $ = new Proxy({}, { get: (_, name) => touched.push(name) });
+  const e = { component: "AgentRow", requestId: "r", props: { ...agent(), id: "a1", isHidden: false, rowIds: ["a1"] } };
+  const passed = [];
+  const answer = await mod.hooks.agentRow.hook($, e, async (event) => (passed.push(event), "drawn"));
+  assert.equal(answer, "drawn");
+  assert.deepEqual(passed, [{ ...e, props: { ...e.props, label: "PR 12 @abc1234  claude-opus-5  ctx 25%  +2000" } }]);
+  assert.deepEqual(touched, []);
 });

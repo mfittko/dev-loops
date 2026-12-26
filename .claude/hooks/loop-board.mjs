@@ -1,4 +1,4 @@
-// Claude Code mod: a read-only pane and toasts over `loop board --json`.
+// Claude Code mod: a read-only pane and toasts over `loop board --json`, and dev-loops labels for agent rows.
 // The mod runtime has no Node APIs, so this module imports nothing.
 
 const PANE = "loop-board";
@@ -77,6 +77,22 @@ export function newToasts(seen, board) {
   });
 }
 
+/** The label of one built-in agent row, from the `AgentRow` props. Missing data leaves out its part. */
+export function agentRowLabel({ description, label, model, tokenCount, contextWindowSize, tokenSamples, status }) {
+  const pct = tokenCount > 0 && contextWindowSize > 0 ? Math.floor((tokenCount * 100) / contextWindowSize) : NaN;
+  const samples = tokenSamples ?? [];
+  const delta = samples.at(-1) - samples.at(-2);
+  const last = samples.slice(-4);
+  return [
+    /\bPR \d+(?: @[0-9a-f]{7}\b)?/.exec(description)?.[0] ?? (label && clean(label)),
+    model && clean(model),
+    Number.isFinite(pct) && `ctx ${pct}%`,
+    Number.isFinite(delta) && `${delta < 0 ? "" : "+"}${delta}`,
+    pct >= 80 && "ctx-high",
+    status === "running" && last.length === 4 && last.every((n) => n === last[0]) && "idle",
+  ].filter(Boolean).join("  ");
+}
+
 // The plugin validator lets `$` pass only to top-level functions, so the load state travels as an argument.
 function show($, state, lines) {
   state.lines = lines;
@@ -130,6 +146,9 @@ export function register(on) {
     void refresh($, state); // not awaited: a refresh can take TIMEOUT_MS
     return { text: "Loop board refreshes every 120 s. Stop with /loop-board off." };
   });
+
+  // Claude Code keeps drawing the row; only its label changes, in every session that loads the plugin.
+  on("ui.render", { component: "AgentRow" }, ($, e, next) => next({ ...e, props: { ...e.props, label: agentRowLabel(e.props) } }));
 
   on("ui.render", { component: "Pane", requestId: PANE }, ($, e) => {
     const { Box, Text } = $.ui.resolve(e);
