@@ -540,6 +540,7 @@ test("commandContainsGhApiMerge matches the REST merges endpoint and the enqueue
     "gh api https://api.github.com/repos/o/r/merges", "gh api repos/o/r/merges/?x=1",
     "gh api graphql -f query='mutation { enqueuePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { ENQUEUEPULLREQUEST }'", "gh api graphql -f query='mutation { enqueuePullRequest",
+    "gh api graphql -f query='mutation { mergeBranch(input:{base:\"main\",head:\"b\"}) { clientMutationId } }'",
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
 });
 

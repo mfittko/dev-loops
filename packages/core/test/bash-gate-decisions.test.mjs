@@ -41,9 +41,10 @@ const BASE = Object.freeze({
 });
 
 const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names, so hand back to it.";
-const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.";
+const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Push a release tag with `git push origin v<version>`. The operator runs the push of a rewritten lane branch.";
+const MAIN_PUSH_STOP = "stop: escalate; MAIN-AGENT-ORCHESTRATOR-PUSH; authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch.";
 const REQUEST_HELPER_REASON = "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation. Do not write requested_reviewers or post a literal /copilot comment.";
-const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
+const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
  * One triggering fixture per registered rule, in EVALUATION ORDER — one entry per reason VARIANT, so
@@ -553,7 +554,7 @@ test("an unparsable lifecycle verb is attributed to the verb's own rule", () => 
 
 const RAW_GH_CASES = [
   ["gh issue create --title x", "scripts/github/create-issue.mjs"],
-  ["gh issue edit 5 --body-file b.md", "scripts/github/edit-issue.mjs --body-file"],
+  ["gh issue edit 5 --body-file b.md", "scripts/github/edit-issue.mjs --body-file | --add-label | --remove-label | --add-assignee | --remove-assignee | --milestone"],
   ["gh issue close 5", "scripts/github/edit-issue.mjs --state closed --reason completed"],
   ["gh issue reopen 5", "scripts/github/edit-issue.mjs --state open"],
   ["gh label create rogue --color ff0000", "scripts/github/create-label.mjs --name"],
@@ -1091,6 +1092,7 @@ const API_MERGE_DENIED = [
   "gh api -X POST repos/{owner}/{repo}/merges",
   "gh api merges -f base=main -f head=b",
   "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+  "gh api graphql -f query='mutation { mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"b\"}) { clientMutationId } }'",
 ];
 
 test("a raw gh api merge form is denied for the main agent and a subagent with the escalate marker", () => {
@@ -1178,7 +1180,8 @@ test("a main agent push that bypasses the default-branch guard is denied (MAIN-A
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: null, command });
     assert.equal(decision?.ruleId, "MAIN-AGENT-ORCHESTRATOR-PUSH", command);
-    assert.equal(decision.reason.split("\n").at(-1).startsWith("stop: escalate; MAIN-AGENT-ORCHESTRATOR-PUSH"), true, command);
+    assert.equal(decision.reason, `${MAIN_PUSH_REASON}\n${MAIN_PUSH_STOP}`, command);
+    assert.doesNotMatch(decision.reason, /--force/, command);
   }
 });
 
