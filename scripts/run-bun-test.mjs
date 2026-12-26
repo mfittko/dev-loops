@@ -9,23 +9,27 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Pre-import core resolution guard (the only implementation). In a worktree without node_modules,
-// `@dev-loops/core` resolves to the main checkout's
-// copy or fails with ERR_MODULE_NOT_FOUND before the guard could run, so this script must check using
+// `@dev-loops/core` and `@dev-loops/gh-wire` resolve to the main checkout's
+// copy or fail with ERR_MODULE_NOT_FOUND before the guard could run, so this script must check using
 // only node builtins before its first `@dev-loops/core` import.
 export function checkCoreResolutionBeforeImport(root) {
   const real = (p) => { try { return realpathSync(p); } catch { return null; } };
-  const own = real(path.join(root, "packages", "core"));
-  if (own === null) return { ok: true };
   const fix = "Run `bun install --frozen-lockfile` inside the worktree.";
-  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
-    const found = real(path.join(dir, "node_modules", "@dev-loops", "core"));
-    if (found !== null) {
-      if (found === own) return { ok: true };
-      return { ok: false, code: "worktree_core_escapes", message: `@dev-loops/core resolves to ${found}, outside this checkout's packages/core (WORKTREE-DEPS-ISOLATED). ${fix}` };
+  const check = (name, from = root) => {
+    const own = real(path.join(root, "packages", name));
+    if (own === null) return { ok: true };
+    for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
+      const found = real(path.join(dir, "node_modules", "@dev-loops", name));
+      if (found !== null) {
+        if (found === own) return { ok: true };
+        return { ok: false, code: "worktree_core_escapes", message: `@dev-loops/${name} resolves to ${found}, outside this checkout's packages/${name} (WORKTREE-DEPS-ISOLATED). ${fix}` };
+      }
+      if (path.dirname(dir) === dir) break;
     }
-    if (path.dirname(dir) === dir) break;
-  }
-  return { ok: false, code: "worktree_core_unresolved", message: `node_modules/@dev-loops/core does not resolve to this checkout's packages/core (WORKTREE-DEPS-ISOLATED). ${fix}` };
+    return { ok: false, code: "worktree_core_unresolved", message: `node_modules/@dev-loops/${name} does not resolve to this checkout's packages/${name} (WORKTREE-DEPS-ISOLATED). ${fix}` };
+  };
+  // Core resolves gh-wire from packages/core first, so a nested link there wins over the root link.
+  return [check("core"), check("gh-wire"), check("gh-wire", path.join(root, "packages", "core"))].find((result) => !result.ok) ?? { ok: true };
 }
 
 // import.meta.main exists from Node 24.2.0; on Node 24.0 and 24.1 it is undefined, so compare paths instead of failing open.

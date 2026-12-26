@@ -213,8 +213,8 @@ test("provision: config with errors yields zero config-driven actions (fail-clos
       { loadConfig },
     );
     assert.equal(res.ok, true);
-    // Only the unconditional self-link remains (no agents/ sources in the fixture).
-    assert.deepEqual(res.actions.map((a) => a.entry), ["node_modules/@dev-loops/core"]);
+    // Only the unconditional self-links remain (no agents/ sources in the fixture).
+    assert.deepEqual(res.actions.map((a) => a.entry), ["node_modules/@dev-loops/core", "node_modules/@dev-loops/gh-wire"]);
     assert.equal(res.summary.copied, 0);
     assert.equal(res.summary.linked, 0);
     assert.ok(res.summary.warnings >= 1, "one WARN about the invalid config");
@@ -368,6 +368,30 @@ test("provision: workspace self-link never clobbers a real dir/file at the dest"
   }
 });
 
+test("provision: creates a missing gh-wire link and replaces one that points to another checkout", async () => {
+  const fx = makeFixture("version: 1\n");
+  try {
+    const own = path.join(fx.worktreePath, "packages/gh-wire");
+    const other = path.join(fx.repoRoot, "packages/gh-wire");
+    mkdirSync(own, { recursive: true });
+    mkdirSync(other, { recursive: true });
+    const dest = path.join(fx.worktreePath, "node_modules/@dev-loops/gh-wire");
+    const provision = async () => (await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot }))
+      .actions.find((a) => a.entry === "node_modules/@dev-loops/gh-wire");
+
+    assert.equal((await provision()).mode, "link");
+    assert.equal(readlinkSync(dest), path.join("..", "..", "packages", "gh-wire"));
+    assert.equal((await provision()).reason, "exists");
+
+    rmSync(dest);
+    symlinkSync(other, dest);
+    assert.equal((await provision()).mode, "link");
+    assert.equal(realpathSync(dest), realpathSync(own));
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("provision: workspace self-link fails soft when the worktree has no packages/core", async () => {
   const fx = makeFixture("version: 1\n");
   try {
@@ -396,9 +420,9 @@ test("provision: idempotent on reuse (second run skips)", async () => {
     const second = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
     assert.equal(second.summary.copied, 0);
     assert.equal(second.summary.linked, 0);
-    // 2 config-driven entries (exists) + the workspace self-link (this fixture
-    // has no packages/core, so it's a source-missing skip on both runs).
-    assert.equal(second.summary.skipped, 3);
+    // 2 config-driven entries (exists) + the two workspace self-links (this fixture
+    // has no packages/core or packages/gh-wire, so both are source-missing skips on both runs).
+    assert.equal(second.summary.skipped, 4);
   } finally {
     fx.cleanup();
   }

@@ -266,7 +266,7 @@ Then add the trusted publisher on npmjs.com, in the package settings: GitHub Act
 
 ### Prerelease and stable release
 
-1. In a PR, set `version` in `packages/gh-wire/package.json`, add a `## <version>` section to `packages/gh-wire/CHANGELOG.md` and run `bun install` to update `bun.lock`. When the version is outside the root `devDependencies` range of `@dev-loops/gh-wire`, update that range and its test in `test/gh-wire-source-import.test.mjs`. There is no bump script.
+1. In a PR, set `version` in `packages/gh-wire/package.json`, add a `## <version>` section to `packages/gh-wire/CHANGELOG.md` and run `bun install` to update `bun.lock`. When the version is outside the root `devDependencies` range of `@dev-loops/gh-wire` or the `dependencies` range in `packages/core/package.json`, update both ranges and the root range test in `test/gh-wire-source-import.test.mjs`. There is no bump script.
 2. Merge the PR: into `main` for a stable version, into `main` or `integration/v2` for a prerelease.
 3. For a stable version, the operator posts `approve release gh-wire v<version>` after the merge and before the tag push.
 4. Tag the merge commit with its full SHA and push the tag. Only a repository admin can push the tag.

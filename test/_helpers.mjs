@@ -12,6 +12,16 @@ import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatc
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
 
+/** Builds a copy of packages/gh-wire in `dir` and returns its publishable `dist`; the checkout's own dist stays untouched. */
+export function buildGhWireDist(dir) {
+  const repo = path.resolve(import.meta.dirname, "..");
+  const source = path.join(repo, "packages/gh-wire");
+  for (const entry of ["package.json", "src"]) cacheFs.cpSync(path.join(source, entry), path.join(dir, entry), { recursive: true });
+  cacheFs.symlinkSync(path.join(repo, "node_modules"), path.join(dir, "node_modules"));
+  execFileSync("node", [path.join(source, "build.mjs"), dir], { stdio: "pipe", timeout: 120_000 });
+  return path.join(dir, "dist");
+}
+
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
 export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
 

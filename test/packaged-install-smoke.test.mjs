@@ -17,7 +17,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureWritableNpmCacheEnv } from "./_helpers.mjs";
+import { buildGhWireDist, ensureWritableNpmCacheEnv } from "./_helpers.mjs";
 
 const npmEnv = ensureWritableNpmCacheEnv(process.env);
 
@@ -45,7 +45,7 @@ test("registry outages skip locally but fail closed in CI", () => {
 test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-loops/core export resolves, the queue CLIs run and UI review provisions and tears down", { timeout: 180000 }, async () => {
   const tmpRoot = mkdtempSync(path.join(tmpdir(), "dev-loops-pack-"));
   try {
-    // 1. Pack both packages into the temp dir. `npm pack` prints the packed
+    // 1. Pack the three packages into the temp dir. `npm pack` prints the packed
     // tarball's filename as its last stdout line — use that directly rather
     // than globbing (a "dev-loops-*.tgz" glob would also match
     // "dev-loops-core-*.tgz").
@@ -56,13 +56,16 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     };
     const coreTarball = packOne(CORE_DIR);
     const rootTarball = packOne(REPO_ROOT);
+    const ghWireCopy = path.join(tmpRoot, "gh-wire");
+    mkdirSync(ghWireCopy);
+    const ghWireTarball = packOne(buildGhWireDist(ghWireCopy));
 
-    // 2. Install both tarballs in a fresh subdir with no monorepo context.
+    // 2. Install the tarballs in a fresh subdir with no monorepo context.
     const installDir = path.join(tmpRoot, "install");
     mkdirSync(installDir);
     writeFileSync(path.join(installDir, "package.json"), JSON.stringify({ name: "packaged-install-smoke", version: "1.0.0", private: true }, null, 2));
     try {
-      execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", rootTarball, coreTarball], { cwd: installDir, env: npmEnv });
+      execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", rootTarball, coreTarball, ghWireTarball],{ cwd: installDir, env: npmEnv });
     } catch (err) {
       const detail = `${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}${err.message ?? ""}`;
       if (NETWORK_FAILURE_RE.test(detail)) throw new Error(`npm registry became unreachable during packaged-install smoke: ${detail.split("\n")[0]}`);
@@ -81,8 +84,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     const probeSource = [
       "const subpaths = " + JSON.stringify(subpaths) + ";",
       "const failures = [];",
-      "for (const sub of subpaths) {",
-      '  const specifier = "@dev-loops/core" + sub.slice(1);',
+      'for (const specifier of [...subpaths.map((sub) => "@dev-loops/core" + sub.slice(1)), "@dev-loops/gh-wire"]) {',
       "  try {",
       "    await import(specifier);",
       "  } catch (err) {",
@@ -93,6 +95,10 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       "  console.error(JSON.stringify(failures, null, 2));",
       "  process.exit(1);",
       "}",
+      // The installed core takes repo-slug from the installed gh-wire.
+      'const wire = await import("@dev-loops/gh-wire");',
+      'const slug = await import("@dev-loops/core/github/repo-slug");',
+      'for (const name of Object.keys(slug)) if (slug[name] !== wire[name]) { console.error("not from gh-wire: " + name); process.exit(1); }',
       'console.log("OK " + subpaths.length + " subpaths imported");',
     ].join("\n");
     writeFileSync(probePath, probeSource);

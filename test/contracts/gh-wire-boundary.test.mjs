@@ -45,12 +45,16 @@ const GH_WIRE_MODULES = [
   "github/pr-writes.mjs",
   "github/issue-writes.mjs",
 ].map((file) => path.join(CORE, "src", file));
+// Members of the group that moved to packages/gh-wire; their old path is one export statement.
+const RE_EXPORTS = ["github/repo-slug.mjs"].map((file) => path.join(CORE, "src", file));
+const PACKAGE = "@dev-loops/gh-wire";
+const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;
 
 // Each module reference in `source`: static imports, re-exports, dynamic imports and `new URL(x, import.meta.url)`.
 // A dynamic import or `new URL` without a literal target has `target: null`.
-function referencesOf(source) {
+function referencesOf(source, fileName = "module.mjs") {
   const refs = [];
   const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
   const visit = (node) => {
@@ -63,7 +67,7 @@ function referencesOf(source) {
     }
     ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile("module.mjs", source, ts.ScriptTarget.Latest, true));
+  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true));
   return refs;
 }
 
@@ -74,7 +78,7 @@ const resolveTarget = (importer, target) => {
 };
 
 const outsideTargets = (file, source) => referencesOf(source)
-  .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && GH_WIRE_MODULES.includes(resolveTarget(file, target)))))
+  .filter(({ target }) => target === null || !(isBuiltin(target) || (target === PACKAGE && RE_EXPORTS.includes(file)) || (target.startsWith(".") && GH_WIRE_MODULES.includes(resolveTarget(file, target)))))
   .map(({ form, target }) => `${path.relative(ROOT, file)} -> ${target ?? `<non-literal ${form} target>`}`);
 
 test("the gh transport modules import only each other and Node modules", () => {
@@ -95,8 +99,54 @@ test("an outside target is reported in each form", () => {
   assert.deepEqual(outsideTargets(file, 'import "node:fs"; import "./repo-slug.mjs"; // import("../x.mjs")'), []);
 });
 
-const sourceFiles = () => ["scripts", "cli", "packages/core/src"].flatMap((dir) =>
-  readdirSync(path.join(ROOT, dir), { recursive: true }).filter((name) => name.endsWith(".mjs")).map((name) => path.join(ROOT, dir, name)));
+const sourceFiles = (dirs = ["scripts", "cli", "packages/core/src"], pattern = /\.mjs$/u) => dirs.flatMap((dir) =>
+  readdirSync(path.join(ROOT, dir), { recursive: true }).filter((name) => pattern.test(name)).map((name) => path.join(ROOT, dir, name)));
+
+// A package import by name, or by a relative path into packages/gh-wire, outside a re-export file.
+const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : referencesOf(source, file)
+  .filter(({ target }) => target !== null && (target === PACKAGE || target.startsWith(`${PACKAGE}/`)
+    || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${PACKAGE_DIR}${path.sep}`))))
+  .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
+
+test("only the re-export files in core import @dev-loops/gh-wire", () => {
+  const files = sourceFiles(["scripts", "cli", "lib", "extension", "packages/core/src"], /\.(?:mjs|js|ts)$/u);
+  assert.ok(RE_EXPORTS.every((file) => files.includes(file)));
+  assert.deepEqual(files.flatMap((file) => directImports(file, readFileSync(file, "utf8"))), []);
+});
+
+test("a script with a direct import of the package is reported", () => {
+  const script = path.join(ROOT, "scripts", "github", "x.mjs");
+  for (const source of [
+    'import { parseRepoSlug } from "@dev-loops/gh-wire";',
+    'const load = () => import("@dev-loops/gh-wire");',
+    'export * from "../../packages/gh-wire/src/index.ts";',
+  ]) assert.equal(directImports(script, source).length, 1, source);
+  assert.equal(directImports(path.join(ROOT, "extension", "x.ts"), 'import type { RepoSlug } from "@dev-loops/gh-wire";').length, 1);
+  assert.deepEqual(directImports(script, 'import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";'), []);
+});
+
+test("each re-export file is one export statement from the package and exports the package's own values", async () => {
+  const wire = await import(PACKAGE);
+  for (const file of RE_EXPORTS) {
+    const { statements } = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    assert.equal(statements.length, 1, file);
+    assert.ok(ts.isExportDeclaration(statements[0]) && statements[0].exportClause && statements[0].moduleSpecifier.text === PACKAGE, file);
+    const old = await import(file);
+    for (const name of Object.keys(old)) assert.equal(old[name], wire[name], name);
+  }
+  assert.deepEqual(Object.keys(await import(RE_EXPORTS[0])).sort(), [
+    "dedupeRepoSlugOptions", "detectRepoSlug", "isSafeRepoSegment", "normalizeRepoSlug", "parseGitHubRemoteSlug",
+    "parseRepoSlug", "parseRepoSlugParts", "repoSlugEquals", "tryNormalizeRepoSlug",
+  ]);
+});
+
+test("the moved sources in the package import only Node modules and each other", () => {
+  const src = path.join(PACKAGE_DIR, "src");
+  const outside = sourceFiles(["packages/gh-wire/src"], /\.ts$/u).flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
+    .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
+    .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
+  assert.deepEqual(outside, []);
+});
 
 test("every importer of a gh transport module loads config/gh-settings.mjs", () => {
   const paced = GH_WIRE_MODULES.filter((file) => !file.endsWith("repo-slug.mjs"));

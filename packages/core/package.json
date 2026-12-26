@@ -155,6 +155,7 @@
   },
   "homepage": "https://github.com/mfittko/dev-loops#readme",
   "dependencies": {
+    "@dev-loops/gh-wire": "^0.1.0-pre.1",
     "@secretlint/core": "14.0.0",
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "yaml": "^2.9.0",
