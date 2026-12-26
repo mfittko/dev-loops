@@ -6,6 +6,8 @@ Accepted, 2026-12-22 ([issue 4025](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 0277](./0277-fixer-delivery-wait-cap.md) for one clause: on an exit 2 with any other outcome than `pending`, the fixer ran the original step 3 wait command once more. The rest of ADR 0277 stays in force.
 
+Amended by [ADR 4326](./4326-pending-handoff-and-coordinator-ci-wait.md): the coordinator's `--timeout 0` read becomes one `--timeout 1800` wait.
+
 ## Context
 
 The `reissue` chain of one 540 s wait ends with `status: "timeout"` and no `reissue`. The retry then started a second 540 s wait, which automatic approval review rejected as an unauthorized extension. The fixer could not deliver its handoff.
