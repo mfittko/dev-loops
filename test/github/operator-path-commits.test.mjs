@@ -172,6 +172,43 @@ for (const [name, change] of Object.entries({
   });
 }
 
+// Stages raw name bytes through the index: argv cannot carry invalid UTF-8, and a file system can fold or reject the name.
+function commitName(repo, name) {
+  const entry = `100644 ${repo.git("rev-parse", "HEAD:src/x.mjs")}\t`;
+  execFileSync("git", ["update-index", "-z", "--index-info"], { cwd: repo.root, env, input: Buffer.concat([Buffer.from(entry), Buffer.from(name), Buffer.from("\0")]), timeout: 30_000 });
+  repo.git("commit", "-q", "-m", "fix(x): y");
+}
+
+// U+212A (Kelvin sign) and U+017F (long s) are the simple case folding variants of k and s outside ASCII.
+for (const [name, file] of Object.entries({
+  ".claude/hooks": ".claude/hoo\u212A\u017F/a.mjs",
+  "scripts/github/merge-pr.mjs": "\u017Fcripts/github/merge-pr.mj\u017F",
+})) {
+  test(`a Unicode case variant of ${name} asks for the hook diff approval`, () => {
+    const repo = makeRepo();
+    commitName(repo, file);
+    const refusal = repo.check();
+    assert.ok(refusal.reason.includes(JSON.stringify(file)), refusal.reason);
+    assert.ok(factsOf(refusal));
+  });
+}
+
+test("a path that only resembles a protected path stays unprotected", () => {
+  const repo = makeRepo();
+  for (const file of [".claude/hoo\u212A\u017F-old/a.mjs", "scripts/github/merge-pr.mj\u017Fx", ".claude/ho\u00F6ks/a.mjs"]) commitName(repo, file);
+  assert.equal(repo.check(), null);
+});
+
+test("a name that is not valid UTF-8 matches with ASCII case folding", () => {
+  const invalid = (prefix) => Buffer.concat([Buffer.from(prefix), Buffer.from([0x9b])]);
+  const outside = makeRepo();
+  commitName(outside, invalid(".claude/hoo\u212A\u017F/a"));
+  assert.equal(outside.check(), null);
+  const inside = makeRepo();
+  commitName(inside, invalid(".Claude/Hooks/a"));
+  assert.equal(inside.check().recovery, OPERATOR_PATH_CONTROL_RECOVERY);
+});
+
 test("a head .gitattributes cannot hide the content as a binary blob", () => {
   const repo = makeRepo();
   repo.write(".gitattributes", ".claude/hooks/** -diff\n");
