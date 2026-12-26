@@ -154,13 +154,14 @@ export async function openUsabilityTester(
   }
 
   const captures = [];
-  async function capture(name) {
+  // `target` is a second tab of the same context (the "new tab" action).
+  async function capture(name, target = page) {
     number += 1;
     const paths = await captureNamedUiState({
-      page,
+      page: target,
       sliceId: "usability",
       stateName: `${String(number).padStart(2, "0")} ${name}`,
-      viewport: page.viewportSize() ?? undefined,
+      viewport: target.viewportSize() ?? undefined,
       fullPage: false, // visibility claims rest on what the viewport shows
       outputDir,
       repoRoot: worktreePath,
@@ -169,7 +170,7 @@ export async function openUsabilityTester(
     const ariaPath = path.join(paths.artifactDir, "aria.txt");
     let aria;
     try {
-      aria = await page.locator("body").ariaSnapshot();
+      aria = await target.locator("body").ariaSnapshot();
     } catch (err) {
       aria = `aria snapshot unavailable: ${err.message}`;
     }

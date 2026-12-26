@@ -952,6 +952,9 @@
       "id": "OPS-NO-TIMEOUT-WRAPPER"
     },
     {
+      "id": "OPS-NO-PATTERN-KILL"
+    },
+    {
       "id": "OPS-POLICY-HOOK-DENIAL-RECOVERABLE",
       "enforcement": "doc"
     },

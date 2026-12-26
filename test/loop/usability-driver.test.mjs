@@ -181,6 +181,30 @@ test("with axe not installed, axe.json and the summary hold the skip reason", as
   assert.equal(JSON.parse(readFileSync(shot.axePath, "utf8")).skipped, true);
 });
 
+test("capture shoots the second tab that the caller passes, and the first tab when none is passed", async () => {
+  const { seen, launch } = fakeBrowser();
+  const tester = await open({ worktreePath: tempDir() }, { launch });
+  let tabShots = 0;
+  let tabClosed = false;
+  const tab = {
+    ...tester.page,
+    screenshot: async () => { if (tabClosed) throw new Error("tab closed"); tabShots += 1; },
+    locator: () => ({ ariaSnapshot: async () => "- tab" }),
+    close: async () => { tabClosed = true; },
+  };
+  const shot = await tester.capture("receipt", tab);
+  assert.equal(tabShots, 1);
+  assert.equal(seen.shots.length, 0);
+  assert.equal(readFileSync(shot.ariaPath, "utf8"), "- tab\n");
+
+  await tab.close();
+  const first = await tester.capture("home");
+  await tester.close();
+  assert.equal(tabShots, 1);
+  assert.equal(seen.shots.length, 1);
+  assert.equal(readFileSync(first.ariaPath, "utf8"), "- main\n");
+});
+
 test("launchWebkit with a userDataDir launches a persistent headless context", async () => {
   const calls = [];
   const context = {};
