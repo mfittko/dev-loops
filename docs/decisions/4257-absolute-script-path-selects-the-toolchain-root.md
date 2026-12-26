@@ -6,6 +6,8 @@ Accepted, 2026-12-21 ([issue 4257](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 3920](./3920-main-worktree-decides-the-toolchain.md): the script path can select the toolchain root under the same trust rule, and `--repo-root` then sets only the cwd.
 
+Amended by [4612](./4612-npm-package-holding-the-launcher-is-the-installed-package.md): the installed package can be the npm package that holds the launcher.
+
 ## Context
 
 The fixer role template names its guards, scanner, CI wait, verifier and CI re-run as `node <emitting-root>/scripts/...` with the mutation worktree as cwd. A Claude Bash call cannot set its cwd without a `cd` prefix, which `WORKTREE-SCRIPT-LAUNCHER-CWD` forbids. The launcher `.claude/bin/dev-loops-run` rejected every absolute script path, so a fixer fell back to plain `node`.

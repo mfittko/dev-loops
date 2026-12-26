@@ -525,7 +525,7 @@ function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
 function readIssueBody({ repo, issue, repoRoot, env }) {
   return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
 }
-// dev-loops-run exists only under the Claude plugin; other harnesses use the registered dev-loops bin.
+// Printed recoveries name dev-loops-run only under Claude; other harnesses get the registered dev-loops bin.
 function cliLauncher(root, env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }

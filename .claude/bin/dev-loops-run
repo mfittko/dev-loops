@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// dev-loops-run — resolver launcher for the Claude Code plugin.
+// dev-loops-run — resolver launcher for the Claude Code plugin and the dev-loops npm package.
 //
 // The Claude plugin ships without `scripts/`, `packages/core`, or `node_modules`; every generated
 // skill/command/agent invokes wrappers through this launcher instead of bare `node scripts/…` or
-// `dev-loops <ns> …`. It resolves the dev-loops toolchain root in this order, NO version
-// comparison:
+// `dev-loops <ns> …`. Pi and Codex run the copy inside the npm package. It resolves the dev-loops
+// toolchain root in this order, NO version comparison:
 //   1. a live source checkout, detected by walking up from `process.cwd()` for a dir whose
 //      `package.json` has `name === "dev-loops"` and a sibling `scripts/` dir — wins over a newer
 //      auto-installed package without a version comparison, so a dogfooder's live edits run
@@ -16,7 +16,9 @@
 //   2. a live source checkout, detected by walking up from this launcher's own real (symlink-
 //      resolved) binary path — covers a source-checkout copy of this binary invoked via a
 //      PATH-style symlink from an unrelated CWD that has no checkout ancestor of its own.
-//   3. the plugin's auto-installed `dev-loops` package at `<pluginRoot>/node_modules/dev-loops`.
+//   3. the installed `dev-loops` package: the npm package that holds this launcher when it lies
+//      directly in a `node_modules` folder (step 2 is then skipped), else the plugin's
+//      auto-installed package at `<pluginRoot>/node_modules/dev-loops`.
 //   4. none resolve → hard-stop (exit 3). Never shells out to the GitHub CLI as a fallback;
 //      never reads `CLAUDE_PLUGIN_ROOT` (empirically unset in the Claude Code runtime).
 //
@@ -96,7 +98,10 @@ if (argv[0] === "--repo-root") {
 }
 const rel = argv[0];
 if (!rel) { console.error("dev-loops-run: missing script argument"); process.exit(2); }
-const installed = path.join(pluginRoot, "node_modules", "dev-loops");
+// npm layout: the package that holds this launcher is itself the installed toolchain.
+const ownPackage = path.dirname(pluginRoot);
+const isOwnInstall = path.basename(path.dirname(ownPackage)) === "node_modules" && looksLikeCheckout(ownPackage);
+const installed = isOwnInstall ? ownPackage : path.join(pluginRoot, "node_modules", "dev-loops");
 
 // The real path of an absolute script when it is a file inside the installed package or an honored
 // checkout, else null. The installed package is tested first: the trust rule would skip it.
@@ -111,7 +116,7 @@ function absoluteTarget(script) {
 }
 
 function relativeTarget() {
-  const checkout = findCheckout(cwd) ?? findCheckoutFromBinary();
+  const checkout = findCheckout(cwd) ?? (isOwnInstall ? null : findCheckoutFromBinary());
   const resolvedRoot = checkout ?? (existsSync(installed) ? installed : null);
   if (!resolvedRoot) {
     console.error(

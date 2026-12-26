@@ -12,7 +12,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -187,6 +187,39 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       assert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND/, `dev-loops ${args.join(" ")} failed to resolve @dev-loops/core`);
       assert.match(output, /Usage/i, `dev-loops ${args.join(" ")} printed no Usage/help output`);
     }
+
+    // A Pi or Codex install has no `dev-loops-run` of its own, so each child gets a PATH without any launcher.
+    const nodeBin = path.join(tmpRoot, "node-bin");
+    mkdirSync(nodeBin);
+    symlinkSync(execFileSync("node", ["-p", "process.execPath"]).toString().trim(), path.join(nodeBin, "node"));
+    const installedPkg = realpathSync(path.join(installDir, "node_modules/dev-loops"));
+    const barePath = [nodeBin, "/usr/bin", "/bin"].join(path.delimiter);
+    const pointerRepo = path.join(tmpRoot, "pointer-consumer");
+    mkdirSync(pointerRepo);
+    const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
+    execFileSync("git", ["init", "--quiet"], { cwd: pointerRepo, env: pointerEnv });
+    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mjs"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
+    const [, pointer] = /^Run `(dev-loops-run [^`]+)`/.exec(emitted.dispatchPrompt);
+
+    // Load the installed extension, then run the pointer in a child shell that inherits only its PATH.
+    const piProbe = path.join(installDir, "pi-probe.mjs");
+    writeFileSync(piProbe, `
+      import { spawnSync } from "node:child_process";
+      import register from "./node_modules/dev-loops/extension/index.ts";
+      register({ on() {}, registerCommand() {} });
+      const res = spawnSync("sh", ["-c", process.argv[2]], { cwd: process.argv[3], encoding: "utf8", timeout: 60000 });
+      process.stdout.write(res.stdout);
+      process.stderr.write(res.stderr);
+      process.exit(res.status ?? 1);
+    `);
+    const pulled = spawnSync(process.execPath, [piProbe, pointer, pointerRepo], { cwd: installDir, env: pointerEnv, encoding: "utf8", timeout: 90_000 });
+    assert.equal(pulled.status, 0, `${pointer}: ${pulled.stderr}${pulled.stdout}`);
+    assert.match(pulled.stdout, /# Coordinator work order/);
+
+    // The documented Codex setup: the installed `.claude/bin` on PATH, `dev-loops-run` by name.
+    const byName = spawnSync("dev-loops-run", ["scripts/github/pull-work-order.mjs", "--role", "developer"], { cwd: pointerRepo, env: { ...pointerEnv, PATH: [path.join(installedPkg, ".claude/bin"), barePath].join(path.delimiter) }, encoding: "utf8", timeout: 60_000 });
+    assert.equal(byName.status, 0, `${byName.error?.message ?? ""}${byName.stderr}${byName.stdout}`);
+    assert.ok(byName.stdout.split("\n").includes(`toolchainRoot: ${installedPkg}`), byName.stdout.slice(0, 500));
 
     // 6. Run UI review provision (server start included) and teardown from the
     // installed tree against a throwaway consumer repo that is its own origin.
