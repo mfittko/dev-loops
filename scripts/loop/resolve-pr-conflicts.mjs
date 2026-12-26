@@ -10,9 +10,9 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
-import { commandEnv, readBaseValidation } from "./resolve-validation.mjs";
+import { readBaseValidation } from "./resolve-validation.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { DEPS_STAMP, defaultInstallDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
+import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
@@ -453,12 +453,12 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     }
     let regen;
     try {
-      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
+      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env: installEnv(env) });
     } catch (error) {
-      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.${INSTALL_ENV_HINT}`);
     }
     if (regen.code !== 0) {
-      await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
+      await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.${INSTALL_ENV_HINT}`);
     }
     const addLock = await run("git", ["add", file], { cwd, env });
     if (addLock.code !== 0) await failMerge(`git add ${file} failed: ${addLock.stderr.trim() || `exit ${addLock.code}`}`);

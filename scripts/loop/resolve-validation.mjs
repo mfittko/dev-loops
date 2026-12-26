@@ -11,6 +11,7 @@ import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
 import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
+import { commandEnv } from "./_worktree-deps.mjs";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
@@ -135,12 +136,6 @@ export function validationDifferenceRefusal(checkout, base) {
   if (JSON.stringify(checkoutRest) === JSON.stringify(baseRest)) return null;
   return "validation config differs from the base branch config, which is read from the default branch (origin/HEAD): a config-source change needs review before validation runs";
 }
-
-// Secrets stay out of the declared command's environment.
-const SECRET_ENV = /token|secret|password|passwd|credential|api_?key|^gh_|^github_|^npm_/i;
-// Inherited Git repository pointers would aim a Git command at another repository.
-const GIT_POINTER_ENV = /^git_(dir|work_tree|index_file)$/i;
-export const commandEnv = (env) => Object.fromEntries(Object.entries(env).filter(([key]) => !SECRET_ENV.test(key) && !GIT_POINTER_ENV.test(key)));
 
 // Run the declared full command (the base branch's `validation.fullCommand`,
 // never PR content) through `sh -c` and shape its result like a package suite.
