@@ -554,6 +554,7 @@ test("wait-pr-checks --help prints usage and exits 0", async () => {
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /unfinished GitHub Actions\s+workflow run keeps a check-less head pending/);
   assert.match(result.stdout, /ci\.headsNeverCheckless covers a head whose run never registers/);
+  assert.match(result.stdout, /cancel\s+it,\s+then\s+re-run\s+it\.\s+A\s+cancel\s+alone\s+leaves\s+the\s+head\s+check-less,\s+and\s+it\s+then\s+settles\s+success/);
   assert(result.stdout.includes("wait-pr-checks.mjs"));
   assert(result.stdout.includes("--timeout"));
   assert(result.stdout.includes("--poll"));

@@ -652,6 +652,7 @@ test("watch-ci --help prints usage and exits 0", async () => {
   assert(helpLong.stdout.includes("--timeout <seconds>"));
   assert.match(helpLong.stdout, /unfinished GitHub Actions workflow run keeps a check-less head\s+pending/);
   assert.match(helpLong.stdout, /ci\.headsNeverCheckless covers a head whose run never registers/);
+  assert.match(helpLong.stdout, /cancel\s+it,\s+then\s+re-run\s+it\.\s+A\s+cancel\s+alone\s+leaves\s+the\s+head\s+check-less,\s+and\s+it\s+then\s+settles\s+success/);
 
   const helpShort = await runNode(["-h"]);
   assert.equal(helpShort.code, 0);

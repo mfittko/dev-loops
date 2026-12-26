@@ -86,7 +86,9 @@ No-checks rule (grace, race-safe):
   settles immediately.)
   Exception: an unfinished GitHub Actions workflow run keeps a check-less head
   pending, also while the run has no job; a failed check-suites read does the
-  same for that poll. Recovery for a run that never starts: cancel or re-run it.
+  same for that poll. Recovery for a run that never starts: cancel it, then
+  re-run it. A cancel alone leaves the head check-less, and it then settles
+  success.
   Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
   never settles success; the watch runs to timeout and a --timeout 0 check stays
   unsettled. ci.headsNeverCheckless covers a head whose run never registers.
