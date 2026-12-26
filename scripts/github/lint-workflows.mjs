@@ -14,9 +14,9 @@
 // with the binary present -> exit non-zero, same as any other failing verify
 // leg. The CI PR matrix's `test:workflows` leg always installs the pinned
 // version below first, so THAT leg's enforcement is real. Other `npm run
-// verify` callers that don't install actionlint (e.g. npm-publish.yml) still
-// hit the same ENOENT -> warn-and-skip path; they rely on the PR matrix leg
-// having already enforced this before merge.
+// verify` callers that don't install actionlint hit the same ENOENT ->
+// warn-and-skip path; they rely on the PR matrix leg having already enforced
+// this before merge.
 import { spawnSync } from "node:child_process";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";

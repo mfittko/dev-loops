@@ -404,7 +404,7 @@ test("verify-release-approval appends one record per gh call", async () => {
     process.env[GH_CALL_LOG_ENV] = logPath;
     process.env.PATH = fakeGhEnv(dir).PATH;
     try {
-      try { verifyReleaseApproval({ version: "1.2.3", repo: "o/r", operator: "op", releaseCommitDate: "2026-01-01T00:00:00Z" }); } catch { /* the fake gh output is not a real search result */ }
+      try { verifyReleaseApproval({ version: "1.2.3", repo: "o/r", operator: "op", releaseCommitDate: "2026-01-01T00:00:00Z" }); } catch { /* the fake gh output is not a real comment list */ }
     } finally {
       process.env.PATH = saved.PATH;
       if (saved.log === undefined) delete process.env[GH_CALL_LOG_ENV]; else process.env[GH_CALL_LOG_ENV] = saved.log;
@@ -413,7 +413,7 @@ test("verify-release-approval appends one record per gh call", async () => {
     assert.equal(records.length, 1);
     assert.equal(records[0].status, 0);
     const coreLog = path.join(dir, "core.jsonl");
-    recordGhCall(["api", "-X", "GET", "search/issues", "-f", "q=x"], { durationMs: 0, status: 0, stderr: null, script: records[0].script, logPath: coreLog });
+    recordGhCall(["api", "-X", "GET", "repos/o/r/issues/comments", "-f", "since=x"], { durationMs: 0, status: 0, stderr: null, script: records[0].script, logPath: coreLog });
     const pick = ({ script, pr, kind, subcommand, status, rateLimited }) => ({ script, pr, kind, subcommand, status, rateLimited });
     assert.deepEqual(pick(records[0]), pick(readLog(coreLog)[0]));
   });
