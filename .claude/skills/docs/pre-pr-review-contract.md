@@ -167,7 +167,7 @@ unresolved gate-authored thread can still block admission to that full round;
 recovery admission remains a tracked gap in the [fix-loop state graph](https://github.com/mfittko/dev-loops/blob/main/docs/fix-loop-state-graph.md).
 No carried disposition is a gate verdict.
 
-After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
+After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). When the fixer's CI wait ends in `ci_pending`, the order ends at the same handoff with `"ciState": "pending"` (ADR 4326). A review-body order writes its disposition handoff and runs
 `verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
 follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written.
 
