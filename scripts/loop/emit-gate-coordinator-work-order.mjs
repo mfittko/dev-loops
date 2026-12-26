@@ -118,8 +118,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       if (!baseRefName) throw refuse("base_unresolved", `PR #${pr} in ${repo} reports no baseRefName`);
       const freshness = await checkBaseFreshness({ base: baseRefName, head, cwd: checkout, env, trusted: true });
       if (freshness.error === "base_stale_integrate_first") {
-        const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
-        throw new WorkOrderRefusal(freshness.error, `head ${head} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH); newer commits: ${freshness.newerCommits.slice(0, 5).join("; ")}${more}`, false, freshness.recovery);
+        throw new WorkOrderRefusal(freshness.error, `head ${head} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH)`, false, freshness.recovery);
       }
     }
     const tmpRoot = path.join(checkout, "tmp");

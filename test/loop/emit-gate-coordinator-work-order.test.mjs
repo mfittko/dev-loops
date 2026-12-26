@@ -148,11 +148,11 @@ const prBase = (baseRefName) => async (command, args) => {
 const roundArgs = (gate, head) => ["--repo", "o/r-x", "--pr", "7", "--gate", gate, "--head-sha", head, "--harness", "claude"];
 const headOf = (root) => runGitFixture(root, ["rev-parse", "HEAD"]).trim();
 // origin/release/1.0 (not the default branch) gets commits that the checked-out head lacks.
-const staleHead = (root, commits = 1) => {
+const staleHead = (root) => {
   addLocalOrigin(root);
   const head = headOf(root);
   runGitFixture(root, ["switch", "-q", "-c", "newer"]);
-  for (let i = 0; i < commits; i += 1) runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "newer base commit"]);
+  runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "newer base commit"]);
   runGitFixture(root, ["push", "-q", "origin", "newer:refs/heads/release/1.0"]);
   runGitFixture(root, ["switch", "-q", "issue-1"]);
   return head;
@@ -164,7 +164,7 @@ test("a pre_approval_gate round at a head behind the PR base is refused with the
     const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
     assert.equal(code, 1);
     assert.equal(body.refusal, "base_stale_integrate_first");
-    assert.match(body.error, /origin\/release\/1\.0.*newer base commit/u);
+    assert.match(body.error, /origin\/release\/1\.0/u);
     const { recovery } = await checkBaseFreshness({ base: "release/1.0", head, cwd: root, trusted: true });
     assert.equal(body.recovery, recovery);
     assert.equal(existsSync(path.join(root, "tmp")), false);
@@ -178,15 +178,6 @@ test("a pre_approval_gate round at a head that contains the PR base emits", asyn
     runGitFixture(root, ["push", "-q", "origin", "HEAD:refs/heads/release/1.0"]);
     const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
     assert.equal(code, 0, JSON.stringify(body));
-  });
-});
-
-test("the stale-base refusal lists 5 newer commits and counts the rest", async () => {
-  await withRoot(async (root) => {
-    const head = staleHead(root, 7);
-    const { body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
-    assert.equal(body.error.match(/newer base commit/gu).length, 5);
-    assert.match(body.error, / \(\+2 more\)/u);
   });
 });
 
