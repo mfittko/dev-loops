@@ -30,7 +30,7 @@ Each captured state is a viewport screenshot, never a full-page shot. Visibility
 
 The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. The persona id `judge` is reserved, and `brief` refuses a selection that holds it until the entry is renamed. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
 
-The action words are `reload`, `new tab`, `relaunch` and `fresh profile`. Each tester runs the goals on the candidate build and on the baseline build, the base branch. A tester at an even position of the study's persona list (second, fourth and so on) runs the baseline build first. Every other tester runs the candidate build first. The tester input names the order, so that learning in the first pass does not always favor the same build.
+The action words are `reload`, `new tab`, `relaunch` and `fresh profile`. Each tester runs the goals on the candidate build and on the baseline build, the base branch. A tester at an even position in the run order of the study (second, fourth and so on) runs the baseline build first. Every other tester runs the candidate build first. The tester input names the order, so that learning in the first pass does not always favor the same build.
 
 The tester returns its report, and `scripts/loop/usability-report.mjs write --run-dir <p> --persona <id> --input <p>` validates it and writes `reports/<id>.json`. A report holds:
 

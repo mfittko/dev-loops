@@ -91,7 +91,7 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.match(first, /- payments\n/u);
   assert.match(first, /- fresh profile:/u);
   assert.doesNotMatch(first, /secret-recipe-step|captureZoom200/u);
-  assert.match(desktop, /captureZoom200/u);
+  assert.match(desktop, /screens of the candidate build with captureZoom200 and captureRootFont200/u);
   assert.match(first, /- Learn the app only through the browser\. Do not read its source, its \.devloops, the PR or the diff\./u);
   assert.match(first, /Put every one into friction with a severity, and use hesitations only to list the places where you stopped to think\./u);
   assert.match(first, /friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason/u);
