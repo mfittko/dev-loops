@@ -53,10 +53,10 @@ function unitRow(unit) {
 
 const actionText = ({ pr, action, detail }) => `PR ${clean(pr)}: ${clean(action)} (${clean(detail)})`;
 
-export function renderBoard(outcome, root) {
+export function renderBoard(outcome, root, pluginRoot) {
   const { board, failure } = readBoard(outcome);
   if (!board) {
-    return [`loop board failed: ${failure}`, `run dev-loops-run --repo-root ${root} cli/index.mjs loop board --json in a terminal to see the failure`];
+    return [`loop board failed: ${failure}`, `run node "${pluginRoot}/bin/dev-loops-run" --repo-root "${root}" cli/index.mjs loop board --json in a terminal to see the failure`];
   }
   return [
     ...(board.units.length ? board.units.map(unitRow) : ["No live or recent units."]),
@@ -95,14 +95,14 @@ async function refresh($, state) {
     outcome = { rejected: error instanceof Error ? error.message : String(error) };
   }
   if (own !== state.timer) return;
-  show($, state, renderBoard(outcome, root));
+  show($, state, renderBoard(outcome, root, $.plugin.root));
   const { board } = readBoard(outcome);
   if (board) for (const text of newToasts(state.seen, board)) $.ui.toast(text);
 }
 
 export function register(on) {
   // Per load: a mod reload runs register again, so each pending action toasts once more.
-  const state = { seen: new Set(), timer: undefined, lines: ["Run /loop-board to load the loop board."] };
+  const state = { seen: new Set(), timer: undefined, stops: 0, lines:["Run /loop-board to load the loop board."] };
 
   on("session.start", async ($, e, next) => {
     // immediate: the command runs during a turn too, which is when a drain is on screen.
@@ -112,12 +112,15 @@ export function register(on) {
 
   on("command.run", { command: PANE }, async ($, e) => {
     if (e.args.trim() === "off") {
+      state.stops += 1;
       state.timer?.cancel();
       state.timer = undefined;
       show($, state, ["Loop board stopped. Run /loop-board to start it."]);
       return { text: "Loop board refresh stopped." };
     }
+    const { stops } = state;
     await $.ui.open({ id: PANE, title: "Loop board" });
+    if (state.stops !== stops) return { text: "Loop board refresh stopped." }; // `off` ran during the open
     // Cancel after the await: a rejected open keeps the old timer, overlapping runs leave one.
     state.timer?.cancel();
     state.timer = $.clock.every(PERIOD_MS, () => void refresh($, state));
