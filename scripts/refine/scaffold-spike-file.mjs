@@ -34,6 +34,7 @@ accepts it. The ## Recommendation is left for the spike to fill in.
 Options:
   --question <text>   Required. The question the spike investigates.
   --out <path>        Required. Where to write the findings artifact.
+  --json              Accepted without effect. The output is always JSON.
   --help, -h          Show this help.
 
 Output (stdout):

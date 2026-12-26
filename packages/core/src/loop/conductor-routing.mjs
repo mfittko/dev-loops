@@ -200,36 +200,6 @@ function resolveConfidence(sourceMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Handoff envelope builder
-// ---------------------------------------------------------------------------
-
-/**
- * Build a machine-readable handoff envelope.
- *
- * @param {object} params
- * @returns {object}
- */
-function buildEnvelope({
-  targetIdentity,
-  loopFamily,
-  entrypoint,
-  reason,
-  requiredArgs = {},
-  requiresLocalIsolation = false,
-  confidence = SOURCE_MODE.LOCAL,
-}) {
-  return {
-    targetIdentity,
-    loopFamily,
-    entrypoint,
-    reason,
-    requiredArgs,
-    requiresLocalIsolation,
-    confidence,
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Statechart runner: guards and reason texts for conductor-routing-statechart.json
 // ---------------------------------------------------------------------------
 
@@ -367,7 +337,7 @@ export function evaluateConductorRouting({
     routingOutcome: arrow.target,
     outerAction: final.meta.outerAction,
     stopReason: arrow.meta.stopReason ?? null,
-    handoffEnvelope: buildEnvelope({
+    handoffEnvelope: {
       targetIdentity: normalizedTarget ?? describeMalformedTarget(target),
       loopFamily: final.meta.loopFamily ?? LOOP_FAMILY.NONE,
       entrypoint: final.meta.entrypoint ?? ENTRYPOINT.NONE,
@@ -376,7 +346,7 @@ export function evaluateConductorRouting({
       requiredArgs: arrow.meta.preCheck ? {} : { ...normalizedTarget },
       requiresLocalIsolation,
       confidence,
-    }),
+    },
   };
 }
 
@@ -403,7 +373,6 @@ export const OUTER_TERMINAL_STATES = Object.freeze([
 ]);
 
 const OUTER_TERMINAL_STATE_SET = new Set(OUTER_TERMINAL_STATES);
-const ALL_OUTER_STATES = Object.freeze([...OUTER_STATE_VALUES]);
 
 export const OUTER_GRAPH = Object.freeze({
   start: Object.freeze({ id: "outer_start", label: "Start", semantic: true }),
@@ -423,10 +392,10 @@ export const OUTER_NEXT_ACTIONS = Object.freeze({
 });
 
 export const OUTER_TRANSITIONS = Object.freeze({
-  [OUTER_STATE.CONTINUE_CURRENT_WAIT]: ALL_OUTER_STATES,
-  [OUTER_STATE.HANDOFF_TO_COPILOT_LOOP]: ALL_OUTER_STATES,
-  [OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP]: ALL_OUTER_STATES,
-  [OUTER_STATE.STAY_WITH_CURRENT_LIVE_OWNER]: ALL_OUTER_STATES,
+  [OUTER_STATE.CONTINUE_CURRENT_WAIT]: OUTER_STATE_VALUES,
+  [OUTER_STATE.HANDOFF_TO_COPILOT_LOOP]: OUTER_STATE_VALUES,
+  [OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP]: OUTER_STATE_VALUES,
+  [OUTER_STATE.STAY_WITH_CURRENT_LIVE_OWNER]: OUTER_STATE_VALUES,
   [OUTER_STATE.STOP_NEEDS_HUMAN]: Object.freeze([]),
   [OUTER_STATE.DONE_TERMINAL]: Object.freeze([]),
   [OUTER_STATE.NEEDS_RECONCILE]: Object.freeze([]),
