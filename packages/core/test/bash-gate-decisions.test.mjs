@@ -1324,7 +1324,7 @@ test("a search whose output can reach a program stays visible to the guards", ()
 });
 
 test("a redirect to a digit or `-` file name is a file write, so the search keeps the raw split", () => {
-  for (const redirect of ["> 5", ">> 5", "&> 5", "&>> 5", "> -", ">| 5", "<> 5", ">& run.sh"]) {
+  for (const redirect of ["> 5", ">> 5", "&> 5", "&>> 5", "> -", ">| 5", "<> 5", ">& run.sh", ">>& 5", ">&| 5", ">&! 5", ">! /dev/null"]) {
     const command = `grep ${HIDDEN} f ${redirect}; sh 5`;
     assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
   }
@@ -1345,9 +1345,15 @@ test("syntax the tokenizer does not model the way bash does keeps the raw split"
     'grep "${ true; gh pr ready 5; }" f',
     'grep "${| true; gh pr ready 5; }" f',
     'grep f -e "true;gh pr ready 5"; eval "$_"',
+    "case x in x)#'\ntrue 'a\ngrep b'; gh pr ready 5 #'\nesac",
+    `grep "$(case x in a) echo '" ';; esac)" f; gh pr ready 5 #'`,
+    "a=x; grep $[ #a ] 'x\ngrep ' f; gh pr ready 5 #'",
+    "declare -A a; a[k #'q\ngrep ']=1; gh pr ready 5 #'",
   ]) {
     assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
   }
+  const recorder = "# note \\\ntrue 'a\ngrep '; node cli/index.mjs decision record x #'";
+  assert.equal(decideBashGateDeny({ ...BASE, command: recorder })?.ruleId, "OPERATOR-DECISION-RECORDER");
 });
 
 test("a detach word in a quoted search pattern is data in a compound command, a real detach is not", () => {

@@ -260,32 +260,38 @@ function isSearchSegment(seg) {
   return words[0] === "git" && words[at] === "grep" && !words.slice(at + 1).some((w) => /^-[A-Za-z0-9]*O|^--op/.test(w));
 }
 
-/** A redirect that writes a file other than `/dev/null`. A digit or `-` target names a descriptor only behind `>&`. */
-const redirectsToFile = (w) => Boolean(w.op) && w.op.includes(">") && w.target !== "/dev/null" && !(/&[|!]?$/.test(w.op) && /^\d+-?$|^-$/.test(w.target));
+/**
+ * A redirect that writes a file other than `/dev/null`. A digit or `-` target names a descriptor only behind a bare `>&`
+ * (zsh writes a file for `>>&`, `>&|`, `>&!`). Bash reads `>! /dev/null` as a write to the file `!`.
+ */
+const redirectsToFile = (w) => Boolean(w.op) && w.op.includes(">") && (w.target !== "/dev/null" || w.op.endsWith("!")) && !(/^\d*>&$/.test(w.op) && /^\d+-?$|^-$/.test(w.target));
 
 /** Syntax the tokenizer does not read the way bash does, or that hands the pattern on (`$_`, `${ cmd; }`). */
 const UNMODELLED_SYNTAX = /\\\r?\n|\$\$|\$\{|\$_|<</;
 
 /**
  * Whether no output in SEGMENTS can reach a program: every pipe leads into a plain text filter, no segment writes a file
- * other than `/dev/null`, no word is `function` or `coproc`, and no word holds an unquoted `(` besides `$(` (subshell,
- * function, process substitution).
+ * other than `/dev/null`, no word is `function`, `coproc` or `case` (the tokenizer does not read `case` patterns), and no
+ * word holds an unquoted `(` besides `$(` (subshell, function, process substitution).
  */
 function outputStaysText(segments) {
   return segments.every((seg, i) => {
     if (writeTargets(seg).some((t) => t !== "/dev/null") || seg.words.some(redirectsToFile)) return false;
-    if (seg.words.some((w) => /^(?:function|coproc)$/.test(w.raw) || unquotedText(w.raw).replaceAll("$(", "").includes("("))) return false;
+    if (seg.words.some((w) => /^(?:function|coproc|case)$/.test(w.raw) || unquotedText(w.raw).replaceAll("$(", "").includes("("))) return false;
     const next = segments[i + 1];
     if (seg.pipedOut && !(next && SEARCH_OUTPUT_FILTERS.test(plainWords(next)[0] ?? "") && !rgRunsProgram(next))) return false;
     return seg.words.every((w) => w.subs.every((sub) => outputStaysText(sub.segments)));
   });
 }
 
-/** COMMAND with the separators inside quoted search words replaced, at unchanged length. A span with `$(` or a backtick stays. */
+/**
+ * COMMAND with the separators inside quoted search words replaced, at unchanged length. A span with `$(` or a backtick stays.
+ * A comment that holds a quote keeps COMMAND: the shell may not read it as a comment (`$[ #a ]`, an array subscript).
+ */
 function maskSearchPatterns(command) {
   if (!/["']/.test(command) || UNMODELLED_SYNTAX.test(command)) return command;
-  const { segments, spans, incomplete } = tokenizeShellCommand(command);
-  if (incomplete || !outputStaysText(segments)) return command;
+  const { segments, spans, comments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete || comments.some((text) => /["']/.test(text)) || !outputStaysText(segments)) return command;
   const words = segments.filter(isSearchSegment).flatMap((seg) => seg.words).filter((w) => w.subs.length === 0);
   let out = command;
   for (const { start, end } of spans) {
@@ -2614,7 +2620,8 @@ export function commandContainsCodeVerificationEntrypoint(command) {
  */
 export function classifyDecisionRecorderCommand(command) {
   const continued = /\\\r?\n/.test(command);
-  const segments = shellSegments(command.replace(/\\\r?\n/g, ""));
+  // A joined text keeps the raw split: bash joins no lines after a comment or an escaped backslash, so the quotes may differ.
+  const segments = (continued ? rawShellSegments : shellSegments)(command.replace(/\\\r?\n/g, ""));
   let found = null;
   for (const segment of segments) {
     const stripped = [stripLeadingWrappers(segment), stripLeadingWrappers(segment, LAUNCHER_FLAG_TARGETS)];
