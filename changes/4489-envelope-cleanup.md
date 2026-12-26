@@ -1,2 +1,0 @@
-- The handoff contract names the exported acceptance and stop rule tables in place of its outdated copies (#4489)
-- The envelope validator, worktree setup and conflict resolver hold each check once, with unchanged behavior (#4489)

@@ -99,6 +99,38 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
   };
 }
 
+const WATCH_ARGS = { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 1_800_000 };
+
+// A handoff that routes to the Copilot watch.
+function copilotWatchHandoffWithHead(head, overrides = {}) {
+  return async () => ({
+    ok: true,
+    action: "watch",
+    state: "waiting_for_copilot_review",
+    allowedTransitions: [],
+    nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
+    snapshot: { repo: "owner/repo", pr: 17, ...(head === null ? {} : { currentHeadSha: head }) },
+    loopDisposition: "pending",
+    terminal: false,
+    watchArgs: WATCH_ARGS,
+    ...overrides,
+  });
+}
+
+// A handoff that routes to the CI watch.
+function ciWaitHandoff(snapshot = { currentHeadSha: "abc123" }) {
+  return async () => ({
+    ok: true,
+    action: "stop",
+    state: "waiting_for_ci",
+    allowedTransitions: [],
+    nextAction: "Wait for CI",
+    snapshot: { repo: "owner/repo", pr: 17, ...snapshot },
+    loopDisposition: "pending",
+    terminal: false,
+  });
+}
+
 test("watchWorkflowRun waits for close after a spawn error", async () => {
   const child = new EventEmitter();
   child.stderr = new PassThrough();
@@ -181,33 +213,14 @@ test("runWatchCycle uses emitted non-zero watchArgs for normal async waiting", a
     },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "watch",
-        state: "waiting_for_copilot_review",
-        allowedTransitions: ["unresolved_feedback_present"],
-        nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-        snapshot: { repo: "owner/repo", pr: 17 },
-        loopDisposition: "pending",
-        terminal: false,
+      runHandoffImpl: copilotWatchHandoffWithHead(null, {
         requestWatchContract: {
           action: "watch",
           nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
           requestStatus: "requested",
           routingState: "copilot_request_confirmed_waiting",
           watchEntryConfirmed: true,
-          watchArgs: {
-            repo: "owner/repo",
-            pr: 17,
-            pollIntervalMs: 60_000,
-            timeoutMs: 1_800_000,
-          },
-        },
-        watchArgs: {
-          repo: "owner/repo",
-          pr: 17,
-          pollIntervalMs: 60_000,
-          timeoutMs: 1_800_000,
+          watchArgs: WATCH_ARGS,
         },
       }),
       watchCopilotReviewImpl: async (options) => {
@@ -254,22 +267,7 @@ test("runWatchCycle rejects persistent watch budgets below the unattended extern
         probeOnly: false,
       },
       {
-        runHandoffImpl: async () => ({
-          ok: true,
-          action: "watch",
-          state: "waiting_for_copilot_review",
-          allowedTransitions: ["unresolved_feedback_present"],
-          nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-          snapshot: { repo: "owner/repo", pr: 17 },
-          loopDisposition: "pending",
-          terminal: false,
-          watchArgs: {
-            repo: "owner/repo",
-            pr: 17,
-            pollIntervalMs: 60_000,
-            timeoutMs: 60_000,
-          },
-        }),
+        runHandoffImpl: copilotWatchHandoffWithHead(null, { watchArgs: { ...WATCH_ARGS, timeoutMs: 60_000 } }),
       },
     ),
     /requires at least 1800000 ms/i,
@@ -286,22 +284,7 @@ test("runWatchCycle keeps shared loopDisposition and reports needs_followup in c
     },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "watch",
-        state: "waiting_for_copilot_review",
-        allowedTransitions: ["unresolved_feedback_present"],
-        nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-        snapshot: { repo: "owner/repo", pr: 17 },
-        loopDisposition: "pending",
-        terminal: false,
-        watchArgs: {
-          repo: "owner/repo",
-          pr: 17,
-          pollIntervalMs: 60_000,
-          timeoutMs: 1_800_000,
-        },
-      }),
+      runHandoffImpl: copilotWatchHandoffWithHead(null),
       watchCopilotReviewImpl: async (options) => ({
         ok: true,
         status: "changed",
@@ -336,22 +319,7 @@ test("runWatchCycle reports needs_followup in cycleDisposition when the watch re
     },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "watch",
-        state: "waiting_for_copilot_review",
-        allowedTransitions: ["unresolved_feedback_present"],
-        nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-        snapshot: { repo: "owner/repo", pr: 17 },
-        loopDisposition: "pending",
-        terminal: false,
-        watchArgs: {
-          repo: "owner/repo",
-          pr: 17,
-          pollIntervalMs: 60_000,
-          timeoutMs: 1_800_000,
-        },
-      }),
+      runHandoffImpl: copilotWatchHandoffWithHead(null),
       watchCopilotReviewImpl: async (options) => ({
         ok: true,
         status: "no_review_pending",
@@ -415,16 +383,7 @@ test("runWatchCycle routes a waiting_for_ci boundary to the provider-agnostic CI
     { repo: "owner/repo", pr: 17 },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: ["ready_to_rerequest_review"],
-        nextAction: "Wait for CI checks to complete or become available",
-        snapshot: { repo: "owner/repo", pr: 17, ciStatus: "pending" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff({ ciStatus: "pending" }),
       watchCopilotReviewImpl: async () => {
         copilotWatcherCalled = true;
         return { ok: true, status: "timeout" };
@@ -454,16 +413,7 @@ test("runWatchCycle keeps a pending CI watch boundary non-terminal", async () =>
     { repo: "owner/repo", pr: 17 },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: ["ready_to_rerequest_review"],
-        nextAction: "Wait for CI checks to complete or become available",
-        snapshot: { repo: "owner/repo", pr: 17, ciStatus: "pending" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff({ ciStatus: "pending" }),
       watchCiStatusImpl: async () => ({ ok: true, status: "timeout", settled: false, ciStatus: "pending", failedChecks: [], headSha: "sha-a", attempts: 3 }),
     },
   );
@@ -555,161 +505,144 @@ test("runWatchCycle preserves blocked classification for stop states without inv
 });
 
 test("runWatchCycle integration keeps initial request-review -> waiting_for_copilot_review non-terminal", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-cycle-initial-request-"));
   let watcherOptions;
+  const runChild = makeWatchCycleGhRunner();
+  const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
 
-  try {
-    const runChild = makeWatchCycleGhRunner();
-    const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
-
-    const result = await runWatchCycle(
-      {
-        repo: "owner/repo",
-        pr: 17,
-        forceRerequestReview: false,
-        probeOnly: false,
+  const result = await runWatchCycle(
+    {
+      repo: "owner/repo",
+      pr: 17,
+      forceRerequestReview: false,
+      probeOnly: false,
+    },
+    {
+      env,
+      runChild,
+      runHandoffImpl: capPinnedHandoff,
+      detectSessionActivity: false,
+      watchCopilotReviewImpl: async (options) => {
+        watcherOptions = options;
+        return {
+          ok: true,
+          status: "timeout",
+          repo: options.repo,
+          pr: options.pr,
+          attempts: 30,
+          newComments: [],
+          newReviews: [],
+          newIssueComments: [],
+        };
       },
-      {
-        env,
-        runChild,
-        runHandoffImpl: capPinnedHandoff,
-        detectSessionActivity: false,
-        watchCopilotReviewImpl: async (options) => {
-          watcherOptions = options;
-          return {
-            ok: true,
-            status: "timeout",
-            repo: options.repo,
-            pr: options.pr,
-            attempts: 30,
-            newComments: [],
-            newReviews: [],
-            newIssueComments: [],
-          };
-        },
-      },
-    );
+    },
+  );
 
-    assert.equal(result.handoffAction, "watch");
-    assert.equal(result.state, "waiting_for_copilot_review");
-    assert.equal(result.reviewRequestStatus, "requested");
-    assert.equal(result.loopDisposition, "pending");
-    assert.equal(result.terminal, false);
-    assert.equal(result.watchStatus, "timeout");
-    assert.equal(watcherOptions.timeoutMs, 1_800_000);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.handoffAction, "watch");
+  assert.equal(result.state, "waiting_for_copilot_review");
+  assert.equal(result.reviewRequestStatus, "requested");
+  assert.equal(result.loopDisposition, "pending");
+  assert.equal(result.terminal, false);
+  assert.equal(result.watchStatus, "timeout");
+  assert.equal(watcherOptions.timeoutMs, 1_800_000);
 });
 
 test("runWatchCycle integration keeps re-requested newer-head wait state non-terminal", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-cycle-rerequest-"));
   let watcherOptions;
+  const runChild = makeWatchCycleGhRunner({
+    reviews: [{
+      id: "r-1",
+      author: { login: "copilot-pull-request-reviewer[bot]" },
+      state: "COMMENTED",
+      body: "### 🟡 Changes recommended\n\nfix it.",
+      commit: { oid: "oldsha" },
+    }],
+  });
+  const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
 
-  try {
-    const runChild = makeWatchCycleGhRunner({
-      reviews: [{
-        id: "r-1",
-        author: { login: "copilot-pull-request-reviewer[bot]" },
-        state: "COMMENTED",
-        body: "### 🟡 Changes recommended\n\nfix it.",
-        commit: { oid: "oldsha" },
-      }],
-    });
-    const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
-
-    const result = await runWatchCycle(
-      {
-        repo: "owner/repo",
-        pr: 17,
-        forceRerequestReview: false,
-        probeOnly: false,
+  const result = await runWatchCycle(
+    {
+      repo: "owner/repo",
+      pr: 17,
+      forceRerequestReview: false,
+      probeOnly: false,
+    },
+    {
+      env,
+      runChild,
+      runHandoffImpl: capPinnedHandoff,
+      detectSessionActivity: false,
+      watchCopilotReviewImpl: async (options) => {
+        watcherOptions = options;
+        return {
+          ok: true,
+          status: "timeout",
+          repo: options.repo,
+          pr: options.pr,
+          attempts: 30,
+          newComments: [],
+          newReviews: [],
+          newIssueComments: [],
+        };
       },
-      {
-        env,
-        runChild,
-        runHandoffImpl: capPinnedHandoff,
-        detectSessionActivity: false,
-        watchCopilotReviewImpl: async (options) => {
-          watcherOptions = options;
-          return {
-            ok: true,
-            status: "timeout",
-            repo: options.repo,
-            pr: options.pr,
-            attempts: 30,
-            newComments: [],
-            newReviews: [],
-            newIssueComments: [],
-          };
-        },
-      },
-    );
+    },
+  );
 
-    assert.equal(result.handoffAction, "watch");
-    assert.equal(result.state, "waiting_for_copilot_review");
-    assert.equal(result.reviewRequestStatus, "requested");
-    assert.equal(result.loopDisposition, "pending");
-    assert.equal(result.terminal, false);
-    assert.equal(result.watchStatus, "timeout");
-    assert.equal(watcherOptions.timeoutMs, 1_800_000);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.handoffAction, "watch");
+  assert.equal(result.state, "waiting_for_copilot_review");
+  assert.equal(result.reviewRequestStatus, "requested");
+  assert.equal(result.loopDisposition, "pending");
+  assert.equal(result.terminal, false);
+  assert.equal(result.watchStatus, "timeout");
+  assert.equal(watcherOptions.timeoutMs, 1_800_000);
 });
 
 test("runWatchCycle integration keeps checks non-blocking with active Copilot workflow run", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-cycle-session-active-"));
   let watcherOptions;
+  const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
+  const runChild = makeWatchCycleGhRunner({
+    requested: true,
+    workflowRuns: [{
+      databaseId: 444,
+      name: "Addressing comment on PR owner/repo#17",
+      status: "in_progress",
+      conclusion: "",
+      createdAt: "2026-05-27T13:08:48Z",
+    }],
+  });
 
-  try {
-    const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
-    const runChild = makeWatchCycleGhRunner({
-      requested: true,
-      workflowRuns: [{
-        databaseId: 444,
-        name: "Addressing comment on PR owner/repo#17",
-        status: "in_progress",
-        conclusion: "",
-        createdAt: "2026-05-27T13:08:48Z",
-      }],
-    });
-
-    const result = await runWatchCycle(
-      { repo: "owner/repo", pr: 17 },
-      {
-        env,
-        runChild,
-        runHandoffImpl: capPinnedHandoff,
-        detectSessionActivity: true,
-        watchWorkflowRunImpl: async () => ({ status: "completed" }),
-        watchCopilotReviewImpl: async (options) => {
-          watcherOptions = options;
-          return {
-            ok: true,
-            status: "idle",
-            repo: options.repo,
-            pr: options.pr,
-            attempts: 1,
-            newComments: [],
-            newReviews: [],
-            newIssueComments: [],
-          };
-        },
+  const result = await runWatchCycle(
+    { repo: "owner/repo", pr: 17 },
+    {
+      env,
+      runChild,
+      runHandoffImpl: capPinnedHandoff,
+      detectSessionActivity: true,
+      watchWorkflowRunImpl: async () => ({ status: "completed" }),
+      watchCopilotReviewImpl: async (options) => {
+        watcherOptions = options;
+        return {
+          ok: true,
+          status: "idle",
+          repo: options.repo,
+          pr: options.pr,
+          attempts: 1,
+          newComments: [],
+          newReviews: [],
+          newIssueComments: [],
+        };
       },
-    );
+    },
+  );
 
-    assert.equal(result.handoffAction, "watch");
-    assert.equal(result.sessionActivity.activity, "active");
-    assert.equal(result.sessionActivity.runId, 444);
-    assert.equal(result.watchStatus, "idle");
-    assert.equal(watcherOptions.repo, "owner/repo");
-    assert.equal(watcherOptions.pr, 17);
-    assert.equal(watcherOptions.timeoutMs, 1_800_000);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  assert.equal(result.handoffAction, "watch");
+  assert.equal(result.sessionActivity.activity, "active");
+  assert.equal(result.sessionActivity.runId, 444);
+  assert.equal(result.watchStatus, "idle");
+  assert.equal(watcherOptions.repo, "owner/repo");
+  assert.equal(watcherOptions.pr, 17);
+  assert.equal(watcherOptions.timeoutMs, 1_800_000);
 });
+
 test("runWatchCycle integration bounds active Copilot workflow waits by the emitted watch budget", async () => {
   let receivedTimeoutMs = null;
 
@@ -722,22 +655,7 @@ test("runWatchCycle integration bounds active Copilot workflow waits by the emit
     },
     {
       env: SINGLE_RUNNER_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "watch",
-        state: "waiting_for_copilot_review",
-        allowedTransitions: ["unresolved_feedback_present"],
-        nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-        snapshot: { repo: "owner/repo", pr: 17 },
-        loopDisposition: "pending",
-        terminal: false,
-        watchArgs: {
-          repo: "owner/repo",
-          pr: 17,
-          pollIntervalMs: 60_000,
-          timeoutMs: 1_800_000,
-        },
-      }),
+      runHandoffImpl: copilotWatchHandoffWithHead(null),
       detectSessionActivity: true,
       fetchPrHeadBranchImpl: async () => "copilot/session-branch",
       detectCopilotSessionActivityImpl: async () => ({
@@ -775,61 +693,6 @@ test("runWatchCycle integration bounds active Copilot workflow waits by the emit
   assert.equal(result.contractTrace.orchestration.workflowRunWatch.timeoutMs, 1_800_000);
   assert.equal(result.contractTrace.orchestration.workflowRunWatch.runId, 444);
   assert.equal(result.contractTrace.orchestration.workflowRunWatch.status, "timed_out");
-});
-
-test("runWatchCycle integration keeps the full persistent watch timeout after active Copilot workflow waits", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-cycle-session-active-"));
-  let watcherOptions;
-
-  try {
-    const env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" });
-    const runChild = makeWatchCycleGhRunner({
-      requested: true,
-      workflowRuns: [{
-        databaseId: 444,
-        name: "Addressing comment on PR owner/repo#17",
-        status: "in_progress",
-        conclusion: "",
-        createdAt: "2026-05-27T13:08:48Z",
-      }],
-    });
-
-    const result = await runWatchCycle(
-      {
-        repo: "owner/repo",
-        pr: 17,
-        forceRerequestReview: false,
-        probeOnly: false,
-      },
-      {
-        env,
-        runChild,
-        runHandoffImpl: capPinnedHandoff,
-        detectSessionActivity: true,
-        watchWorkflowRunImpl: async () => ({ status: "completed" }),
-        watchCopilotReviewImpl: async (options) => {
-          watcherOptions = options;
-          return {
-            ok: true,
-            status: "idle",
-            repo: options.repo,
-            pr: options.pr,
-            attempts: 1,
-            newComments: [],
-            newReviews: [],
-            newIssueComments: [],
-          };
-        },
-      },
-    );
-
-    assert.equal(result.handoffAction, "watch");
-    assert.equal(result.sessionActivity.activity, "active");
-    assert.equal(watcherOptions.timeoutMs, 1_800_000);
-    assert.equal(result.watchStatus, "idle");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
 });
 
 test("runWatchCycle stops with round cap clean fallback when maxCopilotRounds is exceeded with clean PR", async () => {
@@ -963,20 +826,6 @@ test("formatWatchCycleConcise surfaces loop state, rounds, threads, CI, round-ca
 
 const RUN_ID_ENV = { DEVLOOPS_RUN_ID: "run-1" };
 
-function copilotWatchHandoffWithHead(head) {
-  return async () => ({
-    ok: true,
-    action: "watch",
-    state: "waiting_for_copilot_review",
-    allowedTransitions: [],
-    nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-    snapshot: { repo: "owner/repo", pr: 17, ...(head === null ? {} : { currentHeadSha: head }) },
-    loopDisposition: "pending",
-    terminal: false,
-    watchArgs: { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 1_800_000 },
-  });
-}
-
 for (const invalidation of ["missing", "malformed"]) {
   test(`watcher-exclusivity refuses ${invalidation} Codex metadata after a valid watch`, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "watch-codex-"));
@@ -1063,12 +912,14 @@ test("watcher-exclusivity gate permits the copilot watch when this run owns the 
   // enforces the pre-watch gate and never emits a watcherExclusivity marker.
   let recordedWaitKind = null;
   let watcherCalled = false;
+  let claims = 0;
   const result = await runWatchCycle(
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
       runHandoffImpl: copilotWatchHandoffWithHead("abc123"),
       recordWatchClaimImpl: async ({ head, waitKind }) => {
+        claims += 1;
         recordedWaitKind = waitKind;
         return { ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } };
       },
@@ -1079,6 +930,7 @@ test("watcher-exclusivity gate permits the copilot watch when this run owns the 
     },
   );
   assert.equal(recordedWaitKind, "copilot_review");
+  assert.equal(claims, 1, "only the pre-watch exclusivity gate call happens on the copilot path");
   assert.equal(watcherCalled, true, "the copilot watch ran once this run owned the boundary");
   assert.equal(result.watchStatus, "changed");
   assert.equal(result.watcherExclusivity ?? null, null, "no post-watch transition marker on the copilot path (no watcher-reported head to validate against)");
@@ -1111,16 +963,7 @@ test("watcher-exclusivity CI settled success maps to the resolver's completed tr
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => ({ ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } }),
       watchCiStatusImpl: async () => ({ ok: true, status: "success", settled: true, ciStatus: "success", failedChecks: [], headSha: "abc123", attempts: 3 }),
     },
@@ -1150,20 +993,6 @@ test("watcher-exclusivity gate is a no-op with no async run id (single-runner ha
 
 // --- watcher-exclusivity: workflow_run boundary + head-divergence + CI failure ---
 
-function sessionActiveWatchHandoff() {
-  return {
-    ok: true,
-    action: "watch",
-    state: "waiting_for_copilot_review",
-    allowedTransitions: [],
-    nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-    snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-    loopDisposition: "pending",
-    terminal: false,
-    watchArgs: { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 1_800_000 },
-  };
-}
-
 test("watcher-exclusivity gates the workflow_run boundary: a foreign owner blocks before the workflow watch starts", async () => {
   let workflowWatchCalled = false;
   const result = await runWatchCycle(
@@ -1171,7 +1000,7 @@ test("watcher-exclusivity gates the workflow_run boundary: a foreign owner block
     {
       env: RUN_ID_ENV,
       detectSessionActivity: true,
-      runHandoffImpl: async () => sessionActiveWatchHandoff(),
+      runHandoffImpl: copilotWatchHandoffWithHead("abc123"),
       fetchPrHeadBranchImpl: async () => "feature-branch",
       detectCopilotSessionActivityImpl: async () => ({ activity: "active", runId: 4242 }),
       recordWatchClaimImpl: async ({ waitKind }) => ({ ok: false, error: "ownership_lost", message: `owned by run-2 (${waitKind})` }),
@@ -1194,7 +1023,7 @@ test("watcher-exclusivity permits the workflow_run boundary when this run owns i
     {
       env: RUN_ID_ENV,
       detectSessionActivity: true,
-      runHandoffImpl: async () => sessionActiveWatchHandoff(),
+      runHandoffImpl: copilotWatchHandoffWithHead("abc123"),
       fetchPrHeadBranchImpl: async () => "feature-branch",
       detectCopilotSessionActivityImpl: async () => ({ activity: "active", runId: 4242 }),
       recordWatchClaimImpl: async ({ head, waitKind }) => {
@@ -1216,16 +1045,7 @@ test("watcher-exclusivity blocks phase advance when the watcher-reported head di
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => ({ ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } }),
       // A fresh push landed during the wait: the watcher reports a DIFFERENT head.
       watchCiStatusImpl: async () => ({ ok: true, status: "success", settled: true, ciStatus: "success", failedChecks: [], headSha: "def456", attempts: 3 }),
@@ -1242,16 +1062,7 @@ test("watcher-exclusivity CI settled FAILURE also maps to the resolver's complet
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => ({ ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } }),
       watchCiStatusImpl: async () => ({ ok: true, status: "failure", settled: true, ciStatus: "failure", failedChecks: [{ name: "build" }], headSha: "abc123", attempts: 3 }),
     },
@@ -1266,16 +1077,7 @@ test("watcher-exclusivity CI settled:true with a non-terminal status never autho
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => ({ ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } }),
       // Malformed observation: settled:true but a non-terminal status.
       watchCiStatusImpl: async () => ({ ok: true, status: "pending", settled: true, ciStatus: "pending", failedChecks: [], headSha: "abc123", attempts: 3 }),
@@ -1290,16 +1092,7 @@ test("watcher-exclusivity CI result with ok:false never authorizes a completed t
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => ({ ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } }),
       // Malformed/failure observation: ok:false but status/settled look terminal.
       watchCiStatusImpl: async () => ({ ok: false, status: "success", settled: true, ciStatus: "success", failedChecks: [], headSha: "abc123", attempts: 3 }),
@@ -1314,16 +1107,7 @@ test("watcher-exclusivity post-watch re-gate blocks the transition when this run
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: "abc123" },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff(),
       recordWatchClaimImpl: async ({ head, waitKind }) => {
         calls += 1;
         if (calls === 1) {
@@ -1337,28 +1121,6 @@ test("watcher-exclusivity post-watch re-gate blocks the transition when this run
   assert.equal(calls, 2, "expected a pre-watch and a post-watch exclusivity gate call");
   assert.equal(result.watcherExclusivity.blocked, true);
   assert.equal(result.watcherExclusivity.advancePhaseAuthorized, false, "a lease lost during the wait must never authorize a phase advance");
-});
-
-test("watcher-exclusivity copilot path has no post-watch re-gate (only the pre-watch gate enforces this boundary)", async () => {
-  // Slice b1 scope: the copilot_review boundary is gated pre-watch only (see
-  // AC 3, which restricts the current-head-validated post-watch transition to
-  // CI). A lease lost mid-wait on this path is not detected here; continuous
-  // exclusivity enforcement across the wait is tracked for slice b2.
-  let calls = 0;
-  const result = await runWatchCycle(
-    { repo: "owner/repo", pr: 17 },
-    {
-      env: RUN_ID_ENV,
-      runHandoffImpl: copilotWatchHandoffWithHead("abc123"),
-      recordWatchClaimImpl: async ({ head, waitKind }) => {
-        calls += 1;
-        return { ok: true, status: "watch_claim_recorded", watch: { head, waitKind, updatedAt: new Date().toISOString() } };
-      },
-      watchCopilotReviewImpl: async (options) => ({ ok: true, status: "changed", repo: options.repo, pr: options.pr, attempts: 1, newComments: [{ id: "c1" }], newReviews: [], newIssueComments: [] }),
-    },
-  );
-  assert.equal(calls, 1, "only the pre-watch exclusivity gate call happens on the copilot path");
-  assert.equal(result.watcherExclusivity ?? null, null, "no post-watch transition marker is produced on the copilot path");
 });
 
 test("execution-record telemetry (issue 2157 slice b2): a real watch_cycle record is attached, sourced from the cycle's own owner/disposition", async () => {
@@ -1470,16 +1232,7 @@ test("execution-record telemetry: a blocked CI gate attaches a record whose outc
     { repo: "owner/repo", pr: 17 },
     {
       env: RUN_ID_ENV,
-      runHandoffImpl: async () => ({
-        ok: true,
-        action: "stop",
-        state: "waiting_for_ci",
-        allowedTransitions: [],
-        nextAction: "Wait for CI",
-        snapshot: { repo: "owner/repo", pr: 17, currentHeadSha: headSha },
-        loopDisposition: "pending",
-        terminal: false,
-      }),
+      runHandoffImpl: ciWaitHandoff({ currentHeadSha: headSha }),
       recordWatchClaimImpl: async () => ({ ok: false, error: "ownership_lost", message: "owned by run-2" }),
       watchCiStatusImpl: async () => { throw new Error("must not start a second CI watcher while another run owns the boundary"); },
     },
