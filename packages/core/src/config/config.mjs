@@ -208,7 +208,7 @@ const RefinementConfig = z.strictObject({
       seen.add(p.id);
     });
   }).describe("Personas the grill UX study and the usability study run, one fresh agent each. An empty list skips the grill study, and the usability study then runs only the shipped first-time-user.").optional(),
-  secondModel: z.literal("pi").describe("Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent.").optional(),
+  secondModel: z.literal("pi").describe("Lets challenge mode of a grill led by Claude Code send the main design decisions and open technical questions of an issue to the refiner model on pi (with --challenge, or with --auto on a complex issue or an open question); without the key nothing is sent.").optional(),
 });
 
 const UsabilityRuleConfig = z.strictObject({
