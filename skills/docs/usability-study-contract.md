@@ -20,7 +20,7 @@ The library `scripts/loop/usability-driver.mjs` exports `openUsabilityTester`. B
 
 Each tester has a persistent WebKit profile in `<worktree>/tmp/usability-profile`. A storage preflight writes and reads a 5 MiB IndexedDB Blob. A refused write or a full quota stops the drive with a clear message.
 
-Each captured state is a viewport screenshot, never a full-page shot. Visibility claims rest on these screenshots. Each state also holds the `ui-review` artifacts, with the axe result in `axe.json`, and an accessibility snapshot in `aria.txt`. When axe does not run, `axe.json` holds the reason, and the entry of that state in the `captures` list of `close()` holds it as `axeSkipReason`.
+Each captured state is a viewport screenshot, never a full-page shot. Visibility claims rest on these screenshots. Each state also holds the `ui-review` artifacts, with the axe result in `axe.json`, and an accessibility snapshot in `aria.txt`. `aria.txt` holds typed input values in plain text, passwords included, so testers and the `uiReview.login` recipe use synthetic credentials only. When axe does not run, `axe.json` holds the reason, and the entry of that state in the `captures` list of `close()` holds it as `axeSkipReason`.
 
 ## Rule catalog
 

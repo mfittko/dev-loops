@@ -119,12 +119,14 @@ test("login submits credentials only to a login URL on the provisioned origin", 
 });
 
 test("a refused Blob write or a full quota stops with a clear message and closes the browser", async () => {
-  for (const [error, pattern] of [
-    [{ name: "UnknownError", message: "Error preparing Blob" }, /refused the IndexedDB Blob write.*Error preparing Blob/u],
-    [{ name: "QuotaExceededError", message: "full" }, /storage quota/u],
+  const renew = /^remove this tester with `loop ui-review-teardown .*--confirm`, run usability-provision again/u;
+  for (const [error, pattern, recovery] of [
+    [{ name: "UnknownError", message: "Error preparing Blob" }, /refused the IndexedDB Blob write.*Error preparing Blob/u, renew],
+    [{ name: "TimeoutError", message: "no answer" }, /TimeoutError: no answer/u, renew],
+    [{ name: "QuotaExceededError", message: "full" }, /storage quota/u, /^free disk space, then run the tester again$/u],
   ]) {
     const { seen, launch } = fakeBrowser({ preflight: { error } });
-    await assert.rejects(open({ worktreePath: tempDir() }, { launch }), pattern);
+    await assert.rejects(open({ worktreePath: tempDir() }, { launch }), (err) => pattern.test(err.message) && recovery.test(err.recovery));
     assert.equal(seen.closed, 1);
     assert.equal(seen.gotos.includes(APP), false);
   }

@@ -85,10 +85,14 @@ async function preflightStorage(context, origin) {
   }, { bytes: PREFLIGHT_BYTES, timeoutMs: PREFLIGHT_TIMEOUT_MS });
   await page.close();
   if (result.error) {
-    const what = result.error.name === "QuotaExceededError"
+    const full = result.error.name === "QuotaExceededError";
+    const what = full
       ? "the browser storage quota cannot hold a 5 MiB Blob"
       : "the browser refused the IndexedDB Blob write";
-    throw stop(`storage preflight failed: ${what} (${result.error.name}: ${result.error.message})`, "free disk space, then run the tester again");
+    const recovery = full
+      ? "free disk space, then run the tester again"
+      : "remove this tester with `loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm`, run usability-provision again and pass the new result to the driver";
+    throw stop(`storage preflight failed: ${what} (${result.error.name}: ${result.error.message})`, recovery);
   }
   return result;
 }
