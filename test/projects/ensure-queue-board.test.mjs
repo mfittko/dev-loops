@@ -153,7 +153,7 @@ const EXISTING_PROJECT = existingProject("PVT_kwDO...");
 
 describe("ensure-queue-board", () => {
   describe("create path", () => {
-    it("creates project and Status field when board does not exist (user)", async () => {
+    it("creates the project and reuses and reorders the built-in Status field when the board does not exist (user)", async () => {
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([]) },
@@ -186,6 +186,31 @@ describe("ensure-queue-board", () => {
         { name: "In Progress", color: "YELLOW", description: "", id: "doing" },
         { name: "Done", color: "PURPLE", description: "", id: "done" },
       ]);
+    });
+
+    it("sorts an unrecognized column of a new board after the standard columns", async () => {
+      const field = {
+        ...BUILTIN_STATUS_FIELD,
+        options: [{ id: "ice", name: "Icebox", color: "GRAY", description: "" }, ...BUILTIN_STATUS_FIELD.options],
+      };
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([]) },
+        {
+          payload: createProjectResponse({
+            id: "PVT_new", number: 2, title: "Dev Loop Queue",
+            url: "https://github.com/users/mfittko/projects/2",
+          }),
+        },
+        { payload: getFieldsResponse([field]) },
+        ...newProjectResponses().slice(1),
+      ];
+      const calls = [];
+      await main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: recordingRunChild(responses, calls) });
+      assert.deepEqual(
+        sentOptions(calls).map((option) => option.name),
+        ["Backlog", "Next Up", "In Progress", "Done", "Icebox"],
+      );
     });
 
     it("creates project for org owner", async () => {
