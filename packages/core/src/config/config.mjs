@@ -207,7 +207,7 @@ const RefinementConfig = z.strictObject({
       if (seen.has(p.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `duplicate persona id "${p.id}"; fix or remove the entry` });
       seen.add(p.id);
     });
-  }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
+  }).describe("Personas the grill UX study and the usability study run, one fresh agent each. An empty list skips the grill study, and the usability study then runs only the shipped first-time-user.").optional(),
   secondModel: z.literal("pi").describe("Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent.").optional(),
 });
 

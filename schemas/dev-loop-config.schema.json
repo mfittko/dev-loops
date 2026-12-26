@@ -329,7 +329,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Personas the grill UX study runs, one fresh review agent each; an empty list skips the study."
+          "description": "Personas the grill UX study and the usability study run, one fresh agent each. An empty list skips the grill study, and the usability study then runs only the shipped first-time-user."
         },
         "secondModel": {
           "type": "string",

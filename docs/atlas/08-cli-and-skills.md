@@ -152,7 +152,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Where each of the 11 slash commands lands. Five commands hand a public intent to the `dev-loop` skill. Only `/loop-start`, `/loop-auto` and `/loop-continue` first run `gate resolve-role --role dev-loop --harness claude` in the main session to choose the coordinator model. `/loop-continue` without an argument first picks the target with `resolve-active-board-item.mjs`. `/loop-start-spike` scaffolds a findings file and runs the startup resolver with `--spike`. The other commands go straight to a narrower skill, a CLI subcommand, or a `scripts/` wrapper, and `/loop-status` runs only shell checks. Derived from `commands/*.command.md` (generated as `.claude/commands/*.md`).
+Where each of the 12 slash commands lands. Five commands hand a public intent to the `dev-loop` skill. Only `/loop-start`, `/loop-auto` and `/loop-continue` first run `gate resolve-role --role dev-loop --harness claude` in the main session to choose the coordinator model. `/loop-continue` without an argument first picks the target with `resolve-active-board-item.mjs`. `/loop-start-spike` scaffolds a findings file and runs the startup resolver with `--spike`. The other commands go straight to a narrower skill, a CLI subcommand, or a `scripts/` wrapper, and `/loop-status` runs only shell checks. Derived from `commands/*.command.md` (generated as `.claude/commands/*.md`).
 
 ```mermaid
 flowchart LR
@@ -168,6 +168,7 @@ flowchart LR
     lq["/loop-queue-status"]
     le["/loop-enqueue"]
     lst["/loop-status"]
+    lus["/loop-usability"]
   end
   RR["gate resolve-role"]
   DL["skill dev-loop"]
@@ -184,6 +185,7 @@ flowchart LR
   le --> AQ["add-queue-item.mjs"]
   le -->|"freeform text"| CI["create-issue.mjs"] --> GR
   lst --> SH["gh, git and subagent checks"]
+  lus --> US["skill usability"] --> UR["loop usability-report"]
 ```
 
 <a id="d106"></a>
@@ -192,7 +194,7 @@ flowchart LR
 
 Type: `mindmap`
 
-The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
+The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill`, `usability` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
 
 ```mermaid
 mindmap
@@ -220,6 +222,7 @@ mindmap
     Standalone
       review
       loop-grill
+      usability
       pi-session-audit
     docs
       48 files

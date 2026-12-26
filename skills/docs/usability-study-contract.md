@@ -1,6 +1,6 @@
 # Usability study contract
 
-Canonical owner of the prose of the usability study rule catalog and of its provision and drive stages.
+Canonical owner of the prose of the usability study rule catalog and of its provision, drive, tester and report stages.
 
 ## Provision
 
@@ -20,13 +20,32 @@ The library `scripts/loop/usability-driver.mjs` exports `openUsabilityTester`. B
 
 Each tester has a persistent WebKit profile in `<worktree>/tmp/usability-profile`. A storage preflight writes and reads a 5 MiB IndexedDB Blob. A refused write or a full quota stops the drive with a clear message.
 
-Each captured state is a viewport screenshot, never a full-page shot. Visibility claims rest on these screenshots. Each state also holds the `ui-review` artifacts, with the axe result in `axe.json`, and an accessibility snapshot in `aria.txt`. `aria.txt` holds typed input values in plain text, passwords included, so testers and the `uiReview.login` recipe use synthetic credentials only. When axe does not run, `axe.json` holds the reason, and the entry of that state in the `captures` list of `close()` holds it as `axeSkipReason`.
+Each captured state is a viewport screenshot, never a full-page shot. Visibility claims rest on these screenshots. Each state also holds the `ui-review` artifacts, with the axe result in `axe.json`, and an accessibility snapshot in `aria.txt`. `aria.txt` holds typed input values in plain text, passwords included, so testers and the `uiReview.login` recipe use synthetic credentials only. When axe does not run, `axe.json` holds the reason, and the entry of that state in the `captures` list of `close()` holds it as `axeSkipReason`. `capture(name, tab)` shoots a second tab that the tester opened with `page.context().newPage()`.
+
+## Testers and reports
+
+`/dev-loops:loop-usability <pr|branch> --flow <name> [--personas N]` runs a flow study. The [usability skill](../usability/SKILL.md) holds the procedure.
+
+`dev-loops-run --repo-root <checkout> scripts/loop/usability-report.mjs brief --repo-root <checkout> --flow <name> --goal <text>` creates a new run directory under `<checkout>/tmp/usability/`. It holds `run-summary.json` and one tester input per persona. A tester input holds the persona, the goals, the rule catalog, the action words, the declared stubs and the report shape. It never holds the steps of a flow recipe.
+
+The study runs every `refinement.personas` entry, `first-time-user` first and the others in list order. When the list has no `first-time-user`, the study adds the shipped entry. `--personas N` only lowers the count, and `personasNotRun` in the run summary names the rest. A `phone` persona uses a 390x844 viewport and a `desktop` persona 1280x800. The first selected `desktop` persona also runs the zoom and root font size checks.
+
+The action words are `reload`, `new tab`, `relaunch` and `fresh profile`. Each tester runs the goals on the candidate build and on the baseline build, the base branch.
+
+The tester returns its report, and `scripts/loop/usability-report.mjs write --run-dir <p> --persona <id> --input <p>` validates it and writes `reports/<id>.json`. A report holds:
+
+- `persona` and the overall `outcome` (`pass` or `fail`).
+- `tasks`: one entry per goal in goal order, with `task`, `outcome`, `rubric` and `baseline` (`outcome`, `rubric`, `comparison` of `better`, `equal` or `worse`, and `reason`). `comparison` states how the candidate compares with the baseline. A `rubric` rates `snappy`, `selfExplaining`, `noRedundancy`, `grouping` and each consumer-app rule ID, each with `rating` (`pass` or `fail`) and `reason`.
+- `friction`: each with `severity` (`blocker`, `major` or `minor`), `description`, `quote` (exact UI text), `screenshot`, `environmentOnly`, and a catalog `rule` ID or a named `heuristic`.
+- `hesitations`, `worked` and `environmentNotes`.
+
+`friction`, `hesitations` and `worked` describe the candidate build. A problem of the baseline build goes into the baseline `reason` of its task. When the tester finds no way to a goal on the baseline build, the baseline `outcome` and each baseline rating of that task are `fail` with the reason 'found no way to this goal on the baseline'. Every hesitation, misreading and annoyance goes into `friction` with a severity. `hesitations` only lists the places where the tester stopped to think.
 
 ## Rule catalog
 
 The data module `packages/core/src/loop/usability-rule-catalog.mjs` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.
 
-The usability study route of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) has not shipped yet.
+The judge stage and the product audit of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) have not shipped yet.
 
 A repository extends the catalog with the `usabilityRules` key of `.devloops`. The key holds rules only. Each entry has an `id` (lowercase letters, digits and hyphens) and a `title` that states the rule in one sentence. A config load refuses an `id` that the catalog already holds. The recovery is to rename or remove the named entry. A `usabilityRules` list in a higher config layer replaces the lower list whole. The shipped rules always stay.
 
