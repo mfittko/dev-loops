@@ -41,6 +41,9 @@ test("the developer and quality templates write the hand-back file that the join
   const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
   assert.ok(contract.includes(`A developer or quality worker joins in the same way. \`--artifact\` is \`<checkout>/${file}\`. \`--after\` is \`<executionIdentity>.json\` in the same directory, which the emitter writes. After a \`timeout\`, follow \`${FALLBACK}\`. Act on \`report\`.`));
   assert.doesNotMatch(contract, /developer child writes none/);
+  assert.ok(contract.includes("`<checkout>` is the `target.checkout` of the order, the `--repo-root` of its emitter call."));
+  assert.ok(contract.includes("`--timeout 0` for a fixer, developer or quality worker"));
+  assert.match(read("skills/dev-loop/SKILL.md"), /a judge, a fixer, a developer or quality worker, or a single reviewer.*for a full-phase fixer join, a developer or quality worker join or the `ui_review` vision reviewer join/);
 });
 
 test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows the join rule and names the Pi equivalent", () => {
@@ -48,7 +51,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.ok(contract.includes(`<!-- rule: ${FALLBACK} -->`));
   assert.ok(contract.indexOf(`rule: ${FALLBACK} -->`) > contract.indexOf("rule: COORDINATOR-SINGLE-CHILD-JOIN -->"));
   const fallback = contract.slice(contract.indexOf(`rule: ${FALLBACK} -->`), contract.indexOf("**Re-run rule:**"));
-  assert.match(fallback, /after a `timeout` outcome of the fixer join, the coordinator keeps its turn open and runs the original `--artifact` command again with its original `--timeout`, never the last `reissue`, whose `--timeout` is only the rest\./);
+  assert.match(fallback, /after a `timeout` outcome of the fixer, developer or quality worker join, the coordinator keeps its turn open and runs the original `--artifact` command again with its original `--timeout`, never the last `reissue`, whose `--timeout` is only the rest\./);
   assert.match(fallback, /After each call, `pending` or `timeout`, it reads the queued notifications first\. When the final completion notification of the child is there, it treats that notification as the join, runs the same `--artifact` command once with `--timeout 0` /);
   assert.match(fallback, /The bound is three consecutive `timeout` outcomes of the original command \(27 minutes at the default 540 seconds\)\. After the third, the coordinator ends the turn with the plain-text pause of `COORDINATOR-HANDBACK-ONE-REPORT`, which names the child by agent id and `joinRef`\. This is the only turn end during the join\./);
   assert.doesNotMatch(fallback, /ends its turn once/);

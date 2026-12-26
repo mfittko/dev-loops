@@ -26,7 +26,8 @@ PJ="$(dev-loops-run --repo-root "$W" cli/index.mjs gate prior-heads --repo "$R" 
 PRIORS="$(jq -r '.priorHeads[]' <<<"$PJ")"; PREV="$(jq -r '.priorHeads[-1] // empty' <<<"$PJ")"
 HARNESS=<pi|claude|codex, yours>; BASE=<pr.baseRefName from view-pr.mjs>
 D="<roleTemplate.toolchainRoot of your context>/skills/docs"
-SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"
+SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"
+A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"
 FOCUS=<path of the pinned required read of kind operator-focus, else unset>
 REASON=<resolver reason>
 T=<main worktree root>/tmp

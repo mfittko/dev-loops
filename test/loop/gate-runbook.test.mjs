@@ -122,7 +122,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.match(runbook, /`jq -r \.verdict <path>` and return that persisted verdict, not the fan-in verdict/);
   // Keyed round state: gate and head key the fan-in and act-list directories.
   assert.match(runbook, /`<F>` stands for the literal value of `round\.paths\.fanin`\./);
-  assert.match(runbook, /A="\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-\$H"/);
+  assert.match(runbook, /^A="\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-\$H"/m);
   assert.doesNotMatch(runbook, /gate-fanin-\$N/);
   // The round is derived by the emitter, never passed.
   assert.doesNotMatch(commandOf("emit-judge-work-order").span, /--round/);
