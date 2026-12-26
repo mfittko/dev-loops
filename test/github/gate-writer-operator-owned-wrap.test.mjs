@@ -31,6 +31,12 @@ test("a code span stays intact after escapeProse and then sanitizeCopilotSummonT
     // A span that holds a backtick run: the shared sanitizer misreads it, so its tokens go inert.
     ["`a `` @copilot b`", "`a `` @\u200Dcopilot b`"],
     ["`a``@copilot`", "`a``@\u200Dcopilot`"],
+    // No longer run than the delimiter, or no left word boundary: unchanged.
+    ...[
+      "``node `x` packages/core/src/github/copilot-helpers.mjs``",
+      "``a `b` @copilot c``",
+      "`a `` packages/core/src/github/copilot-helpers.mjs`",
+    ].map((span) => [span, span]),
   ]) {
     assert.equal(sanitizeCopilotSummonTokens(escapeProse(input)), expected, input);
   }

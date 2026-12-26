@@ -290,8 +290,9 @@ const CLOSES_WITH_DELIMITER_RE = /(?:`|(?<=^|\W)(?:@copilot|\/copilot[a-z0-9_-]*
 
 // Sanitize reviewer prose for a gate surface. A balanced code span of any
 // backtick length survives with its content inert (whitespace collapsed to one
-// line, `<!--`/`-->` entity-encoded). Every other backtick (stray, unbalanced,
-// backslash-escaped opener) becomes a numeric character entity, never deleted,
+// line, `<!--`/`-->` entity-encoded, and U+200D inserted into summon tokens of a
+// span that holds a backtick run longer than its delimiter). Every other backtick
+// (stray, unbalanced, backslash-escaped opener) becomes a numeric character entity, never deleted,
 // so the reviewer's text stays complete. Text outside a span gets the same
 // neutralization as sanitizeInline, and every bare operator-owned phrase there is
 // wrapped in a code span (ADR 0258). Enum-like single-line values keep using
@@ -322,8 +323,8 @@ export function escapeProse(value) {
     // would fuse with the span's delimiter run, so keep the two runs apart with a space.
     out += CLOSES_WITH_DELIMITER_RE.test(before) ? `${before} ` : before;
     let inner = neutralizeMarkerDelimiters(match[2]).trim();
-    // sanitizeCopilotSummonTokens ends a span at a shorter or longer backtick run, so make tokens in such a span inert.
-    if (inner.includes("`")) inner = inner.replace(/([@/])(copilot)/gi, "$1\u200D$2");
+    // sanitizeCopilotSummonTokens ends a span at a longer backtick run, so make tokens in such a span inert.
+    if (inner.includes(`${match[1]}\``)) inner = inner.replace(/(?<=^|\W)([@/])(copilot)/gi, "$1\u200D$2");
     // A backtick at either edge would fuse with the delimiter run, so pad both
     // sides with one space (CommonMark strips one space from each side).
     const pad = inner.startsWith("`") || inner.endsWith("`") ? " " : "";
