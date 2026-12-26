@@ -340,6 +340,30 @@
       "additionalProperties": false,
       "description": "Refinement fan-out and Copilot review-round behavior."
     },
+    "usabilityRules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Stable rule ID that findings cite."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The rule in one sentence."
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md)."
+    },
     "gates": {
       "type": "object",
       "properties": {

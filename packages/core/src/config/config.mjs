@@ -13,6 +13,7 @@ export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mjs";
 import { trimmedOrNull } from "../loop/normalize.mjs";
+import { USABILITY_RULES } from "../loop/usability-rule-catalog.mjs";
 
 // ============================================================================
 // Sub-schemas
@@ -208,6 +209,19 @@ const RefinementConfig = z.strictObject({
     });
   }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
   secondModel: z.literal("pi").describe("Lets an --auto grill led by Claude Code send its open technical questions once to the refiner model on pi; without the key nothing is sent.").optional(),
+});
+
+const UsabilityRuleConfig = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "rule id must be lowercase letters, digits and hyphens, starting with a letter or digit").describe("Stable rule ID that findings cite."),
+  title: z.string().trim().min(1).describe("The rule in one sentence."),
+});
+
+const UsabilityRulesConfig = z.array(UsabilityRuleConfig).superRefine((list, ctx) => {
+  const seen = new Set(USABILITY_RULES.map((r) => r.id));
+  list.forEach((r, i) => {
+    if (seen.has(r.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `rule id "${r.id}" is already in the usability rule catalog; rename or remove the entry` });
+    seen.add(r.id);
+  });
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs
@@ -1125,6 +1139,7 @@ export const DevLoopConfigSchema = z.strictObject({
   extraTools: ExtraToolsConfig.optional(),
   extraToolsGuidance: ExtraToolsGuidanceConfig.optional(),
   refinement: RefinementConfig.optional(),
+  usabilityRules: UsabilityRulesConfig.optional(),
   gates: GatesConfig.optional(),
   autonomy: AutonomyConfig.optional(),
   approval: ApprovalConfig.optional(),
@@ -1257,6 +1272,7 @@ export const FileConfigSchema = z.strictObject({
   extraTools: ExtraToolsConfig.describe("Claude-only: role (developer, fixer, refiner) → MCP tool entries appended to that role's tools list by `dev-loops loop claude-launch` (session-scoped; Pi ignores it).").optional(),
   extraToolsGuidance: ExtraToolsGuidanceConfig.describe("Claude-only: `extraTools` entry → usage guidance appended to the prompt of each role that lists the entry, when that MCP server is detected for the session (Pi ignores it).").optional(),
   refinement: RefinementConfig.partial().describe("Refinement fan-out and Copilot review-round behavior.").optional(),
+  usabilityRules: UsabilityRulesConfig.describe("Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md).").optional(),
   gates: FileGatesConfig.describe("Gate review configuration: per-gate angle sets plus fan-out enforcement knobs.").optional(),
   autonomy: AutonomyConfig.partial().describe("How far the loop proceeds without operator confirmation.").optional(),
   approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
