@@ -154,6 +154,21 @@ function parseHeadCommitStatuses(result) {
   };
 }
 
+// A workflow run has a `github-actions` check suite before its first job creates a check run.
+// Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
+// A failed or unparseable read counts as unfinished: it must never settle a head green.
+export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
+  const result = await runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-suites?per_page=100`], env);
+  if (result.code !== 0) return true;
+  let suites;
+  try {
+    suites = mergePagedArray(JSON.parse(result.stdout), "check_suites");
+  } catch {
+    return true;
+  }
+  return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
+}
+
 /**
  * Read + parse the combined check-runs + commit-status state for one head SHA
  * in a single matching observation (one parallel fetch pair). Provider-agnostic:

@@ -18,7 +18,7 @@ import {
 } from "@dev-loops/core/loop/policy-constants";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { observeHeadCiSignals } from "./observe-head-ci.mjs";
+import { hasUnfinishedActionsSuite, observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { rerunCommand } from "./rerun-failed-ci.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
@@ -84,9 +84,14 @@ No-checks rule (grace, race-safe):
   grace settle and no --timeout 0 settle).
   (--timeout 0 single check has no waiting budget, so a clean no-checks head
   settles immediately.)
+  Exception: an unfinished GitHub Actions workflow run keeps a check-less head
+  pending, also while the run has no job; a failed check-suites read does the
+  same for that poll. Recovery for a run that never starts: cancel it, then
+  re-run it. A cancel alone leaves the head check-less, and it then settles
+  success.
   Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
   never settles success; the watch runs to timeout and a --timeout 0 check stays
-  unsettled.
+  unsettled. ci.headsNeverCheckless covers a head whose run never registers.
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
   ${JQ_OUTPUT_ERROR_ENVELOPE}
@@ -305,7 +310,8 @@ async function fetchHeadCiState(
   // (checks expected but not yet posted), not a genuinely check-less head.
   // The no-checks settle logic must also exclude loop-derived entries: a head
   // whose only checks are gate-evidence has no REAL CI to wait on, so it should
-  // settle (after the grace window) rather than hang to timeout. prVisibleCheckNames
+  // settle (after the grace window) rather than hang to timeout, though watchCiStatus
+  // holds it while an Actions suite is unfinished. prVisibleCheckNames
   // from the rollup includes gate-evidence, so filter it out here too (#1531).
   const nonLoopDerivedPrVisibleNames = prVisibleCheckNames?.filter(
     (name) => !LOOP_DERIVED_CI_CHECK_NAMES.includes(name),
@@ -392,7 +398,8 @@ export const ZERO_ALLOCATION_STALL_BAIL_MS = 300_000; // ~5 minutes
  * - failure / success classify immediately (a check is terminal).
  * - none (zero checks, clean fetch, no expected checks) settles success only
  *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant), unless
- *   `ci.headsNeverCheckless` is set: then it never settles.
+ *   `ci.headsNeverCheckless` is set: then it never settles. watchCiStatus also
+ *   holds such a head while an Actions suite is unfinished.
  * - fetchError / expected-but-unreported checks → pending (keep polling).
  */
 function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor, headsNeverCheckless) {
@@ -502,13 +509,26 @@ export async function watchCiStatus(
     // start empty and later populate expected checks for the SAME head SHA. With
     // the stale baseline names this head would look check-less and wrongly settle
     // none->success; currentNames keeps it pending until the checks report.
-    const state = await fetchHeadCiState(
+    const readState = () => fetchHeadCiState(
       { repo: options.repo, headSha: currentSha, prVisibleCheckNames: currentNames },
       { env, ghCommand, runChild },
     );
-    lastPoll = { ...state, headSha: currentSha };
+    let state = await readState();
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
-    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+    let terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+    // A head about to settle check-less stays pending while a workflow run of it is unfinished.
+    if (terminal === "success" && state.ciStatus === "none") {
+      if (await hasUnfinishedActionsSuite({ repo: options.repo, headSha: currentSha }, { env, ghCommand, runChild })) {
+        terminal = null;
+        state.ciStatus = "pending";
+      } else {
+        // A run can start and finish between the two reads: decide from checks read after the suites.
+        state = await readState();
+        consecutiveNoChecks = state.noChecks ? consecutiveNoChecks : 0;
+        terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+      }
+    }
+    lastPoll = { ...state, headSha: currentSha };
     if (terminal !== null) {
       return settledResult({ ...state, headSha: currentSha, attempts: attempt }, {
         settled: true,
