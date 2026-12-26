@@ -56,7 +56,7 @@ import { viewIssue } from "./view-issue.mjs";
 import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bundle.mjs";
 import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
-import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
+import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
@@ -3955,13 +3955,15 @@ const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
 
 /**
  * The live PR's gate:full label, shared by the context builder and the carry-forward resolver so both resolve the same angles.
+ * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
  * Any failure of the bounded read (gh, spawn, timeout, bad JSON) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
  */
 export async function readFullLabel({ repo, pr }, { run = runChild } = {}) {
   const bounded = (command, args, env, stdin) => run(command, args, env, stdin, { timeoutMs: FULL_LABEL_READ_TIMEOUT_MS });
   try {
     const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { run: bounded });
-    return { fullLabel: Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === GATE_FULL_LABEL) };
+    const has = (wanted) => Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === wanted);
+    return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
   } catch (error) {
     if (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError) throw error;
     return { fullLabel: true, error };
