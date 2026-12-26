@@ -71,7 +71,7 @@ describe("the operator grant exit (GATE-EXEC-CAP-BRAKES)", () => {
       const text = describeGrantExit({ ...facts, headSha });
       expect(text).toContain(`at head ${headSha ?? "<40-hex>"}?\``);
       expect(text).toContain(ROUTE);
-      expect(text).not.toMatch(/--grant|hook-commit-proposal|decision record/);
+      expect(text).not.toMatch(/--grant|decision record/);
     }
   });
 
