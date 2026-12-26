@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll as after, test } from "bun:test";
@@ -13,6 +13,7 @@ function tempRepo(devloops = "version: 1\n") {
   const dir = mkdtempSync(path.join(tmpdir(), "usability-report-"));
   dirs.push(dir);
   writeFileSync(path.join(dir, ".devloops"), devloops);
+  mkdirSync(path.join(dir, ".git"));
   return dir;
 }
 
@@ -90,6 +91,11 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.match(first, /- fresh profile:/u);
   assert.doesNotMatch(first, /secret-recipe-step|captureZoom200/u);
   assert.match(desktop, /captureZoom200/u);
+  assert.match(first, /- Learn the app only through the browser\. Do not read its source, its \.devloops, the PR or the diff\./u);
+  for (const pattern of [/export of `([^`]+usability-driver\.mjs)`/u, /is in `([^`]+usability-study-contract\.md)`/u]) {
+    const file = first.match(pattern)?.[1];
+    assert.ok(file && path.isAbsolute(file) && existsSync(file), `${pattern} names an existing absolute path`);
+  }
 
   const input = path.join(run.runDir, "returned.json");
   writeFileSync(input, JSON.stringify(report("first-time-user")));
@@ -150,6 +156,14 @@ test("the CLI takes repeated goals and refuses missing, foreign, empty and unkno
   const stdout = { write: (chunk) => { out += chunk; } };
   await runCli(["brief", "--repo-root", tempRepo(), "--flow", "f", "--goal", "a"], { stdout });
   assert.equal(JSON.parse(out).personas.length, 4);
+});
+
+test("a repoRoot that is not an existing checkout root is refused with a recovery", async () => {
+  const repoRoot = tempRepo();
+  for (const bad of [path.join(repoRoot, "missing"), path.join(repoRoot, ".git"), path.join(repoRoot, ".devloops")]) {
+    await assert.rejects(writeTesterBriefs({ repoRoot: bad, flow: "f", goals: ["a"] }), (err) => /checkout root/u.test(err.message) && /--repo-root/u.test(err.recovery));
+  }
+  assert.equal(existsSync(path.join(repoRoot, "missing")), false);
 });
 
 test("an invalid .devloops stops the briefs instead of running the shipped personas", async () => {

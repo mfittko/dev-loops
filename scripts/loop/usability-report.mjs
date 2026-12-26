@@ -4,8 +4,9 @@
  * per selected persona into a new run directory, `write` validates a tester
  * report and writes it to the declared path.
  */
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseTesterReport, renderTesterBrief, selectStudyPersonas } from "@dev-loops/core/loop/usability-report";
@@ -37,6 +38,8 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = buildParseError(USAGE);
+const DRIVER_PATH = fileURLToPath(new URL("./usability-driver.mjs", import.meta.url));
+const CONTRACT_PATH = fileURLToPath(new URL("../../skills/docs/usability-study-contract.md", import.meta.url));
 
 const FLAGS = {
   brief: ["repo-root", "flow", "goal", "personas", "stub"],
@@ -92,6 +95,10 @@ function writeAtomic(filePath, content) {
 
 export async function writeTesterBriefs({ repoRoot, flow, goals, personas: limit, stubs = [] }) {
   const root = path.resolve(repoRoot);
+  if (!existsSync(path.join(root, ".git"))) {
+    const recovery = "pass the root of an existing checkout as --repo-root, then run brief again";
+    throw Object.assign(new Error(`${root} is not an existing checkout root. Recovery: ${recovery}`), { recovery });
+  }
   const { config } = await loadDevLoopConfigStrict({ repoRoot: root });
   const shipped = await loadDevLoopConfigStrict({ repoRoot: root, devloopsOverride: { raw: null }, defaultsOverride: { raw: null } });
   const selected = selectStudyPersonas(config.refinement?.personas ?? [], shipped.config.refinement.personas, limit);
@@ -105,7 +112,7 @@ export async function writeTesterBriefs({ repoRoot, flow, goals, personas: limit
   const zoomPersona = selected.personas.find((p) => p.device === "desktop");
   const personas = selected.personas.map((persona) => {
     const briefPath = path.join(runDir, "briefs", `${persona.id}.md`);
-    writeAtomic(briefPath, renderTesterBrief({ persona, tasks: goals, catalog, stubs, zoomChecks: persona === zoomPersona }));
+    writeAtomic(briefPath, renderTesterBrief({ persona, tasks: goals, catalog, stubs, zoomChecks: persona === zoomPersona, driverPath: DRIVER_PATH, contractPath: CONTRACT_PATH }));
     return { id: persona.id, device: persona.device, viewport: persona.viewport, briefPath, reportPath: path.join(runDir, "reports", `${persona.id}.json`) };
   });
   const summary = { flow, tasks: goals, stubs, catalog, personas, personasNotRun: selected.personasNotRun };

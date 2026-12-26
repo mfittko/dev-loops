@@ -29,8 +29,11 @@ The tester input is the content of its `briefPath`, followed by these run facts 
 
 - Provision the candidate build: `dev-loops-run cli/index.mjs loop usability-provision --repo-root <checkout> (--pr <n> | --branch <name>) --out <runDir>/<persona>-candidate.json`.
 - After the pass, remove it: `dev-loops-run cli/index.mjs loop ui-review-teardown --repo-root <checkout> --provision-result <that file> --confirm`.
-- Then do the same for the baseline with `--branch <base branch of the target>` and `<persona>-baseline.json`, and remove it too. A stopped provision run also needs the teardown.
-- Drive with `openUsabilityTester`, the export of `scripts/loop/usability-driver.mjs` in the dev-loops package, imported by absolute path into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass.
+- Then do the same for the baseline with `--branch <baseline branch>` and `<persona>-baseline.json`, and remove it too. The baseline is the PR base, or the default branch for a branch target without a PR. A stopped provision run also needs the teardown.
+- If the candidate or the baseline cannot be provisioned, stop the study and report the recovery. Never fill in ratings for a build that did not run.
+- For the action `fresh profile`, the profile directory is `<worktreePath>/tmp/usability-profile`, with `worktreePath` from the provision result.
+- Put each `axeSkipReason` that `close()` returns into `environmentNotes`.
+- Drive with `openUsabilityTester`, imported from the driver path that the tester input names into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass.
 - For the action `new tab`, open a tab with `page.context().newPage()`, load the URL and call `capture(name, tab)`.
 
 ## 4. Reports

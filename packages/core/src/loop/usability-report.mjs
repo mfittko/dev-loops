@@ -65,7 +65,7 @@ function exampleReport(personaId, tasks, keys) {
 }
 
 /** The whole tester input: persona, goals and rules. It never holds flow steps. */
-export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks }) {
+export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, driverPath, contractPath }) {
   return [
     `# Usability tester: ${persona.id}`,
     "",
@@ -80,12 +80,14 @@ export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks }
     "",
     "## Rules",
     "",
-    "Rate each consumer-app rule in the rubric of every task. The prose of each shipped rule is in skills/docs/usability-study-contract.md of the dev-loops package.",
+    `Rate each consumer-app rule in the rubric of every task. The prose of each shipped rule is in \`${contractPath}\`.`,
     "",
     ...catalog.map((r) => `- ${r.id}${r.consumerApp ? " (consumer-app rule)" : ""}: ${r.title}`),
     "",
     "## Conduct",
     "",
+    "- Learn the app only through the browser. Do not read its source, its .devloops, the PR or the diff.",
+    `- Drive the browser with \`openUsabilityTester\`, the export of \`${driverPath}\`.`,
     "- Report every hesitation, misreading and annoyance with a severity. Never praise or soften.",
     "- Read your own screenshot before each decision. A visibility claim rests on a viewport screenshot.",
     "- Run every goal on the candidate build and on the baseline build, and compare them.",
