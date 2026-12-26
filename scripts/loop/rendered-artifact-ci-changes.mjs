@@ -16,9 +16,17 @@ const COMMON_EXACT_PATHS = Object.freeze([
   "test/playwright/harness/webkit-smoke-harness.mjs",
 ]);
 const COMMON_PREFIXES = Object.freeze([".github/actions/playwright-webkit/"]);
+const GH_WIRE_PREFIX = "packages/gh-wire/";
+const GH_WIRE_EXACT_PATHS = Object.freeze([
+  ".github/workflows/ci.yml",
+  "package.json",
+  "bun.lock",
+  "bunfig.toml",
+  "scripts/run-bun-test.mjs",
+]);
 const USAGE = "Usage: rendered-artifact-ci-changes.mjs <changed-files-path>";
 const HELP = `${USAGE}
-Classify changed files for the presentation and article Playwright CI jobs.
+Classify changed files for the presentation and article Playwright CI jobs and the gh-wire CI job.
 
 ${JQ_OUTPUT_USAGE}`;
 const parseError = buildParseError(USAGE);
@@ -40,11 +48,14 @@ export function classifyRenderedArtifactCiChanges(changedPaths = []) {
   const paths = [...new Set(changedPaths.map(normalizePath).filter(Boolean))].sort();
   const presentationPaths = paths.filter((path) => isCommon(path) || isSingleHtml(path, "docs/presentations") || /^test\/playwright\/[^/]*-deck\.spec\.mjs$/u.test(path));
   const articlePaths = paths.filter((path) => isCommon(path) || path === "test/playwright/harness/simulator-harness.mjs" || isSingleHtml(path, "docs/articles") || /^docs\/articles\/assets\/simulator(?:-overview-model|-model|-shared)\.mjs$/u.test(path) || /^test\/playwright\/[^/]*-article\.spec\.mjs$/u.test(path));
+  const ghWirePaths = paths.filter((path) => path.startsWith(GH_WIRE_PREFIX) || GH_WIRE_EXACT_PATHS.includes(path));
   return {
     presentations: presentationPaths.length > 0,
     articles: articlePaths.length > 0,
     presentationPaths,
     articlePaths,
+    ghWire: ghWirePaths.length > 0,
+    ghWirePaths,
   };
 }
 
@@ -63,7 +74,7 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
   const rawPaths = await readFile(positionals[0], "utf8");
   const result = classifyRenderedArtifactCiChanges(rawPaths.split(/\r?\n/u));
   if (env.GITHUB_OUTPUT) {
-    await appendFile(env.GITHUB_OUTPUT, `presentations=${result.presentations}\narticles=${result.articles}\n`, "utf8");
+    await appendFile(env.GITHUB_OUTPUT, `presentations=${result.presentations}\narticles=${result.articles}\ngh_wire=${result.ghWire}\n`, "utf8");
   }
   process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   return result;
