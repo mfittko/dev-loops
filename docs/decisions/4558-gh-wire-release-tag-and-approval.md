@@ -21,4 +21,4 @@ Amends [0032](./0032-tag-driven-release-prerelease-channels.md) for the release 
 
 The two packages release independently, and an approval names exactly one of them. `approve release gh-wire v<version>` is an operator-owned line ([ADR 0258](./0258-operator-owned-line-registry.md)). The operator publishes the first version by hand and adds the trusted publisher, as the [release runbook](../../skills/docs/release-runbook.md#gh-wire-releases) describes. The allowed branch `integration/v2` needs a new decision or removal after the v2 cutover.
 
-The approval and branch checks have a limit. A tag push runs the workflow file of the tagged commit, so an actor with push rights can tag a commit with an edited workflow that skips both checks. `npm-publish.yml` has the same weakness through `workflow_dispatch`. No GitHub environment or tag ruleset guards it today.
+The checks run inside the release workflow. Who may create a release tag is a setting of the repository and is outside this record.
