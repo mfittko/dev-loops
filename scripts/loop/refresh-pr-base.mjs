@@ -51,7 +51,7 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
   const view = JSON.parse(await read("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,headRefName,baseRefName,isCrossRepository,state"]));
   if (view.state !== "OPEN") {
     const recovery = {
-      CLOSED: `reopen the PR and ${RERUN}, or stop`,
+      CLOSED: `operator: reopen the PR and ${RERUN}, or stop`,
       MERGED: "stop: a merged PR needs no base refresh",
     }[view.state] ?? REPEAT;
     throw refusal(`the PR state is ${view.state || "missing"}, not OPEN`, recovery);

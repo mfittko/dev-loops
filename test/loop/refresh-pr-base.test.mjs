@@ -196,7 +196,7 @@ for (const [name, setup, message] of [
 }
 
 for (const [state, recovery] of [
-  ["CLOSED", "reopen the PR and run the script again, or stop"],
+  ["CLOSED", "operator: reopen the PR and run the script again, or stop"],
   ["MERGED", "stop: a merged PR needs no base refresh"],
   [undefined, REPEAT],
 ]) {
