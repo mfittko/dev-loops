@@ -6,8 +6,7 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
-import { checkBaseFreshness,parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 
 const scriptPath = path.resolve("scripts/loop/pre-write-remote-freshness-guard.mjs");
 
@@ -269,7 +268,7 @@ test("checkBaseFreshness returns a recovery that quotes the base, names the acto
     runGitFixture(clone, ["push", "-q", "origin", "refs/remotes/origin/main:refs/heads/release/it's"]);
     const { error, recovery } = await checkBaseFreshness({ base: "release/it's", cwd: clone, trusted: true });
     assert.equal(error, "base_stale_integrate_first");
-    assert.equal(recovery, `the dev-loop coordinator runs \`dev-loops-run --repo-root ${shellQuote(clone)} scripts/loop/resolve-pr-conflicts.mjs --base 'release/it'\\''s' --push\` in the PR worktree, then re-runs \`loop gate-coordination\` and follows its next action; a gate coordinator hands this refusal back`);
+    assert.equal(recovery, `the dev-loop coordinator runs \`dev-loops-run --repo-root <worktree> scripts/loop/resolve-pr-conflicts.mjs --base 'release/it'\\''s' --push\` in the PR worktree, then re-runs \`loop gate-coordination\` and follows its next action; a gate coordinator hands this refusal back`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

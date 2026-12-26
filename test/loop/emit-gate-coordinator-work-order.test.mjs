@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync,mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,12 +147,12 @@ const prBase = (baseRefName) => async (command, args) => {
 };
 const roundArgs = (gate, head) => ["--repo", "o/r-x", "--pr", "7", "--gate", gate, "--head-sha", head, "--harness", "claude"];
 const headOf = (root) => runGitFixture(root, ["rev-parse", "HEAD"]).trim();
-// origin/release/1.0 (not the default branch) gets a commit that the checked-out head lacks.
-const staleHead = (root) => {
+// origin/release/1.0 (not the default branch) gets commits that the checked-out head lacks.
+const staleHead = (root, commits = 1) => {
   addLocalOrigin(root);
   const head = headOf(root);
   runGitFixture(root, ["switch", "-q", "-c", "newer"]);
-  runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "newer base commit"]);
+  for (let i = 0; i < commits; i += 1) runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "newer base commit"]);
   runGitFixture(root, ["push", "-q", "origin", "newer:refs/heads/release/1.0"]);
   runGitFixture(root, ["switch", "-q", "issue-1"]);
   return head;
@@ -181,6 +181,15 @@ test("a pre_approval_gate round at a head that contains the PR base emits", asyn
   });
 });
 
+test("the stale-base refusal lists 5 newer commits and counts the rest", async () => {
+  await withRoot(async (root) => {
+    const head = staleHead(root, 7);
+    const { body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
+    assert.equal(body.error.match(/newer base commit/gu).length, 5);
+    assert.match(body.error, / \(\+2 more\)/u);
+  });
+});
+
 test("a draft_gate or review round at a stale head emits and reads no PR base", async () => {
   await withRoot(async (root) => {
     const head = staleHead(root);
@@ -191,11 +200,14 @@ test("a draft_gate or review round at a stale head emits and reads no PR base", 
   });
 });
 
-test("a failed base fetch does not refuse a pre_approval_gate round", async () => {
+test("a failed base fetch or a head unknown locally does not refuse a pre_approval_gate round", async () => {
   await withRoot(async (root) => {
     addLocalOrigin(root);
-    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", headOf(root)), { run: prBase("no-such-branch") });
-    assert.equal(code, 0, JSON.stringify(body));
+    runGitFixture(root, ["push", "-q", "origin", "HEAD:refs/heads/release/1.0"]);
+    for (const [head, base] of [[headOf(root), "no-such-branch"], [HEAD, "release/1.0"]]) {
+      const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase(base) });
+      assert.equal(code, 0, JSON.stringify(body));
+    }
   });
 });
 

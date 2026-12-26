@@ -2,7 +2,6 @@
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { execFile } from "node:child_process";
-import path from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -81,8 +80,9 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
     newerCommits,
     foreignFiles,
     // The text names the actor: a gate coordinator that pushed the merge would move the head of its own round.
-    recovery: `the dev-loop coordinator runs \`dev-loops-run --repo-root ${shellQuote(path.resolve(cwd))} scripts/loop/resolve-pr-conflicts.mjs --base ${shellQuote(base)} --push\` in the PR worktree, then re-runs \`loop gate-coordination\` and follows its next action; a gate coordinator hands this refusal back`,
-    remedy:`Merge origin/${base} into the branch via scripts/loop/resolve-pr-conflicts.mjs. Never rebase a pushed branch. Never force-push. Push the merge, re-derive spec identity, and re-validate at the new head.`,
+    // No path from cwd: it can be another checkout than the PR worktree, and the command pushes.
+    recovery: `the dev-loop coordinator runs \`dev-loops-run --repo-root <worktree> scripts/loop/resolve-pr-conflicts.mjs --base ${shellQuote(base)} --push\` in the PR worktree, then re-runs \`loop gate-coordination\` and follows its next action; a gate coordinator hands this refusal back`,
+    remedy: `Merge origin/${base} into the branch via scripts/loop/resolve-pr-conflicts.mjs. Never rebase a pushed branch. Never force-push. Push the merge, re-derive spec identity, and re-validate at the new head.`,
   };
 }
 
