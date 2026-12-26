@@ -1973,18 +1973,18 @@ test("the mustRerun union skips an angle whose only config entry is enabled fals
 
 // Issue 3817: a disabled mustRerun angle that holds an open act item in the latest closed round log is selected again.
 // The log sits under the main checkout's tmp while the union runs from a linked worktree, as in the routed path.
-async function disabledUnionWithPriorLog(findings) {
+async function disabledUnionWithPriorLog(findings, angle = "dry") {
   const mainRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-act-"));
   git(mainRoot, ["init", "-q"]);
   git(mainRoot, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init"]);
   const repoRoot = path.join(mainRoot, "tmp", "worktrees", "wt");
   git(mainRoot, ["worktree", "add", "-q", "-b", "wt", repoRoot]);
   const id = { ...planId, gate: "pre_approval_gate" };
-  const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "threat-model", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
+  const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "dry", persona: "review", prompt: "p", enabled: false }, { name: "threat-model", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
   try {
     const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
     await mkdir(path.dirname(planPath), { recursive: true });
-    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "threat-model", reason: "x" }] }));
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle, reason: "x" }] }));
     const priorHead = "d".repeat(40);
     const logPath = path.resolve(repoRoot, buildLogPath({ ...id, headSha: priorHead, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }));
     await mkdir(path.dirname(logPath), { recursive: true });
@@ -1996,36 +1996,42 @@ async function disabledUnionWithPriorLog(findings) {
 }
 
 test("the mustRerun union adds a disabled angle that holds an open act item in the latest closed round log", async () => {
-  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "threat-model", summary: "s", judgeDisposition: "act" }]);
-  assert.deepEqual(union.added, ["threat-model"]);
+  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "dry", summary: "s", judgeDisposition: "act" }]);
+  assert.deepEqual(union.added, ["dry"]);
   assert.deepEqual(union.skipped, []);
 });
 
 test("the mustRerun union adds a disabled angle whose open act item uses the delta-at-sha spelling", async () => {
-  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "threat-model-delta-at-abc1234", summary: "s", judgeDisposition: "act" }]);
-  assert.deepEqual(union.added, ["threat-model"]);
+  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "dry-delta-at-abc1234", summary: "s", judgeDisposition: "act" }]);
+  assert.deepEqual(union.added, ["dry"]);
 });
 
 test("the mustRerun union keeps a disabled angle skipped when the latest closed round log has no act item of it", async () => {
   const union = await disabledUnionWithPriorLog([]);
   assert.deepEqual(union.added, []);
-  assert.deepEqual(union.skipped, ["threat-model"]);
+  assert.deepEqual(union.skipped, ["dry"]);
+});
+
+test("the mustRerun union adds a disabled threat-model angle without an open act item", async () => {
+  const union = await disabledUnionWithPriorLog([], "Threat-Model-delta-at-abc1234");
+  assert.deepEqual(union.added, ["threat-model"]);
+  assert.deepEqual(union.skipped, []);
 });
 
 test("the mustRerun union reads the prior act ledger under an explicit ledgerTmpRoot", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-explicit-"));
   const id = { ...planId, gate: "pre_approval_gate" };
-  const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "threat-model", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
+  const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "dry", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
   try {
     const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
     await mkdir(path.dirname(planPath), { recursive: true });
-    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "threat-model", reason: "x" }] }));
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "dry", reason: "x" }] }));
     const priorHead = "d".repeat(40);
     const logPath = path.resolve(repoRoot, buildLogPath({ ...id, headSha: priorHead, tmpRoot: "pinned-tmp" }));
     await mkdir(path.dirname(logPath), { recursive: true });
-    await writeFile(logPath, JSON.stringify({ repo: id.repo, pr: id.pr, gate: id.gate, headSha: priorHead, verdict: "findings_present", findings: [{ severity: "worth-fixing-now", angle: "threat-model", summary: "s", judgeDisposition: "act" }] }), "utf8");
+    await writeFile(logPath, JSON.stringify({ repo: id.repo, pr: id.pr, gate: id.gate, headSha: priorHead, verdict: "findings_present", findings: [{ severity: "worth-fixing-now", angle: "dry", summary: "s", judgeDisposition: "act" }] }), "utf8");
     const union = await unionAt({ config, ...id, ledgerTmpRoot: "pinned-tmp" }, repoRoot);
-    assert.deepEqual(union.added, ["threat-model"]);
+    assert.deepEqual(union.added, ["dry"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
