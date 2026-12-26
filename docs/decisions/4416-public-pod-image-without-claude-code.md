@@ -17,5 +17,6 @@ The operator wants to run dev-loops with Claude Code on one long-running pod and
 ## Consequences
 
 - A push to `main` publishes without a further operator step. The image test and the scan run first. Scan findings do not stop the publication; the job summary shows their number.
+- The publish job builds the image again. The published image is therefore not byte-identical to the tested image.
 - The first start of a new pod needs access to the npm registry.
 - Pins are updated by hand until a follow-up adds a regular update.

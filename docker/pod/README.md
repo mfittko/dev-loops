@@ -57,7 +57,7 @@ Open a terminal in the pod (for example `kubectl exec -it <pod> -- bash`). Wait 
 
 1. Clone it into `~/repos`: `gh repo clone <owner>/<name> ~/repos/<name>`.
 2. Start the server there once in the terminal: `cd ~/repos/<name> && claude remote-control`.
-3. Answer `y` to the trust question `Trust <directory>?`. The first time, also answer `y` to `Enable Remote Control?`. Then stop the server with Ctrl+C.
+3. Answer `y` to the trust question for the folder. The first time, also answer `y` to `Enable Remote Control?`. If it asks for the spawn mode, choose `same-dir`. Then stop the server with Ctrl+C.
 4. Restart the pod. It starts one server for the new folder.
 
 The pod never clones and never changes a checkout on its own.

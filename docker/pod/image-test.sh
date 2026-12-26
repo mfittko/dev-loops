@@ -56,6 +56,10 @@ EOF
 cat > "${stubs}/claude" << 'EOF'
 #!/bin/bash
 if [[ "$1" == --version ]]; then
+  if [[ "${STUB_NPM}" == block-version && ! -e "$HOME/blocked" ]]; then
+    touch "$HOME/blocked"
+    exec /bin/sleep 600
+  fi
   echo "$(cat "$HOME/.claude-code/node_modules/version") (Claude Code)"
   exit 0
 fi
@@ -138,18 +142,18 @@ logged() { [[ "$(docker logs "${prefix}-$1" 2>&1)" == *"$2"* ]]; }
 ready() { wait_for "$1: Claude Code is ready" logged "$1" "Claude Code ${claude_version} is ready"; }
 running() { [[ "$(docker inspect -f '{{.State.Running}}' "${prefix}-$1")" == true ]]; }
 count() { in_volume "$1" "grep -c '$2' \$HOME/$3 || true"; }
-installs() { count "$1" . npm.log; }
+installs() { count "$1" '^npm ci ' npm.log; }
 remove() { docker rm -f "${prefix}-$1" > /dev/null; }
 
 # AC2
 docker run --rm --entrypoint bash "${image}" -c '
   set -e
   [[ "$(id -u)" == 1000 ]]
-  ! command -v claude
+  if command -v claude; then exit 1; fi
   for f in .claude .claude.json .claude-code .config/gh .gitconfig .git-credentials .npmrc repos; do
     [[ ! -e "$HOME/$f" ]] || { echo "found $f"; exit 1; }
   done
-  ! env | grep -E "^(GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)="
+  if env | grep -E "^(GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)="; then exit 1; fi
 ' || die "the image holds Claude Code, a login or a token, or does not run as uid 1000"
 ok "uid 1000, no claude, no login, no token"
 
@@ -267,6 +271,15 @@ docker stop -t 30 "${prefix}-stopinstall" > /dev/null
 [[ "$(installs stopinstall)" == 1 ]] || die "the install started again after the stop signal"
 remove stopinstall
 ok "a stop during the install ends the container"
+
+new_volume stopcheck
+start stopcheck stopcheck block-version
+wait_for "the version check starts" in_volume stopcheck 'test -e $HOME/blocked'
+docker stop -t 30 "${prefix}-stopcheck" > /dev/null
+[[ "$(docker inspect -f '{{.State.ExitCode}}' "${prefix}-stopcheck")" == 0 ]] || die "the stop during the version check did not end cleanly"
+in_volume stopcheck '[[ ! -e $HOME/npm.log ]]' || die "an install started after the stop signal"
+remove stopcheck
+ok "a stop during the version check starts no install"
 
 # AC8
 new_volume keep

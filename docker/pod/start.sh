@@ -14,7 +14,8 @@ install_dir="${HOME}/.claude-code"
 # `npm ci` also succeeds without the program, which is an optional package.
 installed() { [[ "$(claude --version < /dev/null 2> /dev/null)" == "${pinned} (Claude Code)" ]]; }
 
-until ((stop)) || installed; do
+# The second check covers a stop that arrives while `installed` runs.
+until ((stop)) || installed || ((stop)); do
   echo "start: installing Claude Code ${pinned}"
   mkdir -p "${install_dir}" &&
     cp /opt/claude-code/package.json /opt/claude-code/package-lock.json "${install_dir}/" &&
