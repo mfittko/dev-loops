@@ -564,7 +564,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       // A moved head goes through ordinary handoff and final runbook rechecks, never a stale refusal.
       if (pr.headRefOid === route.currentHeadSha) {
         const dispatch = read("./resolve-gate-dispatch.mjs", ["--gate", gate === "draft_gate" ? "draft" : "preApproval",
-          "--base", `origin/${pr.baseRefName}`, "--head", pr.headRefOid,
+          "--base", `origin/${pr.baseRefName}`, "--head", pr.headRefOid, ...target,
           ...(pr.labels.some((label) => label.name.toLowerCase() === "gate:full") ? ["--full-label"] : [])]);
         if (dispatch.ok === true && dispatch.mode === "full_fanout") {
           const missingTool = "collaboration.spawn_agent";
