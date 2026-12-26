@@ -6,7 +6,8 @@ inputSource: tracker
 
 refinement:
   maxCopilotRounds: 0
-  # An --auto grill led by Claude Code asks the refiner on pi once (GRILL-SECOND-REFINER).
+  # Challenge mode of a grill led by Claude Code asks the refiner on pi: --challenge, or --auto
+  # on a complex issue or an open technical question (GRILL-SECOND-REFINER).
   secondModel: pi
 
 ci:
