@@ -1502,8 +1502,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
           command: `dev-loops-run --repo-root <checkout> cli/index.mjs gate verify-pre-approval-acts --repo ${r} --pr ${n} --head-sha ${currentHeadSha}`,
           summary: "Plan the scoped pre-approval act verification at this draft head, then follow Verify prior pre-approval acts on a draft PR in skills/docs/gate-fixer-contract.md.",
         } : closeConverged ? {
-          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>'${input.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""}`,
-          summary: "Close the remaining gate threads of the converged draft_gate round with the findings log of its reviewed head. When a thread stays open, report blocked.",
+          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>' --allowed-refs '<governing issue number>'${input.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""}`,
+          summary: "Close the remaining gate threads of the converged draft_gate round with the findings log of its reviewed head. Leave out --allowed-refs only when the PR closes no issue. When a thread stays open, report blocked.",
         } : sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
         reason: verifyPreApproval
           ? "The PR is still draft with a clean current-head draft verdict and open code-act feedback from an earlier pre-approval round. Verify those findings at this head before marking ready."

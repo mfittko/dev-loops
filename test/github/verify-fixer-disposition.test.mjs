@@ -2004,6 +2004,11 @@ test("low-only exit: low and nit accepted findings with a delivered fix are elig
   });
 });
 
+test("low-only exit: a completion order that delivered the fix is matched by its root head", async () => {
+  const order = { headSha: FIX_SHA, completesExecution: { executionIdentity: "f1-aaaaaaaa", heads: [HEAD_SHA] } };
+  await withRepoRoot(async (root) => assert.deepEqual(await lowOnly(root, { order }), { ok: true }));
+});
+
 test("low-only exit: medium, high, question, unknown, fail-open and a cluster member above low are refused above_low", async () => {
   for (const extra of [{ severity: "medium" }, { severity: "high" }, { severity: "question" }, { severity: "bogus" }, { severity: undefined }, { failOpen: true }, { clusterSeverities: ["low", "medium"] }]) {
     await withRepoRoot(async (root) => assert.equal((await lowOnly(root, { findings: [lowAct(extra)] })).refusal, "above_low", JSON.stringify(extra)));

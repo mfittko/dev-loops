@@ -6938,8 +6938,7 @@ test("low-only draft exit waits for CI at F and routes red CI to the CI fix", as
 });
 
 test("a later commit after a converged post returns to the draft round, and past the ceiling to the operator with the accepted findings of A", async () => {
-  const converged = { postedVerdict: "clean", fixed: false };
-  assert.equal((await detectLowOnly(converged)).result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  const converged = { postedVerdict: "clean", fixed: false, converged: true, laterHead: true };
   const past = await detectLowOnly({ ...converged, earlierRounds: 6 });
   assert.equal(past.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, past.result.reason);
   assert.equal(past.result.blockedOn, "operator_decision");

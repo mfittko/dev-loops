@@ -129,7 +129,7 @@ describe("gate coordination for a converged draft_gate", () => {
   test("a gate thread left open after a converged post names the close with the ledger of the reviewed head and allows report_blocked", () => {
     const state = stateAt([commentBody()], { repo: "owner/repo", unresolvedGateThreadCount: 1 });
     assert.equal(state.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
-    assert.equal(state.agentRemedy.command, `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${A}>'`);
+    assert.equal(state.agentRemedy.command, `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${A}>' --allowed-refs '<governing issue number>'`);
     assert.ok(state.allowedNextActions.includes(PR_CHECKPOINT_ACTION.REPORT_BLOCKED));
     const focused = stateAt([commentBody()], { repo: "owner/repo", unresolvedGateThreadCount: 1, operatorFocus: true });
     assert.ok(focused.agentRemedy.command.endsWith(" --operator-focus-file '<operator focus file>'"), focused.agentRemedy.command);
