@@ -154,12 +154,26 @@ test("each re-export file is one export statement from the package and exports t
   ]);
 });
 
+const networkImports = (file, source) => referencesOf(source, file)
+  .filter(({ target }) => /^(?:node:)?(?:dgram|dns|http|http2|https|net|tls)(?:\/|$)/u.test(target ?? ""))
+  .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`);
+
 test("the moved sources in the package import only Node modules and each other", () => {
   const src = path.join(PACKAGE_DIR, "src");
-  const outside = sourceFiles(["packages/gh-wire/src"], /\.ts$/u).flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
+  const files = sourceFiles(["packages/gh-wire/src"], /\.ts$/u);
+  const outside = files.flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
     .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
     .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
   assert.deepEqual(outside, []);
+  assert.deepEqual(files.flatMap((file) => networkImports(file, readFileSync(file, "utf8"))), []);
+});
+
+test("a network module import in the package sources is reported", () => {
+  const file = path.join(PACKAGE_DIR, "src", "gh.ts");
+  for (const source of ['import https from "node:https";', 'import { lookup } from "dns/promises";']) {
+    assert.equal(networkImports(file, source).length, 1, source);
+  }
+  assert.deepEqual(networkImports(file, 'import { spawn } from "node:child_process";'), []);
 });
 
 test("every importer of a gh transport module loads config/gh-settings.mjs", () => {

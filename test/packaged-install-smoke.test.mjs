@@ -111,8 +111,8 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     ].join("\n");
     writeFileSync(probePath, probeSource);
     // An inherited git location would send the probe's `git init` and slot file to another repository.
-    const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...probeEnv } = process.env;
-    const probeOutput = execFileSync("node", [probePath], { cwd: installDir, env: probeEnv }).toString();
+    const noGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const probeOutput = execFileSync("node", [probePath], { cwd: installDir, env: noGitEnv }).toString();
     assert.match(probeOutput, /^OK \d+ subpaths imported/);
 
     // 4. Run the two affected CLIs from the installed tree; both must exit 0.
@@ -219,7 +219,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n    readyTimeoutMs: 20000\n`);
     // Inherited GIT_* would retarget the consumer's git calls; TMPDIR keeps boot.log inside tmpRoot.
     // Host git config (hooks, signing, URL rewrites) stays out of the fixture.
-    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
+    const consumerEnv = { ...noGitEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
     const run = (bin, args) => {
       const res = spawnSync(bin, args, { cwd: consumer, env: consumerEnv, encoding: "utf8", timeout: 60_000 });
       assert.equal(res.status, 0, `${bin} ${args.join(" ")} failed: ${res.error?.message ?? ""}${res.stderr}${res.stdout}`);

@@ -30,9 +30,6 @@ export function parseJsonText(text: string, { label }: { label?: string } = {}):
 
 /**
  * Flatten a `--paginate --slurp` payload (an array of per-page arrays). Other arrays pass through, non-arrays give [].
- *
- * @param {unknown} payload
- * @returns {any[]}
  */
 export function flattenPaginatedSlurp(payload: unknown): any[] {
   if (Array.isArray(payload) && payload.every((p) => Array.isArray(p))) {
@@ -110,20 +107,18 @@ export async function withSecondaryLimitBackoff<T>(attempt: () => T | Promise<T>
  * Run a `gh` subcommand and parse its stdout as JSON. Fails loudly on a
  * non-zero exit (naming the command's stderr) and on malformed JSON stdout.
  *
- * @param {string[]} args - argv passed to `ghCommand`.
- * @param {object} [opts]
- * @param {NodeJS.ProcessEnv} [opts.env]
- * @param {string} [opts.ghCommand] - defaults to `"gh"`.
- * @param {typeof defaultRunChild} [opts.runChild] - injectable child-exec seam.
- * @param {string} [opts.label] - controls the non-zero-exit message: when set,
+ * @param args - argv passed to `ghCommand`.
+ * @param [opts.ghCommand] - defaults to `"gh"`.
+ * @param [opts.runChild] - injectable child-exec seam.
+ * @param [opts.label] - controls the non-zero-exit message: when set,
  *   the thrown error reads `<label> failed: <detail>` (the fetch-ci-logs shape);
  *   when omitted it reads `gh command failed: <detail>` (the probe-ci-status
  *   shape). Either way the non-zero-exit error carries `code: "GH_API_ERROR"`,
  *   except a second secondary rate limit, which carries `code: "RATE_LIMITED"`
  *   with the same prefix, and a kill at `timeoutMs`, which carries `code: "GH_TIMEOUT"`.
- * @param {(ms: number) => Promise<void>} [opts.sleep] - injectable backoff sleep.
- * @param {number} [opts.timeoutMs] - the default runner kills the child at this bound and ghJson throws `code: "GH_TIMEOUT"`; an injected runner ignores it.
- * @param {() => number} [opts.remainingMs] - optional shared deadline across pacing, retries and child execution.
+ * @param [opts.sleep] - injectable backoff sleep.
+ * @param [opts.timeoutMs] - the default runner kills the child at this bound and ghJson throws `code: "GH_TIMEOUT"`; an injected runner ignores it.
+ * @param [opts.remainingMs] - optional shared deadline across pacing, retries and child execution.
  */
 export async function ghJson(args: string[], { env, ghCommand = "gh", runChild = defaultRunChild, label, sleep, timeoutMs, remainingMs }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: RunChild; label?: string; sleep?: (ms: number) => Promise<unknown>; timeoutMs?: number; remainingMs?: () => number } = {}): Promise<any> {
   const result = await runWithBackoff(runChild, ghCommand, args, env, { sleep, timeoutMs, remainingMs });
@@ -145,17 +140,15 @@ export async function ghJson(args: string[], { env, ghCommand = "gh", runChild =
 /**
  * Run a `gh api graphql` query and parse its response.
  *
- * @param {string} query - the GraphQL document.
- * @param {Record<string, string|number|boolean|object[]>} vars - GraphQL variables, passed through gh's typed `--field` by default.
+ * @param query - the GraphQL document.
+ * @param vars - GraphQL variables, passed through gh's typed `--field` by default.
  *   An array of flat objects becomes nested `--raw-field name[][key]=value` arguments.
- * @param {NodeJS.ProcessEnv} env
- * @param {typeof defaultRunChild} [runChild] - injectable child-exec seam.
- * @param {object} [opts]
- * @param {boolean} [opts.allowErrors] - when true, a GraphQL `errors` array
+ * @param [runChild] - injectable child-exec seam.
+ * @param [opts.allowErrors] - when true, a GraphQL `errors` array
  *   in the response is returned instead of thrown. This includes a non-zero
  *   `gh` exit whose stdout is JSON with an `errors` array.
- * @param {string[]} [opts.rawFields] - variable names that require literal strings via `--raw-field`.
- * @param {(ms: number) => Promise<void>} [opts.sleep] - injectable backoff sleep.
+ * @param [opts.rawFields] - variable names that require literal strings via `--raw-field`.
+ * @param [opts.sleep] - injectable backoff sleep.
  *   A second secondary limit throws `RATE_LIMITED` with the `gh api graphql failed:` prefix.
  */
 export async function ghGraphql(query: string, vars: Record<string, string | number | boolean | object[]>, env?: NodeJS.ProcessEnv, runChild: RunChild = defaultRunChild, { allowErrors = false, rawFields = [], sleep }: { allowErrors?: boolean; rawFields?: string[]; sleep?: (ms: number) => Promise<unknown> } = {}): Promise<any> {
@@ -282,10 +275,7 @@ const GRAPHQL_RATE_LIMIT_MAX_RESET_AHEAD_MS = 24 * 60 * 60 * 1000;
  * ahead, or beyond `maxWaitMs`, or when the retry is rate limited again (then
  * `resetAt` is null). Every other error is rethrown unchanged.
  *
- * @param {() => Promise<any>} operation
- * @param {object} opts
- * @param {number | (() => number)} opts.maxWaitMs - evaluated at failure time.
- * @param {(ms: number) => Promise<void>} opts.sleep
+ * @param opts.maxWaitMs - evaluated at failure time.
  */
 export async function withGraphqlRateLimitWait<T>(
   operation: () => Promise<T>,

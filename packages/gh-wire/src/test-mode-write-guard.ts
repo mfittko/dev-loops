@@ -43,7 +43,6 @@ export const GH_STUB_ATTESTATION_ENV = "DEV_LOOPS_GH_STUB";
  * True when `run` is the live child-exec seam — i.e. NO in-process DI stub was
  * injected. `null`/`undefined` (a helper with no run seam, e.g. the spawn-based
  * create-pr path) is treated as live too, so it fails closed rather than open.
- * @param {unknown} run
  */
 export function isLiveExecutor(run: unknown): boolean {
   return run == null || run === liveRunChild;
@@ -57,10 +56,10 @@ export function isLiveExecutor(run: unknown): boolean {
  * `GH_WRITE_UNSTUBBED_IN_TEST`) when the write would reach the live path with
  * neither sanctioned stub seam present.
  *
- * @param {unknown} run - the helper's `run`/`runChild` seam (omit for spawn-only
+ * @param run - the helper's `run`/`runChild` seam (omit for spawn-only
  *   helpers with no in-process seam).
- * @param {string} op - human-readable op name, e.g. `"issue create"`.
- * @param {{ env?: NodeJS.ProcessEnv, processEnv?: NodeJS.ProcessEnv }} [opts]
+ * @param op - human-readable op name, e.g. `"issue create"`.
+ * @param [opts]
  *   `env` is the write-target env (consulted only for the stub attestation);
  *   `processEnv` (defaults to `process.env`, injectable for tests) is the
  *   real executing process's env and is the sole source of test-mode.
