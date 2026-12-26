@@ -1921,7 +1921,7 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
   const [flag, kind, n] = issue !== undefined ? ["--issue", "issue", issue] : ["--pr", "pr", pr];
   const worktree = resolveWorktreePath({ repoRoot, kind, number: n });
   const root = shellWord(repoRoot);
-  const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. Run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
+  const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. If \`git worktree list\` already shows the lane's branch (for a PR, its head branch) in a worktree under tmp/worktrees/dev-loops/, re-run \`loop startup ${flag} ${n} --claim\` from that worktree. Otherwise run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
   return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
 }
 /**
