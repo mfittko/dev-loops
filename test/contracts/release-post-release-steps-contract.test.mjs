@@ -50,6 +50,17 @@ test("release runbook lands the bump through a release PR and never pushes to ma
   assert.ok(doc.includes("No step of a release pushes to `main`."));
 });
 
+test("merge hold covers every release issue, excepts the needed fix and filters comment authors", () => {
+  const prose = doc.replace(/\s+/g, " ");
+  for (const term of [
+    "every orchestrator MUST read every open issue titled `Release <milestone title>`, whatever the milestone of the PR it merges",
+    "except a fix that the named release PR needs",
+    '--json comments | jq \'[.issue.comments[] | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))',
+  ]) {
+    assert.ok(prose.includes(term), term);
+  }
+});
+
 test("post-release rule is the standing explicit operator instruction", () => {
   assert.ok(doc.includes("This rule is the standing explicit operator instruction for these five issues"));
 });
