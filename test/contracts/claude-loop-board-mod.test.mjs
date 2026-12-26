@@ -366,6 +366,9 @@ test("the agent row label leaves out a missing model, context window or token tr
   for (const contextWindowSize of [undefined, 0]) {
     assert.equal(agentRowLabel(agent({ contextWindowSize, tokenCount: 190_000 })), "PR 12 @abc1234  claude-opus-5  +2000");
   }
+  for (const tokenCount of [0, undefined]) {
+    assert.equal(agentRowLabel(agent({ tokenCount })), "PR 12 @abc1234  claude-opus-5  +2000");
+  }
   for (const tokenSamples of [[], [50_000], undefined]) {
     assert.equal(agentRowLabel(agent({ tokenSamples })), "PR 12 @abc1234  claude-opus-5  ctx 25%");
   }
