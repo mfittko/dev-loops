@@ -290,9 +290,8 @@ const CLOSES_WITH_DELIMITER_RE = /(?:`|(?<=^|\W)(?:@copilot|\/copilot[a-z0-9_-]*
 
 // Sanitize reviewer prose for a gate surface. A balanced code span of any
 // backtick length survives with its content inert (whitespace collapsed to one
-// line, `<!--`/`-->` entity-encoded). From the first span that holds a backtick run
-// longer than its delimiter, U+200D is inserted into the summon tokens of that span
-// and of all later spans and text. Every other backtick
+// line, `<!--`/`-->` entity-encoded). A span that holds a backtick run longer than its
+// delimiter gets a delimiter one backtick longer than its longest inner run. Every other backtick
 // (stray, unbalanced, backslash-escaped opener) becomes a numeric character entity, never deleted,
 // so the reviewer's text stays complete. Text outside a span gets the same
 // neutralization as sanitizeInline, and every bare operator-owned phrase there is
@@ -318,27 +317,23 @@ export function escapeProse(value) {
   const text = String(value);
   let out = "";
   let last = 0;
-  // sanitizeCopilotSummonTokens ends a span at a longer backtick run and then stays out of step,
-  // so from the first such span on, every summon token is made inert here.
-  let misread = false;
-  const inert = (part) => (misread ? part.replace(/(?<=^|\W)([@/])(copilot)/gi, "$1\u200D$2") : part);
-  const outside = (segment) => inert(escapeOutsideCodeSpan(segment));
   for (const match of text.matchAll(BALANCED_CODE_SPAN_RE)) {
-    const before = outside(text.slice(last, match.index));
+    const before = escapeOutsideCodeSpan(text.slice(last, match.index));
     // A wrapped operator phrase or summon token starts or ends with a backtick that
     // would fuse with the span's delimiter run, so keep the two runs apart with a space.
     out += CLOSES_WITH_DELIMITER_RE.test(before) ? `${before} ` : before;
-    let inner = neutralizeMarkerDelimiters(match[2]).trim();
-    misread ||= inner.includes(`${match[1]}\``);
-    inner = inert(inner);
+    const inner = neutralizeMarkerDelimiters(match[2]).trim();
+    // sanitizeCopilotSummonTokens ends a span at an inner run longer than the delimiter.
+    const longest = (inner.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
+    const delimiter = longest > match[1].length ? "`".repeat(longest + 1) : match[1];
     // A backtick at either edge would fuse with the delimiter run, so pad both
     // sides with one space (CommonMark strips one space from each side).
     const pad = inner.startsWith("`") || inner.endsWith("`") ? " " : "";
-    out += inner.length > 0 ? `${match[1]}${pad}${inner}${pad}${match[1]}` : "";
+    out += inner.length > 0 ? `${delimiter}${pad}${inner}${pad}${delimiter}` : "";
     last = match.index + match[0].length;
-    if (OPENS_WITH_DELIMITER_RE.test(outside(text.slice(last)))) out += " ";
+    if (OPENS_WITH_DELIMITER_RE.test(escapeOutsideCodeSpan(text.slice(last)))) out += " ";
   }
-  out += outside(text.slice(last));
+  out += escapeOutsideCodeSpan(text.slice(last));
   return out.trim();
 }
 
