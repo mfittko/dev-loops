@@ -124,9 +124,9 @@ export async function writeTesterBriefs({ repoRoot, flow, goals, personas: limit
   mkdirSync(path.join(runDir, "briefs"));
   mkdirSync(path.join(runDir, "reports"));
   const zoomPersona = selected.personas.find((p) => p.device === "desktop");
-  const personas = selected.personas.map((persona) => {
+  const personas = selected.personas.map((persona, index) => {
     const briefPath = path.join(runDir, "briefs", `${persona.id}.md`);
-    writeAtomic(briefPath, renderTesterBrief({ persona, tasks: goals, catalog, stubs, zoomChecks: persona === zoomPersona, driverPath: DRIVER_PATH, contractPath: CONTRACT_PATH }));
+    writeAtomic(briefPath, renderTesterBrief({ persona, tasks: goals, catalog, stubs, zoomChecks: persona === zoomPersona, driverPath: DRIVER_PATH, contractPath: CONTRACT_PATH, baselineFirst: index % 2 === 1 }));
     return { id: persona.id, device: persona.device, viewport: persona.viewport, briefPath, reportPath: path.join(runDir, "reports", `${persona.id}.json`) };
   });
   const summary = { flow, tasks: goals, stubs, catalog, personas, personasNotRun: selected.personasNotRun };

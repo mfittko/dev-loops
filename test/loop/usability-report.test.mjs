@@ -91,7 +91,7 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.match(first, /- payments\n/u);
   assert.match(first, /- fresh profile:/u);
   assert.doesNotMatch(first, /secret-recipe-step|captureZoom200/u);
-  assert.match(desktop, /captureZoom200/u);
+  assert.match(desktop, /screens of the candidate build with captureZoom200 and captureRootFont200/u);
   assert.match(first, /- Learn the app only through the browser\. Do not read its source, its \.devloops, the PR or the diff\./u);
   assert.match(first, /Put every one into friction with a severity, and use hesitations only to list the places where you stopped to think\./u);
   assert.match(first, /friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason/u);
@@ -109,6 +109,18 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
 
   const again = await writeTesterBriefs({ repoRoot, flow: "checkout", goals: ["Buy one book"] });
   assert.notEqual(again.runDir, run.runDir);
+});
+
+test("testers at an even persona position run the baseline build first, the same on a rerun", async () => {
+  const repoRoot = tempRepo(RECIPE);
+  const orders = async (personas) => {
+    const run = await writeTesterBriefs({ repoRoot, flow: "checkout", goals: ["Buy one book"], personas });
+    return run.personas.map((p) => readFileSync(p.briefPath, "utf8").match(/Run every goal on the (candidate|baseline) build first and on the (candidate|baseline) build second/u).slice(1).join(">"));
+  };
+  const expected = ["candidate>baseline", "baseline>candidate", "candidate>baseline"];
+  assert.deepEqual(await orders(3), expected);
+  assert.deepEqual(await orders(3), expected);
+  assert.deepEqual(await orders(1), ["candidate>baseline"]);
 });
 
 test("write refuses a report that breaks the schema and writes nothing", async () => {

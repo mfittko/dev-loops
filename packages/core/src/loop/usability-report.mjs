@@ -70,7 +70,8 @@ function exampleReport(personaId, tasks, keys) {
 }
 
 /** The whole tester input: persona, goals and rules. It never holds flow steps. */
-export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, driverPath, contractPath }) {
+export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, driverPath, contractPath, baselineFirst }) {
+  const [firstBuild, secondBuild] = baselineFirst ? ["baseline", "candidate"] : ["candidate", "baseline"];
   return [
     `# Usability tester: ${persona.id}`,
     "",
@@ -95,9 +96,10 @@ export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, 
     `- Drive the browser with \`openUsabilityTester\`, the export of \`${driverPath}\`.`,
     "- Report every hesitation, misreading and annoyance. Put every one into friction with a severity, and use hesitations only to list the places where you stopped to think. Never praise or soften.",
     "- Read your own screenshot before each decision. A visibility claim rests on a viewport screenshot.",
-    "- Run every goal on the candidate build and on the baseline build, and compare them. friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason of its task. When you find no way to a goal on the baseline build, set the baseline outcome and each baseline rating of that task to fail with the reason 'found no way to this goal on the baseline'.",
+    `- Run every goal on the ${firstBuild} build first and on the ${secondBuild} build second, and compare them.`,
+    "- friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason of its task. When you find no way to a goal on the baseline build, set the baseline outcome and each baseline rating of that task to fail with the reason 'found no way to this goal on the baseline'.",
     "- Use synthetic credentials only.",
-    ...(zoomChecks ? ["- Also capture the main screens with captureZoom200 and captureRootFont200."] : []),
+    ...(zoomChecks ? ["- Also capture the main screens of the candidate build with captureZoom200 and captureRootFont200."] : []),
     "",
     "## Action words",
     "",
