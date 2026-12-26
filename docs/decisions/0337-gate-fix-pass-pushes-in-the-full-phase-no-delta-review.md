@@ -18,6 +18,8 @@ Cleanup ([issue 4292](https://github.com/mfittko/dev-loops/issues/4292)): `scrip
 
 Cleanup ([issue 4296](https://github.com/mfittko/dev-loops/issues/4296)): `scripts/github/verify-fixer-disposition.mjs` requires no disposition entry for a pinned thread of a work order with `source: "threads"`. A work order that declares no `source` still needs one. This amends the THREAD sentence of [ADR 0146](./0146-read-only-active-fixer-obligation-check.md).
 
+Amended by [ADR 4532](./4532-low-only-draft-round-exits-with-the-converged-post.md): the fix push of a low-only draft round needs no further draft round.
+
 ## Context
 
 Every act-list and thread fix pass ran a `commit_only` phase, a delta reviewer, a sealed delta record and a delta decision before the full phase could push. The next gate round reviews the pushed head anyway. The v1.0.12 retro counted three parks that came from delta refusals: a delta that bounded out after three invocations, a delta range that could not bind after a base merge, and a delta that spent all three invocations on missing coverage fields. Seventeen issues describe dead ends of the same mechanism. ADR 0323 already removed the hook that enforced push authority, so the delta no longer protected anything it was built to protect.
