@@ -26,6 +26,6 @@ Rejected: keeping the shipped 400 and 1500 values, which stops the loop for an o
 
 For 401 to 2,000 weighted lines the size outcome is now `pass`, unless another size rule fires. Such a merge needs no size approval. If no other escalation applies, a recorded standing authorization can merge it.
 
-A verified operator light-track grant can now resolve such a pull request to inline review at dispatch. A check that loads the `.devloops` of `main` still uses 400 and 1500, so it can refuse that inline verdict. The `gate-evidence` workflow is such a check. The limits come from the `.devloops` of the checkout that runs the gate.
+A verified operator light-track grant can now resolve such a pull request to inline review at dispatch. A check that loads the `.devloops` of `main` still uses 400 and 1500, so it can refuse that inline verdict. The `gate-evidence` workflow is such a check. If that check refuses the inline verdict, add the `gate:full` label to the pull request and run the full fan-out review again. The limits come from the `.devloops` of the checkout that runs the gate.
 
 This setting must be decided again before `integration/v2` merges into `main`. To roll back, delete the `gates.size` block from `.devloops`.
