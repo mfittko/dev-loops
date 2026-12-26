@@ -276,7 +276,7 @@ const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" 
 const LIGHT_TRACK_OPTION_DESCRIPTIONS = { Yes: "Approve the light track", No: "Do not approve" };
 const COPILOT_OPTION_DESCRIPTIONS = { Yes: "Record the operator disposition", No: "Do not record" };
 const HOOK_DIFF_OPTION_DESCRIPTIONS = { Yes: "Approve this hook diff", No: "Do not approve" };
-const isFixedOption = (o,label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
+const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
 const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
   const o = q?.options;
   if (q?.multiSelect === true || !Array.isArray(o) || o.length !== 2) return false;
