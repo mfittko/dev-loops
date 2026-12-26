@@ -1,0 +1,8 @@
+{
+  "name": "dev-loops-pod-claude-code",
+  "private": true,
+  "description": "Pins Claude Code for the dev-loops pod image. The pod installs it at the first start.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.352"
+  }
+}
