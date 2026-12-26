@@ -31,7 +31,7 @@ function readHookDiff({ base, head, repoRoot }) {
     const raw = diff(["--name-only", "-z"]).toString("latin1").split("\0").filter(isProtected).map((n) => Buffer.from(n, "latin1"));
     const paths = raw.map((n) => n.toString("utf8"));
     if (paths.length === 0 || !raw.every((n) => isUtf8(n))) return { paths, bytes: null };
-    // --full-index binds the whole old and new content. --text keeps a head `.gitattributes` from hiding a file as a binary blob.
+    // --full-index binds the whole old and new content. --text keeps content with a NUL byte from showing as a binary blob; no `.gitattributes` is read here.
     return { paths, bytes: diff(["--full-index", "--text"], paths.map((p) => `:(literal)${p}`)) };
   });
 }

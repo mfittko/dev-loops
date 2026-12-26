@@ -188,6 +188,25 @@ test("a PR with no protected path passes without a record and writes no file", (
   assert.equal(existsSync(path.join(repo.root, "tmp")), false);
 });
 
+// The repository Dockerfile pins git 2.39.5, which has no --attr-source.
+test("a git without --attr-source passes a PR with no protected path and asks for one with", () => {
+  const bin = tempDir();
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8", timeout: 30_000 }).trim();
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor a; do case "$a" in --attr-source*) echo "unknown option: $a" >&2; exit 129;; esac; done\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+  const plain = makeRepo();
+  plain.write("src/x.mjs", "lane\n");
+  plain.commit("fix(x): lane");
+  const lane = makeLane();
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${previous}`;
+  try {
+    assert.equal(plain.check(), null);
+    assert.ok(factsOf(lane.check()));
+  } finally {
+    process.env.PATH = previous;
+  }
+});
+
 test("a lane worktree writes the diff file into the main checkout", () => {
   const repo = makeLane();
   const lane = path.join(tempDir(), "lane");

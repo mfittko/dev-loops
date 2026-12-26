@@ -8,7 +8,7 @@ export const scrubGitEnv = (env) => Object.fromEntries(Object.entries(env).filte
 
 /**
  * Run `use({ diff, git })` against the diff of `base...head` with pinned options, so the output is a function of the commits only.
- * `diff(extra, paths)` returns the diff bytes as a Buffer; `git` runs git in the same scratch environment. Throws on any git error.
+ * `diff(extra, paths, { headAttributes })` returns the diff bytes as a Buffer; `git` runs git in the same scratch environment. Throws on any git error.
  * The scratch git dir reads the repo's objects only, so no replace ref, graft, attributes file or config of the checkout reaches the diff.
  */
 export function withPinnedDiff({ base, head, repoRoot, timeout = 120_000 }, use) {
@@ -20,13 +20,13 @@ export function withPinnedDiff({ base, head, repoRoot, timeout = 120_000 }, use)
     // Resolved in the checkout because only it knows a shallow boundary; no merge base throws.
     const mergeBase = inRepo(["merge-base", baseSha, headSha]);
     const objects = inRepo(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
-    // A scratch git dir over the repo's objects has no info/attributes, which --attr-source cannot override; attributes then come from the head tree only (ADR 0279).
+    // A scratch git dir over the repo's objects has no info/attributes, which --attr-source cannot override. With `headAttributes`, attributes then come from the head tree only (ADR 0279); --attr-source needs git 2.41, so a caller that does not need it leaves it off and no attributes are read.
     scratch = mkdtempSync(path.join(tmpdir(), "patch-id-"));
     execFileSync("git", ["init", "-q", "--bare", "--template=", scratch], { cwd: repoRoot, env, timeout, stdio: "pipe" }); // --template= keeps a global init.templateDir from seeding info/attributes
     // No ambient config reaches the diff: global and system files are off and scrubGitEnv dropped every GIT_CONFIG_* entry.
     const scratchEnv = { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_DIR: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
     const git = (args, opts) => execFileSync("git", args, { cwd: scratch, env: scratchEnv, timeout, maxBuffer: 512 * 1024 * 1024, stdio: "pipe", ...opts });
-    const diff = (extra = [], paths = []) => git([`--attr-source=${headSha}`, "-c", "core.attributesFile=/dev/null", "-c", "core.quotePath=true", "-c", "diff.interHunkContext=0", "-c", "diff.indentHeuristic=true", "-c", "diff.suppressBlankEmpty=false", "diff", "-U3", "--submodule=short", "--ignore-submodules=none", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--no-renames", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", ...extra, mergeBase, headSha, "--", ...paths]);
+    const diff = (extra = [], paths = [], { headAttributes = false } = {}) => git([...(headAttributes ? [`--attr-source=${headSha}`] : []), "-c","core.attributesFile=/dev/null", "-c", "core.quotePath=true", "-c", "diff.interHunkContext=0", "-c", "diff.indentHeuristic=true", "-c", "diff.suppressBlankEmpty=false", "diff", "-U3", "--submodule=short", "--ignore-submodules=none", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--no-renames", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", ...extra, mergeBase, headSha, "--", ...paths]);
     return use({ diff, git });
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
@@ -38,7 +38,7 @@ export function withPinnedDiff({ base, head, repoRoot, timeout = 120_000 }, use)
 export function defaultComputePatchId({ base, head, repoRoot }) {
   try {
     return withPinnedDiff({ base, head, repoRoot }, ({ diff, git }) =>
-      git(["patch-id", "--verbatim"], { input: diff(), encoding: "utf8" }).trim().split(/\s+/)[0] || null);
+      git(["patch-id", "--verbatim"], { input: diff([], [], { headAttributes: true }), encoding: "utf8" }).trim().split(/\s+/)[0] || null);
   } catch {
     return null;
   }
