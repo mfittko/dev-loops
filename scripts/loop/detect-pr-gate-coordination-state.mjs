@@ -956,7 +956,7 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
       const order = plan.workOrder;
       const foreign = (typeof order.target?.repo === "string" && order.target.repo !== repo)
         || (Number.isInteger(order.target?.pr) && order.target.pr !== pr);
-      // A ci-failure, act-list or threads plan (ADR 0337) writes only { headSha }: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
+      // A ci-failure, act-list or threads plan (ADR 0337) writes only { headSha }, plus ciState "pending" after a step 3 ci_pending: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
       const headOnly = ["ci-failure", "act-list", "threads"].includes(order.source);
       if (!foreign && !headOnly) {
         if (order.phase !== "full" || order.role !== "fixer" || order.target?.repo !== repo || order.target?.pr !== pr || !order.headSha) {
