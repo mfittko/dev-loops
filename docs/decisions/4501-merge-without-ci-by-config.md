@@ -30,3 +30,5 @@ Limit: `gate resolve-validation` refuses a PR that changes its own `validation` 
 
 - The artifact is an unsigned local file, like the gate findings ledger. It does not prove who wrote it.
 - Required status checks on GitHub still apply.
+- Accepted limit: the read covers every linked checkout. A PR branch that commits a file under `tmp/gate-context` for another PR puts it in that branch's lane worktree, and the merge of the other PR reads it from there. This is the same class as the unsigned artifact.
+- Accepted limit: a pending check can fail after the rollup read and before the merge.

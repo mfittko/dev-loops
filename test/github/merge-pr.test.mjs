@@ -2909,14 +2909,14 @@ test("without a marker only a verified native Codex child is refused, with the h
 
 // ---- merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2) ----
 const ARTIFACT_REL = `tmp/gate-context/mfittko-dev-loops/pr-5/pre_approval_gate-${HEAD}.validation.json`;
-const PASSING_ARTIFACT = { ok: true, allPassed: true, repo: "mfittko/dev-loops", pr: 5, headSha: HEAD, suites: [{ name: "test", exitCode: 0 }] };
+const PASSING_ARTIFACT = { ok: true, allPassed: true, repo: "mfittko/dev-loops", pr: 5, headSha: HEAD, profile: "targeted", suites: [{ name: "test", exitCode: 0 }] };
 const NO_CHECKS = [];
 const QUEUED = [{ __typename: "CheckRun", name: "build", status: "QUEUED", conclusion: "" }];
 const CANCELLED = [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "CANCELLED" }];
 const FAILED = [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" }];
 
-/** A temp git repo as the merge cwd; `artifact` is an object, raw text, or null for none. `linked` writes it into a linked worktree. */
-async function withCiWaiver({ rollup = NO_CHECKS, artifact = PASSING_ARTIFACT, linked = false, requireCi = false } = {}, fn) {
+/** A temp git repo as the merge cwd; `artifact` is an object, raw text, or null for none. `linked` writes it into a linked worktree; `mainArtifact` is then a second copy in the main checkout. */
+async function withCiWaiver({ rollup = NO_CHECKS, artifact = PASSING_ARTIFACT, linked = false, mainArtifact = null, requireCi = false } = {}, fn) {
   const root = await mkdtemp(path.join(os.tmpdir(), "merge-ci-waiver-"));
   try {
     const main_ = path.join(root, "main");
@@ -2928,9 +2928,10 @@ async function withCiWaiver({ rollup = NO_CHECKS, artifact = PASSING_ARTIFACT, l
       holder = path.join(root, "lane");
       runGitFixture(main_, ["worktree", "add", "-q", "--detach", holder]);
     }
-    if (artifact !== null) {
-      await mkdir(path.dirname(path.join(holder, ARTIFACT_REL)), { recursive: true });
-      await writeFile(path.join(holder, ARTIFACT_REL), typeof artifact === "string" ? artifact : JSON.stringify(artifact));
+    for (const [dir, content] of [[holder, artifact], [main_, mainArtifact]]) {
+      if (content === null) continue;
+      await mkdir(path.dirname(path.join(dir, ARTIFACT_REL)), { recursive: true });
+      await writeFile(path.join(dir, ARTIFACT_REL), typeof content === "string" ? content : JSON.stringify(content));
     }
     const make = () => {
       const made = makeRuntime({ prView: { statusCheckRollup: rollup }, configExtra: requireCi === null ? {} : { merge: { requireCi } } });
@@ -2963,6 +2964,15 @@ test("merge.requireCi:false: a passing artifact satisfies ci_green from the main
       assert.equal(result.ciRequirement, "waived_by_config");
     });
   }
+});
+
+test("merge.requireCi:false: a passing artifact in one linked checkout passes beside a failing one in another", async () => {
+  const failing = { ...PASSING_ARTIFACT, ok: false, allPassed: false, suites: [{ name: "test", exitCode: 1 }] };
+  await withCiWaiver({ linked: true, mainArtifact: failing }, async (make) => {
+    const result = await mergePr(baseOptions({ check: true }), make().runtime);
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+    assert.equal(result.ciRequirement, "waived_by_config");
+  });
 });
 
 test("merge.requireCi:false: a real run merges with no checks, a queued check or a cancelled check", async () => {
@@ -3025,6 +3035,7 @@ test("merge.requireCi:false: a failed, incomplete, unrun or foreign artifact ref
     notConfigured: { ...PASSING_ARTIFACT, status: "not_configured", allPassed: false, suites: [] },
     ciAuthoritative: { ...PASSING_ARTIFACT, authority: "ci-authoritative", suites: [] },
     noSuites: { ...PASSING_ARTIFACT, suites: undefined },
+    noProfile: { ...PASSING_ARTIFACT, profile: undefined },
     unreadable: "{not json",
     nullDocument: "null",
     otherRepo: { ...PASSING_ARTIFACT, repo: "other/repo" },

@@ -15,7 +15,7 @@ import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-
 import { readFile } from "node:fs/promises";
 import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
-import { deriveLoopCiStatusFromRollup } from "@dev-loops/core/loop/copilot-ci-status";
+import { deriveLoopCiStatusFromRollup, resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
@@ -41,7 +41,6 @@ import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mjs"
 import { detectPostConvergenceSignificantChange } from "../loop/_post-convergence-change.mjs";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
 import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mjs";
-import { resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
@@ -654,7 +653,8 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
   for (const root of resolveLedgerCheckouts(cwd)) {
     try {
       const a = JSON.parse(await readFile(path.resolve(root, relPath), "utf8"));
-      if (a.ok === true && a.allPassed === true && a.repo === repo && a.pr === pr && String(a.headSha).toLowerCase() === headSha.toLowerCase()
+      // run-gate-validation.mjs writes this path without `profile`; only a resolve-validation artifact counts.
+      if (typeof a.profile === "string" && a.ok === true && a.allPassed === true && a.repo === repo && a.pr === pr && String(a.headSha).toLowerCase() === headSha.toLowerCase()
         && a.suites.length > 0 && a.suites.every((s) => s.exitCode === 0)) return true;
     } catch { /* an absent, unreadable or malformed artifact is not evidence */ }
   }
