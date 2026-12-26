@@ -42,7 +42,7 @@ Before doing anything else:
 
 1. Confirm exactly one positional argument is present (issue number, PR URL or number, or path). No argument → error, stop.
 2. Confirm the only optional flags are `--auto` and `--challenge` (`GRILL-SECOND-REFINER`). Any other flag → error, stop.
-3. **Tracker-first:** verify the issue exists. Non-existent issue → `Error: issue #<n> not found.`, stop.
+3. **Tracker-first:** verify the issue exists via `scripts/github/view-issue.mjs --json number,url`. Non-existent issue → `Error: issue #<n> not found.`, stop. When the returned `url` ends in `/pull/<n>`, the number is a pull request: handle it as a PR body target (item 3b), the same as the URL form.
 3b. **PR body:** verify the PR exists via `scripts/github/view-pr.mjs`. Non-existent PR → `Error: PR #<n> not found.`, stop.
 4. **Local-planning:** verify the file exists. Missing file → `Error: plan file not found: <path>`, stop.
 5. Never mutate any artifact when argument validation fails.
