@@ -11,7 +11,7 @@ import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { CLAUDE_SESSION_GRANT_ROUTE } from "@dev-loops/core/loop/review-round-cap";
 import { scrubGitEnv, withPinnedDiff } from "./_patch-id.mjs";
 
-export const OPERATOR_PATH_CONTROL_RECOVERY = "the lane removes the control or invisible format character from the listed file or path (only tab and newline are allowed in file text) or saves the file as UTF-8, commits, pushes, re-runs the gate round at the new head, then runs the merge wrapper again";
+export const OPERATOR_PATH_CONTROL_RECOVERY = "the lane removes the control or invisible format character from the listed file or path (only tab and newline are allowed in file text) or saves the file as UTF-8, commits, pushes, re-runs the gate round at the new head, then runs the merge wrapper again; when the head no longer holds the character and only the base version does, no push clears this refusal, so the operator reviews the PR and merges it by hand";
 export const OPERATOR_PATH_EVALUATION_RECOVERY = "call the merge wrapper again; when the same refusal repeats, hand it back";
 
 const GIT_TIMEOUT_MS = 30_000;

@@ -17,6 +17,8 @@ export function withPinnedDiff({ base, head, repoRoot, timeout = 120_000 }, use)
     const env = { ...scrubGitEnv(process.env), GIT_ATTR_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: os.devNull, GIT_ADVICE: "0", GIT_TERMINAL_PROMPT: "0" };
     const inRepo = (args) => execFileSync("git", args, { cwd: repoRoot, env, timeout, encoding: "utf8", stdio: "pipe" }).trim();
     const [baseSha, headSha] = [base, head].map((rev) => inRepo(["rev-parse", "--verify", `${rev}^{commit}`]));
+    // Resolved in the checkout because only it knows a shallow boundary; no merge base throws.
+    const mergeBase = inRepo(["merge-base", baseSha, headSha]);
     const objects = inRepo(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
     // A scratch git dir over the repo's objects has no info/attributes, which --attr-source cannot override; attributes then come from the head tree only (ADR 0279).
     scratch = mkdtempSync(path.join(tmpdir(), "patch-id-"));
@@ -24,7 +26,7 @@ export function withPinnedDiff({ base, head, repoRoot, timeout = 120_000 }, use)
     // No ambient config reaches the diff: global and system files are off and scrubGitEnv dropped every GIT_CONFIG_* entry.
     const scratchEnv = { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_DIR: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
     const git = (args, opts) => execFileSync("git", args, { cwd: scratch, env: scratchEnv, timeout, maxBuffer: 512 * 1024 * 1024, stdio: "pipe", ...opts });
-    const diff = (extra = [], paths = []) => git([`--attr-source=${headSha}`, "-c", "core.attributesFile=/dev/null", "-c", "core.quotePath=true", "-c", "diff.interHunkContext=0", "-c", "diff.indentHeuristic=true", "-c", "diff.suppressBlankEmpty=false", "diff", "-U3", "--submodule=short", "--ignore-submodules=none", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--no-renames", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", ...extra, `${baseSha}...${headSha}`, "--", ...paths]);
+    const diff = (extra = [], paths = []) => git([`--attr-source=${headSha}`, "-c", "core.attributesFile=/dev/null", "-c", "core.quotePath=true", "-c", "diff.interHunkContext=0", "-c", "diff.indentHeuristic=true", "-c", "diff.suppressBlankEmpty=false", "diff", "-U3", "--submodule=short", "--ignore-submodules=none", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--no-renames", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", ...extra, mergeBase, headSha, "--", ...paths]);
     return use({ diff, git });
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });

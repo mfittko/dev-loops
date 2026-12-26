@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-25 ([operator decision](https://github.com/mfittko/dev-loops/issues/4086#issuecomment-8061067420)).
 
+Supersedes [ADR 4002](./4002-ask-dialog-hook-commit.md), [ADR 4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md), [ADR 4221](./4221-hook-commit-diff-file.md), [ADR 4305](./4305-hook-commit-proposal-covers-the-merge-wrapper.md) and [ADR 4474](./4474-default-branch-commits-pass-operator-path-check.md).
+
 Amends [0315](./0315-ask-dialog-merge-approval-record.md): the approval directory holds one more record kind, the approval of one PR's hook diff.
 
 Amends [3744](./3744-merge-owner-literal-allowlist-and-redirect-tokens.md): lanes commit merge wrapper edits with their change.

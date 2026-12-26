@@ -226,6 +226,37 @@ for (const [name, write] of Object.entries({
   });
 }
 
+test("a character that only the base version holds refuses and names the merge by hand", () => {
+  const repo = makeRepo();
+  commitOnMain(repo, { [HOOK]: "one\r\ntwo\r\n" });
+  repo.git("merge", "-q", "--ff-only", "main");
+  repo.write(HOOK, "one\ntwo\n");
+  repo.commit("fix(x): lf");
+  const refusal = repo.check();
+  assert.equal(refusal.recovery, OPERATOR_PATH_CONTROL_RECOVERY);
+  assert.match(refusal.recovery, /only the base version does.*the operator reviews the PR and merges it by hand/);
+});
+
+test("a shallow clone with origin/main at the boundary passes without a protected path and keeps the digest of the full clone", () => {
+  const repo = makeRepo();
+  commitOnMain(repo, { "src/y.mjs": "main\n" });
+  repo.git("merge", "-q", "--ff-only", "main");
+  const shallowCheck = () => {
+    const clone = path.join(tempDir(), "clone");
+    repo.git("clone", "-q", "--depth", "2", "--branch", "pr", `file://${repo.root}`, clone);
+    gitIn(clone)("update-ref", "refs/remotes/origin/main", "HEAD~1");
+    assert.equal(gitIn(clone)("rev-parse", "--is-shallow-repository"), "true");
+    return repo.check({ repoRoot: clone, head: gitIn(clone)("rev-parse", "HEAD") });
+  };
+  repo.write("src/x.mjs", "lane\n");
+  repo.commit("fix(x): lane");
+  assert.equal(shallowCheck(), null);
+  repo.git("reset", "-q", "--hard", "HEAD~1");
+  repo.write(HOOK, "lane\n");
+  repo.commit("fix(x): hook");
+  assert.equal(factsOf(shallowCheck()).digest, factsOf(repo.check()).digest);
+});
+
 const operatorApproval = (body) => ({ approvedBy: "op", comments: [{ login: "op", type: "User", body }] });
 
 test("without the hook key a fresh operator approval at the head or patch-id passes, and nothing less does", () => {
