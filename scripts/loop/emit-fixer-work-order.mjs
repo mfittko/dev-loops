@@ -554,7 +554,7 @@ async function emitPlan({
 }
 
 /** `PR <n> @<sha7>` of a fixer plan, for the Claude dispatch description. */
-const fixerUnit = ({ workOrder } = {}) => (workOrder ? `PR ${workOrder.target.pr} @${workOrder.headSha.slice(0, 7)}` : null);
+const fixerUnit = ({ workOrder }) => `PR ${workOrder.target.pr} @${workOrder.headSha.slice(0, 7)}`;
 
 /** The harness adapter payload for a fixer dispatch (the shared adapter table of the protocol); any other harness refuses (never legacy prose). */
 export function buildFixerDispatchPayload({ harness, plan, cwd = process.cwd(), model = null }) {

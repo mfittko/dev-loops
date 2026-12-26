@@ -1306,7 +1306,8 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     for (const artifact of ["gate-fixer", "work-order-executions"]) {
       assert.equal(existsSync(path.join(root, "tmp", artifact)), false, `no canonical ${artifact}`);
     }
-    assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: {} }), (err) => err.refusal === "unsupported_adapter");
+    const partial = { workOrder: { target: { pr: PR }, headSha: head } };
+    assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: partial }), (err) => err.refusal === "unsupported_adapter");
     for (const [harness, textKey] of [["claude", "prompt"], ["pi", "task"], ["codex", "message"]]) {
       const initial = JSON.parse(cli(harness).stdout);
       assert.equal(initial.ok, true, `${harness}: ${JSON.stringify(initial)}`);
@@ -1345,12 +1346,12 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
     // The dev-loops source checkout resolves its repo-local agent.
-    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: REPO_ROOT }).subagent_type, "fixer");
+    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: partial, cwd: REPO_ROOT }).subagent_type, "fixer");
     // A launcher-rendered fixer override makes the bare type the only dispatchable one (ADR 0267, amends ADR 0107).
     const saved = process.env.DEVLOOPS_AGENT_OVERRIDES;
     process.env.DEVLOOPS_AGENT_OVERRIDES = "developer, fixer";
     try {
-      assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: wt }).subagent_type, "fixer");
+      assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: partial, cwd: wt }).subagent_type, "fixer");
     } finally {
       if (saved === undefined) delete process.env.DEVLOOPS_AGENT_OVERRIDES;
       else process.env.DEVLOOPS_AGENT_OVERRIDES = saved;
@@ -3017,13 +3018,14 @@ test("issue 2787 C14: --completion-only takes phase full, one source and no othe
 });
 
 test("Claude and Pi fixer dispatch payloads carry the resolved model only when non-null; the Codex payload never does", () => {
-  const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer" };
+  const workOrder = { target: { pr: 1 }, headSha: "a".repeat(40) };
+  const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer", workOrder };
   for (const harness of ["claude", "pi"]) {
     assert.equal("model" in buildFixerDispatchPayload({ harness, plan }), false);
     assert.equal(buildFixerDispatchPayload({ harness, plan, model: "sonnet" }).model, "sonnet");
   }
   assert.equal("model" in buildFixerDispatchPayload({ harness: "codex", plan, model: "sonnet" }), false);
-  const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}` };
+  const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}`, workOrder };
   assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) }, model: "sonnet" }), plan: unit, model: "sonnet" });
   assert.throws(() => assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) } }), plan: unit, model: "sonnet" }), (err) => err.refusal === "dispatch_payload_mismatch");
 });
