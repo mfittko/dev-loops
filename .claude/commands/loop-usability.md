@@ -16,4 +16,4 @@ Invoke the `usability` skill with `$ARGUMENTS`. Parse the argument list before a
 
 **Usage:** `/dev-loops:loop-usability <pr|branch> --flow <name> [--personas N]` (or `/loop-usability <pr|branch> --flow <name> [--personas N]` in the dev-loops repo itself)
 
-**What it does:** persona testers try to reach a goal in the running app with no step instructions. The route writes one schema-valid report per tester. It runs on request, blocks no transition and writes no product code.
+**What it does:** persona testers try to reach a goal in the running app with no step instructions. The route writes one schema-valid report per tester, and one judge verifies, ranks and routes the findings. A redesign finding seeds a spike and holds implementation on the linked issue until the spike exits. The study runs on request, blocks no transition and writes no product code.
