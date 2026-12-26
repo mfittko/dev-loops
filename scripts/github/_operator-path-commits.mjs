@@ -9,7 +9,7 @@ import {
 } from "@dev-loops/core/github/ask-merge-approval";
 import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { CLAUDE_SESSION_GRANT_ROUTE } from "@dev-loops/core/loop/review-round-cap";
-import { withPinnedDiff } from "./_patch-id.mjs";
+import { scrubGitEnv, withPinnedDiff } from "./_patch-id.mjs";
 
 export const OPERATOR_PATH_CONTROL_RECOVERY = "the lane removes the control or invisible format character from the listed file or path (only tab and newline are allowed in file text) or saves the file as UTF-8, commits, pushes, re-runs the gate round at the new head, then runs the merge wrapper again";
 export const OPERATOR_PATH_EVALUATION_RECOVERY = "call the merge wrapper again; when the same refusal repeats, hand it back";
@@ -45,7 +45,7 @@ export function writeProposalDiffFile({ diffFile, diffBytes }) {
 
 // The main checkout holds the diff file, because the ask hook reads it there. An inherited GIT_DIR would name another repository.
 const mainCheckoutOf = (repoRoot) => path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-  cwd: repoRoot, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined }, encoding: "utf8", timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
+  cwd: repoRoot, env: scrubGitEnv(process.env), encoding: "utf8", timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
 }).trim());
 
 // A path with a control character must not reach the terminal raw.
@@ -60,6 +60,7 @@ export function resolveOperatorPathRefusal({ base, head, repoRoot, repo, pr, app
   try {
     const { paths, bytes } = readDiff({ base, head, repoRoot });
     if (paths.length === 0) return null;
+    if (bytes?.length === 0) throw new Error("the diff of the listed protected paths is empty");
     const listed = `operator-owned paths in ${base}...${head}: ${paths.map(quote).join(", ")}`;
     if (bytes === null || !isUtf8(bytes) || CONTROL_RE.test(bytes.toString("utf8")) || paths.some((p) => CONTROL_RE.test(p) || /[\t\n]/.test(p))) {
       return { reason: `${listed}; the hook diff is not valid UTF-8 or holds a control or invisible format character that the operator cannot see`, recovery: OPERATOR_PATH_CONTROL_RECOVERY };

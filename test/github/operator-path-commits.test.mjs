@@ -336,18 +336,27 @@ for (const [name, forge] of Object.entries({
   "a replace ref": (repo, head) => repo.git("replace", head, "origin/main"),
   "a graft": (repo, head) => repo.write(".git/info/grafts", `${head}\n`),
   "an inherited GIT_DIR": () => { process.env.GIT_DIR = "/nowhere"; },
+  "an inherited GIT_LITERAL_PATHSPECS": () => { process.env.GIT_LITERAL_PATHSPECS = "1"; },
 })) {
   test(`${name} does not change the result`, () => {
     const repo = makeLane();
     const head = repo.git("rev-parse", "HEAD");
     const expected = factsOf(repo.check()).digest;
-    const previous = process.env.GIT_DIR;
+    const previous = { ...process.env };
     try {
       forge(repo, head);
       assert.equal(factsOf(repo.check({ head })).digest, expected);
     } finally {
-      if (previous === undefined) delete process.env.GIT_DIR;
-      else process.env.GIT_DIR = previous;
+      for (const key of ["GIT_DIR", "GIT_LITERAL_PATHSPECS"]) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
     }
   });
 }
+
+test("listed protected paths with an empty diff refuse", () => {
+  const refusal = makeRepo().check({ readDiff: () => ({ paths: [HOOK], bytes: Buffer.alloc(0) }) });
+  assert.match(refusal.reason, /could not be evaluated: .*empty/);
+  assert.equal(refusal.recovery, OPERATOR_PATH_EVALUATION_RECOVERY);
+});
