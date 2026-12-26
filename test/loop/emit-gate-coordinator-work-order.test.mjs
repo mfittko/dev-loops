@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync,mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,8 @@ import { test } from "bun:test";
 import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
 import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
-import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
@@ -38,9 +39,9 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-const emitIn = async (root, args = ARGS) => {
+const emitIn = async (root, args = ARGS, runtime = {}) => {
   let stdout = "";
-  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} } });
+  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 
@@ -94,7 +95,7 @@ test("an invalid gate or head makes the emitter refuse invalid_gate_round", asyn
 test("the emitted context pins the template keys of its own gate and none of another gate's", async () => {
   await withRoot(async (root) => {
     for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
-      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)));
+      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prBase("issue-1") });
       assert.equal(code, 0);
       const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
       assert.equal(body.ok, true);
@@ -138,6 +139,78 @@ test("a gate doc that loses a contract pin makes the emitter refuse contract_dri
 
 test("a gate doc that loses a pinned phrase the template also holds makes the emitter refuse contract_drift", async () => {
   await assertPinDrift("planDispatchRetry");
+});
+
+const prBase = (baseRefName) => async (command, args) => {
+  assert.deepEqual([command, ...args], ["gh", "pr", "view", "7", "--repo", "o/r-x", "--json", "baseRefName"]);
+  return { code: 0, stdout: JSON.stringify({ baseRefName }), stderr: "" };
+};
+const roundArgs = (gate, head) => ["--repo", "o/r-x", "--pr", "7", "--gate", gate, "--head-sha", head, "--harness", "claude"];
+const headOf = (root) => runGitFixture(root, ["rev-parse", "HEAD"]).trim();
+// origin/release/1.0 (not the default branch) gets a commit that the checked-out head lacks.
+const staleHead = (root) => {
+  addLocalOrigin(root);
+  const head = headOf(root);
+  runGitFixture(root, ["switch", "-q", "-c", "newer"]);
+  runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "newer base commit"]);
+  runGitFixture(root, ["push", "-q", "origin", "newer:refs/heads/release/1.0"]);
+  runGitFixture(root, ["switch", "-q", "issue-1"]);
+  return head;
+};
+
+test("a pre_approval_gate round at a head behind the PR base is refused with the freshness recovery and writes nothing", async () => {
+  await withRoot(async (root) => {
+    const head = staleHead(root);
+    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "base_stale_integrate_first");
+    assert.match(body.error, /origin\/release\/1\.0.*newer base commit/u);
+    const { recovery } = await checkBaseFreshness({ base: "release/1.0", head, cwd: root, trusted: true });
+    assert.equal(body.recovery, recovery);
+    assert.equal(existsSync(path.join(root, "tmp")), false);
+  });
+});
+
+test("a pre_approval_gate round at a head that contains the PR base emits", async () => {
+  await withRoot(async (root) => {
+    addLocalOrigin(root);
+    const head = headOf(root);
+    runGitFixture(root, ["push", "-q", "origin", "HEAD:refs/heads/release/1.0"]);
+    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
+    assert.equal(code, 0, JSON.stringify(body));
+  });
+});
+
+test("a draft_gate or review round at a stale head emits and reads no PR base", async () => {
+  await withRoot(async (root) => {
+    const head = staleHead(root);
+    for (const gate of ["draft_gate", "review"]) {
+      const { code, body } = await emitIn(root, roundArgs(gate, head), { run: async () => assert.fail("no PR read expected") });
+      assert.equal(code, 0, JSON.stringify(body));
+    }
+  });
+});
+
+test("a failed base fetch does not refuse a pre_approval_gate round", async () => {
+  await withRoot(async (root) => {
+    addLocalOrigin(root);
+    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", headOf(root)), { run: prBase("no-such-branch") });
+    assert.equal(code, 0, JSON.stringify(body));
+  });
+});
+
+test("a failed or empty read of the PR base refuses a pre_approval_gate round with a recovery", async () => {
+  await withRoot(async (root) => {
+    const args = roundArgs("pre_approval_gate", headOf(root));
+    const failed = await emitIn(root, args, { run: async () => ({ code: 1, stdout: "", stderr: "boom" }) });
+    assert.equal(failed.code, 1);
+    assert.match(failed.body.error, /boom/u);
+    assert.match(failed.body.recovery, /rerun the emitter/u);
+    const empty = await emitIn(root, args, { run: prBase(undefined) });
+    assert.equal(empty.code, 1);
+    assert.equal(empty.body.refusal, "base_unresolved");
+    assert.match(empty.body.recovery, /rerun the emitter/u);
+  });
 });
 
 async function assertPinDrift(pin) {

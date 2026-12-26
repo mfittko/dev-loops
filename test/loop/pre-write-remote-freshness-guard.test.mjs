@@ -6,7 +6,8 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { checkBaseFreshness,parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 
 const scriptPath = path.resolve("scripts/loop/pre-write-remote-freshness-guard.mjs");
 
@@ -256,6 +257,19 @@ test("checkBaseFreshness refuses a behind-base branch, names the newer commit an
     assert.deepEqual(result.foreignFiles, ["c.txt"]);
     assert.match(result.remedy, /resolve-pr-conflicts\.mjs/u);
     assert.match(result.remedy, /Never force-push/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("checkBaseFreshness returns a recovery that quotes the base, names the actor and the next step", async () => {
+  const { root, clone } = await makeStaleBaseFixture({ advance: true });
+  try {
+    runGitFixture(clone, ["fetch", "-q", "origin"]);
+    runGitFixture(clone, ["push", "-q", "origin", "refs/remotes/origin/main:refs/heads/release/it's"]);
+    const { error, recovery } = await checkBaseFreshness({ base: "release/it's", cwd: clone, trusted: true });
+    assert.equal(error, "base_stale_integrate_first");
+    assert.equal(recovery, `the dev-loop coordinator runs \`dev-loops-run --repo-root ${shellQuote(clone)} scripts/loop/resolve-pr-conflicts.mjs --base 'release/it'\\''s' --push\` in the PR worktree, then re-runs \`loop gate-coordination\` and follows its next action; a gate coordinator hands this refusal back`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
