@@ -246,6 +246,7 @@ test.each([
     const changedOrder = JSON.parse(changedPull.stdout.split("\n```json\n").at(-1).slice(0, -5));
     assert.equal(await readFile(changedOrder.requiredReads[0].path, "utf8"), spec + "\n");
   });
+  if (process.env.CI) throw new Error("temporary CI timing probe");
 });
 
 test("PR worker uses the committed diff, base and gate:full label from the PR", async () => {
