@@ -86,6 +86,13 @@ Installed from npm, point at the bundled copy: `claude --plugin-dir node_modules
 
 The dev-loops source checkout disables the plugin in its own `.claude/settings.json`, so the checkout hooks are the only hook source there. A contributor puts `.claude/bin` on `PATH` so that `dev-loops-run` resolves without the plugin.
 
+The plugin also ships the loop board, a read-only Claude Code pane over `dev-loops loop board` with a toast for each new operator action:
+
+- `/loop-board` opens the pane and refreshes it every 120 s.
+- `/loop-board off` stops the refresh.
+
+In the dev-loops source checkout, load the board with a `claude --plugin-dir .claude` session. In that session the checkout hooks and the plugin hooks both run, so each hook runs twice.
+
 The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.
