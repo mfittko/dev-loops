@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 ## Gate sub-loop: fan-out, fan-in, judge, fixer
 
-A `draft_gate` or `pre_approval_gate` round is a fixed pipeline of deterministic scripts around four kinds of agents. The context writer builds one neutral bundle. Independent reviewers run one dispatch unit per angle group, in bounded waves. Fan-in consolidates their per-angle artifacts without disposing any finding. A judge disposes each finding cluster as `act`, `defer` or `reject`. A fixer pushes the act list in the `full` phase. A new head always starts a new full round that judges the fix, so the loop ends on a clean verdict, the body-only converged post, or a typed blocker for the operator. The diagrams below are derived from the pure core modules under `packages/core/src/loop/` and the CLI scripts under `scripts/loop/` and `scripts/github/`.
+A `draft_gate` or `pre_approval_gate` round is a fixed pipeline of deterministic scripts around four kinds of agents. The context writer builds one neutral bundle. Independent reviewers run one dispatch unit per angle group, in bounded waves. Fan-in consolidates their per-angle artifacts without disposing any finding. A judge disposes each finding cluster as `act`, `defer` or `reject`. A fixer pushes the act list in the `full` phase. A new head starts a new full round that judges the fix, except after a low-only draft round with a delivered fix (`GATE-EXEC-NO-DEAD-END`), so the loop ends on a clean verdict, a converged post, or a typed blocker for the operator. The diagrams below are derived from the pure core modules under `packages/core/src/loop/` and the CLI scripts under `scripts/loop/` and `scripts/github/`.
 
 <a id="d60"></a>
 
@@ -228,7 +228,7 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. On a machine with the hook key the operator also grants any one round past cap+2 by answering the filled grant question the refusal prints; the signed ask record binds the repo, PR, gate, round and head and opens that one round in full (ADR 4213). Below the cap, act items go to the fixer and the next full round runs. From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The operator accepts growth once per PR: with the operator's approval the forecast line of the linked issue is raised to the accepted `wholeLogicLoc`, and the brake stops again only above twice that value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
+How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. On a machine with the hook key the operator also grants any one round past cap+2 by answering the filled grant question the refusal prints; the signed ask record binds the repo, PR, gate, round and head and opens that one round in full (ADR 4213). Below the cap, act items go to the fixer and the next full round runs. A low-only round with a delivered fix takes the low-only converged post at any round number instead (`checkLowOnlyDraftExit` in `scripts/github/verify-fixer-disposition.mjs`). From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The orchestrator raises the forecast line of the linked issue to the `wholeLogicLoc` that the stop names once per PR when the forecast raise rule of `GATE-EXEC-CAP-BRAKES` holds, and asks the operator in every other case. After a raise the brake stops again only above twice the new value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
 
 ```mermaid
 flowchart TD
@@ -243,7 +243,11 @@ flowchart TD
   RF -->|no| CLN{"Posted clean?"}
   CLN -->|yes| PASS["Stop early: gate passes"]
   CLN -->|no| CAP{"n equals cap?"}
-  CAP -->|no| FIX["Fixer, then next full round<br/>(a body-only list takes the body-only post)"]
+  CAP -->|no| FIX["Fixer<br/>(a body-only list takes the body-only post)"]
+  FIX --> LOW{"Low-only round with<br/>a delivered fix?"}
+  LOW -->|yes| LCONV["Low-only converged"]
+  LOW -->|no| N
+  LCONV --> RDY
   CAP -->|yes| BLK{"pastCapBlockers non-empty?"}
   BLK -->|yes| HUM["blocked: round_cap_reached<br/>(operator decision)"]
   BLK -->|no| BODY{"All PR-body items,<br/>body edited?"}
@@ -251,8 +255,10 @@ flowchart TD
   BODY -->|no| CFIX["Fixer on cap-round items"]
   RDY["mark_ready_for_review,<br/>then pre_approval_gate"]
   BCONV --> RDY
-  CFIX --> SCP
-  GROW["Growth stop<br/>(growth_past_forecast)"] --> HUM
+  CFIX --> LOW
+  GROW["Growth stop<br/>(growth_past_forecast)"] --> RAISE{"Forecast raise<br/>rule holds?"}
+  RAISE -->|yes| RAISED["Orchestrator raises the forecast,<br/>lane resumes"]
+  RAISE -->|no| HUM
 ```
 
 <a id="d70"></a>

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
@@ -98,7 +99,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.deepEqual(names, [
     "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
-    "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
+    "run-second-model-review", "wait-for-units", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
@@ -106,22 +107,22 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
     assert.ok(runbook.includes(runbookText), `the runbook no longer projects: ${runbookText}`);
   }
   // Inputs the contract owns: the fan-in ledger feeds the judge emit and the judge pass, and the enriched ledger feeds the log.
-  assert.match(commandOf("consolidate-fanin").span, /--ledger-out "\$F\/ledger\.json"/);
-  assert.match(commandOf("emit-judge-work-order").span, /--findings-file "\$F\/ledger\.json"/);
+  assert.match(commandOf("consolidate-fanin").span, /--ledger-out "<F>\/ledger\.json"/);
+  assert.match(commandOf("emit-judge-work-order").span, /--findings-file "<F>\/ledger\.json"/);
   const pass = commandOf("judge-pass").span;
-  assert.match(pass, /--findings-file "\$F\/ledger\.json"/);
-  assert.match(pass, /--out "\$A\/act-list\.json" --ledger-out "\$F\/enriched-ledger\.json" --approvals-out "\$A\/approvals\.json"/);
+  assert.match(pass, /--findings-file "<F>\/ledger\.json"/);
+  assert.match(pass, /--out "\$A\/act-list\.json" --ledger-out "<F>\/enriched-ledger\.json" --approvals-out "\$A\/approvals\.json"/);
   const log = commandOf("write-findings-log", (s) => s.includes("--judge-verdict")).span;
-  assert.match(log, /--findings-file "\$F\/enriched-ledger\.json" --judge-verdict "\$J\/judge-verdict\.json"/);
+  assert.match(log, /--findings-file "<F>\/enriched-ledger\.json" --judge-verdict "\$J\/judge-verdict\.json"/);
   assert.doesNotMatch(log, /--verdict /);
   assert.doesNotMatch(runbook, /findings-array|jq '\.findings'/);
-  assert.match(runbook, /On a `judgeSkipped` round or on `review` pass `--findings-file "\$F\/ledger\.json"` and no `--judge-verdict`/);
+  assert.match(runbook, /On a `judgeSkipped` round or on `review` pass `--findings-file "<F>\/ledger\.json"` and no `--judge-verdict`/);
   assert.match(runbook, /actList: \$A\/act-list\.json/);
   assert.match(runbook, /verdict: <persisted verdict from the log in step 14>/);
   assert.match(runbook, /`jq -r \.verdict <path>` and return that persisted verdict, not the fan-in verdict/);
   // Keyed round state: gate and head key the fan-in and act-list directories.
-  assert.match(runbook, /F="\$W\/tmp\/gate-fanin\/\$SLUG\/pr-\$N\/\$GATE-\$H"/);
-  assert.match(runbook, /A="\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-\$H"/);
+  assert.match(runbook, /`<F>` stands for the literal value of `round\.paths\.fanin`\./);
+  assert.match(runbook, /^A="\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-\$H"/m);
   assert.doesNotMatch(runbook, /gate-fanin-\$N/);
   // The round is derived by the emitter, never passed.
   assert.doesNotMatch(commandOf("emit-judge-work-order").span, /--round/);
@@ -164,11 +165,12 @@ test("AC1: the review route skips the lifecycle steps and omits the CI, spec and
 test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write with --inline-reason and verifiedItems", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
   const write = commandOf("write-findings-log", (s) => s.includes("inline_single_agent")).span;
-  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  for (const flag of ["--verdict clean", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "<F>/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  assert.doesNotMatch(step, /\$VERDICT|`VERDICT`/);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
   assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
-  assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "$F/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
-  assert.match(commandOf("resolve-gate-dispatch").span, /> "\$F\/dispatch\.json"/);
+  assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "<F>/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
+  assert.match(commandOf("resolve-gate-dispatch").span, /> "<F>\/dispatch\.json"/);
   assert.match(runbook, /\nREASON=<resolver reason>\n/);
 });
 
@@ -200,10 +202,10 @@ test("AC1: shell values are quoted, so a spaced path and a JSON array reach the 
   for (const { span } of runbookCommands().filter((c) => c.span.startsWith(LAUNCHER))) assert.equal(hasUnquotedExpansion(span), false, `unquoted expansion: ${span}`);
   assert.equal(hasUnquotedExpansion("--carried-angles $CARRIED"), true, "the probe detects an unquoted expansion");
   for (const assignment of ['W="<target.checkout of your context>"', 'R="<target.repo>"', 'SLUG="$(echo "$R" | tr / -)"', 'G="$W/tmp/gate-context/$SLUG/pr-$N"']) assert.ok(runbook.includes(assignment), `unquoted assignment: ${assignment}`);
-  const env = { PATH: process.env.PATH, W: "/tmp/a b", F: "/tmp/a b/f", G: "/tmp/a b/g", SLUG: "o-r", N: "7", GATE: "draft_gate", H: "abc", CARRIED: '["x y","z"]', PLAN: "/tmp/a b/plan.json" };
+  const env = { PATH: process.env.PATH, W: "/tmp/a b", G: "/tmp/a b/g", SLUG: "o-r", N: "7", GATE: "draft_gate", H: "abc", CARRIED: '["x y","z"]', PLAN: "/tmp/a b/plan.json" };
   const [carried] = shellArgs('--carried-angles "$CARRIED"', env).slice(1);
   assert.equal(carried, '["x y","z"]');
-  const consolidate = commandOf("consolidate-fanin").span.split(" > ")[0].replace(`${LAUNCHER}cli/index.mjs gate consolidate-fanin`, "").replace("<n>", "3");
+  const consolidate = commandOf("consolidate-fanin").span.split(" > ")[0].replace(`${LAUNCHER}cli/index.mjs gate consolidate-fanin`, "").replace("<n>", "3").replaceAll("<F>", "/tmp/a b/f");
   const args = shellArgs(consolidate, env);
   assert.equal(args[args.indexOf("--findings-dir") + 1], "/tmp/a b/tmp/gate-reviews/o-r/pr-7/draft_gate-abc");
   assert.equal(args[args.indexOf("--ledger-out") + 1], "/tmp/a b/f/ledger.json");
@@ -433,11 +435,28 @@ test("issue 3723: the round-result block returns questions from judge-pass", () 
   assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
-test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
-  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
+test("the second-model wrapper runs once per round, only in the draft_gate section, after the angle units and before the judge work order", () => {
+  const source = readFileSync(TEMPLATE_SOURCE, "utf8");
+  // One step serves grouped and per-angle dispatch: it follows the fan-in, so the unit count does not change the call count.
+  assert.equal(source.split("run-second-model-review.mjs").length - 1, 1);
+  assert.equal(filterTemplateSections(source, ["gate:draft_gate"]).split("run-second-model-review.mjs").length - 1, 1);
+  for (const gate of ["gate:pre_approval_gate", "gate:review"]) assert.doesNotMatch(filterTemplateSections(source, [gate]), /run-second-model-review/, gate);
+  const at = (text) => runbook.indexOf(text);
+  // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
+  assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
+  assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery`\./);
+  // A review past 180 s is backgrounded on Claude Code: join its result file before the judge work order.
+  const join = runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order"));
+  assert.ok(join.includes('--artifact "$T/gate-judge/$SLUG/pr-$N/second-model-$H.json" --after "<F>/ledger.json" --timeout 540'));
+  assert.match(join, /`all_done` or `timeout`: step 11\)\. Never rerun the wrapper\./);
+  assert.match(source,/\nsecondModelError: step 10b exit 2 `error`\n/);
+});
+
+test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {
+  for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n10b. Second model", "\n11. Judge work order"], ["\n7. Emit", "\n8. Waves"],["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);
   }
-  assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 3);
+  assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 4);
   assert.doesNotMatch(runbook, /decision file|focus\.json|hand back the conflict/);
   assert.match(runbook, /\nFOCUS=<path of the pinned required read of kind operator-focus, else unset>\n/);
 });
@@ -461,7 +480,7 @@ const withRoot = (fn) => {
 };
 const literalRound = (text, order) => {
   const values = { W: order.target.checkout, R: order.target.repo, N: String(order.target.pr), GATE: order.gate, H: order.headSha, SLUG: "o-r-x", G: order.round.paths.context, F: order.round.paths.fanin, A: order.round.paths.judge, D: path.join(order.roleTemplate.toolchainRoot, "skills/docs") };
-  return text.replace(ROUND_VARIABLE, (match) => values[match.replace(/[${}]/g, "")]);
+  return text.replaceAll("<F>", values.F).replace(ROUND_VARIABLE, (match) => values[match.replace(/[${}]/g, "")]);
 };
 
 test("issue 3745: the context carries the round's literal directories and agent types, and its commands resolve under <W>/tmp", () => {
@@ -482,11 +501,13 @@ test("issue 3745: the context carries the round's literal directories and agent 
   });
 });
 
-test("every round command passes the coordinator Bash hook once its round values are literal", () => {
+test("every round command passes the coordinator Bash hook when only <F> is replaced by a literal path", () => {
+  assert.doesNotMatch(runbook, /(?<![A-Za-z0-9_])F=|\$\{?F(?![A-Za-z0-9_])/, "the template neither assigns nor uses a variable F");
   withRoot((root) => {
     const order = emitRound(root);
-    // The hook resolves a path against the repository it runs in, so the round values name this checkout.
-    const spans = [...literalRound(runbook, order).replaceAll(order.target.checkout, realpathSync(ROOT)).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git -C|mkdir)\b/.test(s)).map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
+    // The hook resolves a path against the repository it runs in, so <F> names a path under this checkout.
+    const fanin = order.round.paths.fanin.replace(order.target.checkout, realpathSync(ROOT));
+    const spans = [...runbook.replaceAll("<F>", fanin).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git -C|mkdir)\b/.test(s)).map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
     assert.ok(spans.length >= 30, String(spans.length));
     for (const command of spans) {
       const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", timeout: 30_000, input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
@@ -498,7 +519,7 @@ test("every round command passes the coordinator Bash hook once its round values
 
 test("step 1 creates the round directories as its own command before any write", () => {
   const step1 = (text) => text.slice(text.indexOf("\n1. Head check"), text.indexOf("\n2. Validation"));
-  assert.match(step1(runbook), /`mkdir -p "\$F" "\$A"`/);
+  assert.match(step1(runbook), /`mkdir -p "<F>" "\$A"`/);
   assert.doesNotMatch(runbook, /; mkdir/);
   assert.ok(runbook.indexOf("mkdir -p") < runbook.indexOf(" > "));
 });

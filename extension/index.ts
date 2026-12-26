@@ -8,7 +8,7 @@ import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
-import { commandNamesMergeScript } from '@dev-loops/core/loop/bash-command-classify';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, commandNamesMergeScript, DEVLOOPS_CONFIG_VARIANTS, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
 import { decideSubagentHarnessCliDeny, withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 import { ASK_APPROVAL_RECOVERY, commandNamesApprovalDir, isApprovalPath, writeMergeOwnerGrant } from '@dev-loops/core/github/ask-merge-approval';
 import {
@@ -70,6 +70,23 @@ function decideApprovalDirDeny(toolName: string | undefined, input: { command?: 
   }
   return id && { block: true, reason: withHookMarker(id, `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness only. No agent tool writes or names it. ${ASK_APPROVAL_RECOVERY}`) };
 }
+
+// `loop wait-until` runs the argv after `--` itself, so the probe is judged as its own command.
+function holdsRawMerge(command: string): boolean {
+  return commandContainsGhPrMerge(command) || commandContainsGhApiMerge(command) || waitUntilProbeCommands(command).some(holdsRawMerge);
+}
+
+// Managed: the nearest directory with a `.git` entry holds a `.devloops` config. File system only, no git process.
+function inManagedCheckout(cwd: string): boolean {
+  for (let dir = realpathSync(cwd); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, '.git'))) return DEVLOOPS_CONFIG_VARIANTS.some((variant) => existsSync(path.join(dir, `.devloops${variant}`)));
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
+const RAW_MERGE_REFUSAL = 'RAW-GH-PR-MERGE-BYPASS: a raw merge is forbidden in a managed checkout. '
+  + 'The main session merges through the merge wrapper `node <dev-loops-package-root>/scripts/github/merge-pr.mjs --repo <owner/name> --pr <n> --human-approved-by <login>`. '
+  + 'A worker hands back the merge-ready evidence. A human merges only where the repository sets `autonomy.humanMergeOnly`.';
 
 const STATUS_KEY = 'dev-loops';
 const WIDGET_KEY = 'dev-loops.setup';
@@ -257,6 +274,11 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
       if (denied) return denied;
       const harnessCli = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
       if (harnessCli) return { block: true, reason: harnessCli.reason };
+    }
+    // Read-only roles stay under decidePiToolCall alone. This runs before the grant write, so a blocked call leaves no grant.
+    if ((toolName === 'bash' || toolName === 'powershell') && !isReadOnlyPiRole(role) && typeof input?.command === 'string'
+      && holdsRawMerge(input.command) && inManagedCheckout(ctx.cwd ?? process.cwd())) {
+      return { block: true, reason: withHookMarker('RAW-GH-PR-MERGE-BYPASS', RAW_MERGE_REFUSAL) };
     }
     // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
     if (toolName === 'bash' && role === null && typeof input?.command === 'string' && commandNamesMergeScript(input.command)) {

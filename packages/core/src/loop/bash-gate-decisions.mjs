@@ -53,6 +53,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
+  commandKillsByPattern,
 } from "./bash-command-classify.mjs";
 
 /**
@@ -125,6 +126,7 @@ export const BASH_GATE_RULES = Object.freeze([
   "OPS-NO-INLINE-INTERPRETER",
   "COPILOT-FOLLOWUP-WAIT-TOOLS",
   "OPS-NO-TIMEOUT-WRAPPER",
+  "OPS-NO-PATTERN-KILL",
   "OPERATOR-DECISION-RECORDER",
   "SUBISSUE-NO-ADHOC-BYPASS",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
@@ -149,7 +151,7 @@ export const BASH_GATE_RULES = Object.freeze([
  */
 export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "create", aliases: ["new"], wrapper: "scripts/github/create-issue.mjs", flags: "" },
-  { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file" },
+  { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file | --add-label | --remove-label | --add-assignee | --remove-assignee | --milestone" },
   { subcmd: "issue", verb: "close", wrapper: "scripts/github/edit-issue.mjs", flags: "--state closed --reason completed" },
   { subcmd: "issue", verb: "reopen", wrapper: "scripts/github/edit-issue.mjs", flags: "--state open" },
   { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
@@ -165,6 +167,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
   "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
+  "OPS-NO-PATTERN-KILL": "stop a background task by its id, or run `kill <pid>` with a PID that you started",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER": "use scripts/github/reply-resolve-review-thread.mjs or reply-resolve-review-threads.mjs",
@@ -204,7 +207,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
-  "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, so only the lane-branch lease push and the release tag forms run." },
+  "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch." },
   "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: the draft_gate evidence must exist before the PR leaves draft." },
   SUBAGENT_EXTERNAL_WRITE: { class: "escalate", reason: "authority: a subagent writes to GitHub only through the sanctioned wrappers, and anything else, such as issue creation, the orchestrator performs." },
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
@@ -296,7 +299,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
- *     writes, `git stash`) and the coordinator verify boundary.
+ *     writes, `git stash`, kill by name or pattern) and the coordinator verify boundary.
  *
  * @param {Object} params
  * @param {string} params.command - The Bash command string.
@@ -478,6 +481,17 @@ function decideBashGateDenyUnmarked(facts) {
     };
   }
 
+  // OPS-NO-PATTERN-KILL: a name or pattern matches the processes of every lane on the machine.
+  if (inManagedRepo && commandKillsByPattern(command)) {
+    return {
+      ruleId: "OPS-NO-PATTERN-KILL",
+      reason:
+        "OPS-NO-PATTERN-KILL: `killall` and `pkill` (except `pkill -P <literal pid>`) select processes by name or pattern, " +
+        "which also stops the runs of other sessions on this machine. Stop only a process you started: stop a background task " +
+        "by its id, or list candidates with `pgrep -fl <pattern>`, confirm the working directory, then run `kill <pid>`.",
+    };
+  }
+
   // OPERATOR-DECISION-RECORDER: the recorder runs only through its `permissions.ask` rules, which match
   // one spelling (`dev-loops-run cli/index.mjs decision record ...`). A subagent never
   // runs it (the operator's approval prompt is for the main agent's call), and any other spelling would
@@ -582,7 +596,7 @@ function decideBashGateDenyUnmarked(facts) {
       ruleId: "MAIN-AGENT-ORCHESTRATOR-PUSH",
       reason:
         "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. " +
-        "Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.",
+        "Push a release tag with `git push origin v<version>`. The operator runs the push of a rewritten lane branch.",
     };
   }
   // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`comment`/`edit` and `gh pr comment` on the
@@ -660,13 +674,13 @@ function decideBashGateDenyUnmarked(facts) {
     };
   }
 
-  // The `gh api` merge endpoint and the two GraphQL merge mutations bypass merge-pr.mjs the same way a raw `gh pr merge` does.
+  // The `gh api` merge endpoint and the GraphQL merge mutations bypass merge-pr.mjs the same way a raw `gh pr merge` does.
   if (inManagedRepo && commandContainsGhApiMerge(command, managedSlug)) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
         "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
-        "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
+        "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
     };
   }
 

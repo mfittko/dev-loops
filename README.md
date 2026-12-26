@@ -54,6 +54,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | queue-status | `/loop-queue-status` | — | Show the queue board grouped by column |
 | review | `/loop-review <pr>` | — | Run a standalone, on-demand review pass over a PR (no gate obligations) |
 | review-ui | `/loop-review-ui <pr>` | — | Review a PR in a running-app UI loop |
+| usability | `/loop-usability <pr\|branch> --flow <name> [--personas N]` | — | Persona testers try one flow from a goal; one judge verifies, ranks and routes the findings |
 
 Beyond the per-issue loop entrypoints, the Pi `/dev-loops` command and the `dev-loops` CLI also expose standalone utilities: `help`, `status`, `doctor`, `gates` (`status` is the same readiness check as `loop-status` above). `hide` works only inside Pi — the `dev-loops hide` CLI subcommand is recognized but intentionally exits non-zero (session-local Pi UI behavior). Everything above is also available as a skill/agent — inside Pi, hand work to the `dev-loop` skill rather than calling internal routed skills (`local-implementation`, `copilot-pr-followup`, `final-approval`) directly.
 
@@ -85,6 +86,20 @@ claude --plugin-dir .claude
 Installed from npm, point at the bundled copy: `claude --plugin-dir node_modules/dev-loops/.claude`.
 
 The dev-loops source checkout disables the plugin in its own `.claude/settings.json`, so the checkout hooks are the only hook source there. A contributor puts `.claude/bin` on `PATH` so that `dev-loops-run` resolves without the plugin.
+
+The plugin also ships the loop board, a read-only Claude Code pane over `dev-loops loop board` with a toast for each new operator action. It lists units of open PRs only:
+
+- `/loop-board` opens the pane and refreshes it every 120 s.
+- `/loop-board off` stops the refresh.
+
+In the dev-loops source checkout, load the board with a `claude --plugin-dir .claude` session. In that session the checkout hooks and the plugin hooks both run, so each hook runs twice.
+
+The same mod also changes the label of each row in the built-in agent list. The rows show in every session that loads the plugin, without a command. In the dev-loops source checkout that is a `claude --plugin-dir .claude` session. Claude Code keeps drawing the agent name, the state and the running time. A Claude Code version without `AgentRow` shows its own labels. A label shows:
+
+- the PR and short SHA for a dispatch that names them, and otherwise the label of Claude Code;
+- the model, the context use in percent and the last token delta;
+- `ctx-high` at or above 80 % context use;
+- `idle` for a running agent whose last 4 token samples are equal.
 
 The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
@@ -259,6 +274,8 @@ git clone --mirror git@github.com:owner/repo.git /tmp/mirror
 git --git-dir=/tmp/mirror worktree add /tmp/run /tmp/mirror/main
 docker run -it --rm -e GH_TOKEN="$GH_TOKEN" -v "$HOME/.pi:/home/node/.pi" -v /tmp/run:/workspace dev-loops pi
 ```
+
+To run dev-loops with Claude Code on a long-running pod, use the separate [pod image](docker/pod/README.md).
 
 ## Development
 

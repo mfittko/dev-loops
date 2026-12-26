@@ -69,7 +69,7 @@ export function describeGrantExit({ gate, round, repo, pr, headSha = null, focus
   const question = buildGrantQuestion({ gate, round, repo, pr, headSha: headSha ?? "<40-hex>" });
   return `Grant exit: ask the operator \`${question}\` with ${GRANT_OPTIONS_TEXT}; the hook records an exact Yes for this one round, the next round needs a new grant, and a missing grant (a hook crash leaves none) is asked again. ${CLAUDE_SESSION_GRANT_ROUTE}. Keyless exit: without the hook key (a keyless Pi or Codex host, the CI gate-evidence runner) the operator ${CONFIG_KEY_EXIT}${focusFile ? ", or passes an operator focus file that decides each open act fingerprint" : ""}.${keyProblem ? ` The hook key is unusable (${keyProblem}). ${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}` : ""}`;
 }
-const GROWTH_EXIT = "or approves raising the forecast line under `## Size forecast` of the linked issue to the accepted wholeLogicLoc once for the PR; the brake then stops again only above twice that value";
+const GROWTH_EXIT = "or the orchestrator raises the forecast line under `## Size forecast` of the linked issue to this wholeLogicLoc once per PR when the forecast raise rule holds, or the operator approves that raise; the brake then stops again only above twice that value";
 
 /** One sentence naming the numbers of an `operator` decision and its exits, for the refusal and the `report_blocked` reason. */
 export const describeCapStop = ({ reason, numbers }) => `${reason}: ${CAP_STOP_TEXT[reason](numbers)}; ${CAP_STOP_EXIT}${reason === "growth_past_forecast" ? `, ${GROWTH_EXIT}` : `; ${ROUND_CAP_ONCE_RULE}`} (GATE-EXEC-CAP-BRAKES)`;

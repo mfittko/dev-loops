@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-23 ([issue 4305](https://github.com/mfittko/dev-loops/issues/4305)).
+Superseded by [4086](./4086-one-hook-diff-approval-per-pr.md), 2026-12-25 ([operator decision](https://github.com/mfittko/dev-loops/issues/4086#issuecomment-8061067420))
 
 Amends [4002](./4002-ask-dialog-hook-commit.md) for the path set of the proposal only. Every other decision of ADR 4002, and every decision of [4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md) and [4221](./4221-hook-commit-diff-file.md), stays in force.
 

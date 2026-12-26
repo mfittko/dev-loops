@@ -410,6 +410,8 @@ test("readFullLabel reads the label: unlabelled is false, labelled is true, an E
   const answer = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
   assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([]) }), { fullLabel: false });
   assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:full" }]) }), { fullLabel: true });
+  // gate:adversarial is reported beside fullLabel, which stays false, so the angle selection does not change.
+  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:adversarial" }]) }), { fullLabel: false, secondModelLabel: true });
   const missing = Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
   const closed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw missing; } });
   assert.equal(closed.fullLabel, true);

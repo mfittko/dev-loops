@@ -706,7 +706,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.doesNotMatch(text, /run no step below except step 4/);
       assert.match(text, /Post no thread reply and resolve no thread/);
       assert.match(text, /add a `declined` array to the handoff, one `\{ "id": "<id>", "reason": "<text>" \}` per declined item: the id is the thread id for a `threads` source and the fingerprint for an `act-list` source/);
-      assert.match(text, /4\. Only when CI is green, write the handoff/);
+      assert.match(text, /4\. When CI is green, write the handoff/);
       // The inlined GATE-EXEC-THREAD-DISPOSITION rule names the closing sweep's script; only the fixer's own steps must not.
       assert.doesNotMatch(text.split("\n## Rules\n")[0], /reply-resolve-review-thread/);
     }
@@ -728,7 +728,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.validation, undefined);
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
-      assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
+      assert.match(template, /In a dev-loops checkout, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
       assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
@@ -1110,7 +1110,7 @@ test("AC4: the review source refuses an unknown review, a wrong state, an empty 
   await withFixture(async ({ head, emit }) => {
     const refuses = (reviews, pattern, over = {}) => assert.rejects(emitReview(emit, reviews, over), pattern);
     await refuses([reviewFor(head)], /no review of o\/r#7 has node id PRR_NOPE/, { reviewId: "PRR_NOPE" });
-    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}`));
+    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}.*pass the node id of a CHANGES_REQUESTED or COMMENTED review, or use --threads-file`));
     await refuses([reviewFor(head, { body: "  \n" })], /empty body/);
     await refuses([reviewFor(head, { user: { login: "dependabot[bot]", type: "Bot" } })], /by the bot dependabot\[bot\]/);
     for (const login of ["copilot-helper[bot]", "copilot-swe-agent[bot]"]) await refuses([copilotReviewFor(head, { user: { login, type: "Bot" } })], /by the bot copilot-/);
@@ -1306,7 +1306,8 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     for (const artifact of ["gate-fixer", "work-order-executions"]) {
       assert.equal(existsSync(path.join(root, "tmp", artifact)), false, `no canonical ${artifact}`);
     }
-    assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: {} }), (err) => err.refusal === "unsupported_adapter");
+    const partial = { workOrder: { target: { pr: PR }, headSha: head } };
+    assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: partial }), (err) => err.refusal === "unsupported_adapter");
     for (const [harness, textKey] of [["claude", "prompt"], ["pi", "task"], ["codex", "message"]]) {
       const initial = JSON.parse(cli(harness).stdout);
       assert.equal(initial.ok, true, `${harness}: ${JSON.stringify(initial)}`);
@@ -1317,7 +1318,7 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
       for (const [payload, unit] of [[initial.dispatchPayload, plan], [resumed, plan], [replacement.payload, replacement.plan]]) {
         assert.deepEqual(Object.keys(payload).sort(), (harness === "claude" ? ["subagent_type", "description", "model"] : harness === "codex" ? ["task_name", "fork_turns"] : ["agent"]).concat(textKey).sort());
         // A consumer checkout resolves the plugin-namespaced agent; the hooks normalize it to `fixer`.
-        if (harness === "claude") assert.deepEqual([payload.subagent_type, payload.description], ["dev-loops:fixer", "fixer work order"]);
+        if (harness === "claude") assert.deepEqual([payload.subagent_type, payload.description], ["dev-loops:fixer", `fixer PR ${PR} @${head.slice(0, 7)}`]);
         if (harness === "claude") assert.equal(payload.model, "opus"); // zero config: the built-in low tier
         if (harness === "codex") {
           assert.equal(payload.task_name, `fixer_${unit.executionIdentity.replaceAll("-", "_")}`);
@@ -1345,12 +1346,12 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
     // The dev-loops source checkout resolves its repo-local agent.
-    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: REPO_ROOT }).subagent_type, "fixer");
+    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: partial, cwd: REPO_ROOT }).subagent_type, "fixer");
     // A launcher-rendered fixer override makes the bare type the only dispatchable one (ADR 0267, amends ADR 0107).
     const saved = process.env.DEVLOOPS_AGENT_OVERRIDES;
     process.env.DEVLOOPS_AGENT_OVERRIDES = "developer, fixer";
     try {
-      assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: wt }).subagent_type, "fixer");
+      assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: partial, cwd: wt }).subagent_type, "fixer");
     } finally {
       if (saved === undefined) delete process.env.DEVLOOPS_AGENT_OVERRIDES;
       else process.env.DEVLOOPS_AGENT_OVERRIDES = saved;
@@ -1562,7 +1563,7 @@ for (const source of ["act-list", "threads"]) test(`complete ${source} pulls del
     assert.ok(active.includes("`git push origin HEAD`"));
     assert.ok(result.stdout.includes(`"candidateHead": "${unit.workOrder.candidateHead}"`), "the context carries the candidate head");
     assert.match(active, /2\. Confirm the remote head equals the pushed commit/);
-    assert.match(active, /4\. Only when CI is green, write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
+    assert.match(active, /4\. When CI is green, write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
     assert.doesNotMatch(active, /reply-resolve-review-thread/);
     assert.ok(result.stdout.endsWith(`${JSON.stringify(unit.workOrder, null, 2)}\n\x60\x60\x60\n`));
     assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "allow");
@@ -2382,7 +2383,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     const template = await templateOf(workOrder);
     assert.match(template, /git ls-remote origin/);
     assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540 --no-claim`/);
-    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
+    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, step 3 ends in `ci_pending`\./);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
     assert.doesNotMatch(template, /retry the original command/);
@@ -2397,7 +2398,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.ok(template.includes("If only `verify` failed, skip the retry and hand back `ci_failed` with the unchanged head and no success artifact."));
     assert.ok(template.includes('If `build (24)` and `verify` fail, pass only `--job "build (24)"`.'));
     assert.match(template, /If there is no change because the scoped act list is empty or every item was declined[^\n]*`ci_failed`[^\n]*Write no success artifact/);
-    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back with no success artifact/);
+    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back so the coordinator can join on the completion notification\. `ci_failed` and `ci_unknown` write no success artifact\./);
     assert.match(template, /Omit coauthor trailers/);
     assert.match(template, /check-refusal-recovery\.test\.mjs/);
     assert.match(template, /`node <emitting-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the emitting-root prefix");
@@ -2527,7 +2528,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.match(text, /CI failure orders report only `\{ headSha \}`/);
     assert.match(text, /Apply `GATE-EXEC-REMEDIATION-SITE-QUERY` under Rules/);
     assert.match(text, /### GATE-EXEC-REMEDIATION-SITE-QUERY\n/);
-    assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
+    assert.match(text, /The CI artifact is the step 4 handoff/);
     assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
@@ -2649,6 +2650,23 @@ const noWrite = async (unit) => {
   assert.equal(existsSync(path.join(path.dirname(unit.planPath), unit.executionIdentity, "original-fixer-emit-plan.json")), false);
 };
 
+test("a step 3 ci_pending writes the pending handoff in the gate-fix, ci-failure and completion-only templates, and none in review-body", async () => {
+  const pending = /When step 3 ends in `ci_pending` \(a `timeout` with no `reissue`, `stuck`, `changed` or a wait error\), write the same handoff with one more field, `"ciState": "pending"`, and then hand back `ci_pending`\. `headSha` is the confirmed SHA\. `declined` and `siteCoverage` are the same as in a green handoff\. A green handoff has no `ciState`\. On `ci_failed` or `ci_unknown`, write no file\./;
+  for (const route of ["THREAD", "CI", "completion-only"]) {
+    await withFixture(async (fx) => {
+      let unit = await pulledFull(fx, route === "CI" ? "CI" : "THREAD");
+      if (route === "completion-only") unit = await reenter(fx, "THREAD");
+      const template = await templateOf(unit.workOrder);
+      assert.match(template, pending, route);
+      assert.match(/^3\. Run `[^`]*wait-pr-checks[^\n]*/m.exec(template)[0], /when the checks cannot be read\)\. When step 4 of your order defines a pending handoff, write that handoff before you hand back `ci_pending`\./, route);
+      assert.doesNotMatch(template, /without a success artifact|only when CI is green|write that head only on green|The CI artifact contains only/i, route);
+      const reviewBody = filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), ["mode:review-body"]);
+      assert.match(reviewBody, /4\. Only when CI is green, write `\{ headSha/);
+      assert.doesNotMatch(reviewBody.split("\n## Rules\n")[0], /ciState/);
+    });
+  }
+});
+
 test("issue 2787 C14: a retired gate round refuses --completion-only with no write", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
@@ -2733,7 +2751,7 @@ test("issue 2787 C14: a report that predates the pull qualifies and a report tha
     const old = await pulledFull(fx, "THREAD");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(old.workOrder.outputRefs[0], "{}\n");
-    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull/);
+    await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull; join it with [^\n]*gate wait-for-units --artifact \S*fixer-disposition\.json'? --after \S+ instead/);
     await noWrite(old);
     const past = new Date(Date.now() - 3_600_000);
     utimesSync(old.workOrder.outputRefs[0], past, past);
@@ -3000,13 +3018,14 @@ test("issue 2787 C14: --completion-only takes phase full, one source and no othe
 });
 
 test("Claude and Pi fixer dispatch payloads carry the resolved model only when non-null; the Codex payload never does", () => {
-  const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer" };
+  const workOrder = { target: { pr: 1 }, headSha: "a".repeat(40) };
+  const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer", workOrder };
   for (const harness of ["claude", "pi"]) {
     assert.equal("model" in buildFixerDispatchPayload({ harness, plan }), false);
     assert.equal(buildFixerDispatchPayload({ harness, plan, model: "sonnet" }).model, "sonnet");
   }
   assert.equal("model" in buildFixerDispatchPayload({ harness: "codex", plan, model: "sonnet" }), false);
-  const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}` };
+  const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}`, workOrder };
   assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) }, model: "sonnet" }), plan: unit, model: "sonnet" });
   assert.throws(() => assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) } }), plan: unit, model: "sonnet" }), (err) => err.refusal === "dispatch_payload_mismatch");
 });

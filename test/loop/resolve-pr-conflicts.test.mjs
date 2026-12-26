@@ -754,7 +754,7 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
   };
   const resolveWith = (workDir, regenerateLockfile) => resolvePrConflicts(
     { repoRoot: workDir, base: "main", verify: false, push: false },
-    { env: GIT_ENV, regenerateLockfile },
+    { env: GIT_ENV, regenerateLockfile, installDeps: () => ({ ok: true }) },
   );
 
   test("resolves a lockfile-only conflict: base side checked out, mapped command run at the root, merge committed", async () => {
@@ -941,12 +941,34 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     }
   });
 
+  test("the lockfile command gets the filtered environment plus the DEV_LOOPS_INSTALL_ENV names, and a failure names that variable", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const binDir = path.join(tempDir, "fakebin");
+      const record = path.join(tempDir, "env.txt");
+      await mkdir(binDir, { recursive: true });
+      await writeFile(path.join(binDir, "npm"), `#!/bin/sh\nenv > "${record}"\nexit 1\n`, { mode: 0o755 });
+      const env = { ...GIT_ENV, PATH: `${binDir}${path.delimiter}${process.env.PATH}`, NPM_TOKEN: "keep", OTHER_SECRET: "leak-marker", DEV_LOOPS_INSTALL_ENV: "NPM_TOKEN" };
+      await assert.rejects(
+        () => resolvePrConflicts({ repoRoot: workDir, base: "main", verify: false, push: false }, { env, installDeps: () => ({ ok: true }) }),
+        /npm install --package-lock-only.*DEV_LOOPS_INSTALL_ENV/s,
+      );
+      const seen = await readFile(record, "utf8");
+      assert.match(seen, /^PATH=/m);
+      assert.match(seen, /^HOME=/m);
+      assert.match(seen, /^NPM_TOKEN=keep$/m);
+      assert.doesNotMatch(seen, /^OTHER_SECRET=/m);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("a regenerate step that throws (command not installed) aborts the merge and a re-run succeeds", async () => {
     const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
     try {
       const head = git(workDir, ["rev-parse", "HEAD"]);
       const thrower = async () => { throw new Error("spawn npm ENOENT"); };
-      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT/);
+      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT.*DEV_LOOPS_INSTALL_ENV/);
       assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
       assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
       const retry = recorder();

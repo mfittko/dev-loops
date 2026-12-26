@@ -6,7 +6,7 @@ import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-s
 import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { countCompletedRounds } from "../github/write-gate-context.mjs";
@@ -19,8 +19,9 @@ import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 
 const USAGE = `Usage:
   dev-loops loop board [--repo <owner/name>] [--json]
-Read-only board of every unit with an active runner claim or a coordination history entry in the
+Read-only board of every open PR with an active runner claim or a coordination history entry in the
 last 24 hours, plus the pending operator actions. Units with nextAction report_done are omitted.
+It lists at most 1000 open PRs. A claim of a PR that is not open is not read further.
 It writes nothing to GitHub. Prints JSON.
 It runs no git fetch. A board read does not record a base-only carried verdict, so it can show a
 gate as needed. The base check uses the last fetched origin ref, so approve merge can show for a
@@ -34,7 +35,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0  Success (a unit that cannot be read carries an error field)
-  1  Runtime failure
+  1  Runtime failure, including a list of open PRs that cannot be read
   2  Argument error or invalid --jq filter
   3  Comment trust config refused`;
 
@@ -64,8 +65,12 @@ function parseCliArgs(argv) {
   return opts;
 }
 
-// Bounds each child. An injected runChild also keeps the read-only result out of the shared context snapshot.
-const boundedRunChild = (command, args, env, stdinText, options) => runChild(command, args, env, stdinText, { timeoutMs: 60_000, ...options });
+// shortcut: one list of at most 1000 open PRs, raise the limit when a repo holds more.
+async function readOpenPrs(run, repo, env, cwd) {
+  const result = await run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number"], env, undefined, { cwd });
+  assertGhSuccess(result, "gh pr list");
+  return JSON.parse(result.stdout).map((pr) => pr.number);
+}
 
 async function readStates(repo, cwd) {
   const dir = path.dirname(defaultRunnerCoordinationFilePathForTarget({ repo, pr: 1 }, cwd));
@@ -92,7 +97,10 @@ export async function runCli(argv = process.argv.slice(2), {
   detect = detectPrGateCoordinationState,
   laneInfo = buildLaneInfo,
   countRounds = countCompletedRounds,
+  runChild: run = runChild,
 } = {}) {
+  // Bounds each child. An injected runChild also keeps the read-only result out of the shared context snapshot.
+  const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   let opts;
   try {
     opts = parseCliArgs(argv);
@@ -120,6 +128,7 @@ export async function runCli(argv = process.argv.slice(2), {
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };
   const board = await buildLoopBoard({
+    readOpenPrs: () => readOpenPrs(boundedRunChild, repo, runtime.env, mainRoot),
     readCoordinationStates: () => readStates(repo, cwd),
     readGateCoordination: (pr) => detect({ repo, pr, lightweight: false, spike: false }, runtime),
     readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd }),

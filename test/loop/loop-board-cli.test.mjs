@@ -7,7 +7,7 @@ import { test } from "bun:test";
 import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mjs";
 import { runCli } from "../../scripts/loop/loop-board.mjs";
-import { runNode, withTempDir } from "../_helpers.mjs";
+import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mjs", import.meta.url));
 const sink = () => {
@@ -21,6 +21,7 @@ const writeState = async (dir, pr, body) => {
   await writeFile(path.join(root, `pr-${pr}.json`), body);
 };
 const claim = (pr) => JSON.stringify({ schemaVersion: 2, target: { repo: "o/r", pr }, activeRun: { runId: "run-a", claimedAt: "2026-12-23T10:00:00.000Z" }, history: [] });
+const openPrs = (...numbers) => async () => ({ code: 0, stdout: JSON.stringify(numbers.map((number) => ({ number }))), stderr: "" });
 
 test("reads the coordination files, degrades a refused unit, exits 0 and runs the detector read-only", async () => {
   await withTempDir(async (dir) => {
@@ -41,6 +42,7 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
       },
       laneInfo: async () => null,
       countRounds: async () => 3,
+      runChild: openPrs(1, 2, 3),
     });
     assert.equal(process.exitCode, 0);
     const out = JSON.parse(stdout.text());
@@ -61,7 +63,7 @@ test("a coordination file that loads no state gives an error row", async () => {
     await writeState(dir, 1, "null");
     await symlink(path.join(dir, "gone"), path.join(dir, ".pi", "runner-coordination", "o", "r", "pr-2.json"));
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null });
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null, runChild: openPrs(1, 2) });
     const out = JSON.parse(stdout.text());
     assert.deepEqual(out.units.map((u) => [u.pr, /holds no state/.test(u.error)]), [[1, true], [2, true]]);
   });
@@ -70,9 +72,37 @@ test("a coordination file that loads no state gives an error row", async () => {
 test("an absent coordination directory gives an empty board", async () => {
   await withTempDir(async (dir) => {
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {} });
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, runChild: openPrs() });
     const out = JSON.parse(stdout.text());
     assert.deepEqual([out.ok, out.units, out.operatorActions], [true, [], []]);
+  });
+});
+
+test("lists the open PRs with one bounded gh call", async () => {
+  await withTempDir(async (dir) => {
+    const calls = [];
+    await runCli(["--repo", "o/r"], {
+      stdout: sink(),
+      cwd: dir,
+      env: {},
+      runChild: async (command, args, _env, _stdin, options) => {
+        calls.push({ command, args, timeoutMs: options.timeoutMs });
+        return openPrs()();
+      },
+    });
+    assert.deepEqual(calls, [{ command: "gh", args: ["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "1000", "--json", "number"], timeoutMs: 60_000 }]);
+  });
+});
+
+test("a failed open PR list prints a JSON error on stderr and exits 1", async () => {
+  await withTempDir(async (dir) => {
+    const { env } = await writeGhStub(dir, [{ exitCode: 1, stderr: "gh: offline" }]);
+    const result = await runNode(scriptPath, ["--repo", "o/r"], { cwd: dir, env });
+    assert.equal(result.code, 1, result.stderr);
+    const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
+    assert.equal(error.ok, false);
+    assert.match(error.error, /gh pr list failed: gh: offline/);
+    assert.equal(result.stdout, "");
   });
 });
 

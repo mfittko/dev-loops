@@ -19,7 +19,6 @@
     "test/github/detect-checkpoint-evidence-converged.test.mjs": 4812,
     "test/github/capture-review-threads.test.mjs": 4658,
     "test/github/gh-call-log.test.mjs": 4130,
-    "test/github/ask-hook-commit.test.mjs": 3781,
     "test/github/close-gate-findings.test.mjs": 3571,
     "test/docs/lint-command-usage.test.mjs": 3427,
     "test/contracts/jq-output-base-guarantee-contract.test.mjs": 3114,

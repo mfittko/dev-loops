@@ -142,7 +142,7 @@ for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
-  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template/g)];
+  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template it prints together with this context\. Run it alone, with no redirect or pipe\./g)];
   assert.equal(lines.length, 1, "the context names its bound template pull line once");
   return lines[0][1];
 };
@@ -462,7 +462,7 @@ test("the coordinator template inlines the coordinator-scoped dev-loop skill rul
     "DEV-LOOP-RESUME-CHECKPOINT": "5. The outer-loop checkpoint",
     "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
     "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
-    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",
+    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.",
     "DEV-LOOP-BOUNDED-WATCH": "the PreToolUse Bash-gate denies it.",
     "DEV-LOOP-PROBE-TIMEOUT-CEILING": "Run `reissue` unchanged in the foreground until the wait settles.",
     "DEV-LOOP-FOREGROUND-PROBE": "Run the probe in the foreground.",
@@ -525,7 +525,7 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
     const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
     assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
     assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);
-    assert.equal(printed.includes('--ci-file "$F/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
+    assert.equal(printed.includes('--ci-file "<F>/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
   }
   assert.throws(() => assertPinnedKeys({ role: "gate-coordinator", path: path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), keys: ["gate:bogus"] }), { refusal: "role_template_key_unknown" });
 });
@@ -1110,6 +1110,6 @@ test("Codex-only rule text reaches only a Codex pull and the staged secret scan 
   for (const keys of [["mode:completion-only"], ["mode:gate-fix"], ["mode:ci-failure"], ["mode:review-body"]]) assert.match(pulledRule("fixer", keys, "OPS-ONE-COMMAND-PER-STEP"), /lifecycle step/, `fixer ${keys[0]}: the one-command rule reaches every mode`);
   for (const [role, keys] of Object.entries({ ...claudeKeys, review: [], judge: [] })) {
     assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands[\s\S]*omit coauthor trailers in every agent commit/, `${role}: the hook-path and commit clauses join the first paragraph (B2)`);
-    if (["fixer", "developer", "docs", "quality"].includes(role)) assert.match(pulledRule(role, keys, "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
+    assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /A lane commits hook files and merge wrapper edits with its change/, `${role}: a lane commits hook files`);
   }
 });

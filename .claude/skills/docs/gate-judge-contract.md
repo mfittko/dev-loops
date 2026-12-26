@@ -224,8 +224,8 @@ the target's number (a PR number is a valid deferral target; a PR target gets no
 link nor a follow-up draft, only its `fingerprint` and rationale (the one-line audit entry).
 Re-running `judge-pass` for the same round reads the target's existing comments first and does
 not append a fingerprint the target already lists. A thread whose finding the judge disposes
-`act` is never defer-closed; it stays open until the fixed-act, evidence-only or PR-body act close
-resolves it or a judge rerun changes the disposition (see `GATE-EXEC-THREAD-DISPOSITION`).
+`act` is never defer-closed; it stays open until the fixed-act, evidence-only or PR-body act close,
+or the converged close of `GATE-EXEC-NO-DEAD-END`, resolves it or a judge rerun changes the disposition (see `GATE-EXEC-THREAD-DISPOSITION`).
 
 <!-- rule: GATE-EXEC-JUDGE-AUTHORITY-SPLIT -->
 `GATE-EXEC-JUDGE-AUTHORITY-SPLIT`: The judge owns **relevance** (is this finding for this
@@ -274,7 +274,7 @@ the repo's registered rules (`skills/docs/required-rules.json`). A clustered act
 (`fingerprint` plus its text fields); the fixer runs each sibling `siteQuery` and covers its sites in the item's record,
 and the act list carries the entries. The fixer fixes every site the
 query returns, or records a skip reason for each skipped site (`returnedSites[]` and `sites[]`).
-The full fixer disposition carries `siteCoverage[]` keyed by act-item fingerprint. The verifier checks each site coverage record a handoff carries and refuses no act item for a missing record. CI failure orders report only `{ headSha }` after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
+The full fixer disposition carries `siteCoverage[]` keyed by act-item fingerprint. The verifier checks each site coverage record a handoff carries and refuses no act item for a missing record. CI failure orders report only `{ headSha }` (with `"ciState": "pending"` while CI is pending) after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
 non-empty `noSitesReason` in place of `returnedSites[]`. A doc_lag item needs a fixed or skipped
 site for every `statedSurfaces[]` entry. A matcher item needs one
 `input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a

@@ -30,8 +30,8 @@
  *     A subagent's raw `gh run rerun` is denied too; role null keeps it.
  *     A subagent's raw `gh issue create` is checked first by the subagent external-write deny and keeps its terminal
  *     `SUBAGENT_EXTERNAL_WRITE` stop; role null gets the `create-issue.mjs` marker.
- *   - in a managed repo the whole command is denied when its tokens (any segment, any order; comma brace groups and
- *     `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
+ *   - in a managed repo a command is denied when the tokens of one part that the body check reads (one segment, or
+ *     the whole command when it cannot be split; any order; comma brace groups and `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input` on a pull, issue, GraphQL or unresolved endpoint, or `gh`, `api`, `graphql` and
  *     `updatePullRequest`, `updateIssue` or `body` (`segmentWriteKind`). Reads through shell wrappers and
  *     fails closed on incomplete input. Quoted and heredoc data are blanked for body matching.
@@ -40,7 +40,7 @@
  *     `--input` payload, or a `gh api graphql` `updatePullRequest`) — blocked actor-independently
  *     (`ADR-TRIPWIRE-STANDING-WAIVER`): the sanctioned launcher writers are the only route for these
  *     `gh pr` and `gh api` body writes, because they refuse a hand-written `adr-tripwire:allow` line.
- *     A process wrapper in front of the write cannot hide it: in a managed repo the whole-command token
+ *     A process wrapper in front of the write cannot hide it: in a managed repo the token
  *     rule above also denies `gh`, `api` and a body field (`-f`/`-F`/`--field`/`--raw-field` `body=`) or
  *     `--input` on a protected endpoint, in any order and behind any wrapper.
  *     The raw `gh issue edit <n> --body`/`--body-file` command line form is NOT covered by this deny;
@@ -122,15 +122,15 @@ if (binding) {
   recordFixerAgentBinding(receiptRoot, { agentId: input?.agent_id, ...binding });
 }
 
-// Token deny: the whole command is a body write when its tokens, across all segments and pipes and
-// in any order, hold `gh`, `pr`, `edit|create` and a body flag (`--body*`, or a short cluster with
+// Token deny: the body check reads each part that `rawBodyWriteSegments` returns (one segment, or the
+// whole command when it cannot be split). A part is a body write when its tokens, in any order, hold `gh`, `pr`, `edit|create` and a body flag (`--body*`, or a short cluster with
 // `b`/`F`: `-b`, `-bx`, `-b=x`, `-Fwaiver.md`, `-db`), or hold `gh`, `api` and a body field (`-f body=`,
 // `-F body=`, `--field body=`, `--raw-field body=`) or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`/`updateIssue`/`body`. `$(`, `)`, backticks, braces and commas split tokens so a
 // command substitution or comma brace group is seen (a sequence group `{x..y}` stays literal), a `${VAR:-gh}` default counts as a token, and `gh` matches by basename (`/usr/bin/gh`). No head, wrapper or echo exemption: fails closed.
 // A process wrapper needs no parser: the rules read every token of the command.
 // Comment writes use the same token model: `comment` with a body or editor flag, `pr review` with a body flag, `close|reopen` with a comment flag, and graphql comment or review mutations.
 // `--{body,x}` expands to `--body`, `--x`: one innermost comma group per pass; a comma-less group nested in it stays literal.
-// The product of the group sizes is exponential, so a word past BRACE_EXPANSION_CAP returns null and the caller fails closed.
+// The product of the group sizes is exponential, so a word past BRACE_EXPANSION_CAP returns null and the body check then denies a segment that holds `gh`.
 const BRACE_EXPANSION_CAP = 64;
 function braceExpansions(value) {
   let words = [value];
@@ -189,6 +189,8 @@ function segmentWriteKind(command, bodyCommand = null) {
   // A backslash-newline is a line continuation: bash joins the words (`-\<nl>c` is `-c`), so delete it before the whitespace split.
   const plainWords = command.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "").replace(/[`$();|&<>\s]+/g, " ").split(" ").filter(Boolean);
   const decoded = decodedOf(command);
+  // Both limits decide only the body pass (`bodyCommand`), so a comment write keeps its own rule. An undecoded string can hide `gh`, so this limit returns before the `gh` check.
+  if (overCap && bodyCommand !== null) return "body";
   const words = [...plainWords, ...decoded].filter(Boolean);
   const splitWord = (w) => w.split(/[\s=$(){},`]+/).filter(Boolean);
   const expand = (ws) => ws.flatMap((word) =>
@@ -199,14 +201,13 @@ function segmentWriteKind(command, bodyCommand = null) {
   // Tokens are lower-cased: on case-insensitive filesystems `GH` runs the real gh. Every pattern below is lower-case.
   const has = (test) => tokens.some((token) => test(token.toLowerCase()));
   // `-S`/`-iS` before `gh` covers `env -Sgh` / `env -iSgh`, where the split-string value joins the option cluster.
-  if (overCap) return "body";
   if (!has((t) => /^(?:-[a-z]*s)?gh$/.test(t.split("/").pop()))) return null;
   const bodyFlag = () => has((t) => t.startsWith("--body") || /^-[^-]*[bf]/.test(t));
   const isPrBody = has((t) => t === "pr") && has((t) => t === "edit" || t === "create") && bodyFlag();
   const isApiBody = has((t) => t === "api") && (has((t) => t.startsWith("--input")) ||
       (has((t) => /^(?:-f|--(?:raw-)?field)$/.test(t)) && has((t) => t === "body")) || has((t) => /^-fbody$/.test(t)) ||
       (has((t) => t === "graphql") && has((t) => /update(?:pullrequest|issue)/.test(t) || t === "body")));
-  if (bodyCommand !== null) return isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
+  if (bodyCommand !== null) return overCap || isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
   const isBody = isPrBody || isApiBody;
   const issueOrPr = has((t) => t === "issue" || t === "pr");
   // `comment` opens an editor on `-e`/`--editor` (or edits on `--edit-last`), so GH_EDITOR can supply the body: these count as body flags.

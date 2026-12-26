@@ -17,7 +17,6 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { OPERATOR_PATH_RECOVERY } from "../../scripts/github/_operator-path-commits.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -397,7 +396,64 @@ test("usage text lists secret_scan among the preconditions", async () => {
   assert.match(out.join(""), /adr_tripwire,\s+secret_scan,/);
 });
 
-const OPERATOR_PATH_REFUSAL = { reason: `commit ${HEAD} "fix(x): y" changes ".claude/hooks/a.mjs"`, recovery: OPERATOR_PATH_RECOVERY };
+const OPERATOR_PATH_RECOVERY = "ask the hook diff question, then run the merge wrapper again";
+const OPERATOR_PATH_REFUSAL = { reason: `operator-owned paths in origin/main...${HEAD}: ".claude/hooks/a.mjs"`, recovery: OPERATOR_PATH_RECOVERY };
+
+for (const check of [false, true]) {
+  test(`operator_path_commit gets the repository, PR and approval facts ${check ? "under --check" : "in a real run"}`, async () => {
+    const review = { user: { login: "someone", type: "User" }, state: "COMMENTED", commit_id: HEAD, body: "seen", submitted_at: "2026-01-01T00:00:00Z" };
+    const comment = { user: { login: "mfittko", type: "User" }, body: "operator note" };
+    const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" }, reviews: [review], comments: [comment] });
+    const seen = [];
+    runtime.computePatchId = () => "c".repeat(40);
+    runtime.checkOperatorPathCommits = (opts) => { seen.push(opts); return null; };
+    await mergePr(baseOptions({ check }), runtime);
+    const [{ repo, pr, env, approval }] = seen;
+    assert.deepEqual([repo, pr, env], ["mfittko/dev-loops", 5, runtime.env]);
+    assert.equal(approval.approvedBy, baseOptions().humanApprovedBy);
+    assert.deepEqual(Object.keys(approval).sort(), ["approvedBy", "comments", "currentPatchId", "reviews"]);
+    assert.equal(approval.currentPatchId, "c".repeat(40));
+    assert.deepEqual(approval.reviews.map((r) => r.body), ["seen"]);
+    assert.deepEqual(approval.comments.map((c) => c.body), ["operator note"]);
+  });
+}
+
+test("without the hook key --standing-authorization alone does not satisfy the real operator_path_commit check", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "merge-operator-path-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }).trim();
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.com");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    mkdirSync(path.join(dir, ".claude/hooks"), { recursive: true });
+    writeFileSync(path.join(dir, ".claude/hooks/a.mjs"), "x\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "hook");
+    const head = git("rev-parse", "HEAD");
+    const run = (comments) => {
+      const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b", headRefOid: head }, evidenceHead: head, comments });
+      delete runtime.checkOperatorPathCommits;
+      runtime.cwd = dir;
+      return { calls, result: mergePr(baseOptions(), runtime) };
+    };
+    const refused = run([]);
+    const error = await refused.result.then(() => null, (e) => e);
+    assert.equal(error.mergePrFailure.failures[0].precondition, "operator_path_commit");
+    assert.match(error.mergePrFailure.recovery, /a standing authorization does not/);
+    assert.equal(mergeCalls(refused.calls).length, 0);
+    assert.equal((await run([{ user: { login: "mfittko", type: "User" }, body: `approve merge ${head}` }]).result).merged, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--check usage text says it can write the hook diff file", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /writes only the hook diff file\s+of operator_path_commit under tmp\/hook-diffs\//);
+});
 
 test("operator_path_commit refuses the merge after the secret scan, with the check's commit and top-level recovery", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
@@ -407,7 +463,7 @@ test("operator_path_commit refuses the merge after the secret scan, with the che
   const error = await mergePr(baseOptions(), runtime).then(() => null, (e) => e);
   assert.match(error.message, /operator_path_commit/);
   assert.equal(error.mergePrFailure.failures[0].precondition, "operator_path_commit");
-  assert.ok(error.mergePrFailure.failures[0].reason.includes(HEAD));
+  assert.ok(error.mergePrFailure.failures[0].reason.includes(".claude/hooks/a.mjs"));
   assert.equal(error.mergePrFailure.recovery, OPERATOR_PATH_RECOVERY);
   assert.deepEqual(seen, ["secret_scan", { base: "origin/main", head: HEAD }]);
   assert.equal(mergeCalls(calls).length, 0);

@@ -93,7 +93,7 @@ and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branc
 commits of its own, a branch whose same-named remote branch has commits the base lacks,
 or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
 is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
-a hard error. When a `bun.lock` exists, a newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
+a hard error. When a `bun.lock` or `pnpm-lock.yaml` exists, a newly created worktree first runs a frozen install inside it (`WORKTREE-DEPS-ISOLATED`) and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of the lockfile (`bun.lock`, else `pnpm-lock.yaml`), the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
 (`{ ok, installed, refreshed, skipped, defaultBranches?, reason? }`),
@@ -137,7 +137,7 @@ worktree:
   — provisioning never aborts init. Idempotent on worktree reuse.
 - **Opt-in:** empty/absent by default; no baked-in file list.
 - In a dev-loops checkout (`package.json` name `dev-loops` plus `agents/`), provisioning also renders `.pi/agents` from the worktree's own `agents/` and reports a `mode: "render"` action that the summary does not count. It skips the render, with a `mode: "skip"` action, when the branch still tracks `.pi/agents` (decision record 0173).
-- **Not for `node_modules`:** `ensure-worktree` installs them via `bun install --frozen-lockfile --ignore-scripts` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
+- **Not for `node_modules`:** `ensure-worktree` installs them from `bun.lock` or `pnpm-lock.yaml` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
 
 Run manually with:
 
@@ -304,18 +304,15 @@ guard has documented no-op paths; addressing the tree explicitly does not.
 ## Agent shell commands
 
 <!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->
-`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Inspect these files only through permitted native read tools. A subagent may read, search and test the merge wrapper and never runs it, `--check` included. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
+`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Inspect these files only through permitted native read tools. A lane commits hook files and merge wrapper edits with its change and stages them with `git -C <worktree> add -A`; the operator approves the final hook diff before the merge (`HOOK-DIFF-ASK-APPROVAL`). A subagent may read, search and test the merge wrapper and never runs it, `--check` included. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
 An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
 forms. An interactive prompt hangs an agent shell. The `command` prefix skips
 the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
 this rule by ID.
 
-<!-- rule: WORKTREE-HOOK-FILES-OPERATOR-COMMITS -->
-`WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`. An edit of the merge wrapper `scripts/github/merge-pr.mjs` follows the same hand-off and commit route.
-
 <!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->
-`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
+`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a dev-loops script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
 Each Bash call may start in another checkout, and the working directory does
 not persist between calls. A standalone `cd <checkout>` call followed by a
 separate `dev-loops-run` call therefore runs the scripts of whichever checkout
@@ -325,6 +322,14 @@ dev-loops source checkout, and runs the script with cwd `<checkout>`. A dispatch
 dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
 [Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
 reviewer-specific rule and cites this one.
+
+The launcher is for dev-loops scripts only. A relative path selects a dev-loops
+script, also when the other repository holds a file with the same name. Run a
+script of another repository through its package script or test runner, with the
+directory option of its package manager in the `=` form, for example
+`pnpm --dir=<checkout> run <name>`. When neither runs the script, add a package
+script if your order covers `package.json`. Otherwise name the missing entry in
+your report and continue.
 
 ## Create or reuse flow
 
@@ -355,14 +360,24 @@ branch's commits.
 <!-- rule: WORKTREE-DEPS-ISOLATED -->
 `WORKTREE-DEPS-ISOLATED`: A worktree's dependencies MUST NOT be assumed present
 or valid from the main checkout's `node_modules`; run the repository-pinned
-Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts` inside the worktree whenever
-it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). The install passes `--ignore-scripts`, so this install runs no lifecycle script of PR content on the operator's machine. If the frozen install reports manifest/`bun.lock` drift,
+frozen install inside the worktree whenever it needs dependencies. With a `bun.lock` that is the
+Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts`. With a `pnpm-lock.yaml` and no
+`bun.lock` it is `CI=true COREPACK_ENV_FILE=0 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile`,
+plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its own. `ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`. The install passes `--ignore-scripts` (and for pnpm `--ignore-pnpmfile`), so this install runs no lifecycle script or `.pnpmfile.cjs` of PR content on the operator's machine. A repository that needs its `.pnpmfile.cjs` or a workspace build has a manual step: the lane runs it in the worktree after `ensure-worktree`. If the frozen install reports manifest/lockfile drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
 `scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
 resolve to that checkout's own `packages/core` (walking up from the checkout root like
 node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
+
+The worktree dependency installs that dev-loops starts itself (the worktree install, the `ui_review` provision install, which the usability study also uses, and the lockfile command of `resolve-pr-conflicts`) get the same filtered environment as a declared validation command. The filter removes every variable whose name contains `token`, `secret`, `password`, `passwd`, `credential`, `apikey` or `api_key` (in any letter case), every `GH_*`, `GITHUB_*` and `npm_*` variable (`npm_config_registry` included) and the Git repository pointers. An operator who needs some of them in an install, for example for a private registry, names them, comma-separated, in `DEV_LOOPS_INSTALL_ENV` in the shell:
+
+```sh
+export DEV_LOOPS_INSTALL_ENV=NPM_TOKEN
+```
+
+A named variable is visible to the package manager and to every script that the install runs. `DEV_LOOPS_INSTALL_ENV` has no effect on declared validation commands.
 
 Consumer note: in a consumer repository, run package-manager commands from the worktree root with the worktree's own binary, for example `./bin/yarn` or `corepack yarn`. Check that PATH does not put the main checkout's `bin/`, or another checkout's binaries, ahead of the worktree's. A command found there writes to that checkout instead of the worktree. Pin the package-manager version, for example with the `packageManager` field in `package.json` and corepack enabled. Without a pin, a system binary of another version can rewrite the lockfile.
 
@@ -402,7 +417,7 @@ binary, or leading git global options (`-C`, `-c`, `--git-dir=`, `--work-tree=`)
 `stash`. The read-only `git stash list` and `git stash show` are allowed.
 
 <!-- rule: WORKTREE-SUBAGENT-PUSH-GUARD -->
-`WORKTREE-SUBAGENT-PUSH-GUARD`: A subagent MUST NOT run a `git push` with `--force*`, a single-dash option word that contains `f` or `d`, `--delete`, `--no-verify` (either as any unique git prefix, such as `--dele` or `--no-veri`), a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec or a `DEVLOOPS_ALLOW_MAIN=` assignment; the orchestrator runs only the forms that `MAIN-AGENT-ORCHESTRATOR-PUSH` names. The PreToolUse Bash gate denies them for a subagent on this repo and reads shell words, so quoted text and terminated heredoc bodies never match. The guard does not see `bash -c`, `eval`, aliases, a variable-assembled command, an `export DEVLOOPS_ALLOW_MAIN=1` in an earlier segment, a wrapper with options (`env -u X`, `nice -n 5`), `git --git-dir <path>` with a space, `git --config-env=core.hooksPath=VAR push`, a leading redirection before `git` (`/tmp/push.log git push --force origin b`), the `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>` env forms that set `core.hooksPath`, a `git config core.hooksPath` run in an earlier segment or call, or a `$(git push ...)` inside an unquoted heredoc body. The deny reads the managed repo of the session cwd, not a `git -C` target.
+`WORKTREE-SUBAGENT-PUSH-GUARD`: A subagent MUST NOT run a `git push` with `--force*`, a single-dash option word that contains `f` or `d`, `--delete`, `--no-verify` (either as any unique git prefix, such as `--dele` or `--no-veri`), a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec or a `DEVLOOPS_ALLOW_MAIN=` assignment; the orchestrator runs only the forms that `MAIN-AGENT-ORCHESTRATOR-PUSH` names. The PreToolUse Bash gate denies them for a subagent on this repo and reads shell words, so quoted text and terminated heredoc bodies never match. The guard does not see `bash -c`, `eval`, aliases, a variable-assembled command, an `export DEVLOOPS_ALLOW_MAIN=1` in an earlier segment, a wrapper with options (`env -u X`, `nice -n 5`), `git --git-dir <path>` with a space, `git --config-env=core.hooksPath=VAR push`, a leading redirection before `git` (`>/tmp/push.log git push --force origin b`), the `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>` env forms that set `core.hooksPath`, a `git config core.hooksPath` run in an earlier segment or call, or a `$(git push ...)` inside an unquoted heredoc body. The deny reads the managed repo of the session cwd, not a `git -C` target.
 
 ## Stale base remedy
 
@@ -473,5 +488,5 @@ exception path that MUST NOT become the normal default for mutating local work.
 
 - No Windows symlink support (a `mode: link` entry assumes POSIX).
 - No default provisioning file list — provisioning is opt-in per repo.
-- Not a `node_modules` mirroring mechanism — deps belong to a frozen Bun install in the worktree.
+- Not a `node_modules` mirroring mechanism — deps belong to a frozen install in the worktree.
 - No expansion of this guidance into a second backlog or planning system.

@@ -135,7 +135,12 @@ test.each([true, false])("refiner trusts default branch reviewers on a title-onl
   });
 });
 
-test("worker emission resolves the referenced spec and pins the same projection as the builder", async () => {
+// One test per role: each role starts many child processes and needs its own time budget.
+test.each([
+  ["developer", "--issue", "12", "issue"],
+  ["docs", "--pr", "34", "pr_body"],
+  ["quality", "--plan-file", "plan.md", "plan_file"],
+])("%s worker emission resolves the referenced spec and pins the same projection as the builder", async (role, flag, value, source) => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
     await writeFile(path.join(cwd, "plan.md"), spec);
@@ -143,86 +148,103 @@ test("worker emission resolves the referenced spec and pins the same projection 
       { assertArgs: ["issue", "view", "12"], stdout: JSON.stringify({ number: 12, body: spec }) },
       { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }) },
     ], { matchMode: "claims" });
-    const cases = [
-      ["developer", "--issue", "12", "issue"],
-      ["docs", "--pr", "34", "pr_body"],
-      ["quality", "--plan-file", "plan.md", "plan_file"],
-    ];
-    let qualityEmission;
-    for (const [role, flag, value, source] of cases) {
-      const options = { cwd, env: gh.env };
-      const result = await runNode(emitter, ["--role", role, "--repo", "o/r", "--harness", "codex", flag, value, "--paths", "plan.md"], options);
-      assert.equal(result.code, 0, result.stderr || result.stdout);
-      const emitted = JSON.parse(result.stdout);
-      if (role === "quality") qualityEmission = emitted;
-      assert.equal(emitted.dispatchPayload.message, emitted.dispatchPrompt);
-      assert.ok(!emitted.dispatchPrompt.includes("Preserve"));
+    const options = { cwd, env: gh.env };
+    const result = await runNode(emitter, ["--role", role, "--repo", "o/r", "--harness", "codex", flag, value, "--paths", "plan.md"], options);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const emitted = JSON.parse(result.stdout);
+    assert.equal(emitted.dispatchPayload.message, emitted.dispatchPrompt);
+    assert.ok(!emitted.dispatchPrompt.includes("Preserve"));
 
-      const plain = await runNode(puller, [emitted.executionIdentity], options);
-      assert.equal(plain.code, 0, plain.stderr || plain.stdout);
-      const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
-      assert.equal(order.specSource, source);
-      assert.equal(await readFile(order.requiredReads[0].path, "utf8"), spec);
-      assert.deepEqual(order.brief, await buildImplementationBrief({ body: spec, repoRoot: cwd, paths: ["plan.md"] }));
-      for (const key of ["selfCheck", "workerRules", "commit", "requiredReads"]) assert.equal(Object.hasOwn(order.brief, key), false, key);
-
-      const verify = (...selectors) => runNode(verifier, ["--role", role, emitted.executionIdentity, ...selectors], options);
-      const contextReceipt = pullReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
-      const templateReceipt = templateReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
-      const contextText = await readFile(contextReceipt, "utf8");
-      assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_missing");
-      const missing = await verify("--jq", ".reason");
-      assert.equal(missing.code, 1);
-      assert.equal(missing.stdout.trim(), "template_receipt_missing");
-      const bound = await runNode(puller, ["--role", role, emitted.executionIdentity], options);
-      assert.equal(bound.code, 0, bound.stderr || bound.stdout);
-      assert.match(bound.stdout, /structural-quality\.md/);
-      assert.match(bound.stdout, /changes\/README\.md/);
-      assert.match(bound.stdout, /<type>\(<scope>\)/);
-      assert.match(bound.stdout, /omit coauthor trailers/i);
-      if (role === "developer") {
-        assert.match(bound.stdout, /before (?:the|your) first edit[^\n]*pinned spec[^\n]*brief/i);
-        assert.match(bound.stdout, /PRE-PR-DEVELOPER-SELF-CHECK/);
-        assert.match(bound.stdout, /search forms your role permits/);
-      }
-      if (role === "docs") assert.match(bound.stdout, /review mode is read-only/i);
-      if (role === "quality") assert.match(bound.stdout, /repository-setting follow-ups/i);
-      if (role === "developer" || role === "quality") assert.match(bound.stdout, /apply `instruction\.correction` inside the spec and the order's paths, run each `instruction\.commands` entry as written and report each pass or fail outcome[^\n]*widens no path, role or validation authority/);
-      assert.ok(order.angleSelection.draft_gate.length > 0);
-      assert.ok(order.angleSelection.pre_approval_gate.length > 0);
-      assert.match(bound.stdout, /### Angle: threat-model\b/);
-      assert.doesNotMatch(plain.stdout, /### Angle:/, "template prompts stay out of the execution context");
-      assert.equal((await verify()).code, 0);
-      const accepted = await verify("--fields", "ok");
-      assert.equal(accepted.code, 0);
-      assert.equal(accepted.stdout.trim(), "true");
-      const template = JSON.parse(await readFile(templateReceipt, "utf8"));
-      await writeFile(templateReceipt, JSON.stringify({ ...template, templateDigest: "mismatch" }));
-      assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch");
-      await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), templateDigest: "mismatch" }));
-      assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch", "two matching receipts still need the emitted digest");
-      await writeFile(templateReceipt, JSON.stringify(template));
-      for (const materializationHash of [undefined, "mismatch"]) {
-        await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash }));
-        assert.equal(JSON.parse((await verify()).stdout).reason, "materialization_mismatch");
-      }
-      await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), workOrderDigest: "mismatch" }));
-      assert.equal(JSON.parse((await verify()).stdout).reason, "digest_mismatch");
-      await rm(contextReceipt);
-      assert.equal(JSON.parse((await verify()).stdout).reason, "receipt_missing");
-    }
-
-    await writeFile(path.join(cwd, "plan.md"), spec + "\n");
-    const changed = await runNode(emitter, ["--role", "quality", "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md", "--paths", "plan.md"], { cwd, env: gh.env });
-    assert.equal(changed.code, 0, changed.stderr || changed.stdout);
-    const { executionIdentity, workOrderDigest } = JSON.parse(changed.stdout);
-    assert.notEqual(workOrderDigest, qualityEmission.workOrderDigest);
-    const replaced = await runNode(puller, [qualityEmission.executionIdentity], { cwd });
-    assert.equal(JSON.parse(replaced.stdout).refusal, "dispatch_reference_mismatch");
-    const plain = await runNode(puller, [executionIdentity], { cwd });
+    const plain = await runNode(puller, [emitted.executionIdentity], options);
     assert.equal(plain.code, 0, plain.stderr || plain.stdout);
     const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
-    assert.equal(await readFile(order.requiredReads[0].path, "utf8"), spec + "\n");
+    assert.equal(order.specSource, source);
+    assert.equal(await readFile(order.requiredReads[0].path, "utf8"), spec);
+    assert.deepEqual(order.brief, await buildImplementationBrief({ body: spec, repoRoot: cwd, paths: ["plan.md"] }));
+    for (const key of ["selfCheck", "workerRules", "commit", "requiredReads"]) assert.equal(Object.hasOwn(order.brief, key), false, key);
+
+    const verify = (...selectors) => runNode(verifier, ["--role", role, emitted.executionIdentity, ...selectors], options);
+    const contextReceipt = pullReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
+    const templateReceipt = templateReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
+    const contextText = await readFile(contextReceipt, "utf8");
+    assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_missing");
+    const missing = await verify("--jq", ".reason");
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stdout.trim(), "template_receipt_missing");
+    const bound = await runNode(puller, ["--role", role, emitted.executionIdentity], options);
+    assert.equal(bound.code, 0, bound.stderr || bound.stdout);
+    assert.match(bound.stdout, /structural-quality\.md/);
+    assert.match(bound.stdout, /changes\/README\.md/);
+    assert.match(bound.stdout, /<type>\(<scope>\)/);
+    assert.match(bound.stdout, /omit coauthor trailers/i);
+    if (role === "developer") {
+      assert.match(bound.stdout, /before (?:the|your) first edit[^\n]*pinned spec[^\n]*brief/i);
+      assert.match(bound.stdout, /PRE-PR-DEVELOPER-SELF-CHECK/);
+      assert.match(bound.stdout, /search forms your role permits/);
+    }
+    if (role === "docs") assert.match(bound.stdout, /review mode is read-only/i);
+    if (role === "quality") assert.match(bound.stdout, /repository-setting follow-ups/i);
+    if (role === "developer" || role === "quality") assert.match(bound.stdout, /apply `instruction\.correction` inside the spec and the order's paths, run each `instruction\.commands` entry as written and report each pass or fail outcome[^\n]*widens no path, role or validation authority/);
+    assert.ok(order.angleSelection.draft_gate.length > 0);
+    assert.ok(order.angleSelection.pre_approval_gate.length > 0);
+    assert.match(bound.stdout, /### Angle: threat-model\b/);
+    assert.doesNotMatch(plain.stdout, /### Angle:/, "template prompts stay out of the execution context");
+    assert.equal((await verify()).code, 0);
+    const accepted = await verify("--fields", "ok");
+    assert.equal(accepted.code, 0);
+    assert.equal(accepted.stdout.trim(), "true");
+    const template = JSON.parse(await readFile(templateReceipt, "utf8"));
+    await writeFile(templateReceipt, JSON.stringify({ ...template, templateDigest: "mismatch" }));
+    assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch");
+    await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), templateDigest: "mismatch" }));
+    assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch", "two matching receipts still need the emitted digest");
+    await writeFile(templateReceipt, JSON.stringify(template));
+    const executionDir = path.dirname(order.requiredReads[0].path);
+    const contextFile = path.join(executionDir, "context.md");
+    const context = await readFile(contextFile, "utf8");
+    const refused = async () => {
+      const { reason, recovery } = JSON.parse((await verify()).stdout);
+      assert.deepEqual({ reason, recovery }, { reason: "materialization_mismatch", recovery: "re-emit the context with its emitter, then dispatch the new pointer" });
+    };
+    for (const hash of [undefined, "mismatch"]) {
+      await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash: hash }));
+      await refused();
+    }
+    // A context another renderer text produced, as the pull of that time stored and receipted it.
+    const older = context.replace("# Worker execution context", "# Older renderer text");
+    assert.notEqual(older, context);
+    await writeFile(contextFile, older);
+    await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash: materializationHash(older) }));
+    assert.equal((await verify()).code, 0);
+    await writeFile(contextReceipt, contextText);
+    await refused(); // context.md changed after the pull
+    await rm(contextFile);
+    await refused();
+    await writeFile(contextFile, context);
+    const planFile = path.join(path.dirname(executionDir), "current.json");
+    const planText = await readFile(planFile, "utf8");
+    const plan = JSON.parse(planText);
+    plan.workOrder.target.checkout = path.join(cwd, "elsewhere");
+    await writeFile(planFile, JSON.stringify(plan));
+    await refused();
+    await writeFile(planFile, planText);
+    await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), workOrderDigest: "mismatch" }));
+    assert.equal(JSON.parse((await verify()).stdout).reason, "digest_mismatch");
+    await rm(contextReceipt);
+    assert.equal(JSON.parse((await verify()).stdout).reason, "receipt_missing");
+
+    if (role !== "quality") return;
+    await writeFile(path.join(cwd, "plan.md"), spec + "\n");
+    const changed = await runNode(emitter, ["--role", "quality", "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md", "--paths", "plan.md"], options);
+    assert.equal(changed.code, 0, changed.stderr || changed.stdout);
+    const { executionIdentity, workOrderDigest } = JSON.parse(changed.stdout);
+    assert.notEqual(workOrderDigest, emitted.workOrderDigest);
+    const replaced = await runNode(puller, [emitted.executionIdentity], { cwd });
+    assert.equal(JSON.parse(replaced.stdout).refusal, "dispatch_reference_mismatch");
+    const changedPull = await runNode(puller, [executionIdentity], { cwd });
+    assert.equal(changedPull.code, 0, changedPull.stderr || changedPull.stdout);
+    const changedOrder = JSON.parse(changedPull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    assert.equal(await readFile(changedOrder.requiredReads[0].path, "utf8"), spec + "\n");
   });
 });
 

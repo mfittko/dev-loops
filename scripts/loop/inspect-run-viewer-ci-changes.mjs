@@ -22,6 +22,9 @@ export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   "test/playwright/ui-review-drive.spec.mjs",
   "scripts/loop/ui-review-drive.mjs",
   "packages/core/src/loop/ui-review-drive.mjs",
+  // So does the usability driver spec.
+  "test/playwright/usability-driver.spec.mjs",
+  "scripts/loop/usability-driver.mjs",
 ]);
 export const INSPECT_RUN_VIEWER_RELEVANT_PREFIXES = Object.freeze([
   ".github/actions/playwright-webkit/",

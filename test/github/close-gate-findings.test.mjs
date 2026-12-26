@@ -13,6 +13,7 @@ import {
 } from "../../scripts/github/close-gate-findings.mjs";
 import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
@@ -3720,4 +3721,88 @@ test("--verify-pre-approval refuses an amended review ledger, calls no gh and pr
       assert.match(payload.recovery, new RegExp(`gate write-findings-log --repo ${REPO} --pr ${PR} --gate review --head-sha ${headSha} --findings-file <the round's fan-in ledger\\.json>.*--ledger`));
     });
   });
+});
+
+// Low-only draft exit close: the converged draft_gate comment at the ledger head opens the close of accepted low code findings.
+const convergedF = "f".repeat(40);
+const lowCode = (n, extra = {}) => ({ severity: "low", angle: "perf", summary: `low ${n}`, files: ["src/cache.mjs"], line: n, judgeDisposition: "act", judgeRationale: "fix it", ...extra });
+const lowMarker = (finding) => `${buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 })}\n**low** (\`perf\`): ${finding.summary}`;
+
+// `delivery` false is a round with no act-list fixer order (body-only); `candidate` says a thread reaches the handoff read (one gh compare).
+async function convergedClose({ findings, threads, closes, converged = true, delivery = true, declined = [], deferred = [], candidate = closes.length > 0 }) {
+  const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: HEAD_SHA, verdict: converged ? "clean" : "findings_present", findingsSummary: "low", nextAction: "proceed", ...(converged ? { converged: { fixerCommit: convergedF, deltaDigest: `sha256:${"c".repeat(64)}` } } : {}) });
+  let result;
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ issueComments: [{ id: 8100, body }], threads }),
+      ...(candidate ? [{ stdout: '{"status":"ahead"}\n' }] : []),
+      ...closes.flatMap(([commentId, threadId]) => [{ ...postReplyEntry(commentId), assertStdinIncludes: [`fix at head ${convergedF}`, "pre_approval_gate reviews the fixed head"] }, resolveThreadEntry(threadId)]),
+    ],
+    async (gh) => {
+      if (delivery) await writeFixerDelivery(gh.repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed: convergedF, actList: findings, declined });
+      let operatorFocusFile;
+      if (deferred.length > 0) {
+        operatorFocusFile = path.join(gh.repoRoot, "focus.json");
+        await writeFile(operatorFocusFile, JSON.stringify({ items: deferred.map((fingerprint) => ({ fingerprint, decision: "defer" })) }), "utf8");
+      }
+      result = await closeGateFindings({ ledgerPath, operatorFocusFile }, gh);
+    },
+  ));
+  return result;
+}
+
+test("parseCloseGateFindingsCliArgs: --operator-focus-file is read for the disposition pass and refused with --verify-pre-approval", () => {
+  assert.equal(parseCloseGateFindingsCliArgs(["--ledger", "/tmp/x.json", "--operator-focus-file", "/tmp/f.json"]).operatorFocusFile, "/tmp/f.json");
+  assert.throws(() => parseCloseGateFindingsCliArgs(["--verify-pre-approval", "--repo", REPO, "--pr", "1", "--head-sha", HEAD_SHA, "--operator-focus-file", "/tmp/f.json"]), /normal disposition pass/);
+});
+
+test("a missing --operator-focus-file is refused before any gh call", async () => {
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [lowCode(1)] }), (ledgerPath) => withGhStub([], async (gh) => {
+    await assert.rejects(closeGateFindings({ ledgerPath, operatorFocusFile: path.join(gh.repoRoot, "typo.json") }, gh), /operator focus file is missing or unreadable/);
+  }));
+});
+
+test("converged close: a deferred, declined or malformed-marker thread and a round without a fixer delivery stay open", async () => {
+  const finding = lowCode(1);
+  const fp = fingerprintFinding(finding);
+  for (const [label, extra, body] of [
+    ["operator deferred", { deferred: [fp] }],
+    ["handoff declined", { declined: [fp], candidate: true }],
+    ["malformed marker", {}, `${lowMarker(finding)}\n<!-- dev-loops:finding ${"d".repeat(16)} severity=high angle=perf -->`],
+    ["no fixer delivery (body-only)", { delivery: false, candidate: false }],
+  ]) {
+    const thread = threadNode({ id: "THREAD_D", commentId: 6004, body: body ?? lowMarker(finding) });
+    const result = await convergedClose({ findings: [finding], threads: [thread], closes: [], ...extra });
+    assert.equal(result.convergedActClosed, undefined, label);
+    assert.equal(result.unresolvedGateThreadCount, 1, label);
+  }
+});
+
+test("converged close: a thread with one accepted low and a merged thread with two close, and a rerun adds no reply", async () => {
+  const findings = [lowCode(1), lowCode(2), lowCode(3)];
+  const single = threadNode({ id: "THREAD_D", commentId: 6004, body: lowMarker(findings[0]) });
+  const merged = threadNode({ id: "THREAD_E", commentId: 6005, body: `${lowMarker(findings[1])}\n${lowMarker(findings[2])}` });
+  const first = await convergedClose({ findings, threads: [single, merged], closes: [[6004, "THREAD_D"], [6005, "THREAD_E"]] });
+  assert.equal(first.convergedActClosed, 2);
+  assert.equal(first.unresolvedGateThreadCount, 0);
+  const rerun = await convergedClose({ findings, threads: [{ ...single, isResolved: true }, { ...merged, isResolved: true }], closes: [] });
+  assert.equal(rerun.convergedActClosed, undefined);
+  assert.equal(rerun.dispositionFailures, undefined);
+});
+
+test("converged close: an unaccepted, above-low or PR-body marker, and an unconverged comment, leave the thread open", async () => {
+  const accepted = lowCode(1);
+  const medium = lowCode(2, { severity: "medium" });
+  const prBody = lowCode(2, { remedyKind: "pr_body" });
+  for (const [label, other, findings, converged] of [
+    ["no accepted finding", lowCode(9), [accepted], true],
+    ["medium", medium, [accepted, medium], true],
+    ["pr body", prBody, [accepted, prBody], true],
+    ["not converged", accepted, [accepted], false],
+  ]) {
+    const thread = threadNode({ id: "THREAD_D", commentId: 6004, body: `${lowMarker(accepted)}\n${lowMarker(other)}` });
+    const result = await convergedClose({ findings, threads: [thread], closes: [], converged });
+    assert.equal(result.convergedActClosed, undefined, label);
+    assert.equal(result.unresolvedGateThreadCount, 1, label);
+  }
 });

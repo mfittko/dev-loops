@@ -24,7 +24,7 @@
   "scripts/loop/_pre-pr-review-record.mjs": 1,
   "scripts/loop/_stale-runner-detection.mjs": 2,
   "scripts/loop/_steering-state-file.mjs": 7,
-  "scripts/loop/_worktree-deps.mjs": 6,
+  "scripts/loop/_worktree-deps.mjs": 4,
   "scripts/loop/build-handoff-envelope.mjs": 1,
   "scripts/loop/check-adr-tripwire.mjs": 1,
   "scripts/loop/check-comment-discipline.mjs": 1,
