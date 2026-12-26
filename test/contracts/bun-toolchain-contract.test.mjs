@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
+import { parse } from "yaml";
 import { parseBunLock } from "../../scripts/release/assert-core-dependency-version.mjs";
 
 const root = path.resolve(import.meta.dir, "../..");
@@ -49,6 +50,11 @@ test("automation pins Bun 1.4.1 and preserves intentional npm publication", asyn
   assert.match(docker, /ARG BUN_VERSION=1\.4\.1/);
   assert.match(docker, /bun install --frozen-lockfile/);
   assert.match(docker, /^CMD \["node", "cli\/index\.mjs"\]$/m);
+});
+
+test("the npm publish job runs in the npm environment", async () => {
+  const workflow = parse(await read(".github/workflows/npm-publish.yml"));
+  assert.equal(workflow.jobs.publish.environment, "npm");
 });
 
 test("durable guidance records targeted validation, full-suite ownership, and accepted benchmark", async () => {
