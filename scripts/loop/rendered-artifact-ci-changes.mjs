@@ -23,6 +23,7 @@ const GH_WIRE_EXACT_PATHS = Object.freeze([
   "bun.lock",
   "bunfig.toml",
   "scripts/run-bun-test.mjs",
+  "test/_helpers.mjs",
 ]);
 const USAGE = "Usage: rendered-artifact-ci-changes.mjs <changed-files-path>";
 const HELP = `${USAGE}
