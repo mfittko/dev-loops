@@ -300,7 +300,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
- *     writes, `git stash`) and the coordinator verify boundary.
+ *     writes, `git stash`, kill by name or pattern) and the coordinator verify boundary.
  *
  * @param {Object} params
  * @param {string} params.command - The Bash command string.

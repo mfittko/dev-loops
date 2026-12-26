@@ -281,6 +281,8 @@ function outputStaysText(segments) {
     if (seg.words.some((w) => /^(?:function|coproc|case)$/.test(w.raw) || unquotedText(w.raw).replaceAll("$(", "").includes("("))) return false;
     const next = segments[i + 1];
     if (seg.pipedOut && !(next && SEARCH_OUTPUT_FILTERS.test(plainWords(next)[0] ?? "") && !rgRunsProgram(next))) return false;
+    // A substitution in a piped stage inherits the pipe as stdin.
+    if (seg.pipedOut && next.words.some((w) => w.subs.length > 0 || w.raw.includes("`"))) return false;
     return seg.words.every((w) => w.subs.every((sub) => outputStaysText(sub.segments)));
   });
 }
@@ -1461,7 +1463,8 @@ export function commandRunsHarnessCli(command) {
  * @param {string} command @returns {boolean}
  */
 export function commandKillsByPattern(command) {
-  return commandRunsWord(command, (ws) => {
+  return commandRunsWord(command, (all) => {
+    const ws = all.filter((w) => !/^\)+$/.test(w.raw)); // `( pkill -P 1 )`: the subshell close is no argument
     const name = baseName(ws[0]).replace(/\)+$/, "").toLowerCase();
     if (name === "killall") return true;
     return name === "pkill" && !(ws.length === 3 && ws[1].value === "-P" && /^\d+\)*$/.test(ws[2].value));
