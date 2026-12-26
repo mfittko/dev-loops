@@ -1589,7 +1589,7 @@ function scanGitPush(command, history) {
 
 /**
  * RAW-GH-PR-MERGE-BYPASS (`gh api` half): a `gh api` call to `pulls/<n>/merge` on the managed repo (bare path, `repos/<slug>/` path or absolute URL, any method, query ignored),
- * or the REST `merges` endpoint, or a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. Each slug segment also takes gh's `{owner}`/`:owner` and `{repo}`/`:repo` placeholders. A path that names a proven-foreign repo passes.
+ * or the REST `merges` endpoint, or a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch`. Each slug segment also takes gh's `{owner}`/`:owner` and `{repo}`/`:repo` placeholders. A path that names a proven-foreign repo passes.
  * Only the words of the `gh api graphql` call itself are read (quote-aware, so a multi-line query is one word); other segments of a compound command never match, and `$(...)` and backticks are searched.
  * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) and a `bash -c` wrapper are not seen; an unterminated quote, backtick or `$(` fails closed on the whole-command regex and can over-deny a malformed command; extend when a lane shows one.
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
@@ -1603,7 +1603,7 @@ export function commandContainsGhApiMerge(command, managedSlug = null) {
   const re = new RegExp(`(?:repos/${owner}/|^)(?:pulls/\\d+/merge|merges)/?$`, "i");
   const isMergeEndpoint = ({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""));
   const segments = extractGhApiEndpointSegments(command);
-  const mutationRe = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/i;
+  const mutationRe = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch/i;
   const isGraphqlWord = (word) => /^graphql$/i.test(normalizeGhApiEndpoint(word ?? "")); // `graphql` or an absolute `https://api.github.com/graphql`
   const tok = tokenizeShellCommand(command);
   // Fail closed on a malformed command: test the whole text when the graphql call cannot be isolated.
