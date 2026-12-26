@@ -565,8 +565,8 @@ function baseConfigRuntime(baseConfig, overrides) {
 }
 
 // Root files per ref: the merge base, the base tip, and any other ref as the head. A missing key is an absent file.
-function releaseRuntime(base, head, tip = base) {
-  const made = makeRuntime();
+function releaseRuntime(base, head, tip = base, overrides) {
+  const made = makeRuntime(overrides);
   made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => ({ ok: true, raw: ({ [MERGE_BASE]: base, "origin/main": tip }[ref] ?? head)[file] ?? null, path: file });
   return made;
 }
@@ -604,6 +604,14 @@ test("a failed root file read raises the merge class to escalated", async () => 
   const { runtime } = makeRuntime();
   runtime.readDevloopsSource = (_root, _ref, file) => (file === "CHANGELOG.md" ? { ok: false } : { ok: true, raw: null, path: ".devloops" });
   assert.equal((await checkOf(runtime)).mergeClass, "escalated");
+});
+
+test("a detected stable release keeps merge class escalated when the size outcome is missing", async () => {
+  const evidence = { ok: true, sizeOutcome: null, touchesT1: false, failures: [] };
+  const { runtime } = releaseRuntime(rootFiles("1.4.0-pre.2"), rootFiles("1.4.0"), undefined, { evidence });
+  const result = await checkOf(runtime);
+  assert.equal(result.mergeClass, "escalated");
+  assert.equal(result.sizeClass, null);
 });
 
 test("--stable-release alone still gives merge class escalated", async () => {
