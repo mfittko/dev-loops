@@ -46,7 +46,7 @@ test("steps rule carries the audit-milestone placement clause", () => {
 
 test("release runbook lands the bump through a release PR and never pushes to main", () => {
   assert.ok(!doc.includes("DEVLOOPS_ALLOW_MAIN"));
-  assert.ok(doc.includes("After the release PR merges, tag the squash commit on `main` and push the tag:"));
+  assert.ok(doc.includes("After the release PR merges, tag the squash commit on `main`. Push the tag\n   only after the CI run of that commit on `main` succeeded"));
   assert.ok(doc.includes("No step of a release pushes to `main`."));
 });
 

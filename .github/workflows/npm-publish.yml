@@ -50,9 +50,9 @@ jobs:
             echo "Wait for the CI run of the commit, or rerun its failed jobs:"
             echo "  gh run list --workflow ci.yml --commit ${SHA}"
             echo "  gh run rerun <run-id> --failed"
-            echo "Then dispatch the publish again:"
+            echo "Dispatch the publish again only after that CI run succeeded:"
             echo "  gh workflow run npm-publish.yml --ref ${GITHUB_REF_NAME}"
-            echo "A real defect goes through a new release PR."
+            echo "A real defect, or a commit with no CI run, goes through a new release PR."
             exit 1
           fi
 
