@@ -1323,3 +1323,44 @@ test("a search whose output can reach a program stays visible to the guards", ()
   }
 });
 
+test("a redirect to a digit or `-` file name is a file write, so the search keeps the raw split", () => {
+  for (const redirect of ["> 5", ">> 5", "&> 5", "&>> 5", "> -", ">| 5", "<> 5", ">& run.sh"]) {
+    const command = `grep ${HIDDEN} f ${redirect}; sh 5`;
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const redirect of [">&2", "2>&1", "2>&-", ">/dev/null"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command: `grep ${HIDDEN} f ${redirect}` }), null, redirect);
+  }
+});
+
+test("syntax the tokenizer does not model the way bash does keeps the raw split", () => {
+  for (const command of [
+    "grep a \\\n# '\ngh pr ready 5 # '",
+    "grep $$'\\' f; gh pr ready 5 # '",
+    `grep "\${x%'"'}" f; gh pr ready 5 # '`,
+    "grep x <<EOF\na\\\nEOF\ngrep '\nEOF\ngh pr ready 5 # '",
+    `function f {\ngrep ${HIDDEN} g\n}\neval "$(f)"`,
+    `coproc grep ${HIDDEN} g\nread l <&\${COPROC[0]}; eval "$l"`,
+    `coproc grep ${HIDDEN} g\neval "$(cat <&p)"`,
+    'grep "${ true; gh pr ready 5; }" f',
+    'grep "${| true; gh pr ready 5; }" f',
+    'grep f -e "true;gh pr ready 5"; eval "$_"',
+  ]) {
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+});
+
+test("a detach word in a quoted search pattern is data in a compound command, a real detach is not", () => {
+  for (const command of [
+    'cd /x && grep -rn "a;nohup x" docs', 'grep -rn "a|nohup x" docs | cut -c1-80', 'grep -rn "a&disown" docs; ls',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const command of [
+    "(true; nohup x)", "{ true; nohup x; }", 'echo "$(true; nohup x)"', "if a; then b; nohup x; fi", "for i in a; do b && nohup x; done",
+    "grep x f | nohup sh", "bash -c 'b; nohup x'", 'echo "b;nohup x" | sh', 'grep "$(true; nohup x)" f',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command })?.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS", command);
+  }
+});
+
