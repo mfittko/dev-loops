@@ -6,6 +6,8 @@ Accepted — 2026-11-02 ([PR 3026](https://github.com/mfittko/dev-loops/pull/302
 
 Amended by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md): the intake of delta review findings and the clauses on the `commit_only` phase, its sequence marker and the delta record. Their code is deleted. The CI failure source `--ci-file` stays in force (operator decision of 2026-12-24, [issue 4495](https://github.com/mfittko/dev-loops/issues/4495)).
 
+Amended by [ADR 4326](./4326-pending-handoff-and-coordinator-ci-wait.md): a `ci-failure` handoff may be pending.
+
 ## Context
 
 Issue [2787](https://github.com/mfittko/dev-loops/issues/2787) slice 4 closes two lockouts of the fix loop. A red CI result on a pushed candidate had no fixer source (events E6; PRs 2814, 2820, 2842). A new finding from the pre-push delta review on the thread route had no fixer source either, because the sealed delta record kept only `items[{ref,status}]` (event E9; PRs 2813, 2822; issue 3019 item 7). Both forced developer commits that the push authority then refused.

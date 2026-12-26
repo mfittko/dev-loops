@@ -74,7 +74,7 @@ Optional:
   --verdict <clean|findings_present|blocked>
   --execution-mode <fanout_fanin|inline_single_agent>
                                  How this round was executed (mirrors upsert-checkpoint-verdict.mjs's own
-                                 --execution-mode). A keyed emit plan at the head resolves an omitted mode to fanout_fanin and refuses inline_single_agent; a per-angle findings dir without an emit plan refuses an omitted mode and inline_single_agent. With neither, it defaults to inline_single_agent. In fanout_fanin mode, when the keyed fan-in ledger (under --context-tmp-root) exists, it supplies provenance, verifiedItems, artifactDigests and overallVerdict (--verdict is then optional).
+                                 --execution-mode). A keyed emit plan at the head resolves an omitted mode to fanout_fanin and refuses inline_single_agent; a per-angle findings dir without an emit plan refuses an omitted mode and inline_single_agent. With neither, it defaults to inline_single_agent. An inline_single_agent write sets fingerprint on each finding and replaces a supplied value. In fanout_fanin mode, when the keyed fan-in ledger (under --context-tmp-root) exists, it supplies provenance, verifiedItems, artifactDigests and overallVerdict (--verdict is then optional).
                                  The keyed fan-in ledger is the only provenance source: a "provenance" field in the
                                  --findings/--findings-file input is ignored. The recorded provenance is checked for shape,
                                  reviewer pairing, mandatory angle coverage and the keyed emit plan.
@@ -1405,6 +1405,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const prBodyDigest = await readReviewedBodySha256({ repo: options.repo, pr: options.pr, gate: options.gate, contextTmpRoot: options.contextTmpRoot }, options.headSha, repoRoot).catch(() => null);
   // Derived before retainSameHeadLedger runs, so the prior round is the one this round follows.
   const { roundCause, warnings: roundCauseWarnings } = await resolveRoundCause({ ...priorOptions, roundIdentity: { ...roundIdentity, completed: roundCompleted() }, prBodySha256: prBodyDigest, contextTmpRoot: options.contextTmpRoot }, { repoRoot });
+  // An inline round runs no judge, which would otherwise add the fingerprint the operator focus file binds to (GATE-EXEC-OPERATOR-FOCUS).
+  if (executionMode === "inline_single_agent") findings = findings.map((f) => ({ ...f, fingerprint: fingerprintFinding(f) }));
   const log = {
     repo: options.repo,
     pr: options.pr,

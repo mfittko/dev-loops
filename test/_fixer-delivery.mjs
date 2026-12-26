@@ -7,7 +7,7 @@ import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../script
 
 // ADR 0106 delivery evidence of the act-list draft_gate fixer order of head `reviewed`: the canonical plan, its act list of `actList` findings,
 // both pull receipts and, unless `fixed` is null, the handoff naming head `fixed` (with `declined` fingerprints). Returns the plan path.
-export async function writeFixerDelivery(repoRoot, { repo, pr, reviewed, fixed, order = {}, actList = [], declined = [] }) {
+export async function writeFixerDelivery(repoRoot, { repo, pr, reviewed, fixed, order = {}, actList = [], declined = [], ciState }) {
   const tmpRoot = path.join(repoRoot, "tmp");
   const dir = path.join(tmpRoot, "gate-fixer", repo.replace("/", "-"), `pr-${pr}`);
   const executionIdentity = "f1-0000abcd";
@@ -27,6 +27,6 @@ export async function writeFixerDelivery(repoRoot, { repo, pr, reviewed, fixed, 
     await utimes(file, 1, 1); // The handoff must postdate both receipts.
   }
   if (fixed === null) await rm(handoff, { force: true });
-  else await writeFile(handoff, JSON.stringify({ headSha: fixed, ...(declined.length > 0 ? { declined: declined.map((id) => ({ id, reason: "r" })) } : {}) }));
+  else await writeFile(handoff, JSON.stringify({ headSha: fixed, ciState, ...(declined.length > 0 ? { declined: declined.map((id) => ({ id, reason: "r" })) } : {}) }));
   return planPath;
 }

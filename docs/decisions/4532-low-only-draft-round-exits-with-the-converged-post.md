@@ -13,7 +13,7 @@ A `draft_gate` round whose accepted findings were all low or nit led to another 
 ## Decision
 
 1. A judged `draft_gate` round posted `findings_present`, whose accepted findings are all low or nit, with a delivered fix, takes the converged post `{ fixerCommit }` in place of another draft round, at every round number. `GATE-EXEC-NO-DEAD-END` states the conditions.
-2. The fix is delivered when the handoff of the act-list `draft_gate` fixer order of the reviewed head names another head that the current head contains. No other commit counts.
+2. The fix is delivered when the handoff of the act-list `draft_gate` fixer order of the reviewed head names another head that the current head contains. No other commit counts, and a pending handoff (`ciState`, ADR 4326) delivers no fix, also when CI turns green later.
 3. The post records `clean` with the `**Converged:**` line. This `clean` means the draft exit and is no proof that a reviewer checked the fix.
 4. The close resolves a gate thread when every marker on it is an accepted low or nit code finding of the converged round, without a later review round (the ADR 3852 condition does not apply).
 

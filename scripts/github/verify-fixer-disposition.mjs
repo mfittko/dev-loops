@@ -429,6 +429,8 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     actList,
     // The handoff normalizer drops `declined`: the fingerprints or thread ids the fixer declined.
     declined: (Array.isArray(raw.declined) ? raw.declined : []).map((item) => item?.id),
+    // The normalizer drops `ciState` too: a green handoff has none.
+    ciState: raw.ciState,
     orderHeadSha: order.headSha,
     operatorFocus: order.operatorFocus,
     operatorFocusDigest: order.operatorFocusDigest,
@@ -845,7 +847,8 @@ export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHea
   const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
   const fixerPlan = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`, "fixer-emit-plan.json");
   const lower = (sha) => String(sha ?? "").trim().toLowerCase();
-  const { handoff, order, actList, declined } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
+  const { handoff, order, actList, declined, ciState } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
+  if (ciState !== undefined) throw new Error("the handoff is pending, so the fixer did not show green CI");
   // A completion order re-enters at a later head: its root heads name the head the act list was emitted for.
   if (order.source !== "act-list" || order.gate !== "draft_gate" || lower(order.completesExecution?.heads?.[0] ?? order.headSha) !== lower(reviewedHeadSha)) {
     throw new Error("the active fixer plan is not the act-list draft_gate order of the reviewed head");

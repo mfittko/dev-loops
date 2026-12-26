@@ -1992,8 +1992,8 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
 // ---------------------------------------------------------------------------
 
 const lowAct = (extra = {}) => ({ severity: "low", summary: "s", judgeDisposition: "act", ...extra });
-async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA } = {}) {
-  if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList });
+async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA, ciState } = {}) {
+  if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList, ciState });
   const runChild = async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" });
   return checkLowOnlyDraftExit({ repo: REPO, pr: PR, reviewedHeadSha: HEAD_SHA, fixedHeadSha: fixedHead, findings, actItems }, { repoRoot, runtime: { env: {}, ghCommand: "gh", runChild } });
 }
@@ -2034,8 +2034,9 @@ test("low-only exit: an open human decision record of the PR is a pending human 
   });
 });
 
-test("low-only exit: a missing handoff, another round's order, a handoff naming the reviewed head and a head not contained in F are no delivered fix", async () => {
+test("low-only exit: a missing or pending handoff, another round's order, a handoff naming the reviewed head and a head not contained in F are no delivered fix", async () => {
   for (const [label, opts] of [
+    ["pending handoff", { ciState: "pending" }],
     ["no plan", { deliverPlan: false }],
     ["missing handoff", { fixed: null }],
     ["another round", { order: { headSha: "c".repeat(40) } }],
