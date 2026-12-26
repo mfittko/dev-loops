@@ -8,7 +8,6 @@
   "packages/core/src/config/config.mjs": 107,
   "packages/core/src/debt/cluster.mjs": 2,
   "packages/core/src/debt/remediation-to-issue.mjs": 2,
-  "packages/core/src/github/ask-hook-commit.mjs": 1,
   "packages/core/src/github/comment-trust.mjs": 1,
   "packages/core/src/github/copilot-helpers.mjs": 4,
   "packages/core/src/github/gh-call-log.mjs": 8,

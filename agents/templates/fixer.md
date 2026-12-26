@@ -9,7 +9,7 @@ On exit 1 of any pull, report the refusal JSON verbatim and stop. Under Claude, 
 4. Under Codex, after the verified pinned reads, apply `OPS-CODEX-RUNTIME-SETUP` from `<emitting-root>/skills/docs/copilot-loop-operations.md`.
 <!-- /section -->
 
-Write the mode's handoff with the Write tool at `outputRefs[0]`. The coordinator owns replies, thread resolution and circuit-breaker decisions. The review-body verifier posts its own reply comment. Apply `OPS-EDITOR-TOOL-WRITES` to every file write and `OPS-NO-TIMEOUT-WRAPPER` to every command. Apply `OPS-STAGED-SECRET-SCAN` before each commit and `WORKTREE-HOOK-FILES-OPERATOR-COMMITS` to any hook file.
+Write the mode's handoff with the Write tool at `outputRefs[0]`. The coordinator owns replies, thread resolution and circuit-breaker decisions. The review-body verifier posts its own reply comment. Apply `OPS-EDITOR-TOOL-WRITES` to every file write and `OPS-NO-TIMEOUT-WRAPPER` to every command. Apply `OPS-STAGED-SECRET-SCAN` before each commit.
 
 <!-- section: mode:gate-fix|mode:ci-failure|mode:review-body -->
 ## Before editing

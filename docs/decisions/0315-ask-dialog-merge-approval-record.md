@@ -12,6 +12,8 @@ Amended by [4190](4190-operator-light-track-grant-lifts-the-light-mode-threshold
 
 Amended by [3897](3897-merge-owner-grant-in-the-merge-wrapper.md): the approval directory also holds the `merge-owner/` grant directory, which no record reader reads, and the Limits gain the grant bypass.
 
+Amended by [4086](4086-one-hook-diff-approval-per-pr.md): the approval directory holds one more record kind, the approval of one PR's hook diff.
+
 Amended by [3300](3300-copilot-disposition-by-question.md): the ask hook handles a fourth question kind, the Copilot body disposition, which posts a marker comment and writes no record.
 
 ## Context

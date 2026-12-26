@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-24 ([issue 4474](https://github.com/mfittko/dev-loops/issues/4474)).
+Superseded by [4086](./4086-one-hook-diff-approval-per-pr.md), 2026-12-25 ([operator decision](https://github.com/mfittko/dev-loops/issues/4086#issuecomment-8061067420))
 
 ## Context
 

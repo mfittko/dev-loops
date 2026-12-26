@@ -1110,6 +1110,6 @@ test("Codex-only rule text reaches only a Codex pull and the staged secret scan 
   for (const keys of [["mode:completion-only"], ["mode:gate-fix"], ["mode:ci-failure"], ["mode:review-body"]]) assert.match(pulledRule("fixer", keys, "OPS-ONE-COMMAND-PER-STEP"), /lifecycle step/, `fixer ${keys[0]}: the one-command rule reaches every mode`);
   for (const [role, keys] of Object.entries({ ...claudeKeys, review: [], judge: [] })) {
     assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands[\s\S]*omit coauthor trailers in every agent commit/, `${role}: the hook-path and commit clauses join the first paragraph (B2)`);
-    if (["fixer", "developer", "docs", "quality"].includes(role)) assert.match(pulledRule(role, keys, "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
+    assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /A lane commits hook files and merge wrapper edits with its change/, `${role}: a lane commits hook files`);
   }
 });
