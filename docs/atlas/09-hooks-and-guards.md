@@ -69,7 +69,7 @@ flowchart LR
 
 Type: `flowchart`
 
-Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the whole-command token rule (`segmentWriteKind`) classifies the command once as a comment write, a body write or neither. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
+Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the token rule (`segmentWriteKind`) classifies the command as a comment write, a body write or neither: the comment check reads the whole command, then the body check reads each command segment, or the whole command in the cases that the Raw body write token rule diagram text lists. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
 
 ```mermaid
 flowchart TD
@@ -177,28 +177,35 @@ sequenceDiagram
 
 Type: `flowchart`
 
-Shows the decision inside `segmentWriteKind`, the whole-command rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). A comment clause wins over a body clause. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The insight: the rule reads tokens in any segment and any order, so a wrapper such as `timeout` or `sudo` cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A brace expansion over the cap, or nested shell strings past depth 3, fail closed. Derived from `segmentWriteKind` in `.claude/hooks/pre-tool-use-bash-gate.mjs`.
+Shows the decision inside `segmentWriteKind`, the token rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). The comment check reads the whole command and runs first, so a comment clause wins over a body clause. The body check then judges each command segment on its own, after it drops quoted data. A command with a shell runner, a substitution, a heredoc or incomplete input is judged as a whole. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The insight: each check reads tokens in any order, so a wrapper such as `timeout` or `sudo` cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A `gh api` body write is denied only when its endpoint is a pull request, an issue or GraphQL, or when the hook cannot resolve the endpoint. Both limits decide only the body check. In that check, nested shell strings past depth 3 fail closed, and a brace expansion over the cap fails closed when the segment also holds a `gh` token. Derived from `segmentWriteKind` in `.claude/hooks/pre-tool-use-bash-gate.mjs`.
 
 ```mermaid
 flowchart TD
-  C["command in managed checkout"] --> N["normalize, decode, expand braces"]
-  N --> CAP{"brace expansion over 64 words or nesting past depth 3?"}
-  CAP -- yes --> D(["deny: ADR-TRIPWIRE-STANDING-WAIVER"])
-  CAP -- no --> GH{"token gh, by basename?"}
-  GH -- no --> A(["not a comment or body write"])
+  C["command in managed checkout"] --> N["comment check, whole command: normalize, decode, expand braces"]
+  N --> GH{"token gh, by basename?"}
+  GH -- no --> S["body check, each command segment or the whole command"]
   GH -- yes --> CM{"comment, review or close/reopen write, or graphql comment mutation?"}
   CM -- yes --> DC(["deny: OPERATOR-OWNED-LINE"])
   CM -- no --> AN{"ANSI-C word in a comment-shaped command, not a body write?"}
   AN -- yes --> DC
-  AN -- no --> PR{"pr and edit or create and a body flag?"}
+  AN -- no --> S
+  S --> CAP{"nesting past depth 3?"}
+  CAP -- yes --> D(["deny: ADR-TRIPWIRE-STANDING-WAIVER"])
+  CAP -- no --> BGH{"token gh, by basename?"}
+  BGH -- no --> A(["not a comment or body write"])
+  BGH -- yes --> BC{"brace expansion over 64 words?"}
+  BC -- yes --> D
+  BC -- no --> PR{"pr and edit or create and a body flag?"}
   PR -- yes --> D
   PR -- no --> API{"api token?"}
   API -- no --> A
   API -- yes --> IN{"--input, or a field flag with body?"}
-  IN -- yes --> D
+  IN -- yes --> EP{"pull, issue, GraphQL or unresolved endpoint?"}
   IN -- no --> GQ{"graphql with updatePullRequest, updateIssue or body?"}
-  GQ -- yes --> D
+  GQ -- yes --> EP
   GQ -- no --> A
+  EP -- yes --> D
+  EP -- no --> A
 ```
 
 <a id="d118"></a>
