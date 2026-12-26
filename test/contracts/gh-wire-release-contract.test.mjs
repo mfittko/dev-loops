@@ -35,6 +35,8 @@ test("only the publish job holds publish rights, and it runs no build and no tes
   assert.equal(workflow.permissions, undefined);
   assert.deepEqual(check.permissions, { contents: "read", issues: "read" });
   assert.deepEqual(publish.permissions, { contents: "write", "id-token": "write" });
+  assert.equal(publish.environment, "npm-gh-wire");
+  assert.equal(check.environment, undefined);
   assert.equal(publish.needs, "check");
   assert.equal(publish.if, undefined);
   assert.doesNotMatch(script(publish), /\b(bun|build\.mjs|test:|npm (ci|install|run|test|pack))/);

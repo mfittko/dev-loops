@@ -4,7 +4,7 @@
 
 Accepted — 2026-12-26 ([issue 4558](https://github.com/mfittko/dev-loops/issues/4558))
 
-Amends [0032](./0032-tag-driven-release-prerelease-channels.md) for the release of `@dev-loops/gh-wire`: its tag, its branches and its workflow.
+Amends [0032](./0032-tag-driven-release-prerelease-channels.md) for the release of `@dev-loops/gh-wire`: its tag, its branches, its workflow and its GitHub release, which never takes the "Latest" mark.
 
 ## Context
 
@@ -15,10 +15,10 @@ Amends [0032](./0032-tag-driven-release-prerelease-channels.md) for the release 
 - The release tag of gh-wire is `gh-wire-v<version>`. The approval text for a stable release is `approve release gh-wire v<version>`. We rejected the reuse of `v*` and of the dev-loops text, because one tag or one approval would then release both packages.
 - A prerelease may ship from `integration/v2` or `main`. A stable version ships only from `main`.
 
-`.github/workflows/gh-wire-release.yml` carries the release: a job with read rights checks, builds, tests and packs, and a job with publish rights publishes that file. We rejected one job, because build and test code would run with the publish right. The dist-tag rules of ADR 0032 apply unchanged.
+`.github/workflows/gh-wire-release.yml` carries the release: a job with read rights checks, builds, tests and packs, and a job with publish rights publishes that file. We rejected one job, because build and test code would run with the publish right. The dist-tag rules of ADR 0032 apply unchanged. The publish job runs in the GitHub environment `npm-gh-wire`, and the trusted publisher names this environment.
 
 ## Consequences
 
 The two packages release independently, and an approval names exactly one of them. `approve release gh-wire v<version>` is an operator-owned line ([ADR 0258](./0258-operator-owned-line-registry.md)). The operator publishes the first version by hand and adds the trusted publisher, as the [release runbook](../../skills/docs/release-runbook.md#gh-wire-releases) describes. The allowed branch `integration/v2` needs a new decision or removal after the v2 cutover.
 
-A tag push runs the workflow file of the tagged commit, so the approval and branch checks depend on who may create a release tag. The repository ruleset release tags lets only repository admins create, move or delete v* and gh-wire-v* tags. The checks need this ruleset to stay active.
+Two repository settings protect the checks. The ruleset release tags lets only repository admins create, move or delete v* and gh-wire-v* tags. The environment npm-gh-wire lets only gh-wire-v* tags publish. The checks need both settings to stay active.

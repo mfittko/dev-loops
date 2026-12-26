@@ -4,7 +4,7 @@
 
 Accepted — 2026-07-14 ([PR 1347](https://github.com/mfittko/dev-loops/pull/1347))
 
-Amended by [4558](./4558-gh-wire-release-tag-and-approval.md): `@dev-loops/gh-wire` releases from `gh-wire-v*` tags through its own workflow, and its prereleases may also ship from `integration/v2`.
+Amended by [4558](./4558-gh-wire-release-tag-and-approval.md): `@dev-loops/gh-wire` releases from `gh-wire-v*` tags through its own workflow, its prereleases may also ship from `integration/v2`, and its GitHub releases never take the "Latest" mark.
 
 ## Context
 

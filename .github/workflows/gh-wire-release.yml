@@ -84,6 +84,7 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: npm-gh-wire
     permissions:
       contents: write
       id-token: write
