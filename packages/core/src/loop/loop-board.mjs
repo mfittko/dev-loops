@@ -23,11 +23,14 @@ async function countGate(countRounds, pr, gate, headSha) {
 
 /**
  * Read-only loop board. The readers are injected:
+ * readOpenPrs() -> open PR numbers (no other unit is read or listed; a rejection rejects the board),
  * readCoordinationStates() -> [{ pr, state } | { pr, error }], readGateCoordination(pr),
  * readLaneInfo(pr) (buildLaneInfo shape or null), countRounds(pr, gate, headSha) (completed rounds).
  */
-export async function buildLoopBoard({ now = Date.now(), readCoordinationStates, readGateCoordination, readLaneInfo, countRounds }) {
-  const entries = [...await readCoordinationStates()].sort((a, b) => a.pr - b.pr);
+export async function buildLoopBoard({ now = Date.now(), readOpenPrs, readCoordinationStates, readGateCoordination, readLaneInfo, countRounds }) {
+  // Claims of merged PRs are often never released, and a gate read per claim takes minutes.
+  const open = new Set(await readOpenPrs());
+  const entries = (await readCoordinationStates()).filter(({ pr }) => open.has(pr)).sort((a, b) => a.pr - b.pr);
   // Resolves { unit, actions }, or null for an omitted unit.
   const readUnit = async ({ pr, state, error: readError }) => {
     if (state && !isListed(state, now)) return null;

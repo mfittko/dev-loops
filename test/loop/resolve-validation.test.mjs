@@ -886,6 +886,16 @@ test("the declared command runs without GitHub tokens in its environment", async
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
+test("DEV_LOOPS_INSTALL_ENV has no effect on a declared validation command", async () => {
+  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: env\n");
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, env: { ...process.env, NPM_TOKEN: "leak-marker", DEV_LOOPS_INSTALL_ENV: "NPM_TOKEN" } });
+    assert.equal(result.status, "complete");
+    const log = await readFile(path.join(repoRoot, result.artifact.suites[0].outputPath), "utf8");
+    assert.doesNotMatch(log, /leak-marker/);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 // The base block is the only trusted source: an unreadable or malformed one refuses and runs nothing.
 test("an unreadable or malformed base validation block resolves incomplete and runs nothing", async () => {
   const good = (marker) => `version: 1\nvalidation:\n  mode: local\n  fullCommand: touch ${marker}\n`;
