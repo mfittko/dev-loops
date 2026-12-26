@@ -11,6 +11,7 @@ const gate = (nextAction, extra = {}) => ({ lifecycleState: "state", nextAction,
 
 const board = (units, { gates = {}, lanes = {}, rounds = async () => 1 } = {}) => buildLoopBoard({
   now: NOW,
+  readOpenPrs: async () => units.map((unit) => unit.pr),
   readCoordinationStates: async () => units,
   readGateCoordination: async (pr) => {
     const value = gates[pr] ?? gate("wait_for_ci");
@@ -94,6 +95,7 @@ test("reads at most eight units at a time and keeps units and actions in PR orde
   let peak = 0;
   const result = await buildLoopBoard({
     now: NOW,
+    readOpenPrs: async () => prs,
     readCoordinationStates: async () => prs.map((pr) => ({ pr, state: active() })).reverse(),
     readGateCoordination: async (pr) => {
       peak = Math.max(peak, ++inFlight);
@@ -110,6 +112,29 @@ test("reads at most eight units at a time and keeps units and actions in PR orde
   assert.deepEqual(result.operatorActions.map((a) => a.pr), prs);
 });
 
+test("a unit whose PR is not open gets no read and no row, also with an active claim or an unreadable state file", async () => {
+  const reads = [];
+  const read = (name, value) => async (pr) => { reads.push([name, pr]); return value; };
+  const result = await buildLoopBoard({
+    now: NOW,
+    readOpenPrs: async () => [2],
+    readCoordinationStates: async () => [{ pr: 1, state: active() }, { pr: 2, state: active() }, { pr: 3, error: "bad json" }],
+    readGateCoordination: read("gate", gate("wait_for_ci", { currentHeadSha: null })),
+    readLaneInfo: read("lane", null),
+    countRounds: async () => 1,
+  });
+  assert.deepEqual(reads, [["gate", 2], ["lane", 2]]);
+  assert.deepEqual(result.units.map((u) => u.pr), [2]);
+});
+
+test("a failed open PR list rejects the board before any unit read", async () => {
+  await assert.rejects(buildLoopBoard({
+    now: NOW,
+    readOpenPrs: async () => { throw new Error("list boom"); },
+    readCoordinationStates: async () => assert.fail("no list, no read"),
+  }), /list boom/);
+});
+
 test("idle seconds are never negative", async () => {
   const result = await board([{ pr: 1, state: active() }], { lanes: { 1: { lastActivityAt: hoursAgo(-1), stale: false } } });
   assert.equal(result.units[0].idleSeconds, 0);
@@ -118,6 +143,7 @@ test("idle seconds are never negative", async () => {
 test("a unit without a head has null rounds and a failed lane read is reported on the unit", async () => {
   const result = await buildLoopBoard({
     now: NOW,
+    readOpenPrs: async () => [1],
     readCoordinationStates: async () => [{ pr: 1, state: active() }],
     readGateCoordination: async () => gate("wait_for_ci", { currentHeadSha: null }),
     readLaneInfo: async () => { throw new Error("lane boom"); },

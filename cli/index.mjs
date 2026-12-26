@@ -454,7 +454,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
     "linked-issue-pr": "Detect linked issue ↔ PR",
     "issue-refinement": "Detect issue refinement artifact",
     info: "Show read-only issue/PR state summary",
-    board: "Print the read-only loop board: live or recent PR units and pending operator actions",
+    board: "Print the read-only loop board: live or recent open PR units and pending operator actions",
     "gh-calls": "Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)",
     "round-causes": "Report gate rounds per merged change split by roundCause, with issues filed per merge (local exports, no gh call)",
     "debt-remediate": "File debt remediation issues",
