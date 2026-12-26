@@ -6,6 +6,8 @@ Accepted — 2026-12-15 (https://github.com/mfittko/dev-loops/pull/4082)
 
 Amends [3909](./3909-same-round-unit-recovery.md): orchestrator recovery and the structured ask for an `operator:` recovery, which that record left to slice 2b, are decided here. Amends [3531](./3531-spec-decision-stop-rejudges-on-the-same-fan-in.md) for a crash re-entry without a findings log.
 
+Amended by [4580](./4580-orchestrator-decides-settled-questions.md): under decision D-N, the refusal for an open spec decision is a `spec_cannot_decide` question and no `destructive_action`.
+
 ## Context
 
 Slice 2a of [issue 3884](https://github.com/mfittko/dev-loops/issues/3884) let a gate coordinator repair a blocked, result-less or receipt-less unit inside its own round ([3909](./3909-same-round-unit-recovery.md)). Five cases still needed a person.
