@@ -15,7 +15,7 @@ import { stripNonAssertionMarkdown } from "./non-assertion-markdown.mjs";
 const APPROVE_MERGE_LINE_RE = /^[ \t>*-]*approve\s+merge(?:\s|$)/imu;
 const APPROVE_LIGHT_TRACK_LINE_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu;
 // No `u` flag: the flags match the reader's, so U+017F and U+212A stay non-word for `\b`.
-const APPROVE_RELEASE_RE = /\bapprove\s+release\s+v?\d/i;
+const APPROVE_RELEASE_RE = /\bapprove\s+release\s+(?:gh-wire\s+)?v?\d/i;
 const WAIVER_LINE_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
 
 const refusal = (label, tail) => `OPERATOR-OWNED-LINE: refusing a comment with ${label}. ${tail} The human posts the line.`;
@@ -40,7 +40,7 @@ export const OPERATOR_OWNED_LINES = Object.freeze([
     label: "`approve release v<version>`",
     matches: (body) => APPROVE_RELEASE_RE.test(stripNonAssertionMarkdown(body)),
     standingAuthorization: false,
-    refusal: refusal("`approve release v<version>`", "That phrase is the operator's stable-release approval. No agent writes it and no flag overrides this."),
+    refusal: refusal("`approve release v<version>`", "That phrase, also as `approve release gh-wire v<version>`, is the operator's stable-release approval. No agent writes it and no flag overrides this."),
   }),
   Object.freeze({
     id: "adr-tripwire-allow",
@@ -75,14 +75,14 @@ export function findOperatorOwnedLineRefusal(body, { standingAuthorization = fal
 // readers strip code spans, so a wrapped phrase asserts nothing, and a wrapped
 // line-start phrase no longer opens its line. The guard stays strict and every
 // non-gate writer keeps refusing. Each registry entry has a pattern, and
-// approve-release has a second one for a bare `release v<digit>` run. The marker
-// pattern also accepts the entity-encoded delimiters the renderers emit.
+// approve-release has a second one for a bare `release v<digit>` or
+// `release gh-wire v<digit>` run. The marker pattern also accepts the entity-encoded delimiters the renderers emit.
 const WRAP_RES = Object.freeze([
   /approve\s+merge/gi,
   /approve\s+light-track/gi,
   /approve\s+release/gi,
   // A bare version mention: `approve `x` release v1` asserts once the reader strips the span between.
-  /\brelease\s+v\d(?:[\w.-]*\w)?/gi,
+  /\brelease\s+(?:gh-wire\s+)?v\d(?:[\w.-]*\w)?/gi,
   /adr-tripwire:allow/gi,
   operatorMarkerWrapPattern(),
 ]);

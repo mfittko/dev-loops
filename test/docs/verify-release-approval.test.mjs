@@ -617,3 +617,53 @@ test("CLI: --jq and --silent/-s are honored (jq-output CLI contract)", () => {
   const short = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n", "-s"]);
   assert.equal(short.status, 0, short.stderr);
 });
+
+// ---------------------------------------------------------------------------
+// --package: a package release has its own approval text
+// ---------------------------------------------------------------------------
+
+const decidePackage = (body, pkg) => resolveApprovalState({
+  version: "1.0.0",
+  operator: "op",
+  releaseRef: RELEASE_REF,
+  packageName: pkg,
+  comments: [{ author: "op", body, createdAt: AFTER }],
+});
+
+test("an approval for dev-loops does not approve gh-wire at the same version, and the reverse holds", () => {
+  assert.equal(decidePackage("approve release gh-wire v1.0.0", "gh-wire").approved, true);
+  assert.equal(decidePackage("approve release v1.0.0", "gh-wire").approved, false);
+  assert.equal(decidePackage("approve release gh-wire v1.0.0", null).approved, false);
+  assert.equal(decidePackage("approve release v1.0.0", null).approved, true);
+});
+
+test("--package gh-wire accepts only the exact gh-wire text and names it in the refusal", () => {
+  for (const body of ["approve release gh-wire 1.0.0", "approve release gh-wire v1.0.0-rc.1", "do not approve release gh-wire v1.0.0", "post approve release gh-wire v1.0.0", "`approve release gh-wire v1.0.0`"]) {
+    const decision = decidePackage(body, "gh-wire");
+    assert.equal(decision.approved, false, body);
+    assert.match(decision.refusal, /"approve release gh-wire v1\.0\.0"/, body);
+  }
+});
+
+test("CLI: --package gh-wire reads the gh-wire approval and refuses the dev-loops one", () => {
+  const args = ["--package", "gh-wire", "--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF];
+  for (const [body, status] of [["approve release gh-wire v1.0.0", 0], ["approve release v1.0.0", 1]]) {
+    const stub = stubbedGhDir([
+      ["search/issues", { items: [{ number: 42 }] }],
+      ["issues/42/comments", [{ user: { login: "op" }, body, created_at: AFTER }]],
+    ]);
+    try {
+      const r = runCli(args, stub.env);
+      assert.equal(r.status, status, r.stderr);
+    } finally {
+      stub.cleanup();
+    }
+  }
+});
+
+test("CLI: --package without a value or with a malformed name is a usage error", () => {
+  for (const args of [["--package"], ["--package", ""], ["--package", "gh wire"], ["--package", "(.*)"], ["--package", "other"]]) {
+    const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n", ...args]);
+    assert.equal(r.status, 2, JSON.stringify(args));
+  }
+});

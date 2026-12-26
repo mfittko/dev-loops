@@ -4,7 +4,7 @@ Releasing is fully automated from a tag. **Pushing a `v<version>` tag is the
 only manual step** for prereleases; a **stable** cut additionally requires the
 operator `approve release v<version>` comment after the release PR merges and **before** the tag push — see
 [Operator release approval gate](#operator-release-approval-gate-stable-releases).
-Everything after the tag is hands-off.
+Everything after the tag is hands-off. The package `@dev-loops/gh-wire` has its own tag and workflow: [gh-wire releases](#gh-wire-releases).
 
 ## Procedure
 
@@ -224,6 +224,45 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   ```
 
   Here `<sha>` is the squash commit of the CHANGELOG PR, not the original release commit, taken from its merge report or `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <changelog-pr> --json mergeCommit`.
+
+## gh-wire releases
+
+`@dev-loops/gh-wire` releases on its own tag, `gh-wire-v<version>`, through `.github/workflows/gh-wire-release.yml` (ADR 4558). The sections above describe the dev-loops release.
+
+A prerelease may ship from `main` or `integration/v2`. A stable version ships only from `main`. A stable version also needs the operator comment `approve release gh-wire v<version>`, posted on a repository issue after the tagged commit. The rules of [the approval gate](#operator-release-approval-gate-stable-releases) for quoting, negation, age and author apply. An approval for dev-loops never approves gh-wire, and the reverse holds too. The operator owns every gh-wire tag push and publish.
+
+Nobody creates a gh-wire GitHub release by hand: `npm-publish.yml` starts on each release published in the GitHub UI and would run the dev-loops publish.
+
+### First publish (once, by the operator)
+
+npm adds a trusted publisher only to a package that exists, so the operator publishes the first prerelease by hand, after `packages/gh-wire` holds useful code. Run these commands in a clean checkout of a commit of `main` or `integration/v2`, with an npm login that may publish to the `@dev-loops` scope:
+
+```bash
+bun install --frozen-lockfile
+node packages/gh-wire/build.mjs
+npm publish ./packages/gh-wire/dist --access public --tag pre
+npm view @dev-loops/gh-wire dist-tags
+```
+
+The `--tag` value is the dist-tag of the version (`node scripts/release/resolve-npm-dist-tag.mjs --version <version>`; `0.1.0-pre.1` gives `pre`). Read the dist-tags: npm can also set `latest` on the first version of a new package, and a stable release later moves it.
+
+Then add the trusted publisher on npmjs.com, in the package settings: GitHub Actions, organization or user `mfittko`, repository `dev-loops`, workflow `gh-wire-release.yml`, environment `npm-gh-wire`. Under "Allowed actions", also allow `npm publish`, because the workflow publishes directly. The new trusted publisher expires unless a publish succeeds within 2 days, so release the next prerelease through the workflow in that time.
+
+### Prerelease and stable release
+
+1. In a PR, set `version` in `packages/gh-wire/package.json`, add a `## <version>` section to `packages/gh-wire/CHANGELOG.md` and run `bun install` to update `bun.lock`. When the version is outside the root `devDependencies` range of `@dev-loops/gh-wire`, update that range and its test in `test/gh-wire-source-import.test.mjs`. There is no bump script.
+2. Merge the PR: into `main` for a stable version, into `main` or `integration/v2` for a prerelease.
+3. For a stable version, the operator posts `approve release gh-wire v<version>` after the merge and before the tag push.
+4. Tag the merge commit with its full SHA and push the tag. Only a repository admin can push the tag.
+
+   ```bash
+   git tag -a gh-wire-v<version> -m gh-wire-v<version> <sha>
+   git push origin gh-wire-v<version>
+   ```
+
+The job `check` verifies the tag version and branch, the approval and the changelog section, then builds, packs, tests and uploads one file. The job `publish` publishes that file with provenance under the dist-tag of the version and creates the GitHub release with `--latest=false` (and `--prerelease` for a prerelease), so the newest dev-loops release keeps the "Latest" mark.
+
+A failed run is started again from the Actions page (the workflow has no `workflow_dispatch`). A second run skips a version that is already on npm and a release that already exists. After a missing approval, post the comment and run the failed job again. After a missing changelog section or an invalid version, merge the fix, delete the tag and tag the new merge commit. For a stable version, the operator posts a new `approve release gh-wire v<version>` comment after the fix merges and before the new tag push.
 
 ## Post-release recurring steps
 

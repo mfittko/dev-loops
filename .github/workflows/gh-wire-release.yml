@@ -1,0 +1,138 @@
+name: Release gh-wire
+
+# A "gh-wire-v*" tag releases @dev-loops/gh-wire. "check" verifies, builds, tests and packs with
+# read rights only. "publish" holds the publish rights and publishes exactly that packed file.
+# There is no workflow_dispatch (GitHub offers it only for files on the default branch): run a
+# failed run again from the Actions page. See "gh-wire releases" in skills/docs/release-runbook.md.
+on:
+  push:
+    tags:
+      - 'gh-wire-v*'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The approval check searches issues and reads their comments.
+      issues: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Verify the tag version and branch
+        run: node scripts/release/assert-gh-wire-release.mjs --tag "${GITHUB_REF_NAME}"
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(jq -r .version packages/gh-wire/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Assert operator release approval (stable releases)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/release/verify-release-approval.mjs \
+            --package gh-wire \
+            --version "${VERSION}" \
+            --repo "${{ github.repository }}"
+
+      - name: Require the changelog section (fail closed)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/release/extract-changelog-section.mjs \
+            --version "${VERSION}" \
+            --changelog packages/gh-wire/CHANGELOG.md
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build and pack
+        run: |
+          node packages/gh-wire/build.mjs
+          mkdir packed
+          npm pack ./packages/gh-wire/dist --pack-destination packed
+
+      - name: Test the packed file
+        env:
+          GH_WIRE_PACKED_FILE: ${{ github.workspace }}/packed/dev-loops-gh-wire-${{ steps.version.outputs.version }}.tgz
+        run: bun run test:gh-wire
+
+      - name: Upload the tested file
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-wire-package
+          path: packed/dev-loops-gh-wire-${{ steps.version.outputs.version }}.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-gh-wire
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download the tested file
+        uses: actions/download-artifact@v4
+        with:
+          name: gh-wire-package
+          path: packed
+
+      - name: Publish to npm
+        run: |
+          VERSION="${GITHUB_REF_NAME#gh-wire-v}"
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+          if [ "$(npm view "@dev-loops/gh-wire@${VERSION}" version 2>/dev/null)" = "${VERSION}" ]; then
+            echo "::notice::@dev-loops/gh-wire@${VERSION} already published; skipping."
+          else
+            npm publish "./packed/dev-loops-gh-wire-${VERSION}.tgz" --provenance --access public --tag "${DIST_TAG}"
+          fi
+
+      # --latest=false keeps the "Latest" mark on the newest dev-loops release.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#gh-wire-v}"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "::notice::Release ${GITHUB_REF_NAME} already exists; skipping."
+          else
+            node scripts/release/extract-changelog-section.mjs \
+              --version "${VERSION}" \
+              --changelog packages/gh-wire/CHANGELOG.md > release-notes.md
+            DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+            PRERELEASE=()
+            if [ "${DIST_TAG}" != "latest" ]; then PRERELEASE=(--prerelease); fi
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md \
+              --latest=false \
+              "${PRERELEASE[@]}" \
+              --verify-tag
+          fi

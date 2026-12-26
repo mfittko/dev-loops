@@ -30,6 +30,8 @@ const FIXTURES = [
   ["`approve release v1.2.3`", false],
   ["```\napprove release v1.2.3\n```", false],
   ["> approve release v1.2.3", false],
+  ["approve release gh-wire v1.2.3", true],
+  ["`approve release gh-wire v1.2.3`", false],
   ["adr-tripwire:allow reason", true],
   ["  adr-tripwire:allow reason", true],
   ["`adr-tripwire:allow` reason", false],

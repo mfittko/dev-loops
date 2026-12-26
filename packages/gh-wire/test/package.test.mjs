@@ -55,11 +55,13 @@ test("the source manifest is private and the built manifest names only built fil
 
 test("the packed package installs into an empty project, runs under Node and type-checks a consumer", () => {
   const npmEnv = ensureWritableNpmCacheEnv(process.env);
-  const [packed] = JSON.parse(ok(run("npm", ["pack", "--json", "--pack-destination", tmp, path.join(built, "dist")], tmp, npmEnv)));
+  // The release job passes the file it packed, so the file it publishes is the one tested here.
+  const pack = () => path.join(tmp, JSON.parse(ok(run("npm", ["pack", "--json", "--pack-destination", tmp, path.join(built, "dist")], tmp, npmEnv)))[0].filename);
+  const tarball = process.env.GH_WIRE_PACKED_FILE ? path.resolve(process.env.GH_WIRE_PACKED_FILE) : pack();
   const project = path.join(tmp, "consumer");
   mkdirSync(project);
   writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
-  ok(run("npm", ["install", "--offline", "--no-audit", "--no-fund", path.join(tmp, packed.filename)], project, npmEnv));
+  ok(run("npm", ["install", "--offline", "--no-audit", "--no-fund", tarball], project, npmEnv));
   assert.ok(!existsSync(path.join(project, "node_modules", "dev-loops")));
   assert.ok(!existsSync(path.join(project, "node_modules", "@dev-loops", "core")));
 

@@ -32,6 +32,7 @@ test("automation pins Bun 1.4.1 and preserves intentional npm publication", asyn
   const files = [
     ".github/workflows/ci.yml", ".github/workflows/gate-evidence.yml", ".github/workflows/pages.yml",
     ".github/workflows/wiki.yml", ".github/workflows/npm-publish.yml", ".github/actions/playwright-webkit/action.yml",
+    ".github/workflows/gh-wire-release.yml",
   ];
   const sources = await Promise.all(files.map(read));
   for (const [index, source] of sources.entries()) {
