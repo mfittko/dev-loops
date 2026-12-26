@@ -769,7 +769,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   if (plan?.ok !== true || !Array.isArray(plan.mustRerun) || !same(plan.repo, repo) || !same(plan.gate, gate) || !same(plan.headSha, headSha) || String(plan.pr) !== String(pr)) return none;
   const configured = ["draft", "preApproval", "spike"].flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
-  // An angle whose every config entry is `enabled: false` stays undispatched. The match is case-insensitive, like `same`.
+  // An angle whose every config entry is `enabled: false` stays undispatched, except `threat-model` (ADR 0195) and an open act item. The match is case-insensitive, like `same`.
   const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` and `adversarial` are no reviewers.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
@@ -790,7 +790,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;
-    (typeof prompt === "string" && prompt.trim().length > 0 && (!isDisabled(base) || actAngles.has(base.toLowerCase())) ? added : skipped).push(base);
+    (typeof prompt === "string" && prompt.trim().length > 0 && (!isDisabled(base) || same(base, "threat-model") || actAngles.has(base.toLowerCase())) ? added : skipped).push(base);
   }
   return { angles: [...resolvedAngles, ...added], added, skipped };
 }

@@ -54,7 +54,7 @@ export const MERGE_CLASS = Object.freeze({ DRAIN: "drain", ESCALATED: "escalated
 
 /**
  * Classify the merge. An `escalate`/`block` size outcome, a T1-touching diff,
- * or an explicit stable-release merge is ESCALATED — a standing authorization
+ * or a stable-release merge (detected or flagged) is ESCALATED — a standing authorization
  * never satisfies it; it needs a fresh per-merge operator approval. Everything
  * else is a normal DRAIN merge.
  */
@@ -467,7 +467,7 @@ export function evaluateMergePreconditions({
     failures.push({ precondition: "human_approver", reason: "--human-approved-by must be a real GitHub login (not empty, a boolean, or free text)" });
   }
 
-  if (mergeable !== "MERGEABLE" || (typeof mergeStateStatus === "string" && ["DIRTY", "BEHIND", "UNKNOWN"].includes(mergeStateStatus.toUpperCase()))) {
+  if (mergeable !== "MERGEABLE" || (typeof mergeStateStatus === "string" && ["DIRTY", "UNKNOWN"].includes(mergeStateStatus.toUpperCase()))) {
     failures.push({ precondition: "mergeable", reason: `PR is not conflict-free with base (mergeable=${mergeable ?? "unknown"}, mergeStateStatus=${mergeStateStatus ?? "unknown"}); expected mergeable=MERGEABLE` });
   }
 

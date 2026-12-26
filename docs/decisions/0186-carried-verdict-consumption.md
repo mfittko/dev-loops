@@ -6,6 +6,8 @@ Accepted — 2026-10-28 ([PR 2838](https://github.com/mfittko/dev-loops/pull/283
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md).
 
+Amended by [4501](./4501-merge-without-ci-by-config.md): the CI precondition for a base with `merge.requireCi: false`.
+
 ## Context
 
 ADR 0156 shipped the classifier `computeBaseMergeCarry` and the evidence record for a base-only merge. It left consumption to a follow-up slice. Until gate evidence and `merge-pr` read a carry, a base-only merge still dispatches a full gate round on the new head ([issue 2752](https://github.com/mfittko/dev-loops/issues/2752), slice 2, PR 2838). A consumer that trusts a carry without a durable record and a fresh recomputation would accept stale or forged evidence. Record 0156 stays unedited.

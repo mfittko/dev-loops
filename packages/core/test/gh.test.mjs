@@ -103,6 +103,27 @@ describe("gh.mjs (#1695 shared gh CLI helper extraction)", () => {
       assert.deepEqual(calls[0].env, { GH_TOKEN: "t" });
     });
 
+    test("sends an array of flat objects as nested --raw-field arguments in list and key order", async () => {
+      const calls = [];
+      const captureRunChild = async (_cmd, args) => {
+        calls.push(args);
+        return { code: 0, stdout: '{"data":{}}', stderr: "" };
+      };
+      await ghGraphql("query{x}", {
+        options: [{ name: "A", description: "" }, { name: "@b", description: "true" }],
+        id: "F_1",
+      }, {}, captureRunChild);
+      assert.deepEqual(calls[0], [
+        "api", "graphql",
+        "--field", "query=query{x}",
+        "--raw-field", "options[][name]=A",
+        "--raw-field", "options[][description]=",
+        "--raw-field", "options[][name]=@b",
+        "--raw-field", "options[][description]=true",
+        "--field", "id=F_1",
+      ]);
+    });
+
     test("throws 'gh api graphql failed' with GH_API_ERROR on non-zero exit", async () => {
       const runChild = stubRunChild({ code: 1, stdout: "", stderr: "auth error" });
       await assert.rejects(
