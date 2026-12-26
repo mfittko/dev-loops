@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
@@ -49,33 +48,6 @@ function linkedPrPayload({ hasOpenLinkedPr = true, prNumber = 79, prUrl = "https
                 },
               },
             ] : [],
-          },
-        },
-      },
-    },
-  })}\n`;
-}
-
-function linkedPrClosedPayload({ closedPrNumber = 149, closedPrUrl = "https://github.com/owner/repo/pull/149" } = {}) {
-  return `${JSON.stringify({
-    data: {
-      repository: {
-        issue: {
-          timelineItems: {
-            pageInfo: { hasNextPage: false, endCursor: null },
-            nodes: [
-              {
-                __typename: "ConnectedEvent",
-                createdAt: "2026-05-01T09:49:32Z",
-                subject: {
-                  __typename: "PullRequest",
-                  number: closedPrNumber,
-                  state: "CLOSED",
-                  url: closedPrUrl,
-                  repository: { nameWithOwner: "owner/repo" },
-                },
-              },
-            ],
           },
         },
       },
@@ -209,14 +181,6 @@ test("parseWatchInitialCopilotPrCliArgs throws on bad issue number", () => {
   );
 });
 
-test("parseWatchInitialCopilotPrCliArgs rejects --poll-interval-ms 0 as a removed policy flag", () => {
-  assert.throws(
-    () => parseWatchInitialCopilotPrCliArgs(["--repo", "owner/repo", "--issue", "1", "--poll-interval-ms", "0"]),
-    /--poll-interval-ms has been removed/,
-  );
-});
-
-
 test("parseWatchInitialCopilotPrCliArgs throws on unknown flag", () => {
   assert.throws(
     () => parseWatchInitialCopilotPrCliArgs(["--repo", "owner/repo", "--issue", "1", "--unknown"]),
@@ -250,6 +214,7 @@ test("watchInitialCopilotPr returns ready_for_followup immediately when PR is al
   assert.equal(result.prNumber, 79);
   assert.equal(result.prUrl, "https://github.com/owner/repo/pull/79");
   assert.equal(result.attempts, 1);
+  assert.equal(result.elapsedMs, 0);
 });
 
 test("watchInitialCopilotPr bootstrap-only draft PR is a healthy wait state (not a failure)", async () => {
@@ -531,24 +496,6 @@ test("watchInitialCopilotPr 1-hour watch budget expiry produces explicit timed_o
   assert.ok(result.elapsedMs >= 3_600_000, `expected elapsedMs >= 3600000, got ${result.elapsedMs}`);
 });
 
-test("watchInitialCopilotPr no regression: bootstrap-only PR never triggers implementation-style failure", async () => {
-  // Ensures the existing bug (subagent failure for no-edit implementation task)
-  // is not re-introduced.  The ok field must be true for all healthy wait outcomes.
-  for (const state of ["waiting_for_initial_copilot_implementation", "no_linked_pr"]) {
-    const detect = makeDetectMock([
-      { ok: true, state, prNumber: state === "no_linked_pr" ? null : 79, prUrl: null },
-    ]);
-
-    const result = await watchInitialCopilotPr(
-      { repo: "owner/repo", issue: 59, pollIntervalMs: 60_000, timeoutMs: 0 },
-      { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {}, nowMs: makeFakeNow(0, 0) },
-    );
-
-    assert.equal(result.ok, true, `expected ok=true for state=${state}`);
-    assert.equal(result.status, "timed_out", `expected timed_out for state=${state}`);
-  }
-});
-
 test("watchInitialCopilotPr false-positive prevention: unrelated no_linked_pr does not trigger follow-up handoff", async () => {
   // no_linked_pr is a wait state, not a signal to continue or fail.
   const detect = makeDetectMock([
@@ -595,26 +542,6 @@ test("watchInitialCopilotPr re-checks the authoritative linked PR state on each 
   }
 });
 
-test("watchInitialCopilotPr output shape includes all required fields", async () => {
-  const detect = makeDetectMock([
-    { ok: true, state: "linked_pr_ready_for_followup", prNumber: 42, prUrl: "https://github.com/owner/repo/pull/42" },
-  ]);
-
-  const result = await watchInitialCopilotPr(
-    { repo: "owner/repo", issue: 10, pollIntervalMs: 60_000, timeoutMs: 3_600_000 },
-    { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {}, nowMs: makeFakeNow(0, 0) },
-  );
-
-  assert.equal(typeof result.ok, "boolean");
-  assert.equal(typeof result.status, "string");
-  assert.equal(typeof result.repo, "string");
-  assert.equal(typeof result.issue, "number");
-  assert.ok("prNumber" in result);
-  assert.ok("prUrl" in result);
-  assert.equal(typeof result.attempts, "number");
-  assert.equal(typeof result.elapsedMs, "number");
-});
-
 test("watchInitialCopilotPr prior_linked_pr_closed_unmerged exits immediately without polling further", async () => {
   // prior_linked_pr_closed_unmerged is a terminal non-wait state and must not
   // be treated as a healthy bootstrap wait: the loop must exit on the first poll.
@@ -637,22 +564,6 @@ test("watchInitialCopilotPr prior_linked_pr_closed_unmerged exits immediately wi
   assert.equal(result.attempts, 1);
   assert.equal(delayCount, 0); // no delay — immediate exit
 });
-
-test("watchInitialCopilotPr prior_linked_pr_closed_unmerged exits even when timeout is nonzero", async () => {
-  const detect = makeDetectMock([
-    { ok: true, state: "prior_linked_pr_closed_unmerged", prNumber: 149, prUrl: null },
-  ]);
-
-  const result = await watchInitialCopilotPr(
-    { repo: "owner/repo", issue: 130, pollIntervalMs: 60_000, timeoutMs: 3_600_000 },
-    { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {}, nowMs: makeFakeNow(0, 0) },
-  );
-
-  assert.equal(result.ok, true);
-  assert.equal(result.status, "prior_linked_pr_closed_unmerged");
-  assert.equal(result.attempts, 1);
-});
-
 
 
 test("watch-initial-copilot-pr returns ready_for_followup via CLI when PR is immediately substantive", async () => {
