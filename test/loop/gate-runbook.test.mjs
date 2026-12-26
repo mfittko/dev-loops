@@ -165,7 +165,8 @@ test("AC1: the review route skips the lifecycle steps and omits the CI, spec and
 test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write with --inline-reason and verifiedItems", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
   const write = commandOf("write-findings-log", (s) => s.includes("inline_single_agent")).span;
-  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  for (const flag of ["--verdict clean", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  assert.doesNotMatch(step, /\$VERDICT|`VERDICT`/);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
   assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
   assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "$F/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
@@ -443,12 +444,12 @@ test("the second-model wrapper runs once per round, only in the draft_gate secti
   const at = (text) => runbook.indexOf(text);
   // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
   assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
-  assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery` command; name an exit 2 `error` in the result\./);
+  assert.match(runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order")), /No outcome, exit 2 included, stops the round or runs a `recovery`\./);
   // A review past 180 s is backgrounded on Claude Code: join its result file before the judge work order.
   const join = runbook.slice(at("\n10b. Second model"), at("\n11. Judge work order"));
   assert.ok(join.includes('--artifact "$T/gate-judge/$SLUG/pr-$N/second-model-$H.json" --after "$F/ledger.json" --timeout 540'));
   assert.match(join, /`all_done` or `timeout`: step 11\)\. Never rerun the wrapper\./);
-  assert.match(source,/\nsecondModelError: step 10b, if present\n/);
+  assert.match(source,/\nsecondModelError: step 10b exit 2 `error`\n/);
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {
