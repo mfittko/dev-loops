@@ -441,7 +441,7 @@ pie showData
 
 Type: `stateDiagram-v2`
 
-A `full` fixer order commits and pushes the candidate, and the next gate round judges the fix. `head_moved` is reachable from every in-flight state and always ends in a full gate round. `stopped` has no inbound edge in the table. `interpretFixLoopState` enters it directly when the snapshot carries the operator stop flag, ahead of every other check. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
+A `full` fixer order commits and pushes the candidate, and the next gate round judges the fix, except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`. `head_moved` is reachable from every in-flight state and always ends in a full gate round. `stopped` has no inbound edge in the table. `interpretFixLoopState` enters it directly when the snapshot carries the operator stop flag, ahead of every other check. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
 
 ```mermaid
 stateDiagram-v2
