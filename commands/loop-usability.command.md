@@ -8,7 +8,7 @@ Invoke the `usability` skill with `$ARGUMENTS`. Parse the argument list before a
    - The first token is the target. An integer or a PR URL is a PR number. Any other token is a branch name.
    - `--flow <name>` is required. `--personas <N>` is optional and `N` is a positive integer.
    - If the target or `--flow` is missing, print `Error: usage is <pr|branch> --flow <name> [--personas N].` and stop without mutating anything.
-   - Any other flag produces `Error: unrecognized flag '<flag>'.` and stops.
+   - Any other flag produces `Error: unrecognized flag '<flag>'.` and stops. Any extra word that is not a flag produces `Error: unexpected word '<word>'. Put a flow name with spaces in quotes.` and stops.
 
 2. **Route to the `usability` skill** with the parsed target, flow and persona count. The skill owns the whole study.
 

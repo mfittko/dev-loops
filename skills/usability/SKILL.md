@@ -19,7 +19,7 @@ Write each task of the `--flow` flow as a goal that a new user would have. A goa
 
 `node <dev-loops-package-root>/cli/index.mjs loop usability-report brief --repo-root <checkout> --flow <name> --goal <text> [--goal <text>] [--personas <n>] [--stub <text>]`
 
-Pass `--stub` once for each service that the target app replaces with a stub. The output names the `runDir`, one `briefPath` and `reportPath` per persona, and `personasNotRun`.
+Pass `--stub` once for each service that the target app replaces with a stub. For a flow that uses the camera or the microphone, also pass `--stub getUserMedia`. The output names the `runDir`, one `briefPath` and `reportPath` per persona, and `personasNotRun`.
 
 ## 3. Testers
 
@@ -33,7 +33,7 @@ The tester input is the content of its `briefPath`, followed by these run facts 
 - If the candidate or the baseline cannot be provisioned, stop the study and report the recovery. Never fill in ratings for a build that did not run.
 - For the action `fresh profile`, the profile directory is `<worktreePath>/tmp/usability-profile`, with `worktreePath` from the provision result.
 - Put each `axeSkipReason` that `close()` returns into `environmentNotes`.
-- Drive with `openUsabilityTester`, imported from the driver path that the tester input names into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass.
+- Drive with `openUsabilityTester`, imported from the driver path that the tester input names into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass. When `getUserMedia` is a declared stub, pass `stubMedia: true`. Keep one driver process open for the whole pass of a build and give it one step at a time, so that you can read each screenshot before the next step. Opening the driver again counts as the action `relaunch`.
 - For the action `new tab`, open a tab with `page.context().newPage()`, load the URL and call `capture(name, tab)`.
 
 When a tester ends before it removed a build, run the same teardown command for each of its provision result files whose build is still up, before another tester starts. Give a replacement tester new `--out` file names, for example `<persona>-candidate-2.json`.
