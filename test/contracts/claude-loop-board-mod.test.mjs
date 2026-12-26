@@ -8,8 +8,9 @@ import { newToasts, register, renderBoard } from "../../.claude/hooks/loop-board
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 
 const hooksDir = path.resolve(fileURLToPath(new URL("../../.claude/hooks/", import.meta.url)));
-const ROOT = "/work/repo";
-const REMEDY = `run dev-loops-run --repo-root ${ROOT} cli/index.mjs loop board --json in a terminal to see the failure`;
+const ROOT = "/work/my repo";
+const PLUGIN = "/plug";
+const REMEDY = `run node "${PLUGIN}/bin/dev-loops-run" --repo-root "${ROOT}" cli/index.mjs loop board --json in a terminal to see the failure`;
 
 const unit = (pr, headSha = "aaaaaaa") => ({
   pr,
@@ -53,21 +54,21 @@ test("renderBoard strips terminal control characters from board text", () => {
 });
 
 test("renderBoard renders a plain message for a rejected, failed, ok:false or unreadable call", () => {
-  assert.deepEqual(renderBoard({ rejected: "spawn node ENOENT" }, ROOT), ["loop board failed: spawn node ENOENT", REMEDY]);
-  assert.deepEqual(renderBoard({ exitCode: 2, stdout: "", stderr: "bad flag\nusage" }, ROOT), ["loop board failed: exit 2: bad flag", REMEDY]);
-  assert.deepEqual(renderBoard(ran({ ok: false, error: "no origin" }), ROOT), ["loop board failed: no origin", REMEDY]);
-  assert.deepEqual(renderBoard({ exitCode: 0, stdout: "not json", stderr: "" }, ROOT), ["loop board failed: unreadable output", REMEDY]);
-  assert.deepEqual(renderBoard(ran({ ok: true }), ROOT), ["loop board failed: unreadable output", REMEDY]);
+  assert.deepEqual(renderBoard({ rejected: "spawn node ENOENT" }, ROOT, PLUGIN), ["loop board failed: spawn node ENOENT", REMEDY]);
+  assert.deepEqual(renderBoard({ exitCode: 2, stdout: "", stderr: "bad flag\nusage" }, ROOT, PLUGIN), ["loop board failed: exit 2: bad flag", REMEDY]);
+  assert.deepEqual(renderBoard(ran({ ok: false, error: "no origin" }), ROOT, PLUGIN), ["loop board failed: no origin", REMEDY]);
+  assert.deepEqual(renderBoard({ exitCode: 0, stdout: "not json", stderr: "" }, ROOT, PLUGIN), ["loop board failed: unreadable output", REMEDY]);
+  assert.deepEqual(renderBoard(ran({ ok: true }), ROOT, PLUGIN), ["loop board failed: unreadable output", REMEDY]);
 });
 
 test("renderBoard shows the error of the first {ok:false} stderr line on a non-zero exit", () => {
   const stderr = `warning: slow\n${formatCliError(new Error("no origin remote"))}\n`;
-  assert.deepEqual(renderBoard({ exitCode: 1, stdout: "", stderr }, ROOT), ["loop board failed: exit 1: no origin remote", REMEDY]);
+  assert.deepEqual(renderBoard({ exitCode: 1, stdout: "", stderr }, ROOT, PLUGIN), ["loop board failed: exit 1: no origin remote", REMEDY]);
 });
 
 test("renderBoard reports a null unit or operator action as unreadable output", () => {
   for (const board of [boardOf([null]), boardOf([], [null])]) {
-    assert.deepEqual(renderBoard(ran(board), ROOT), ["loop board failed: unreadable output", REMEDY]);
+    assert.deepEqual(renderBoard(ran(board), ROOT, PLUGIN), ["loop board failed: unreadable output", REMEDY]);
   }
 });
 
@@ -220,6 +221,20 @@ test("a rejected ui.open keeps the old timer", async () => {
   };
   await assert.rejects(mod.run(), /no pane/);
   assert.deepEqual(session.timers.map((timer) => timer.cancelled), [false]);
+});
+
+test("/loop-board off during a pending ui.open creates no timer and starts no refresh", async () => {
+  const session = stubSession(async () => ran(boardOf([])));
+  let open;
+  session.$.ui.open = () => new Promise((resolve) => (open = resolve));
+  const mod = await load(session);
+  const start = mod.run();
+  await mod.run("off");
+  open();
+  await start;
+  assert.equal(names(session.calls, "clock.every").length, 0);
+  assert.equal(names(session.calls, "process.run").length, 0);
+  assert.deepEqual(mod.paneLines(), STOPPED);
 });
 
 test("overlapping /loop-board runs leave one live timer", async () => {
