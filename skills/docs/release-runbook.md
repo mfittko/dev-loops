@@ -195,6 +195,14 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   **never** `latest`, so a release candidate is opt-in (`npm install dev-loops@rc`)
   and cannot become the default `npm install dev-loops`.
 
+  The publish job runs in the GitHub environment `npm`, whose tag rule allows
+  only `v*` tags. A run from a branch does not reach npm. On npm, both packages
+  (`dev-loops` and `@dev-loops/core`) need a trusted publisher with these values:
+  repository `mfittko/dev-loops`, workflow `npm-publish.yml`, environment `npm`,
+  allowed action `npm publish`. npm requires a new trusted publisher to complete
+  a publish within 2 days (https://docs.npmjs.com/trusted-publishers), so the
+  operator creates it at most 2 days before the next release or prerelease.
+
 ## Failure modes
 
 - <!-- rule: RELEASE-CANCEL-PUBLISH-FIRST -->
@@ -210,6 +218,10 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   ```
 
   Here `<sha>` is the squash commit of the fix PR on `main`, taken from its merge report or `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <fix-pr> --json mergeCommit`.
+- npm refuses the publish: the operator creates the trusted publisher of the
+  refused package again with the exact values under
+  [What happens automatically](#what-happens-automatically), then runs the failed
+  job again. `npm-publish.yml` skips a version that is already on npm.
 - Tag not on `main`: the release workflow fails the on-main guard — re-tag the
   squash commit on `main`.
 - Missing CHANGELOG section: the extraction step exits non-zero and no Release is
