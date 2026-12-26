@@ -13,13 +13,13 @@
  * - Does NOT install dependencies (`ensure-worktree.mjs` installs the dependencies).
  *
  * Also (unconditionally, independent of .devloops): links the workspace
- * package node_modules/@dev-loops/core -> ../../packages/core (relative,
- * pointing at the WORKTREE's own packages/core). Without a dependency install in a
- * fresh worktree there is no node_modules at all, so scripts/**'s
- * `@dev-loops/core` imports resolve UP-TREE to the nearest ancestor
- * node_modules (the main checkout's) — silently testing main's core instead
- * of the branch's. Stale/broken links are replaced; a real file/dir
- * already occupying the slot is left alone (dest-conflict, never clobbered).
+ * packages node_modules/@dev-loops/{core,gh-wire} -> ../../packages/{core,gh-wire}
+ * (relative, pointing at the WORKTREE's own packages). Without a dependency install in a
+ * fresh worktree there is no node_modules at all, so `@dev-loops/*` imports
+ * resolve UP-TREE to the nearest ancestor node_modules (the main checkout's) —
+ * silently testing main's packages instead of the branch's. Stale/broken links are
+ * replaced; a real file/dir already occupying the slot is left alone
+ * (dest-conflict, never clobbered).
  *
  * In a dev-loops checkout (package.json names `dev-loops`, `agents/` exists) it also
  * renders the Pi-valid `.pi/agents` set from that checkout's own `agents/` (action
@@ -199,24 +199,24 @@ async function provisionLink(src, dest, logWarn) {
 }
 
 /**
- * Ensure node_modules/@dev-loops/core -> ../../packages/core (relative) in the
- * worktree, pointing at the worktree's OWN packages/core — never the main
+ * Ensure node_modules/@dev-loops/<name> -> ../../packages/<name> (relative) in the
+ * worktree, pointing at the worktree's OWN package — never the main
  * checkout's. Idempotent: a correct link is a no-op; a stale/broken
  * link is replaced; a real file/dir at the dest is a dest-conflict skip
  * (never clobbered). node_modules is gitignored repo-wide, so this link is
  * always untracked.
  */
-async function ensureCoreWorkspaceLink(worktreePath, logWarn) {
-  const corePkgDir = path.join(worktreePath, "packages", "core");
+async function ensureWorkspaceLink(worktreePath, name, logWarn) {
+  const pkgDir = path.join(worktreePath, "packages", name);
   const scopeDir = path.join(worktreePath, "node_modules", "@dev-loops");
-  const linkPath = path.join(scopeDir, "core");
+  const linkPath = path.join(scopeDir, name);
 
-  if (!(await pathExists(corePkgDir))) {
-    logWarn(`workspace self-link source missing, skipping: ${corePkgDir}`);
-    return { mode: "skip", reason: "source-missing", src: corePkgDir, dest: linkPath };
+  if (!(await pathExists(pkgDir))) {
+    logWarn(`workspace self-link source missing, skipping: ${pkgDir}`);
+    return { mode: "skip", reason: "source-missing", src: pkgDir, dest: linkPath };
   }
 
-  const relTarget = path.relative(scopeDir, corePkgDir);
+  const relTarget = path.relative(scopeDir, pkgDir);
   const existing = await fsp.readlink(linkPath).catch(() => null);
   if (existing !== null) {
     // Only the exact RELATIVE target is idempotent. An absolute (or otherwise
@@ -224,17 +224,17 @@ async function ensureCoreWorkspaceLink(worktreePath, logWarn) {
     // normalized to the relative form — absolute links break when the
     // worktree moves under tmp/.
     if (existing === relTarget) {
-      return { mode: "skip", reason: "exists", src: corePkgDir, dest: linkPath };
+      return { mode: "skip", reason: "exists", src: pkgDir, dest: linkPath };
     }
     await fsp.rm(linkPath, { force: true }); // stale/absolute/broken — replace below
   } else if (await pathExists(linkPath)) {
     logWarn(`workspace self-link dest conflict (not a symlink), skipping: ${linkPath}`);
-    return { mode: "skip", reason: "dest-conflict", src: corePkgDir, dest: linkPath };
+    return { mode: "skip", reason: "dest-conflict", src: pkgDir, dest: linkPath };
   }
 
   await fsp.mkdir(scopeDir, { recursive: true });
   await fsp.symlink(relTarget, linkPath);
-  return { mode: "link", src: corePkgDir, dest: linkPath };
+  return { mode: "link", src: pkgDir, dest: linkPath };
 }
 
 export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig = loadDevLoopConfig } = {}) {
@@ -308,19 +308,22 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
   // Unconditional (not driven by .devloops, still applies under a fail-closed
   // empty config) — the worktree's own package resolution is a structural
   // need, not an opt-in copy/link entry.
-  try {
-    const selfLink = await ensureCoreWorkspaceLink(dst, logWarn);
-    actions.push({ entry: "node_modules/@dev-loops/core", ...selfLink });
-  } catch (err) {
-    const msg = (err && err.message) ? err.message : String(err);
-    logWarn(`workspace self-link failed, skipping: ${msg}`);
-    actions.push({
-      entry: "node_modules/@dev-loops/core",
-      mode: "skip",
-      reason: `link-failed: ${msg}`,
-      src: path.join(dst, "packages", "core"),
-      dest: path.join(dst, "node_modules", "@dev-loops", "core"),
-    });
+  for (const name of ["core", "gh-wire"]) {
+    const entry = `node_modules/@dev-loops/${name}`;
+    try {
+      const selfLink = await ensureWorkspaceLink(dst, name, logWarn);
+      actions.push({ entry, ...selfLink });
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err);
+      logWarn(`workspace self-link failed, skipping: ${msg}`);
+      actions.push({
+        entry,
+        mode: "skip",
+        reason: `link-failed: ${msg}`,
+        src: path.join(dst, "packages", name),
+        dest: path.join(dst, entry),
+      });
+    }
   }
 
   // `.pi/agents` is untracked; render the Pi-valid agent set from the worktree's own

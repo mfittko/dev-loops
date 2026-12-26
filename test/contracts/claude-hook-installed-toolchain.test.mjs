@@ -3,14 +3,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { test } from "bun:test";
-import { initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
+import { afterAll, test } from "bun:test";
+import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 const source = path.resolve(import.meta.dirname, "../..");
 const ready = "scripts/loop/pre-pr-ready-gate.mjs";
 const merge = "scripts/github/detect-checkpoint-evidence.mjs";
 const human = "scripts/loop/resolve-human-merge-only.mjs";
+
+// Built once: an install holds gh-wire as built JavaScript, and Node strips no types under node_modules.
+let ghWire;
+function ghWireDist() {
+  if (!ghWire) {
+    ghWire = { root: fs.mkdtempSync(path.join(os.tmpdir(), "hook-gh-wire-")) };
+    ghWire.dist = buildGhWireDist(ghWire.root);
+  }
+  return ghWire.dist;
+}
+afterAll(() => ghWire && fs.rmSync(ghWire.root, { recursive: true, force: true }));
 
 async function installedFixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hook-installed-")));
@@ -25,6 +36,7 @@ async function installedFixture() {
   }
   fs.mkdirSync(path.join(pkg, "node_modules/@dev-loops"), { recursive: true });
   fs.symlinkSync(path.join(pkg, "packages/core"), path.join(pkg, "node_modules/@dev-loops/core"));
+  fs.cpSync(ghWireDist(), path.join(pkg, "node_modules/@dev-loops/gh-wire"), { recursive: true });
   for (const dep of ["yaml", "zod"]) fs.cpSync(fs.realpathSync(path.join(source, "node_modules", dep)), path.join(pkg, "node_modules", dep), { recursive: true });
   for (const tool of ["node", "git"]) {
     const result = spawnSync("which", [tool], { encoding: "utf8" });
