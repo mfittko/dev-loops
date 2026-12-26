@@ -16,11 +16,5 @@
     "copilot",
     "claude-code",
     "plugin"
-  ],
-  "settings": {
-    "subagentStatusLine": {
-      "type": "command",
-      "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/dev-loops-agent-row\""
-    }
-  }
+  ]
 }

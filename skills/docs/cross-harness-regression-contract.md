@@ -180,7 +180,7 @@ The preflight refuses with `unsupported_child_tools` when the selected file list
 ## Recorded Claude-only additive surfaces
 
 - Loop board mod (`.claude/hooks/loop-board.mjs`, declared under `modules` in `.claude/hooks/hooks.json`): a Claude Code pane and toasts behind the `loop-board` slash command. Claude-only and additive. It projects the output of the harness-agnostic `loop board` command and changes no Pi behavior. Pi has no equivalent UI.
-- Agent rows (`.claude/bin/dev-loops-agent-row`, set as `settings.subagentStatusLine` in `.claude/.claude-plugin/plugin.json`) and the unit in the Claude coordinator and fixer dispatch descriptions: Claude-only and additive. The Pi and Codex dispatch payloads keep their bytes.
+- Agent rows (the `AgentRow` render hook in `.claude/hooks/loop-board.mjs`, active in every session that loads the plugin) and the unit in the Claude coordinator and fixer dispatch descriptions: Claude-only and additive. The Pi and Codex dispatch payloads keep their bytes.
 
 ## Non-goals
 
