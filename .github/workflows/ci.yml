@@ -21,6 +21,7 @@ jobs:
       inspect_run_viewer: ${{ steps.smoke-scope.outputs.inspect_run_viewer }}
       presentations: ${{ steps.smoke-scope.outputs.presentations }}
       articles: ${{ steps.smoke-scope.outputs.articles }}
+      gh_wire: ${{ steps.smoke-scope.outputs.gh_wire }}
       timing_input: ${{ steps.timings.outputs.timing_input }}
 
     steps:
@@ -50,7 +51,7 @@ jobs:
 
       # Browser smoke triggers. A change to a rendered HTML artifact must run its
       # fit/render smoke so the UI-e2e gate has a satisfiable CI signal.
-      # No usable diff base → force all three (fail-safe).
+      # No usable diff base → force every conditional job (fail-safe).
       - name: Determine which browser smokes are required
         id: smoke-scope
         env:
@@ -62,11 +63,12 @@ jobs:
               echo 'inspect_run_viewer=true'
               echo 'presentations=true'
               echo 'articles=true'
+              echo 'gh_wire=true'
             } >> "$GITHUB_OUTPUT"
-            echo "No usable diff base detected; forcing viewer, deck and article smoke."
+            echo "No usable diff base detected; forcing viewer, deck and article smoke and the gh-wire job."
             exit 0
           fi
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
+          git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
           GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/inspect-run-viewer-ci-changes.mjs .inspect-run-viewer-changed-files.txt
           GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mjs .inspect-run-viewer-changed-files.txt
 
@@ -213,8 +215,35 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  gh-wire:
+    needs:
+      - changes
+    if: needs.changes.outputs.gh_wire == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run gh-wire package tests
+        run: bun run test:gh-wire
+
   verify:
-    needs: [changes, verify-suite, viewer-smoke, deck-smoke, article-smoke]
+    needs: [changes, verify-suite, viewer-smoke, deck-smoke, article-smoke, gh-wire]
     if: always()
     runs-on: ubuntu-latest
 
@@ -226,6 +255,7 @@ jobs:
           [ "${{ needs.viewer-smoke.result }}" = "success" ] || [ "${{ needs.viewer-smoke.result }}" = "skipped" ] || exit 1
           [ "${{ needs.deck-smoke.result }}" = "success" ] || [ "${{ needs.deck-smoke.result }}" = "skipped" ] || exit 1
           [ "${{ needs.article-smoke.result }}" = "success" ] || [ "${{ needs.article-smoke.result }}" = "skipped" ] || exit 1
+          [ "${{ needs.gh-wire.result }}" = "success" ] || [ "${{ needs.gh-wire.result }}" = "skipped" ] || exit 1
 
   publish-timings:
     needs: [changes, verify]
