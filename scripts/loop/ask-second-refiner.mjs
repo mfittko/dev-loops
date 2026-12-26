@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * One tool-less call of the refiner model on pi for the open technical questions of an auto grill
- * (GRILL-SECOND-REFINER, docs/decisions/4450-second-refiner-call.md).
+ * One tool-less call of the refiner model on pi for challenge mode of the grill: the design
+ * decisions and open technical questions of an issue
+ * (GRILL-SECOND-REFINER, docs/decisions/4450-second-refiner-call.md, docs/decisions/4508-challenge-mode.md).
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
