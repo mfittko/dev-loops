@@ -555,6 +555,7 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
     const { env, ghLogPath } = await writeGhStub(tempDir, [
       { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
+      { stdout: `${JSON.stringify({ labels: [] })}\n` },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
     const result = await runNode([
@@ -568,13 +569,41 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
     ], { env });
     assert.equal(result.code, 0, result.stderr);
     const ghCalls = await readGhCalls(ghLogPath);
-    assert.equal(ghCalls.length, 3);
+    assert.equal(ghCalls.length, 4);
     // --issue is consumed by the wrapper, never forwarded to gh.
     assert.equal(ghCalls.every((call) => call.includes("--issue") === false), true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+for (const [title, labelRead, forwarded, warned] of [
+  ["forwards --label gate:adversarial when the issue carries it", { stdout: `${JSON.stringify({ labels: [{ name: "gate:adversarial" }] })}\n` }, true, false],
+  ["forwards no label when the issue does not carry gate:adversarial", { stdout: `${JSON.stringify({ labels: [{ name: "gate:full" }] })}\n` }, false, false],
+  ["warns and forwards no label when the label read fails", { stderr: "boom\n", code: 1 }, false, true],
+  ["warns and forwards no label when the label read exits 0 with no JSON", { stdout: "not json\n" }, false, true],
+]) {
+  test(`create-pr --issue <n> ${title}`, async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-label-"));
+    try {
+      const { env, ghLogPath } = await writeGhStub(tempDir, [
+        { stdout: issueViewPayload() },
+        { stdout: graphqlNoLinkedPrPayload() },
+        labelRead,
+        { stdout: "https://github.com/owner/repo/pull/1\n" },
+      ]);
+      const result = await runNode(["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--issue", "123", "--body", conformantBody("Closes #123")], { env });
+      assert.equal(result.code, 0, result.stderr);
+      const create = (await readGhCalls(ghLogPath)).at(-1);
+      assert.equal(create.includes("create"), true);
+      assert.equal(create.join(" ").includes("--label gate:adversarial"), forwarded);
+      assert.equal(create.includes("--label"), forwarded);
+      assert.equal(/\[create-pr\] warning: could not read the labels of issue 123 .*creating the PR without gate:adversarial/.test(result.stderr), warned);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("create-pr --issue <n> refuses a missing closing reference before invoking gh (#1626)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-missing-"));
@@ -2117,11 +2146,13 @@ test("create-pr skips the LOCAL-COMMENT-DISCIPLINE preflight (only) when --base 
 // An issue body without an AC/DoD matrix renders no checklists, so the PR body also lacks them.
 const NO_MATRIX_ISSUE_BODY = "No matrix here.\n";
 const bodyWarningStub = (issueBody) => [{ stdout: issueViewPayload(issueBody) },{ stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];
+// `--issue` adds one label read of the issue before the create.
+const withLabelRead = (stubs) => stubs.toSpliced(-1, 0, { stdout: `${JSON.stringify({ labels: [] })}\n` });
 
 test("create-pr warns at create when a tracker-backed body omits the spec sections, with the same validate-pr-body-spec codes, and still creates the PR", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-fail-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub(NO_MATRIX_ISSUE_BODY));
+    const { env, ghLogPath } = await writeGhStub(tempDir, withLabelRead(bodyWarningStub(NO_MATRIX_ISSUE_BODY)));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2140,7 +2171,7 @@ test("create-pr warns at create when a tracker-backed body omits the spec sectio
     assert.match(result.stderr, /missing_definition_of_done/);
     assert.match(result.stderr, /missing_explicit_non_goals/);
     assert.match(result.stderr, /Recovery: run `dev-loops-run --repo-root <checkout> cli\/index\.mjs pr edit --repo <owner\/name> --pr <n> --body-file <file>`/);
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "issue", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2178,7 +2209,7 @@ test("create-pr prints the changelog, comment-discipline and PR-body warnings in
     await initSizeBudgetFixtureRepo(tempDir, {
       headFiles: [{ path: "scripts/sample.mjs", content: "// see #2171 for context\nexport const x = 1;\n" }],
     });
-    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
+    const { env, ghLogPath } = await writeGhStub(tempDir, withLabelRead(bodyWarningStub()));
     const result = await runNode([
       "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
       "--title", "chore: x", "--issue", "77", "--body", "Closes #77",
@@ -2187,7 +2218,7 @@ test("create-pr prints the changelog, comment-discipline and PR-body warnings in
     assert.match(result.stderr, CHANGELOG_WARNING);
     assert.match(result.stderr, /\[create-pr\] warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
     assert.match(result.stderr, /\[create-pr\] warning: tracker-backed PR body fails the PR-description contract/);
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "issue", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2290,11 +2321,11 @@ test("create-pr admits a conformant body passed via the inline --body=<text> for
 test("create-pr admits a conformant tracker-backed body through create unchanged", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-pass-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
+    const { env, ghLogPath } = await writeGhStub(tempDir, withLabelRead([
       { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
-    ]);
+    ]));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2306,8 +2337,8 @@ test("create-pr admits a conformant tracker-backed body through create unchanged
     ], { env });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/1\n");
-    // Read the issue, passed the spec check, ran the linked-PR probe, then created.
-    assert.equal((await readGhCalls(ghLogPath)).length, 3);
+    // Read the issue, passed the spec check, ran the linked-PR probe, read the labels, then created.
+    assert.equal((await readGhCalls(ghLogPath)).length, 4);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

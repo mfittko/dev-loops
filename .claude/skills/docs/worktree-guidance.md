@@ -93,7 +93,7 @@ and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branc
 commits of its own, a branch whose same-named remote branch has commits the base lacks,
 or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
 is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
-a hard error. When a `bun.lock` exists, a newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
+a hard error. When a `bun.lock` or `pnpm-lock.yaml` exists, a newly created worktree first runs a frozen install inside it (`WORKTREE-DEPS-ISOLATED`) and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of the lockfile (`bun.lock`, else `pnpm-lock.yaml`), the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
 (`{ ok, installed, refreshed, skipped, defaultBranches?, reason? }`),
@@ -137,7 +137,7 @@ worktree:
   — provisioning never aborts init. Idempotent on worktree reuse.
 - **Opt-in:** empty/absent by default; no baked-in file list.
 - In a dev-loops checkout (`package.json` name `dev-loops` plus `agents/`), provisioning also renders `.pi/agents` from the worktree's own `agents/` and reports a `mode: "render"` action that the summary does not count. It skips the render, with a `mode: "skip"` action, when the branch still tracks `.pi/agents` (decision record 0173).
-- **Not for `node_modules`:** `ensure-worktree` installs them via `bun install --frozen-lockfile --ignore-scripts` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
+- **Not for `node_modules`:** `ensure-worktree` installs them from `bun.lock` or `pnpm-lock.yaml` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
 
 Run manually with:
 
@@ -363,8 +363,10 @@ branch's commits.
 <!-- rule: WORKTREE-DEPS-ISOLATED -->
 `WORKTREE-DEPS-ISOLATED`: A worktree's dependencies MUST NOT be assumed present
 or valid from the main checkout's `node_modules`; run the repository-pinned
-Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts` inside the worktree whenever
-it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). The install passes `--ignore-scripts`, so this install runs no lifecycle script of PR content on the operator's machine. If the frozen install reports manifest/`bun.lock` drift,
+frozen install inside the worktree whenever it needs dependencies. With a `bun.lock` that is the
+Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts`. With a `pnpm-lock.yaml` and no
+`bun.lock` it is `CI=true COREPACK_ENV_FILE=0 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile`,
+plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its own. `ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`. The install passes `--ignore-scripts` (and for pnpm `--ignore-pnpmfile`), so this install runs no lifecycle script or `.pnpmfile.cjs` of PR content on the operator's machine. A repository that needs its `.pnpmfile.cjs` or a workspace build has a manual step: the lane runs it in the worktree after `ensure-worktree`. If the frozen install reports manifest/lockfile drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
 `scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
 resolve to that checkout's own `packages/core` (walking up from the checkout root like
@@ -481,5 +483,5 @@ exception path that MUST NOT become the normal default for mutating local work.
 
 - No Windows symlink support (a `mode: link` entry assumes POSIX).
 - No default provisioning file list — provisioning is opt-in per repo.
-- Not a `node_modules` mirroring mechanism — deps belong to a frozen Bun install in the worktree.
+- Not a `node_modules` mirroring mechanism — deps belong to a frozen install in the worktree.
 - No expansion of this guidance into a second backlog or planning system.
