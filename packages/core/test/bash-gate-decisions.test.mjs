@@ -78,6 +78,11 @@ const RULE_FIXTURES = [
     reason: "OPS-NO-TIMEOUT-WRAPPER: do not wrap sanctioned dev-loops commands in `timeout N`: it is blocked because the wrapper hides the `dev-loops-run` head from operator allow rules. Run the command bare. Wait/probe tools bound themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout.",
   },
   {
+    id: "OPS-NO-PATTERN-KILL",
+    facts: { ...BASE, command: "pkill -f x" },
+    reason: "OPS-NO-PATTERN-KILL: `killall` and `pkill` (except `pkill -P <literal pid>`) select processes by name or pattern, which also stops the runs of other sessions on this machine. Stop only a process you started: stop a background task by its id, or list candidates with `pgrep -fl <pattern>`, confirm the working directory, then run `kill <pid>`.",
+  },
+  {
     id: "OPERATOR-DECISION-RECORDER",
     facts: { ...BASE, role: "developer", command: "dev-loops-run cli/index.mjs decision record --repo o/n --target pr 5 --kind accept" },
     reason: "OPERATOR-DECISION-RECORDER: `decision record` runs only from the main agent as `dev-loops-run cli/index.mjs decision record ...` from the checkout, the plain prefix the operator's permission prompt matches. A subagent returns the needed decision in its hand-back, and the orchestrator asks the operator and runs the recorder. The `--repo-root` spelling, `node`, `bun`, the `scripts/github/record-operator-decision.mjs` path, `.claude/bin/dev-loops-run`, bare `dev-loops`, quoted or escaped words and extra whitespace are denied. If the command only quotes the recorder as data, rephrase it or move the text into a file.",
@@ -349,9 +354,15 @@ const ORDER_PAIRS = [
   },
   {
     earlier: "OPS-NO-TIMEOUT-WRAPPER",
+    later: "OPS-NO-PATTERN-KILL",
+    command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation && pkill -f x",
+    laterOnly: "pkill -f x",
+  },
+  {
+    earlier: "OPS-NO-PATTERN-KILL",
     later: "OPERATOR-DECISION-RECORDER",
     facts: { ...BASE, role: "developer" },
-    command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation && dev-loops-run cli/index.mjs decision record --kind accept",
+    command: "pkill -f x && dev-loops-run cli/index.mjs decision record --kind accept",
     laterOnly: "dev-loops-run cli/index.mjs decision record --kind accept",
   },
   {
@@ -1253,6 +1264,112 @@ test("a subagent command whose command word is claude or pi is denied, and the m
     "env -S 'echo claude'", "git clean -x -- scripts/claude",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
+});
+
+test("a kill by name or pattern is denied for every role, a kill of a known process is not", () => {
+  for (const command of [
+    'pkill -f "gate resolve-validation"', "killall node", "bash -c 'pkill -f x'", "timeout 5 pkill -f x", 'echo "$(pkill -f x)"',
+    "pkill -TERM bun", "pkill -P 5558 worker", "pkill -P $(pgrep -f x)", "pkill -P $p", "pkill -v -P 5558",
+    "pkill -TERM -P 5558", "(killall)", "env -S 'pkill -f x'", "echo `pkill x`", "PKILL x", "/usr/bin/killall node",
+    "( pkill -f x )", "( pkill -P 5558 worker )", 'pkill -P 5558 ")"',
+  ]) {
+    for (const role of [null, "developer", "gate-coordinator"]) {
+      assert.equal(decideBashGateDeny({ ...BASE, role, command })?.ruleId, "OPS-NO-PATTERN-KILL", `${role}: ${command}`);
+    }
+  }
+  for (const command of [
+    "kill 12345", "kill -TERM 12345 12346", "kill %1", "pkill -P 5558", "(pkill -P 5558)", "( pkill -P 5558 )", "command -v pkill", 'rg -n "pkill" docs',
+    'git commit -m "no pkill"', "cat > docs/x.md <<'EOF'\npkill -f x\nEOF",
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
+});
+
+const HIDDEN = '"x;gh pr ready 5"';
+
+test("a search whose quoted pattern holds a guarded command after a separator is allowed", () => {
+  for (const command of [
+    'git grep -nE "resolveThread|gh pr ready failed" -- .',
+    'cd /x && grep -rn "a|gh pr merge is forbidden" docs',
+    'grep -rn "a;git stash pop" docs',
+    'grep -rn "a;nohup x" docs',
+    'git -C /w grep "a|gh pr ready 5" | head -5 | cut -c1-80 > /dev/null',
+    `grep ${HIDDEN} f 2>&1 | wc -l`,
+    `grep ${HIDDEN} f | cat`,
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: 'rg "a|gh run rerun 1" .' }), null);
+});
+
+test("a real command next to a search, and quoted text that another command runs, stay visible", () => {
+  for (const command of [
+    "grep x f | gh pr ready 5", "grep x f; gh pr ready 5", "grep x f && gh pr merge 5", "grep x f; git stash",
+    "bash -c 'grep x f | gh pr ready 5'", `rg --pre ${HIDDEN} y`, `rg --hostname-bin ${HIDDEN} y`, `rg -nz ${HIDDEN}`, `git grep -O${HIDDEN} y`, `git grep --open-files-in-pager=${HIDDEN} y`,
+    'grep "$(true; gh pr ready 5)" f', `echo ${HIDDEN} | sh`,
+  ]) {
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+});
+
+test("a search whose output can reach a program stays visible to the guards", () => {
+  const search = `grep ${HIDDEN} f`;
+  for (const command of [
+    `${search} | sh`, `${search} | cut -c1- | bash`, `${search} | xargs -I{} sh -c {}`, `${search} | while read l; do $l; done`,
+    `${search} | read l; eval "$l"`, `{ ${search}; } | sh`, `${search} > run.sh`, `${search} | tee run.sh`, `sh <(${search})`,
+    `source <(cd /x; ${search})`, `${search} > >(sh)`, `${search} >>(sh)`, `source =(cd /x; ${search})`, `${search} | rg --pre sh x`,
+    `x=$(cd /x; ${search} | sh)`,
+    `${search} | cat "$(sh)"`, `${search} | cat \`sh\``, `${search} | cat | head "$(sh)"`, `${search} | cat "$(cat | sh)"`,
+  ]) {
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+});
+
+test("a redirect to a digit or `-` file name is a file write, so the search keeps the raw split", () => {
+  for (const redirect of ["> 5", ">> 5", "&> 5", "&>> 5", "> -", ">| 5", "<> 5", ">& run.sh", ">>& 5", ">&| 5", ">&! 5", ">! /dev/null"]) {
+    const command = `grep ${HIDDEN} f ${redirect}; sh 5`;
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const redirect of [">&2", "2>&1", "2>&-", ">/dev/null"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command: `grep ${HIDDEN} f ${redirect}` }), null, redirect);
+  }
+});
+
+test("syntax the tokenizer does not model the way bash does keeps the raw split", () => {
+  for (const command of [
+    "grep a \\\n# '\ngh pr ready 5 # '",
+    "grep $$'\\' f; gh pr ready 5 # '",
+    `grep "\${x%'"'}" f; gh pr ready 5 # '`,
+    "grep x <<EOF\na\\\nEOF\ngrep '\nEOF\ngh pr ready 5 # '",
+    `function f {\ngrep ${HIDDEN} g\n}\neval "$(f)"`,
+    `coproc grep ${HIDDEN} g\nread l <&\${COPROC[0]}; eval "$l"`,
+    `coproc grep ${HIDDEN} g\neval "$(cat <&p)"`,
+    'grep "${ true; gh pr ready 5; }" f',
+    'grep "${| true; gh pr ready 5; }" f',
+    'grep f -e "true;gh pr ready 5"; eval "$_"',
+    "case x in x)#'\ntrue 'a\ngrep b'; gh pr ready 5 #'\nesac",
+    `grep "$(case x in a) echo '" ';; esac)" f; gh pr ready 5 #'`,
+    "a=x; grep $[ #a ] 'x\ngrep ' f; gh pr ready 5 #'",
+    "declare -A a; a[k #'q\ngrep ']=1; gh pr ready 5 #'",
+  ]) {
+    assert.notEqual(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  const recorder = "# note \\\ntrue 'a\ngrep '; node cli/index.mjs decision record x #'";
+  assert.equal(decideBashGateDeny({ ...BASE, command: recorder })?.ruleId, "OPERATOR-DECISION-RECORDER");
+});
+
+test("a detach word in a quoted search pattern is data in a compound command, a real detach is not", () => {
+  for (const command of [
+    'cd /x && grep -rn "a;nohup x" docs', 'grep -rn "a|nohup x" docs | cut -c1-80', 'grep -rn "a&disown" docs; ls',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const command of [
+    "(true; nohup x)", "{ true; nohup x; }", 'echo "$(true; nohup x)"', "if a; then b; nohup x; fi", "for i in a; do b && nohup x; done",
+    "grep x f | nohup sh", "bash -c 'b; nohup x'", 'echo "b;nohup x" | sh', 'grep "$(true; nohup x)" f',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command })?.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS", command);
   }
 });
 

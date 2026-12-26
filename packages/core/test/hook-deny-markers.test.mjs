@@ -18,7 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
 const POLICY_KEYS = [
-  "OPS-NO-INLINE-INTERPRETER", "COPILOT-FOLLOWUP-WAIT-TOOLS", "OPS-NO-TIMEOUT-WRAPPER", "OPERATOR-DECISION-RECORDER",
+  "OPS-NO-INLINE-INTERPRETER", "COPILOT-FOLLOWUP-WAIT-TOOLS", "OPS-NO-TIMEOUT-WRAPPER", "OPS-NO-PATTERN-KILL", "OPERATOR-DECISION-RECORDER",
   "SUBISSUE-NO-ADHOC-BYPASS", "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER", "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
   "ADR-TRIPWIRE-STANDING-WAIVER", "WORKTREE-NO-STASH", "RAW-GH-WRAPPER-ONLY", "OPS-DRAFT-FIRST-PR", "OPERATOR-OWNED-LINE",
   "COORDINATOR-VERIFY-BOUNDARY", "OPS-EDITOR-TOOL-WRITES", "COORDINATOR_DELEGATION_BOUNDARY", "GATE_COORDINATOR_REQUIRED", "JUDGE_READ_BOUNDARY",
@@ -69,6 +69,7 @@ const FIXTURES = {
   "OPS-NO-INLINE-INTERPRETER": () => bash("node -e 'x'"),
   "COPILOT-FOLLOWUP-WAIT-TOOLS": () => bash("nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &"),
   "OPS-NO-TIMEOUT-WRAPPER": () => bash("timeout 30 dev-loops-run cli/index.mjs gate resolve-validation"),
+  "OPS-NO-PATTERN-KILL": () => bash("pkill -f x"),
   "OPERATOR-DECISION-RECORDER": () => bash("dev-loops-run cli/index.mjs decision record --kind accept", { agentType: "developer" }),
   "SUBISSUE-NO-ADHOC-BYPASS": () => bash("gh api -X POST repos/o/r/issues/5/sub_issues -f child=6"),
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER": () => bash("gh api graphql -f query='mutation { resolveReviewThread }'"),
@@ -125,6 +126,11 @@ test("the wait-tools deny marker names the bounded loop form", () => {
   assert.equal(last, "policy-hook: COPILOT-FOLLOWUP-WAIT-TOOLS; compliant form: run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.");
 });
 
+test("the pattern-kill deny marker names the task id and the literal PID", () => {
+  const last = FIXTURES["OPS-NO-PATTERN-KILL"]().split("\n").at(-1);
+  assert.equal(last, "policy-hook: OPS-NO-PATTERN-KILL; compliant form: stop a background task by its id, or run `kill <pid>` with a PID that you started");
+});
+
 test("the request-helper deny marker names the Copilot helper and the human handoff form", () => {
   const last = FIXTURES["COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY"]().split("\n").at(-1);
   assert.ok(last.includes("request-copilot-review.mjs"));
@@ -149,7 +155,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {

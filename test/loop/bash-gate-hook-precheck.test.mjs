@@ -11,7 +11,7 @@
 //   - `OPERATOR-OWNED-LINE`: raw comment and review writes, denied with the comment reason;
 //   - one fixture per deny branch of `decideBashGate`, asserting the hook returns the decider's result.
 // Each deny that `denyForEveryActor` pins (`ADR-TRIPWIRE-STANDING-WAIVER`, `OPS-NO-INLINE-INTERPRETER`,
-// `OPS-NO-TIMEOUT-WRAPPER`, `OPERATOR-DECISION-RECORDER`) applies to EVERY Claude actor (Claude exposes
+// `OPS-NO-TIMEOUT-WRAPPER`, `OPERATOR-DECISION-RECORDER`, `OPS-NO-PATTERN-KILL`) applies to EVERY Claude actor (Claude exposes
 // `agent_type` only inside a subagent, so its absence IS the main agent). One form per distinct deny
 // reason text of those rules is asserted for every actor in `ACTORS`; every other form of the
 // body-write and recorder loops is asserted for one actor per hook/decider path (`GROUP_ACTORS`).
@@ -704,3 +704,9 @@ for (const [branch, [command, agentType, extraEnv, { humanMergeOnly = branch ===
     });
   });
 }
+
+test("the hook denies a kill by pattern for every actor", async () => {
+  await withManagedRepo(async (root) => {
+    denyForEveryActor(root, 'pkill -f "bun test"', /OPS-NO-PATTERN-KILL/);
+  });
+});
