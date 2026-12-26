@@ -101,7 +101,7 @@ Two further Bash-gate denials carry no registered rule ID, so they stay out of `
 
 `RAW-GH-WRAPPER-ONLY` (owner: [Main agent contract](./main-agent-contract.md)) reads the command string, `inManagedContext` and, for a `subagentOnly` row, `role`, so it lives in the shared module and the `RAW_GH_WRAPPERS` table. Pi does not consume this rule yet; the future consumer of issue 3033 must pass the subagent `role` to keep the `gh run rerun` deny. `bun run test:extension` passes unchanged.
 
-`OPS-NO-PATTERN-KILL` (owner: [Copilot loop operations](./copilot-loop-operations.md)) reads the command string and `inManagedContext`, so it lives in the shared module. Pi does not consume this rule yet.
+`OPS-NO-PATTERN-KILL` (owner: [Copilot loop operations](./copilot-loop-operations.md)) reads the command string, `inManagedContext`, `managedRepoSlug` and `repoSlug`, so it lives in the shared module. Pi does not consume this rule yet.
 
 `OPERATOR-DECISION-RECORDER` (registered in `skills/docs/decision-record-contract.md`, ADR 0295) is a registered rule. It sits in `BASH_GATE_RULES` after `OPS-NO-TIMEOUT-WRAPPER` (the `timeout`-wrapped sanctioned-command deny, registered in `skills/docs/copilot-loop-operations.md`, actor-independent) and carries its own `ruleId`: it denies `decision record` from any subagent (`role` non-null) and every spelling other than the plain prefix form `dev-loops-run` followed by `cli/index.mjs decision record ...` (the `--repo-root` form is denied until a live session verifies its ask pattern, ADR 0295).
 
