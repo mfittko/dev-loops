@@ -137,7 +137,7 @@ test("gate-coordinator template's Phase 3 step's writer invocation derives prove
     `${TEMPLATE} Phase 3 step must not attach --provenance to the post-gate-findings.mjs comment post`,
   );
   assert.doesNotMatch(line, WRITER_FORBIDDEN_FLAGS, `${TEMPLATE} Phase 3 writer must pass no --provenance, --emit-plan or --verdict`);
-  assert.match(line, /write-findings-log[^`]*--findings-file "\$F\/enriched-ledger\.json"/, `${TEMPLATE} Phase 3 writer must read the judge-pass --ledger-out file`);
+  assert.match(line, /write-findings-log[^`]*--findings-file "<F>\/enriched-ledger\.json"/, `${TEMPLATE} Phase 3 writer must read the judge-pass --ledger-out file`);
   const sanctioned = (await readRepo(FIXER_RULES)).split("`GATE-EXEC-DISPOSITION-LEDGER`: Every gate pass")[1].match(/```sh\n([\s\S]*?)```/)[1];
   assert.match(sanctioned, /write-gate-findings-log\.mjs/);
   assert.match(sanctioned, /--judge-verdict <verdict-path>/);
@@ -167,9 +167,9 @@ function assertJudgeBridge(step) {
   assert.ok(writer && bridge, "the round must write judged findings and run the judge bridge");
   assert.match(writer, /--judge-verdict\s+"\$J\/judge-verdict\.json"/);
   for (const [flag, value] of [
-    ["head-sha", '"$H"'], ["findings-file", '"$F/ledger.json"'],
+    ["head-sha", '"$H"'], ["findings-file", '"<F>/ledger.json"'],
     ["judge-verdict", '"$J/judge-verdict.json"'], ["out", ACT_LIST_OUT],
-    ["ledger-out", '"$F/enriched-ledger.json"'], ["spec-file", '"$G/$GATE-$H.spec.json"'],
+    ["ledger-out", '"<F>/enriched-ledger.json"'], ["spec-file", '"$G/$GATE-$H.spec.json"'],
     ["content-digest", '"$DIGEST"'], ["spec-authority-verdict", '"$J/spec-authority-verdict.json"'],
   ]) assert.match(bridge, new RegExp(`--${flag}\\s+${literal(value)}`));
   assert.ok(step.indexOf(bridge) < step.indexOf(writer), "durable judged write follows the bridge");
@@ -183,7 +183,7 @@ test("the round routes judged findings through the spec-bound act-list bridge", 
   assertRuleOwned("GATE-EXEC-JUDGE-AUTHORITY-SPLIT", JUDGE_RULES);
   assertJudgeBridge(step.replace(/\. /g, ".\n   "));
   for (const changed of [
-    step.replace(`--out ${ACT_LIST_OUT}`, () => '--out "$F/ledger.json"'),
+    step.replace(`--out ${ACT_LIST_OUT}`, () => '--out "<F>/ledger.json"'),
     step.replaceAll('--judge-verdict "$J/judge-verdict.json"', () => ""),
     step.replace('--spec-authority-verdict "$J/spec-authority-verdict.json"', () => "") + '\n`other-command --spec-authority-verdict "$J/spec-authority-verdict.json"`',
   ]) assert.throws(() => assertJudgeBridge(changed));

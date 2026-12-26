@@ -59,7 +59,7 @@ test("GATE-EXEC-HARNESS-JOIN in-flight report names each joinRef and states a fo
   const content = await readRepo(GATE);
   const start = content.indexOf("<!-- rule: GATE-EXEC-HARNESS-JOIN -->");
   const text = content.slice(start, content.indexOf("**Re-run rule:**", start));
-  assert.match(text, /report sent while a child is in flight.*carries its `joinRef`: for a fixer the hand-back path that `COORDINATOR-SINGLE-CHILD-JOIN` names, for a gate coordinator child its agent id and the round-result hand-back it returns through the completion notification, for a gate review unit or judge child the `--emit-plan` or `--judge-plan` path that its `wait-for-units` join reads, for a developer child, which writes no artifact, its worktree path and branch\./s);
+  assert.match(text, /report sent while a child is in flight.*carries its `joinRef`: for a fixer the hand-back path that `COORDINATOR-SINGLE-CHILD-JOIN` names, for a gate coordinator child its agent id and the round-result hand-back it returns through the completion notification, for a gate review unit or judge child the `--emit-plan` or `--judge-plan` path that its `wait-for-units` join reads, for a developer or quality child on Claude Code the hand-back path that `COORDINATOR-SINGLE-CHILD-JOIN` names, for any other developer, quality or docs child its worktree path and branch\./s);
   const own = text.slice(0, text.indexOf("- Claude Code: before dispatch"));
   assert.ok(!/emitter prints|<outputRef>\.report|input\.patchPath/.test(own),"the join rule owns its own phrases");
   assert.match(text, /never hands back an interim completion while a dispatched unit is pending, except a hand-back the harness forces, which states that it is interim/);
@@ -67,10 +67,11 @@ test("GATE-EXEC-HARNESS-JOIN in-flight report names each joinRef and states a fo
   assert.match(text, /hand-back the harness forces is a hand-back the harness ends the actor's run with while a child runs\. The Claude Code "report has not been delivered" prompt is not a forced hand-back and stays a plain-text pause under `COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
 
-test("MAIN-AGENT-COORDINATOR-REPORT-READ has three harness-neutral bullets", async () => {
+test("MAIN-AGENT-COORDINATOR-REPORT-READ has four harness-neutral bullets", async () => {
   const text = await rule(READ);
   const bullets = text.split("\n").filter((l) => l.startsWith("- Every harness:"));
-  assert.equal(bullets.length, 3);
+  assert.equal(bullets.length, 4);
+  assert.equal(bullets[3], "- Every harness: After a pointer dispatch, the orchestrator sends the coordinator no message until the coordinator reports, except an operator decision that is not on the issue or the PR.");
   assert.match(bullets[0], /hand-back or pause that lists children in flight and names no run-ending case is interim, whether or not it says so.*status, not a result.*re-dispatch a listed child.*next report/s);
   assert.match(bullets[1], /names a run-ending case.*Unit coordinator boundaries.*`units_stalled`, `round_retired` or `ci_not_green` hand-back under `GATE-EXEC-HARNESS-JOIN`.*final even when it lists children.*treats each listed child as still running.*hand-back that states it is interim under `GATE-EXEC-HARNESS-JOIN` and whose packet status names no run-ending case is interim.*names a run-ending case.*ended the reporter's run.*final.*waits for no further report/s);
   assert.match(bullets[2], /second hand-back that repeats the report.*already consumed.*first line and child list.*same coordinator.*run state unchanged.*duplicate.*interim reports too.*precedence over the interim bullet.*packet status names a run-ending case is never a duplicate of a consumed report that named none.*reads the state.*acts on nothing.*relays nothing/s);
@@ -110,7 +111,7 @@ test("the packet list cites the hand-back rule and no hand-back goes out with a 
 
 test("COORDINATOR-HANDBACK-ONE-REPORT limits pauses during a join", async () => {
   const text = await rule(ONE);
-  assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(developer, quality, docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
+  assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
   assert.match(text, /does not end a join: the coordinator answers and continues the join in the same turn/);
   assert.match(text, /or after the third consecutive `timeout` of a `--judge-plan` join that the dev-loop coordinator runs itself \(the `--review` route and thread mode; the pause names the judge by agent id and `joinRef`\)/);
   assert.match(await readRepo(GATE), /When the judge still runs after the third consecutive `timeout`, the dev-loop coordinator makes no hand-back\. It pauses in plain text under `COORDINATOR-HANDBACK-ONE-REPORT` and names the judge by agent id and `joinRef`\./);
