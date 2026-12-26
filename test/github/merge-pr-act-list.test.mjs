@@ -52,6 +52,7 @@ function makeRuntime(detectEvidence) {
       // Copilot gate disabled (maxCopilotRounds 0): a head without a current-head
       // Copilot review converges via copilot_gate_disabled, isolating gate_evidence.
       fetchPrHead: () => {},
+      readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       isAncestor: () => true,
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
