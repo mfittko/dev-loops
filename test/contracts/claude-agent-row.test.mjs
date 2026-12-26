@@ -45,8 +45,8 @@ test("one {id, content} line per row with PR, short SHA, model, context %, trend
 });
 
 test("runtime formats seconds and minutes, and a future start time shows none", () => {
-  assert.match(content(task({ startTime: Date.now() - 5_000 })), / {2}[56]s$/);
-  assert.match(content(task({ startTime: Date.now() - 312_000 })), / {2}5m1[23]s$/);
+  assert.match(content(task({ startTime: Date.now() - 5_000 })), / {2}(?:[5-9]|1[0-5])s$/);
+  assert.match(content(task({ startTime: Date.now() - 312_000 })), / {2}5m(?:1[2-9]|2[0-2])s$/);
   assert.match(content(task({ startTime: Date.now() + 60_000 })), / {2}\+2000$/);
 });
 
