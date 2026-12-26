@@ -246,7 +246,7 @@ npm view @dev-loops/gh-wire dist-tags
 
 The `--tag` value is the dist-tag of the version (`node scripts/release/resolve-npm-dist-tag.mjs --version <version>`; `0.1.0-pre.1` gives `pre`). Read the dist-tags: npm can also set `latest` on the first version of a new package, and a stable release later moves it.
 
-Then add the trusted publisher on npmjs.com, in the package settings: GitHub Actions, organization or user `mfittko`, repository `dev-loops`, workflow `gh-wire-release.yml`. The new trusted publisher expires unless a publish succeeds within 2 days, so release the next prerelease through the workflow in that time.
+Then add the trusted publisher on npmjs.com, in the package settings: GitHub Actions, organization or user `mfittko`, repository `dev-loops`, workflow `gh-wire-release.yml`. Under "Allowed actions", also allow `npm publish`, because the workflow publishes directly. The new trusted publisher expires unless a publish succeeds within 2 days, so release the next prerelease through the workflow in that time.
 
 ### Prerelease and stable release
 
@@ -262,7 +262,7 @@ Then add the trusted publisher on npmjs.com, in the package settings: GitHub Act
 
 The job `check` verifies the tag version and branch, the approval and the changelog section, then builds, packs, tests and uploads one file. The job `publish` publishes that file with provenance under the dist-tag of the version and creates the GitHub release with `--latest=false` (and `--prerelease` for a prerelease), so the newest dev-loops release keeps the "Latest" mark.
 
-A failed run is started again from the Actions page (the workflow has no `workflow_dispatch`). A second run skips a version that is already on npm and a release that already exists. A refusal of the `check` job names its recovery.
+A failed run is started again from the Actions page (the workflow has no `workflow_dispatch`). A second run skips a version that is already on npm and a release that already exists. After a missing approval, post the comment and run the failed job again. After a missing changelog section or an invalid version, merge the fix, delete the tag and tag the new merge commit.
 
 ## Post-release recurring steps
 
