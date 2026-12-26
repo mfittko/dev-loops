@@ -308,7 +308,8 @@ async function fetchHeadCiState(
   // (checks expected but not yet posted), not a genuinely check-less head.
   // The no-checks settle logic must also exclude loop-derived entries: a head
   // whose only checks are gate-evidence has no REAL CI to wait on, so it should
-  // settle (after the grace window) rather than hang to timeout. prVisibleCheckNames
+  // settle (after the grace window) rather than hang to timeout, though watchCiStatus
+  // holds it while an Actions suite is unfinished. prVisibleCheckNames
   // from the rollup includes gate-evidence, so filter it out here too (#1531).
   const nonLoopDerivedPrVisibleNames = prVisibleCheckNames?.filter(
     (name) => !LOOP_DERIVED_CI_CHECK_NAMES.includes(name),
@@ -395,7 +396,8 @@ export const ZERO_ALLOCATION_STALL_BAIL_MS = 300_000; // ~5 minutes
  * - failure / success classify immediately (a check is terminal).
  * - none (zero checks, clean fetch, no expected checks) settles success only
  *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant), unless
- *   `ci.headsNeverCheckless` is set: then it never settles.
+ *   `ci.headsNeverCheckless` is set: then it never settles. watchCiStatus also
+ *   holds such a head while an Actions suite is unfinished.
  * - fetchError / expected-but-unreported checks → pending (keep polling).
  */
 function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor, headsNeverCheckless) {
