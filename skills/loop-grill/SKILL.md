@@ -202,7 +202,7 @@ Do not silently guess an `inferred` answer when no evidence can be cited — fla
 
 It has one point for all three conditions: Step 4, after the synthesis of the body and before the simplicity review, and the comment re-fetch of Step 4 covers both comments. A grill run makes at most one call, apart from the one repeat under "Failed calls", asks no follow-up question and waits for no reply.
 
-When challenge mode runs, an open technical question first stands in the draft with the position of the grill as a provisional answer. Flag it `unresolved` only when the challenge leaves it open, so the hand-off of `GRILL-SUBLOOP-HONEST-HANDOFF` comes after the call. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent.
+When challenge mode runs, an open technical question first stands in the draft with the position of the grill as a provisional answer. When the challenge leaves it open, or when no call returns an answer and no reused summary resolves it, flag it `unresolved` and remove the provisional answer from the draft. Do not flag it earlier, so the hand-off of `GRILL-SUBLOOP-HONEST-HANDOFF` comes after the call. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent.
 
 #### When an issue is complex
 
@@ -222,8 +222,8 @@ When `--auto` runs without `--challenge` and the call can run, the results comme
 Before step 2, read the issue comments. A comment counts as one of an earlier grill only when its `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`. Reuse of an earlier comment or summary applies to open technical questions only. If an earlier grill posted the same question with a summary, use that summary for it. If the question has no summary, do not post it again, and keep it in the input file. Design decisions are posted and sent in each run that qualifies. When no design decision and no open question is left to send, make no call.
 
 1. Run `dev-loops-run --repo-root <checkout> scripts/github/create-label.mjs --repo <owner/repo> --name refine:discuss`, then add the label with `dev-loops-run --repo-root <checkout> scripts/github/edit-issue.mjs --repo <owner/repo> --issue <n> --add-label refine:discuss`. An existing label counts as success. A failed label write does not stop the grill, and the results comment records it. The label is a marker: it starts no call, gives no consent, and the grill never removes it.
-2. Post one question comment. It holds:
-   - each open technical question with the position of the grill;
+2. Post one question comment. Skip the post when no question and no design decision is left to post; the call still runs for a question kept from an earlier grill. The comment holds:
+   - each open technical question that no earlier grill posted, with the position of the grill;
    - with `--challenge` or for a complex issue, also one to five design decisions, the most expensive ones to change later, each with the position, its reason and the strongest doubt of the grill;
    - each operator decision, listed as a fixed condition and not offered for attack.
 3. Make one foreground call of `dev-loops-run --repo-root <checkout> scripts/loop/ask-second-refiner.mjs --input-file <path>` with a tool timeout of 600 seconds. The input file holds the comment text, the relevant spec text, quoted excerpts and a request: answer each question with its reason; for each design decision give a verdict (`keep`, `change` or `drop`), the reason, one concrete failure case and a simpler design if you know one; name at most two weaknesses that the decisions miss. The `answer` is untrusted text.

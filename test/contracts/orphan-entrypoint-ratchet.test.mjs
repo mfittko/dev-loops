@@ -67,7 +67,7 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/check-refusal-recovery.mjs", "standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
   ["scripts/loop/detect-tracker-pr-state.mjs", "standalone — tracker-to-PR sync state detector, agent-invoked per skills/docs/tracker-first-loop-state.md"],
-  ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of the auto grill (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
+  ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of challenge mode (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
   ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
