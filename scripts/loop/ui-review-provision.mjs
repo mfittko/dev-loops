@@ -25,6 +25,7 @@ import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/con
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mjs";
+import { INSTALL_ENV_HINT, installEnv } from "./_worktree-deps.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -213,10 +214,10 @@ export function installDeps({ worktreePath }, exec = execFileSync) {
   const label = `${path.basename(bin)} ${args.join(" ")}`;
   try {
     const materialized = ensureOwnNodeModules(worktreePath);
-    exec(bin, args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    exec(bin, args, { cwd: worktreePath, env: installEnv(process.env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return Promise.resolve({ ok: true, detail: materialized ? `${label} (materialized own node_modules)` : label });
   } catch (err) {
-    return Promise.resolve({ ok: false, detail: `${label} failed${failureDetail(err)}` });
+    return Promise.resolve({ ok: false, detail: `${label} failed${failureDetail(err)}${INSTALL_ENV_HINT}` });
   }
 }
 
