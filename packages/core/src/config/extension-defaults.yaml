@@ -243,8 +243,12 @@ gates:
           an input or setting that the change reads and never applies, and a
           literal requirement that the change narrows or makes optional. A row
           of another slice, and a row that only a gate or merge outcome can
-          meet, is no finding. If the change is coherent and complete against
-          the spec, return clean.
+          meet, is no finding. When the linked issue holds an `Orchestrator
+          decision` paragraph that raises the forecast for this PR, compare it
+          with the PR diff at the recorded head and with the acceptance
+          criteria, and report a part without a valid reason and a changed code
+          or test file without a part. If the change is coherent and complete
+          against the spec, return clean.
     # #1442 (ADR 0041 prose half): required fail-closed deslop angle for prose
     # deliverables. Runs the A/B-contrast-removal deslop step (ab-contrast-
     # deslop-step.md) — flag surviving binary-contrast constructions so the gate
