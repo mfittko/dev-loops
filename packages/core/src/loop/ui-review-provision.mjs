@@ -108,7 +108,7 @@ export async function provisionAndBoot(
   let headSha = null;
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
-  const base = () =>({ pr, branch: branch ?? null, headSha, findings, logs });
+  const base = () => ({ pr,branch: branch ?? null, headSha, findings, logs });
   const stop = (stopReason, finding, extra = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);

@@ -104,6 +104,24 @@ test("a recipe without rowTeardown.withWorktree is refused before the app boots,
   }
 });
 
+test("an inherited GIT_DIR of the primary checkout leaves its HEAD attached", async () => {
+  const { root, head } = await fixture();
+  const saved = process.env.GIT_DIR;
+  process.env.GIT_DIR = path.join(root, ".git");
+  let result;
+  try {
+    result = await provisionUsabilityTester({ repoRoot: root, branch: "feature/x" });
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = saved;
+  }
+  if (result.boot?.pid) pids.push(result.boot.pid);
+  assert.equal(runGitFixture(root, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "main");
+  assert.equal(result.ok, true, result.stopReason);
+  assert.equal(result.headSha, head);
+  killApps();
+});
+
 test("a failed pin leaves no temporary local branch and no mirror ref", async () => {
   const { root } = await fixture();
   runGitFixture(root, ["checkout", "-b", "feature/broken", "feature/x"]);

@@ -16,6 +16,7 @@ import {
   applyMigrations, assertNotPrimary, bootApp, detectDepDelta, ensureWorktreeNoInstall,
   inspectMigrations, installDeps, pinPrHead, pinRemoteRef, probe, resolveRunRecipe,
 } from "./ui-review-provision.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -78,7 +79,7 @@ export function parseUsabilityProvisionCliArgs(argv) {
   return options;
 }
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
 
 /** The bare branch name, verified as a valid ref that origin has. */
 function requireOriginBranch(repoRoot, raw) {

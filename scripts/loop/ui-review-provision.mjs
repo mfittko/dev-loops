@@ -25,6 +25,7 @@ import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/con
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -357,7 +358,7 @@ export function pinPrHead({ worktreePath, pr }) {
 
 /** Fetch origin's `remoteRef` into `localRef` and check it out detached. */
 export async function pinRemoteRef({ worktreePath, remoteRef, localRef }) {
-  const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
+  const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
   try {
     git(["fetch", "--quiet", "origin", `+${remoteRef}:${localRef}`]);
   } catch (err) {
