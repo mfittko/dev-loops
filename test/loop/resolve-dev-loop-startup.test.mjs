@@ -128,7 +128,7 @@ const PARENT_QUERY_ARG = `query=${ISSUE_PARENT_QUERY}`;
 const bodyEntry = (body = "") => ({ assertArgs: ["issue", "view", "--json", "body"], stdout: JSON.stringify({ body }) });
 const linkedPrEntries = (body) => [{ assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) }, bodyEntry(body)];
 
-const parentEntry = (issue, parent = null) =>({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
+const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
   stdout: JSON.stringify({ data: { repository: { issue: { parent } } } }) });
 
 test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
@@ -2012,7 +2012,7 @@ test("4225: --ux-refine refuses an issue that already has an open linked PR", as
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
-      ...linkedPrEntries(),
+      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
@@ -6250,7 +6250,7 @@ async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"] }) {
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const result = await runNodeHelper(scriptPath, args, { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: "test-run-spike",DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const result = await runNodeHelper(scriptPath, args, { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: "test-run-spike", DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     return { ...result, log: await readFile(stub.ghLogPath, "utf8") };
   }, { prefix: "resolve-dev-loop-design-spike-" });
 }
@@ -6263,7 +6263,7 @@ for (const linkedPr of [false, true]) {
     assert.equal(failure.reason, "open_design_spike");
     assert.deepEqual(failure.detail, { spike: "tmp/usability/run-x/spike.md" });
     for (const part of [/Complete the Recommendation/u, /exit-spike\.mjs --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
-      /not reachable from this checkout, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
+      /not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
     assert.doesNotMatch(held.log, /--add-assignee|"pr","view"/u);
 
     const released = await spikeHoldStart({ spike: false, linkedPr });
@@ -6271,6 +6271,21 @@ for (const linkedPr of [false, true]) {
     assert.equal(JSON.parse(released.stdout).selectedStrategy, linkedPr ? "external_pr_followup" : "local_implementation");
   });
 }
+
+test("--ux-refine ignores the design spike line", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      bodyEntry(SPIKE_LINE),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims" });
+    const result = await runNodeHelper(scriptPath, ["--issue", "735", "--ux-refine"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).selectedStrategy, "ux_refine");
+  }, { prefix: "resolve-dev-loop-design-spike-ux-" });
+});
 
 test("--pr does not read the design spike line", async () => {
   const result = await spikeHoldStart({ spike: true, linkedPr: true, args: ["--pr", "740"] });

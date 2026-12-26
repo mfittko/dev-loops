@@ -59,13 +59,13 @@ A `route` has one `kind`: `existing-issue` (`issue`), `extend-issue` (`issue`, `
 
 ## Redesign spike and hold point
 
-When a cluster routes to `redesign-spike`, `write` seeds `spike.md` in the run directory from the confirmed findings of those clusters, with the `Question`, `Approach` and `Findings` sections of the [spike mode contract](spike-mode-contract.md). A second `write` keeps an existing spike file.
+When a cluster routes to `redesign-spike`, `write` seeds `spike.md` in the run directory from the confirmed findings of those clusters, with the `Question`, `Approach` and `Findings` sections of the [spike mode contract](spike-mode-contract.md). A second `write` keeps an existing spike file and refuses one that lacks these sections. When the file already has a `Recommendation`, `write` adds no line. When a second output routes no cluster to `redesign-spike`, `hold` names the earlier spike and its line.
 
-With `--pr`, `write` then adds the line `Design spike: <spike file path>` to the body of each issue that the PR closes, or that its `Refs #<n> [slice: <id>]` line names, through `edit-issue.mjs`. The path is relative to the checkout. A study without a linked issue writes no line. `edit-issue.mjs` refuses the body of an issue that is assigned to another person. In both cases `hold` in the run summary says that no hold was set, and `spikePath` names the spike.
+With `--pr`, `write` then adds the line `Design spike: <spike file path>` to the body of each issue that the PR closes, or that its `Refs #<n> [slice: <id>]` line names, through `edit-issue.mjs`. The path is relative to the checkout. A study without a linked issue writes no line. `edit-issue.mjs` refuses the body of an issue that is assigned to another person. An unclosed code fence in the issue body hides the line, so `write` does not add it. In these cases `hold` in the run summary says that no hold was set, and `spikePath` names the spike. A failed issue read or edit stops `write`; run it again. Both sides ignore a line inside a code fence.
 
 While an issue body holds that line, `loop startup --issue` refuses to start implementation with the reason `open_design_spike`, also while the issue has an open linked PR. `loop startup --pr` and `--ux-refine` do not read the line. A `local-first` start from phase docs works offline: when the issue body cannot be read, it warns and starts.
 
-To release the hold, complete the Recommendation of the spike, run `exit-spike` with `graduate` or `discard`, remove the line through `edit-issue.mjs` and run startup again. When the spike file is not reachable from the checkout, remove the line and record the reason in an issue comment. `exit-spike` makes no GitHub write, so the agent that runs the exit removes the line. The line is a plain agent-written marker and is no operator-owned line.
+To release the hold, complete the Recommendation of the spike, run `exit-spike` with `graduate` or `discard`, remove the line through `edit-issue.mjs` and run startup again. When the spike file is not reachable from the checkout that ran the study or from the one that runs startup, remove the line and record the reason in an issue comment. `exit-spike` makes no GitHub write, so the agent that runs the exit removes the line. The line is a plain agent-written marker and is no operator-owned line.
 
 ## Rule catalog
 

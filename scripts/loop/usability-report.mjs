@@ -46,9 +46,11 @@ const FLAGS = {
   write: ["run-dir", "persona", "input"],
 };
 
-export function parseUsabilityReportCliArgs(argv) {
-  const options = { help: false, goals: [], stubs: [] };
-  const names = [...FLAGS.brief, ...FLAGS.write];
+const camelCase = (name) => name.replace(/-(\w)/gu, (_, c) => c.toUpperCase());
+
+/** The argument loop of a usability CLI with the subcommands `brief` and `write`. `assign` stores a flag value. */
+export function parseSubcommandArgs(argv, { flags, required, parseError, options, assign = (name, value) => { options[camelCase(name)] = value; } }) {
+  const names = [...new Set(Object.values(flags).flat())];
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -63,7 +65,7 @@ export function parseUsabilityReportCliArgs(argv) {
   const given = [];
   for (const token of tokens) {
     if (token.kind === "positional") {
-      if (options.command || !Object.hasOwn(FLAGS, token.value)) throw parseError(`Unknown argument: ${token.value}`);
+      if (options.command || !Object.hasOwn(flags, token.value)) throw parseError(`Unknown argument: ${token.value}`);
       options.command = token.value;
       continue;
     }
@@ -74,18 +76,30 @@ export function parseUsabilityReportCliArgs(argv) {
     const value = requireTokenValue(token, parseError, { flagPattern: /^-/u }).trim();
     if (!value) throw parseError(`--${token.name} must not be empty`);
     given.push(token.name);
-    if (token.name === "goal") options.goals.push(value);
-    else if (token.name === "stub") options.stubs.push(value);
-    else if (token.name === "personas") options.personas = parsePositiveInteger(value, "--personas", parseError);
-    else options[token.name.replace(/-(\w)/gu, (_, c) => c.toUpperCase())] = value;
+    assign(token.name, value);
   }
   if (!options.command) throw parseError("Name a subcommand: brief or write");
-  const foreign = given.find((name) => !FLAGS[options.command].includes(name));
+  const foreign = given.find((name) => !flags[options.command].includes(name));
   if (foreign) throw parseError(`--${foreign} does not belong to ${options.command}`);
-  const required = options.command === "brief" ? ["repo-root", "flow", "goal"] : FLAGS.write;
-  const missing = required.find((name) => !given.includes(name));
+  const missing = required[options.command].find((name) => !given.includes(name));
   if (missing) throw parseError(`Missing required --${missing}`);
   return options;
+}
+
+export function parseUsabilityReportCliArgs(argv) {
+  const options = { help: false, goals: [], stubs: [] };
+  return parseSubcommandArgs(argv, {
+    flags: FLAGS,
+    required: { brief: ["repo-root", "flow", "goal"], write: FLAGS.write },
+    parseError,
+    options,
+    assign: (name, value) => {
+      if (name === "goal") options.goals.push(value);
+      else if (name === "stub") options.stubs.push(value);
+      else if (name === "personas") options.personas = parsePositiveInteger(value, "--personas", parseError);
+      else options[camelCase(name)] = value;
+    },
+  });
 }
 
 export function writeAtomic(filePath, content) {

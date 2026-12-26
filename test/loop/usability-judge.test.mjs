@@ -179,7 +179,7 @@ test("write sets no hold without a linked issue or on another person's issue, an
   assert.match(branch.hold[0].note, /no hold was set: the study has no linked issue/u);
   assert.match(branch.spikePath, /spike\.md$/u);
   const unlinked = await writeJudgeOutput({ ...write, pr: 3 }, { run: ghStub({ closing: [] }).run });
-  assert.match(unlinked.hold[0].note, /no linked issue/u);
+  assert.match(unlinked.hold[0].note, /no closing reference and no Refs slice line/u);
 
   const gh = ghStub({ assignees: [{ login: "someone-else" }] });
   const foreign = await writeJudgeOutput({ ...write, pr: 3 }, { run: gh.run });
@@ -204,6 +204,82 @@ test("write seeds no spike without a redesign cluster and refuses a missing scre
 test("a failed PR read stops write with a recovery", async () => {
   const { write } = await judgedRun();
   await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: async () => ({ code: 1, stdout: "", stderr: "offline" }) }), /cannot read PR #3: offline\. Recovery: run write again/u);
+});
+
+test("an unclosed code fence in the issue body sets no hold and edits nothing", async () => {
+  const { write } = await judgedRun();
+  const gh = ghStub({ body: "Spec.\n\n```\nlog" });
+  const result = await writeJudgeOutput({ ...write, pr: 3 }, { run: gh.run });
+  assert.equal(result.hold[0].set, false);
+  assert.match(result.hold[0].note, /unclosed code fence/u);
+  assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
+});
+
+test("a line quoted in a code fence does not count as the hold", async () => {
+  const { run, write } = await judgedRun();
+  const line = `Design spike: ${path.join("tmp", "usability", path.basename(run.runDir), "spike.md")}`;
+  const gh = ghStub({ body: `\`\`\`\n${line}\n\`\`\`` });
+  const result = await writeJudgeOutput({ ...write, pr: 3 }, { run: gh.run });
+  assert.equal(result.hold[0].set, true);
+  assert.ok(gh.state.body.endsWith(`\`\`\`\n\n${line}\n`));
+});
+
+test("a failed issue edit keeps the summary and the held issues, and a second write sets the rest", async () => {
+  const { write } = await judgedRun();
+  const bodies = { 7: "Seven.", 8: "Eight." };
+  let offline = true;
+  const run = async (_gh, args) => {
+    const issue = args[2];
+    let json = null;
+    if (args[0] === "api") json = { login: "me" };
+    else if (args[0] === "pr") json = { closingIssuesReferences: [{ number: 7 }, { number: 8 }], body: "" };
+    else if (args[1] === "view") json = args.at(-1) === "assignees" ? { assignees: [] } : { body: bodies[issue] };
+    else if (issue === "8" && offline) return { code: 1, stdout: "", stderr: "offline" };
+    else bodies[issue] = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    return { code: 0, stdout: json ? JSON.stringify(json) : "", stderr: "" };
+  };
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run }), /on issue #8: [^]*Recovery: run write again/u);
+  const partial = JSON.parse(readFileSync(path.join(write.runDir, "run-summary.json"), "utf8"));
+  assert.deepEqual(partial.hold.map((h) => [h.issue, h.set]), [[7, true]]);
+  assert.match(partial.spikePath, /spike\.md$/u);
+  assert.deepEqual(partial.costs.judge, { tokens: 10, seconds: 60 });
+
+  offline = false;
+  const result = await writeJudgeOutput({ ...write, pr: 3 }, { run });
+  assert.deepEqual(result.hold.map((h) => [h.issue, h.set]), [[7, true], [8, true]]);
+  assert.equal(bodies[7].match(/Design spike:/gu).length, 1);
+});
+
+test("a second write refuses a broken spike, adds no hold for a concluded one and names a leftover one", async () => {
+  const { run, write } = await judgedRun();
+  const spikeFile = path.join(run.runDir, "spike.md");
+  const noGh = async () => assert.fail("no gh call");
+
+  writeFileSync(spikeFile, "");
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: noGh }), (err) => /repair or remove [^]*spike\.md/u.test(err.recovery));
+  rmSync(spikeFile);
+  mkdirSync(spikeFile);
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: noGh }), /not a valid spike file/u);
+  rmSync(spikeFile, { recursive: true });
+
+  await writeJudgeOutput({ ...write, branch: "b" }, { run: noGh });
+  writeFileSync(spikeFile, `${readFileSync(spikeFile, "utf8")}\n## Recommendation\n\nDiscard.\n`);
+  const concluded = await writeJudgeOutput({ ...write, pr: 3 }, { run: noGh });
+  assert.match(concluded.hold[0].note, /already has a Recommendation/u);
+
+  const judged = JSON.parse(readFileSync(write.input, "utf8"));
+  judged.clusters[0].route = { kind: "deferred", reason: "later" };
+  writeFileSync(write.input, JSON.stringify(judged));
+  const leftover = await writeJudgeOutput({ ...write, pr: 3 }, { run: noGh });
+  assert.match(leftover.spikePath, /spike\.md$/u);
+  assert.match(leftover.hold[0].note, /earlier write seeded [^]*"Design spike: /u);
+});
+
+test("the judge brief names the declared stubs", async () => {
+  const { run } = await judgedRun();
+  const summaryPath = path.join(run.runDir, "run-summary.json");
+  writeFileSync(summaryPath, JSON.stringify({ ...JSON.parse(readFileSync(summaryPath, "utf8")), stubs: ["payment service"] }));
+  assert.match(readFileSync(writeJudgeBrief({ runDir: run.runDir }).briefPath, "utf8"), /environmentOnly[^\n]*Declared stubs: payment service\./u);
 });
 
 test("the CLI refuses missing, foreign and unknown arguments and needs exactly one target", () => {

@@ -1,8 +1,14 @@
 // Judge side of the usability study: the judge brief, the judge output schema,
 // the cost schema and the spike text. Pure; scripts/loop/usability-judge.mjs does the IO.
 import { z } from "zod";
+import { stripFencedCode } from "./markdown-sections.mjs";
+import { parseOrThrow } from "./usability-report.mjs";
 
 const SEVERITIES = Object.freeze(["blocker", "major", "minor"]);
+
+/** The spike files of the `Design spike:` lines outside code fences. The hold writer and startup share it. */
+export const designSpikeFiles = (body) =>
+  [...stripFencedCode(body ?? "").matchAll(/^Design spike:[ \t]*(.*?)[ \t]*$/gm)].map((match) => match[1]);
 
 function exampleOutput(personaId, taskCount) {
   return {
@@ -31,7 +37,7 @@ function exampleOutput(personaId, taskCount) {
 }
 
 /** The whole judge input: goals, the rule catalog, the tester reports and the output shape. */
-export function renderJudgeBrief({ flow, tasks, catalog, personas, driverPath, contractPath }) {
+export function renderJudgeBrief({ flow, tasks, catalog, personas, stubs = [], driverPath, contractPath }) {
   return [
     `# Usability judge: ${flow}`,
     "",
@@ -58,6 +64,9 @@ export function renderJudgeBrief({ flow, tasks, catalog, personas, driverPath, c
     `- Re-check each disputed blocker or major finding in the running app and write it into \`recheck\`. Drive with \`openUsabilityTester\`, the export of \`${driverPath}\`.`,
     "- Every other disputed finding stays plausible.",
     "- List in `testers` the personas that reported the finding.",
+    ...(stubs.length
+      ? [`- Reject a finding that only a declared stub service causes (\`environmentOnly\` in the report). Declared stubs: ${stubs.join("; ")}.`]
+      : []),
     "",
     "## Clusters and routes",
     "",
@@ -165,13 +174,6 @@ function rankClusters(clusters, findings) {
       || b.testerCount - a.testerCount
       || (a.id < b.id ? -1 : 1))
     .map((c, i) => ({ rank: i + 1, ...c }));
-}
-
-function parseOrThrow(schema, value, what, recovery) {
-  const result = schema.safeParse(value);
-  if (result.success) return result.data;
-  const issues = result.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
-  throw Object.assign(new Error(`${what} does not match the schema: ${issues}. Recovery: ${recovery}`), { recovery });
 }
 
 /** The parsed judge output with ranked clusters, or a throw that names every failing field. */

@@ -42,6 +42,7 @@ import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coord
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
+import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
@@ -508,15 +509,18 @@ function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
 }
 // A usability study writes `Design spike: <path>` into an issue body. The line holds implementation until it is removed.
 function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
-  const match = /^Design spike:[ \t]*(.*?)[ \t]*$/m.exec(stripFencedCode(body ?? ""));
-  if (!match) return;
-  const file = match[1];
-  const recovery = `Complete the Recommendation of the spike file, run \`exit-spike.mjs --spike-file ${shellWord(file)} --disposition discard\` (or \`--disposition graduate --plan-file <path>\`), remove the \`Design spike:\` line with \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\`, and run startup again. When the spike file is not reachable from this checkout, remove the line and record the reason in an issue comment.`;
+  const [file] = designSpikeFiles(body);
+  if (file === undefined) return;
+  // exit-spike has no CLI route, so the recovery names the script itself.
+  const exitSpike = resolveRuntimeHarness(env) === "claude"
+    ? `dev-loops-run --repo-root ${shellWord(repoRoot)} scripts/refine/exit-spike.mjs`
+    : `node ${shellWord(fileURLToPath(new URL("../refine/exit-spike.mjs", import.meta.url)))}`;
+  const recovery = `Complete the Recommendation of the spike file, run \`${exitSpike} --spike-file ${shellWord(file)} --disposition discard\` (or \`--disposition graduate --plan-file <path>\`) in the checkout that ran the study, remove the \`Design spike:\` line with \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\`, and run startup again. When the spike file is not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment.`;
   throw startupRefusal("open_design_spike",
     `issue #${issue} has an open design spike (${JSON.stringify(file)}), so implementation does not start. ${recovery}`,
     { spike: file }, recovery);
 }
-// The issue body for the design spike check. A failed read throws, so the check is never skipped.
+// The issue body for the design spike check. A failed read throws; only the offline phase-docs start catches it, warns and starts.
 function readIssueBody({ repo, issue, repoRoot, env }) {
   return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
 }

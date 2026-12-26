@@ -4,21 +4,21 @@
  * run, `write` validates the judge output, completes the run summary and, for a
  * redesign spike, seeds the spike file and marks the linked issue.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { keepSameRepoClosingRefs, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { buildRedesignSpike, parseJudgeOutput, parseRunCosts, renderJudgeBrief } from "@dev-loops/core/loop/usability-judge";
+import { buildRedesignSpike, designSpikeFiles, parseJudgeOutput, parseRunCosts, renderJudgeBrief } from "@dev-loops/core/loop/usability-judge";
 import { parseTesterReport } from "@dev-loops/core/loop/usability-report";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parsePositiveInteger, runChild } from "../_cli-primitives.mjs";
 import { editIssue } from "../github/edit-issue.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mjs";
+import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
-import { readJson, writeAtomic } from "./usability-report.mjs";
+import { parseSubcommandArgs, readJson, writeAtomic } from "./usability-report.mjs";
 
 const USAGE = `Usage:
   usability-judge.mjs brief --run-dir <p>
@@ -26,8 +26,8 @@ const USAGE = `Usage:
 brief writes judge-brief.md into the run directory. Every persona needs its report first.
 write validates the judge output, writes judge.json and completes run-summary.json. A
 cluster routed to a redesign spike seeds spike.md in the run directory. With --pr, write
-then adds the line "Design spike: <path>" to the body of each issue that the PR closes or
-references, which holds implementation on that issue.
+then adds the line "Design spike: <path>" to the body of each issue that the PR closes, or
+that its "Refs #<n> [slice: <id>]" line names, which holds implementation on that issue.
   --repo-root <p>  Root of the checkout that holds the run directory.
   --run-dir <p>    The runDir that usability-report brief printed.
   --input <p>      JSON file with the output the judge returned.
@@ -51,42 +51,17 @@ const FLAGS = {
 
 export function parseUsabilityJudgeCliArgs(argv) {
   const options = { help: false };
-  const names = FLAGS.write;
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      ...Object.fromEntries(names.map((name) => [name, { type: "string" }])),
-      ...JQ_OUTPUT_PARSE_OPTIONS,
+  parseSubcommandArgs(argv, {
+    flags: FLAGS,
+    required: { brief: FLAGS.brief, write: ["repo-root", "run-dir", "input", "costs"] },
+    parseError,
+    options,
+    assign: (name, value) => {
+      if (name === "pr") options.pr = parsePositiveInteger(value, "--pr", parseError);
+      else options[name.replace(/-(\w)/gu, (_, c) => c.toUpperCase())] = value;
     },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
   });
-  const given = [];
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      if (options.command || !Object.hasOwn(FLAGS, token.value)) throw parseError(`Unknown argument: ${token.value}`);
-      options.command = token.value;
-      continue;
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    if (!names.includes(token.name)) throw parseError(`Unknown argument: ${token.rawName}`);
-    const value = requireTokenValue(token, parseError, { flagPattern: /^-/u }).trim();
-    if (!value) throw parseError(`--${token.name} must not be empty`);
-    given.push(token.name);
-    if (token.name === "pr") options.pr = parsePositiveInteger(value, "--pr", parseError);
-    else options[token.name.replace(/-(\w)/gu, (_, c) => c.toUpperCase())] = value;
-  }
-  if (!options.command) throw parseError("Name a subcommand: brief or write");
-  const foreign = given.find((name) => !FLAGS[options.command].includes(name));
-  if (foreign) throw parseError(`--${foreign} does not belong to ${options.command}`);
-  const required = options.command === "brief" ? FLAGS.brief : ["repo-root", "run-dir", "input", "costs"];
-  const missing = required.find((name) => !given.includes(name));
-  if (missing) throw parseError(`Missing required --${missing}`);
-  if (options.command === "write" && (options.pr === undefined) === (options.branch === undefined)) {
+  if (!options.help && options.command === "write" && (options.pr === undefined) === (options.branch === undefined)) {
     throw parseError("write needs exactly one of --pr and --branch");
   }
   return options;
@@ -106,7 +81,7 @@ export function writeJudgeBrief({ runDir }) {
     return { ...p, reportPath };
   });
   const briefPath = path.join(root, "judge-brief.md");
-  writeAtomic(briefPath, renderJudgeBrief({ flow: summary.flow, tasks: summary.tasks, catalog: summary.catalog, personas, driverPath: DRIVER_PATH, contractPath: CONTRACT_PATH }));
+  writeAtomic(briefPath, renderJudgeBrief({ flow: summary.flow, tasks: summary.tasks, catalog: summary.catalog, personas, stubs: summary.stubs, driverPath: DRIVER_PATH, contractPath: CONTRACT_PATH }));
   return { ok: true, briefPath };
 }
 
@@ -123,30 +98,56 @@ function skippedAxeRuns(runDir) {
     });
 }
 
-async function markLinkedIssues({ repo, pr, line, env, run }) {
-  if (pr === undefined) return [{ issue: null, set: false, note: "no hold was set: the study has no linked issue" }];
+const noHold = (reason) => ({ issue: null, set: false, note: `no hold was set: ${reason}` });
+
+// Pushes one entry per issue into `hold` and records it, so a later failure keeps the held issues on file.
+async function markLinkedIssues({ repo, pr, spikePath, hold, record, env, run }) {
+  if (pr === undefined) return hold.push(noHold("the study has no linked issue"));
   const view = await run("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
   if (view.code !== 0) throw new Error(`cannot read PR #${pr}: ${view.stderr.trim()}. Recovery: run write again`);
   const issues = resolveLinkedIssuesFromPr(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo));
-  if (!issues.length) return [{ issue: null, set: false, note: "no hold was set: the study has no linked issue" }];
-  const hold = [];
+  if (!issues.length) return hold.push(noHold("the PR has no closing reference and no Refs slice line"));
+  const line = `Design spike: ${spikePath}`;
   for (const issue of issues) {
-    const { body = "" } = (await viewIssue({ repo, issue, fields: "body" }, { env, run })).issue;
-    if (!body.split(/\r?\n/u).includes(line)) {
-      try {
-        await editIssue(
-          { repo, issue, body: `${body.trimEnd()}\n\n${line}\n`, addAssignees: [], removeAssignees: [], addLabels: [], removeLabels: [] },
-          { env, run },
-        );
-      } catch (err) {
-        if (err.code !== "ASSIGNED_TO_OTHER") throw err;
-        hold.push({ issue, set: false, note: "no hold was set: the issue is assigned to another person" });
-        continue;
+    let entry = { issue, set: true, note: line };
+    try {
+      const { body = "" } = (await viewIssue({ repo, issue, fields: "body" }, { env, run })).issue;
+      if (!designSpikeFiles(body).includes(spikePath)) {
+        const next = `${body.trimEnd()}\n\n${line}\n`;
+        if (designSpikeFiles(next).includes(spikePath)) {
+          await editIssue(
+            { repo, issue, body: next, addAssignees: [], removeAssignees: [], addLabels: [], removeLabels: [] },
+            { env, run },
+          );
+        } else {
+          entry = { issue, set: false, note: "no hold was set: an unclosed code fence in the issue body hides the line; close the fence, then run write again" };
+        }
       }
+    } catch (err) {
+      if (err.code !== "ASSIGNED_TO_OTHER") {
+        const recovery = "run write again";
+        throw Object.assign(new Error(`cannot set the hold of spike ${spikePath} on issue #${issue}: ${err.message}. Recovery: ${recovery}`, { cause: err }), { recovery });
+      }
+      entry = { issue, set: false, note: "no hold was set: the issue is assigned to another person" };
     }
-    hold.push({ issue, set: true, note: line });
+    hold.push(entry);
+    record();
   }
-  return hold;
+}
+
+// The spike of an earlier write of this run. A file that exit-spike would refuse stops write.
+function readEarlierSpike(file) {
+  let content = "";
+  try {
+    content = readFileSync(file, "utf8");
+  } catch {
+    // A directory or an unreadable file fails the section check below.
+  }
+  if (!validateSpikeExplorationSections(content).ok) {
+    const recovery = `repair or remove ${file}, then run write again`;
+    throw Object.assign(new Error(`${file} is not a valid spike file. Recovery: ${recovery}`), { recovery });
+  }
+  return content;
 }
 
 const GH_TIMEOUT_MS = 30_000;
@@ -172,24 +173,33 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }, {
   const runCosts = parseRunCosts(readJson(costs, "save the costs object to the --costs file, then run write again"), personaIds);
   const axeSkipped = skippedAxeRuns(dir);
 
+  const spike = buildRedesignSpike(summary, judged);
+  const file = path.join(dir, "spike.md");
+  const earlier = existsSync(file);
+  // A second run keeps the spike that may already be in progress. A Recommendation concludes it.
+  const concluded = Boolean(spike) && earlier && validateSpikeFile(readEarlierSpike(file)).ok;
+
   const judgePath = path.join(dir, "judge.json");
   writeAtomic(judgePath, `${JSON.stringify(judged, null, 2)}\n`);
+  if (spike && !earlier) await scaffoldSpikeFile({ ...spike, out: file });
 
-  const spike = buildRedesignSpike(summary, judged);
-  let spikePath = null;
-  let hold = [];
-  if (spike) {
-    const file = path.join(dir, "spike.md");
-    // A second run keeps the spike that may already be in progress.
-    if (!existsSync(file)) await scaffoldSpikeFile({ ...spike, out: file });
-    spikePath = path.relative(root, file);
-    const repo = detectRepoSlug(root);
-    if (pr !== undefined && !repo) throw new Error(`cannot detect the repository of ${root}. Recovery: set the origin remote, then run write again`);
-    hold = await markLinkedIssues({ repo, pr, line: `Design spike: ${spikePath}`, env, run });
+  const spikePath = spike || earlier ? path.relative(root, file) : null;
+  const hold = [];
+  if (concluded) hold.push(noHold(`${spikePath} already has a Recommendation`));
+  else if (!spike && earlier) {
+    hold.push(noHold(`this output routes no cluster to a redesign spike, but an earlier write seeded ${spikePath}; a "Design spike: ${spikePath}" line on the linked issue still holds it until the line is removed`));
   }
 
   const summaryPath = path.join(dir, "run-summary.json");
-  writeAtomic(summaryPath, `${JSON.stringify({ ...summary, judgePath, costs: runCosts, axeSkipped, spikePath, hold }, null, 2)}\n`);
+  const record = () => writeAtomic(summaryPath, `${JSON.stringify({ ...summary, judgePath, costs: runCosts, axeSkipped, spikePath, hold }, null, 2)}\n`);
+  // Costs and the spike path are on file before any GitHub step can fail.
+  record();
+  if (spike && !concluded) {
+    const repo = detectRepoSlug(root);
+    if (pr !== undefined && !repo) throw new Error(`cannot detect the repository of ${root}. Recovery: set the origin remote, then run write again`);
+    await markLinkedIssues({ repo, pr, spikePath, hold, record, env, run });
+    record();
+  }
   return { ok: true, judgePath, summaryPath, spikePath, hold };
 }
 
