@@ -139,12 +139,11 @@ When tooling fails closed, it emits a structured JSON error on stderr in one of 
 
 ## Column auto-repair
 
-When the Status field exists but has non-standard columns, `dev-loops-run cli/index.mjs queue ensure` calls
-`updateProjectV2Field` to add missing standard columns (`Backlog`, `Next Up`, `In Progress`,
-`Done`) instead of throwing. This covers a subset of standard columns, entirely
-non-standard columns (e.g. `Todo`/`Doing`/`Done`), and a mix. Default auto-repair does NOT
-remove or rename existing columns. Column removal/reordering remains a manual operation in
-the GitHub Projects UI.
+When the Status field exists but has non-standard columns, `dev-loops-run cli/index.mjs queue ensure` calls `updateProjectV2Field` to add missing standard columns (`Backlog`, `Next Up`, `In Progress`, `Done`) instead of throwing. This covers a subset of standard columns, entirely non-standard columns (e.g. `Todo`/`Doing`/`Done`), and a mix. Default auto-repair does NOT remove or rename existing columns. Column removal/reordering on an existing board remains a manual operation in the GitHub Projects UI. Every repair sends the `id` of each existing option, so items keep their Status values.
+
+A new Projects V2 board has a built-in `Status` field (`Todo`, `In Progress`, `Done`). When the wrapper creates the board, it reuses that field, renames its columns without `--repair-rename` and orders them as `Backlog`, `Next Up`, `In Progress`, `Done`, with unrecognized columns last.
+
+Recovery: if a run creates the project and stops before the column update, run `dev-loops-run cli/index.mjs queue ensure --repo <owner/name> --project <number> --repair-rename`. This adds the missing columns and links the board. It does not sort an existing board, so `Next Up` is the last column.
 
 ## Rename-aware column repair
 
@@ -152,7 +151,7 @@ The bootstrap wrapper recognizes a bounded set of semantically equivalent Status
 
 ### Default behavior
 
-Without an explicit repair flag, the wrapper:
+Without an explicit repair flag, on an existing board, the wrapper:
 
 - Reports detected rename candidates in `repairs.renameCandidates`.
 - Does **not** rename existing columns.
@@ -300,9 +299,9 @@ Helpers consume these minimal GraphQL operations:
 |---|---|---|
 | `projectsV2` query (user/org) | List projects by owner, find by title | bootstrap, list, move, add, reorder |
 | `createProjectV2` mutation | Create project board | bootstrap only |
-| `createProjectV2Field` mutation | Create Status field with columns | bootstrap only |
+| `createProjectV2Field` mutation | Create the Status field with columns on a board that has none | bootstrap only |
 | `linkProjectV2ToRepository` mutation | Link a project board to a repository | bootstrap only |
-| `updateProjectV2Field` mutation | Add columns to an existing Status field | bootstrap auto-repair only |
+| `updateProjectV2Field` mutation | Add, rename and (new board only) order columns of an existing Status field, keeping option ids | bootstrap column setup and repair only |
 | `fields` query (with `ProjectV2SingleSelectField`) | Read Status field + options | bootstrap, list, move, add |
 | `items` query (with `orderBy` + `filterBy`) | List items in a column by POSITION | list, reorder (before/after snapshot; `by-priority`'s whole-board scan) |
 | `issueOrPullRequest` query (with `projectItems`) | Find an item by issue/PR number | move, reorder (`<ref>` subcommands and `by-priority`, which re-resolves each desired card by number before writing) |
@@ -377,8 +376,8 @@ To create the board manually via GitHub UI:
 2. Click **New project**
 3. Select **Board** layout
 4. Name it "Dev Loop Queue"
-5. Add a **Status** field (type: Single select)
-6. Add options: `Backlog`, `Next Up`, `In Progress`, `Done`
+5. Open the built-in **Status** field of the new board (type: Single select)
+6. Set its options to `Backlog`, `Next Up`, `In Progress`, `Done`: rename `Todo` to `Backlog` and add `Next Up`
 7. Record the project number from the URL: `https://github.com/users/<owner>/projects/<number>`
 
 After manual creation, the wrapper's idempotent re-run detects the existing board and Status field and emits the same machine-readable JSON payload.

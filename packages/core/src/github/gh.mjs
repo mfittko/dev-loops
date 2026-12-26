@@ -141,7 +141,8 @@ export async function ghJson(args, { env, ghCommand = "gh", runChild = defaultRu
  * Run a `gh api graphql` query and parse its response.
  *
  * @param {string} query - the GraphQL document.
- * @param {Record<string, string|number|boolean>} vars - GraphQL variables, passed through gh's typed `--field` by default.
+ * @param {Record<string, string|number|boolean|object[]>} vars - GraphQL variables, passed through gh's typed `--field` by default.
+ *   An array of flat objects becomes nested `--raw-field name[][key]=value` arguments.
  * @param {NodeJS.ProcessEnv} env
  * @param {typeof defaultRunChild} [runChild] - injectable child-exec seam.
  * @param {object} [opts]
@@ -155,6 +156,13 @@ export async function ghJson(args, { env, ghCommand = "gh", runChild = defaultRu
 export async function ghGraphql(query, vars, env, runChild = defaultRunChild, { allowErrors = false, rawFields = [], sleep } = {}) {
   const fieldArgs = [];
   for (const [key, value] of Object.entries(vars)) {
+    if (Array.isArray(value)) {
+      // gh starts a new list element when a nested key repeats, so every item must begin with the same key.
+      for (const item of value) {
+        for (const [name, entry] of Object.entries(item)) fieldArgs.push("--raw-field", `${key}[][${name}]=${entry}`);
+      }
+      continue;
+    }
     fieldArgs.push(rawFields.includes(key) ? "--raw-field" : "--field", `${key}=${value}`);
   }
   const result = await runWithBackoff(
