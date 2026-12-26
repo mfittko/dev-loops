@@ -1,24 +1,35 @@
+import { execFileSync } from "node:child_process";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { extractChangelogSection } from "../release/extract-changelog-section.mjs";
 
+const defaultMergeBase = ({ base, head, repoRoot }) =>
+  execFileSync("git", ["merge-base", base, head], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 }).trim();
+
 /**
- * True when the head releases a stable root version: it changes the root version
- * to one without a prerelease suffix, or changes that version's CHANGELOG.md
- * section. A failed read or parse returns true, which raises the merge class.
+ * True when the head releases a stable root version: since its merge base with
+ * `base` it changes the root version to one without a prerelease suffix, or
+ * changes that version's CHANGELOG.md section. A failed merge-base, read or
+ * parse returns true, which raises the merge class.
  *
- * @param {{ repoRoot: string, base: string, head: string, readSource: typeof import("./detect-checkpoint-evidence.mjs").readHeadDevloopsSource }} input
+ * @param {{ repoRoot: string, base: string, head: string, readSource: typeof import("./detect-checkpoint-evidence.mjs").readHeadDevloopsSource, mergeBase?: typeof defaultMergeBase }} input
  */
-export function detectStableRelease({ repoRoot, base, head, readSource }) {
+export function detectStableRelease({ repoRoot, base, head, readSource, mergeBase = defaultMergeBase }) {
   try {
     const read = (ref, file) => {
       const source = readSource(repoRoot, ref, file);
       if (!source?.ok) throw new Error(`could not read ${file} at ${ref}`);
       return source.raw;
     };
-    const [baseVersion, headVersion] = [base, head].map((ref) => {
-      const raw = read(ref, "package.json");
-      return raw === null ? undefined : JSON.parse(raw).version;
-    });
-    const [baseLog, headLog] = [base, head].map((ref) => read(ref, "CHANGELOG.md"));
+    const versionOf = (raw) => (raw === null ? undefined : JSON.parse(raw).version);
+    const headPackage = read(head, "package.json");
+    const headLog = read(head, "CHANGELOG.md");
+    // A head without a root package.json releases nothing, so it needs no base.
+    if (headPackage === null) return false;
+    const headVersion = versionOf(headPackage);
+    // The base tip can move past the branch point, so compare with what the head started from.
+    const from = mergeBase({ base, head, repoRoot });
+    const baseVersion = versionOf(read(from, "package.json"));
+    const baseLog = read(from, "CHANGELOG.md");
     // Build metadata may hold "-", so only the part before "+" decides.
     if (typeof headVersion !== "string" || headVersion.split("+")[0].includes("-")) return false;
     if (headVersion !== baseVersion) return true;

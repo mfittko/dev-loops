@@ -8,6 +8,8 @@ import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
+import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
+import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
@@ -23,6 +25,7 @@ import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validatio
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 const MERGE_COMMIT = "aaaa1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
+const MERGE_BASE = "bbbb1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 
 // A drain merge asserting a recorded standing authorization (--standing-authorization).
 function baseOptions(overrides = {}) {
@@ -131,6 +134,7 @@ function makeRuntime({
       fetchPrHead: () => {},
       postMergeComment: async (c) => { calls.comments.push(c); },
       isAncestor: () => true,
+      mergeBase: () => MERGE_BASE,
       computePatchId: () => null,
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
@@ -560,10 +564,10 @@ function baseConfigRuntime(baseConfig, overrides) {
   return { ...made, refs };
 }
 
-// Root files per ref: `origin/main` is the base, any other ref is the head. A missing key is an absent file.
-function releaseRuntime(base, head) {
+// Root files per ref: the merge base, the base tip, and any other ref as the head. A missing key is an absent file.
+function releaseRuntime(base, head, tip = base) {
   const made = makeRuntime();
-  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => ({ ok: true, raw: (ref === "origin/main" ? base : head)[file] ?? null, path: file });
+  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => ({ ok: true, raw: ({ [MERGE_BASE]: base, "origin/main": tip }[ref] ?? head)[file] ?? null, path: file });
   return made;
 }
 const rootFiles = (version, entries = "- a") => ({ "package.json": JSON.stringify({ version }), "CHANGELOG.md": `# Changelog\n\n## 1.3.0\n\n${entries}\n` });
@@ -614,6 +618,40 @@ test("a PR that is only behind its base fails base_not_integrated alone, in --ch
   assert.equal(mergeCalls(calls).length, 0);
 });
 
+test("a base tip that moved past a stable version does not escalate a PR that lacks the base", async () => {
+  const { runtime } = releaseRuntime(rootFiles("1.3.0"), rootFiles("1.3.0"), rootFiles("1.4.0-pre.1", "- a\n- b"));
+  runtime.isAncestor = () => false;
+  const result = await checkOf(runtime);
+  assert.deepEqual(result.failures.map((f) => f.precondition), ["base_not_integrated"]);
+});
+
+test("a failed merge-base raises the merge class to escalated", async () => {
+  const { runtime } = releaseRuntime(rootFiles("1.3.0"), rootFiles("1.3.0"));
+  runtime.mergeBase = () => { throw new Error("no merge base"); };
+  assert.equal((await checkOf(runtime)).mergeClass, "escalated");
+});
+
+test("the default merge-base read compares the head with the branch point, not the moved base tip", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-base-release-"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull }, encoding: "utf8", timeout: 30_000 }).trim();
+  const commit = async (version) => {
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ version }));
+    git("add", "package.json");
+    git("commit", "-qm", version, "--allow-empty");
+    return git("rev-parse", "HEAD");
+  };
+  try {
+    git("init", "-q");
+    const branchPoint = await commit("1.3.0");
+    const tip = await commit("1.4.0-pre.1");
+    git("checkout", "-q", branchPoint);
+    const head = await commit("1.3.0");
+    assert.equal(detectStableRelease({ repoRoot: dir, base: tip, head, readSource: readHeadDevloopsSource }), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 still needs the Copilot review", async () => {
   const { runtime, refs } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
   let threw = null;
@@ -627,7 +665,8 @@ test("the last base .devloops read follows the base fetch", async () => {
   const { runtime } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
   const order = [];
   const baseRead = runtime.readDevloopsSource;
-  runtime.readDevloopsSource = (...args) => { order.push("read"); return baseRead(...args); };
+  // Only the config reads count; the stable-release detection reads through the same reader.
+  runtime.readDevloopsSource = (...args) => { if ((args[2] ?? ".devloops").includes("dev")) order.push("read"); return baseRead(...args); };
   runtime.fetchPrHead = () => { order.push("fetch"); };
   try { await mergePr(baseOptions(), runtime); } catch { /* the Copilot refusal is expected; only the call order matters */ }
   assert.ok(order.includes("fetch"));

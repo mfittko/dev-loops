@@ -184,10 +184,11 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
 - **Stable-release safety.** The wrapper only merges the PR to its base. It NEVER tags
   or publishes and does NOT satisfy the operator-owned stable-release approval gate;
   a stable release only raises the approval requirement. The wrapper detects one without
-  the flag when, between `origin/<base>` and the head, the root `package.json` version
-  changes to one without a prerelease suffix, or the `CHANGELOG.md` section of such a
-  version changes. A failed read or parse of either file also raises the class; an absent
-  file does not.
+  the flag when, between the head and its merge base with `origin/<base>`, the root
+  `package.json` version changes to one without a prerelease suffix, or the `CHANGELOG.md`
+  section of such a version changes. A failed merge-base, or a failed read or parse of
+  either file, also raises the class; an absent file does not. Limit: only a regular root
+  `CHANGELOG.md` is compared, and only its `## <version>` or `## v<version>` headings.
 - Raw `gh pr merge` is forbidden — see `RAW-GH-PR-MERGE-BYPASS` in
   [Anti-patterns](anti-patterns.md).
 

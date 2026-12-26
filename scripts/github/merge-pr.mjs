@@ -137,8 +137,9 @@ Optional:
                                The wrapper also detects one without the flag: the
                                head changes the root package.json version to one
                                without a prerelease suffix, or changes that
-                               version's CHANGELOG.md section (a failed read or
-                               parse of either file counts as one).
+                               version's CHANGELOG.md section, since its merge
+                               base with origin/<base> (a failed merge-base, read
+                               or parse counts as one).
   --standing-authorization     Assert a recorded standing merge authorization
                                applies (autonomy.humanMergeOnly:false is not, by
                                itself, a standing authorization). Only then can a
@@ -1045,6 +1046,7 @@ export async function mergePr(options, runtime = {}) {
     readMergeDiff = defaultReadMergeDiff,
     checkOperatorPathCommits = resolveOperatorPathRefusal,
     isAncestor = defaultIsAncestor,
+    mergeBase,
     computePatchId = defaultComputePatchId,
     postMergeComment = defaultPostMergeComment,
     checkpointDir = undefined,
@@ -1220,7 +1222,7 @@ export async function mergePr(options, runtime = {}) {
   // The policy reloads once here, after the run-list resolution and the base fetch, so it reads the base the fetch just updated (ADR 0234 keeps the gate-evidence head read separate).
   await loadAndCheckConfig();
   const stableRelease = options.stableRelease === true
-    || detectStableRelease({ repoRoot, base: `origin/${baseRefName}`, head: currentHeadSha, readSource: readDevloopsSource });
+    || detectStableRelease({ repoRoot, base: `origin/${baseRefName}`, head: currentHeadSha, readSource: readDevloopsSource, mergeBase });
   // A patch-id approval marker counts only when the head contains the base tip (ADR 0279); any error leaves head-only matching.
   let currentPatchId = null;
   if (fetchReason === null) {
