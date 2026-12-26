@@ -19,6 +19,47 @@ function mockRunChild(responses) {
   };
 }
 
+/** Records every gh argv in `calls` while replaying `responses`. */
+function recordingRunChild(responses, calls) {
+  const mocked = mockRunChild(responses);
+  return async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); };
+}
+
+/** Rebuilds the option list of the update call the way gh does: a repeated key starts a new element. */
+function sentOptions(calls) {
+  const update = calls.find((args) => args.some((arg) => arg.includes("updateProjectV2Field")));
+  assert.ok(update, "an updateProjectV2Field mutation is sent");
+  const options = [];
+  update.forEach((arg, index) => {
+    const match = /^options\[\]\[(\w+)\]=(.*)$/su.exec(arg);
+    if (!match) return;
+    assert.equal(update[index - 1], "--raw-field");
+    const [, key, value] = match;
+    if (options.length === 0 || key in options.at(-1)) options.push({});
+    options.at(-1)[key] = value;
+  });
+  assert.ok(!update.some((arg) => arg.startsWith("options=")), "options are not sent as a string");
+  return options;
+}
+
+// The Status field that GitHub creates on every new Projects V2 board.
+const BUILTIN_STATUS_FIELD = {
+  id: "PVTSSF_builtin",
+  name: "Status",
+  options: [
+    { id: "todo", name: "Todo", color: "GREEN", description: "d" },
+    { id: "doing", name: "In Progress", color: "YELLOW", description: "" },
+    { id: "done", name: "Done", color: "PURPLE", description: "" },
+  ],
+};
+
+const newProjectResponses = () => [
+  { payload: getFieldsResponse([BUILTIN_STATUS_FIELD]) },
+  { payload: updateFieldResponse() },
+  { payload: repoIdPayload() },
+  { payload: linkRepoResponse() },
+];
+
 // ── Fixtures ────────────────────────────────────────────────────────────
 // userPayload/orgPayload/noUserPayload plus the statusField/existingProject
 // builders are shared from ./_fixtures.mjs. This suite passes realistic node
@@ -112,7 +153,7 @@ const EXISTING_PROJECT = existingProject("PVT_kwDO...");
 
 describe("ensure-queue-board", () => {
   describe("create path", () => {
-    it("creates project and Status field when board does not exist (user)", async () => {
+    it("creates the project and reuses and reorders the built-in Status field when the board does not exist (user)", async () => {
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([]) },
@@ -124,23 +165,52 @@ describe("ensure-queue-board", () => {
             url: "https://github.com/users/mfittko/projects/2",
           }),
         },
-        { payload: repoIdPayload() },
-        { payload: linkRepoResponse() },
-        {
-          payload: createFieldResponse({ id: "PVTSSF_new", name: "Status" }),
-        },
+        ...newProjectResponses(),
       ];
+      const calls = [];
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
+        { env: {}, runChild: recordingRunChild(responses, calls) },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.title, "Dev Loop Queue");
       assert.equal(result.project.number, 2);
       assert.ok(result.project.id);
       assert.ok(result.project.url);
-      assert.equal(result.project.statusFieldId, "PVTSSF_new");
+      assert.equal(result.project.statusFieldId, "PVTSSF_builtin");
       assert.equal(result.project.linkedRepo, "mfittko/dev-loops");
+      assert.ok(!calls.some((args) => args.some((arg) => arg.includes("createProjectV2Field"))));
+      assert.deepEqual(sentOptions(calls), [
+        { name: "Backlog", color: "GRAY", description: "d", id: "todo" },
+        { name: "Next Up", color: "BLUE", description: "" },
+        { name: "In Progress", color: "YELLOW", description: "", id: "doing" },
+        { name: "Done", color: "PURPLE", description: "", id: "done" },
+      ]);
+    });
+
+    it("sorts an unrecognized column of a new board after the standard columns", async () => {
+      const field = {
+        ...BUILTIN_STATUS_FIELD,
+        options: [{ id: "ice", name: "Icebox", color: "GRAY", description: "" }, ...BUILTIN_STATUS_FIELD.options],
+      };
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([]) },
+        {
+          payload: createProjectResponse({
+            id: "PVT_new", number: 2, title: "Dev Loop Queue",
+            url: "https://github.com/users/mfittko/projects/2",
+          }),
+        },
+        { payload: getFieldsResponse([field]) },
+        ...newProjectResponses().slice(1),
+      ];
+      const calls = [];
+      await main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: recordingRunChild(responses, calls) });
+      assert.deepEqual(
+        sentOptions(calls).map((option) => option.name),
+        ["Backlog", "Next Up", "In Progress", "Done", "Icebox"],
+      );
     });
 
     it("creates project for org owner", async () => {
@@ -156,11 +226,12 @@ describe("ensure-queue-board", () => {
             url: "https://github.com/orgs/myorg/projects/1",
           }),
         },
-        { payload: repoIdPayload() },
-        { payload: linkRepoResponse() },
+        { payload: getFieldsResponse([]) },
         {
           payload: createFieldResponse({ id: "PVTSSF_org", name: "Status" }),
         },
+        { payload: repoIdPayload() },
+        { payload: linkRepoResponse() },
       ];
       const result = await main(
         { repo: "myorg/repo" },
@@ -180,11 +251,7 @@ describe("ensure-queue-board", () => {
             url: "https://github.com/users/mfittko/projects/3",
           }),
         },
-        { payload: repoIdPayload() },
-        { payload: linkRepoResponse() },
-        {
-          payload: createFieldResponse({ id: "PVTSSF_custom", name: "Status" }),
-        },
+        ...newProjectResponses(),
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", title: "My Queue" },
@@ -243,11 +310,7 @@ describe("ensure-queue-board", () => {
             url: "https://github.com/users/mfittko/projects/2",
           }),
         },
-        { payload: repoIdPayload() },
-        { payload: linkRepoResponse() },
-        {
-          payload: createFieldResponse({ id: "PVTSSF_new", name: "Status" }),
-        },
+        ...newProjectResponses(),
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", linkRepo: "mfittko/dev-loops" },
@@ -255,7 +318,7 @@ describe("ensure-queue-board", () => {
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.linkedRepo, "mfittko/dev-loops");
-      assert.equal(result.project.statusFieldId, "PVTSSF_new");
+      assert.equal(result.project.statusFieldId, "PVTSSF_builtin");
     });
 
     it("validates link-repo format", async () => {
@@ -302,21 +365,59 @@ describe("ensure-queue-board", () => {
         { payload: linkRepoResponse() },
       ];
       const calls = [];
-      const mocked = mockRunChild(responses);
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); } },
+        { env: {}, runChild: recordingRunChild(responses, calls) },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.statusFieldId, "PVTSSF_partial");
-      const update = calls.find((args) => args.some((arg) => String(arg).includes("updateProjectV2Field")));
-      assert.ok(update, "the repair issues an updateProjectV2Field mutation");
-      assert.ok(update.includes("fieldId=PVTSSF_partial"), `mutation targets the partial field: ${update.join(" ")}`);
-      const optionsArg = update.find((arg) => String(arg).startsWith("options="));
-      assert.deepEqual(
-        JSON.parse(optionsArg.slice("options=".length)).map((option) => option.name),
-        ["Backlog", "Next Up", "In Progress", "Done"],
+      assert.ok(calls.some((args) => args.includes("fieldId=PVTSSF_partial")));
+      assert.deepEqual(sentOptions(calls).map((option) => option.name), ["Backlog", "Next Up", "In Progress", "Done"]);
+    });
+
+    it("keeps the id of every existing column and sends none for an added one", async () => {
+      const field = {
+        id: "PVTSSF_mixed", name: "Status",
+        options: [
+          { id: "opt1", name: "Icebox", color: "RED" },
+          { id: "opt2", name: "Todo" },
+          { id: "opt3", name: "Done" },
+        ],
+      };
+      const calls = [];
+      await main(
+        { repo: "mfittko/dev-loops", repairRename: true },
+        { env: {}, runChild: recordingRunChild([
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          { payload: getFieldsResponse([field]) },
+          { payload: updateFieldResponse() },
+          { payload: repoIdPayload() },
+          { payload: linkRepoResponse() },
+        ], calls) },
       );
+      assert.deepEqual(sentOptions(calls).map((o) => [o.name, o.id]), [
+        ["Icebox", "opt1"],
+        ["Backlog", "opt2"],
+        ["Done", "opt3"],
+        ["Next Up", undefined],
+        ["In Progress", undefined],
+      ]);
+    });
+
+    it("recovers an existing board that kept the built-in columns, without creating a project", async () => {
+      const calls = [];
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: 1, repairRename: true },
+        { env: {}, runChild: recordingRunChild([
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          ...newProjectResponses(),
+        ], calls) },
+      );
+      assert.equal(result.project.linkedRepo, "mfittko/dev-loops");
+      assert.ok(!calls.some((args) => args.some((arg) => arg.includes("createProjectV2"))));
+      assert.deepEqual(sentOptions(calls).map((o) => o.name), ["Backlog", "In Progress", "Done", "Next Up"]);
     });
 
     it("auto-repairs completely non-standard columns", async () => {
@@ -328,28 +429,27 @@ describe("ensure-queue-board", () => {
           { id: "opt3", name: "Done", color: "GREEN" },
         ],
       };
-      const expectedOptions = [
-        { id: "opt1", name: "Todo", color: "RED" },
-        { id: "opt2", name: "Doing", color: "YELLOW" },
-        { id: "opt3", name: "Done", color: "GREEN" },
-        { id: "new1", name: "Backlog", color: "GRAY" },
-        { id: "new2", name: "Next Up", color: "BLUE" },
-        { id: "new3", name: "In Progress", color: "YELLOW" },
-      ];
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([nonStandardField]) },
-        { payload: updateFieldResponse(expectedOptions) },
+        { payload: updateFieldResponse() },
         { payload: repoIdPayload() },
         { payload: linkRepoResponse() },
       ];
+      const calls = [];
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
+        { env: {}, runChild: recordingRunChild(responses, calls) },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.statusFieldId, "PVTSSF_nonstd");
+      assert.deepEqual(sentOptions(calls).map((o) => [o.name, o.id]), [
+        ["Todo", "opt1"],
+        ["Doing", "opt2"],
+        ["Done", "opt3"],
+        ["Next Up", undefined],
+      ]);
     });
 
     it("auto-repairs existing status field and links repo together", async () => {
@@ -532,6 +632,8 @@ describe("ensure-queue-board", () => {
             url: "https://github.com/users/mfittko/projects/2",
           }),
         },
+        { payload: getFieldsResponse([BUILTIN_STATUS_FIELD]) },
+        { payload: updateFieldResponse() },
         {
           payload: { data: { repository: null } },
         },
@@ -644,7 +746,6 @@ describe("rename/reconcile drift", () => {
         { id: "opt2", name: "Ready" },
         { id: "opt3", name: "Next" },
         { id: "opt4", name: "In Progress" },
-        { id: "opt5", name: "Done" },
       ],
     };
     const responses = [
@@ -740,11 +841,7 @@ describe("rename conflict when standard already exists", () => {
           url: "https://github.com/users/mfittko/projects/2",
         }),
       },
-      { payload: repoIdPayload() },
-      { payload: linkRepoResponse() },
-      {
-        payload: createFieldResponse({ id: "PVTSSF_new", name: "Status" }),
-      },
+      ...newProjectResponses(),
     ];
     const result = await main(
       { repo: "mfittko/dev-loops" },
@@ -752,9 +849,9 @@ describe("rename conflict when standard already exists", () => {
     );
     assert.equal(result.ok, true);
     assert.deepEqual(result.repairs, {
-      additive: [],
+      additive: ["Next Up"],
       renameCandidates: [],
-      renamesApplied: [],
+      renamesApplied: [{ from: "Todo", to: "Backlog" }],
       conflicts: [],
     });
   });
