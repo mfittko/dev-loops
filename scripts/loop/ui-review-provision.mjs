@@ -219,7 +219,7 @@ export function installDeps({ worktreePath }, exec = execFileSync) {
   }
 }
 
-function resolveRunRecipe(worktreePath) {
+export function resolveRunRecipe(worktreePath) {
   return loadDevLoopConfig({ repoRoot: worktreePath }).then(({ config }) => resolveUiReviewRunRecipe(config));
 }
 
@@ -247,7 +247,7 @@ export function inspectMigrations({ recipe, runCwd }) {
   return Promise.resolve({ pending, destructive, detail: `${pending.length} line(s) from status` });
 }
 
-function applyMigrations({ recipe, runCwd }) {
+export function applyMigrations({ recipe, runCwd }) {
   const cwd = runCwd;
   try {
     runShell(recipe.migrate.applyCommand, cwd);
@@ -266,8 +266,8 @@ export function tailLines(file, n = 20) {
  * Spawn the boot command detached so the app stays up after this CLI exits.
  * stdout+stderr go to boot.log; `exited()` reports the exit once it happened.
  */
-export function bootApp({ recipe, runCwd, pr }) {
-  const dir = mkdtempSync(path.join(tmpdir(), `dev-loops-ui-review-pr-${pr}-`));
+export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
+  const dir = mkdtempSync(path.join(tmpdir(), `dev-loops-ui-review-${label}-`));
   const logFile = path.join(dir, "boot.log");
   const fd = openSync(logFile, "w");
   let child;
@@ -288,7 +288,7 @@ export function bootApp({ recipe, runCwd, pr }) {
 }
 
 /** HTTP(S) readiness probe: resolve true on a 2xx/3xx response, false otherwise. */
-function probe(url) {
+export function probe(url) {
   return new Promise((resolve) => {
     let client;
     try {
@@ -351,21 +351,25 @@ export function assertNotPrimary({ worktreePath, repoRoot }) {
  *
  * Exported for direct testing.
  */
-export async function pinPrHead({ worktreePath, pr }) {
-  const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  const ref = `refs/dev-loops/pr-${pr}/head`;
+export function pinPrHead({ worktreePath, pr }) {
+  return pinRemoteRef({ worktreePath, remoteRef: `refs/pull/${pr}/head`, localRef: `refs/dev-loops/pr-${pr}/head` });
+}
+
+/** Fetch origin's `remoteRef` into `localRef` and check it out detached. */
+export async function pinRemoteRef({ worktreePath, remoteRef, localRef }) {
+  const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
   try {
-    git(["fetch", "--quiet", "origin", `+refs/pull/${pr}/head:${ref}`]);
+    git(["fetch", "--quiet", "origin", `+${remoteRef}:${localRef}`]);
   } catch (err) {
-    return { ok: false, detail: `git fetch refs/pull/${pr}/head failed${failureDetail(err)}` };
+    return { ok: false, detail: `git fetch ${remoteRef} failed${failureDetail(err)}` };
   }
   try {
-    git(["checkout", "--detach", ref]);
+    git(["checkout", "--detach", localRef]);
   } catch (err) {
-    return { ok: false, detail: `git checkout --detach ${ref} failed${failureDetail(err)}` };
+    return { ok: false, detail: `git checkout --detach ${localRef} failed${failureDetail(err)}` };
   }
   try {
-    return { ok: true, sha: git(["rev-parse", "HEAD"]).trim(), detail: `detached at refs/dev-loops/pr-${pr}/head (mirrors refs/pull/${pr}/head)` };
+    return { ok: true, sha: git(["rev-parse", "HEAD"]).trim(), detail: `detached at ${localRef} (mirrors ${remoteRef})` };
   } catch (err) {
     return { ok: false, detail: `git rev-parse HEAD failed${failureDetail(err)}` };
   }

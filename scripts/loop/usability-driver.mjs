@@ -1,0 +1,223 @@
+/**
+ * Browser driver library of the usability study: one persistent WebKit profile
+ * per provisioned tester, a storage preflight, viewport captures with axe and
+ * the small helpers every tester needs.
+ */
+import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
+import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mjs";
+import { authenticate } from "./ui-review-drive.mjs";
+
+const PREFLIGHT_PATH = "/__dev-loops-storage-preflight";
+const PREFLIGHT_BYTES = 5 * 1024 * 1024;
+const PREFLIGHT_TIMEOUT_MS = 10_000;
+
+export function profileDirFor(provisionResult) {
+  return path.join(provisionResult.worktreePath, "tmp", "usability-profile");
+}
+
+function stop(message, recovery) {
+  return Object.assign(new Error(`${message}. Recovery: ${recovery}`), { recovery });
+}
+
+function requireStartOrigin(startUrl, readyUrl) {
+  let start = null;
+  try {
+    start = new URL(startUrl);
+  } catch {
+    // reported as a mismatch below
+  }
+  if (!start || !["http:", "https:"].includes(start.protocol) || start.origin !== new URL(readyUrl).origin) {
+    throw stop(`start URL ${JSON.stringify(startUrl)} is not on the provisioned app`, `start the drive at the provisioned URL ${readyUrl}`);
+  }
+}
+
+/** The tester's profile directory, created inside its worktree and self-ignored
+ * so that it never blocks the worktree removal. */
+function createProfileDir(provisionResult) {
+  const { worktreePath } = provisionResult;
+  if (!statSync(worktreePath, { throwIfNoEntry: false })?.isDirectory()) {
+    throw stop(`the provisioned worktree ${worktreePath} does not exist`, "run usability-provision again");
+  }
+  const profileDir = profileDirFor(provisionResult);
+  mkdirSync(profileDir, { recursive: true });
+  if (!realpathSync(profileDir).startsWith(realpathSync(worktreePath) + path.sep)) {
+    throw stop(`the profile directory ${profileDir} resolves outside the worktree`, "remove the tmp symlink from the target branch, then provision again");
+  }
+  writeFileSync(path.join(profileDir, ".gitignore"), "*\n");
+  return profileDir;
+}
+
+// Runs on a blank routed page of the app origin, so the app cannot interfere.
+async function preflightStorage(page, origin) {
+  const url = `${origin}${PREFLIGHT_PATH}`;
+  await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto(url);
+  const result = await page.evaluate(async ({ bytes, timeoutMs }) => {
+    const done = (request) => new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const work = async () => {
+      const name = "dev-loops-storage-preflight";
+      const open = indexedDB.open(name, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("blobs");
+      const db = await done(open);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("blobs", "readwrite");
+        tx.objectStore("blobs").put(new Blob([new Uint8Array(bytes)]), "probe");
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      const read = await done(db.transaction("blobs").objectStore("blobs").get("probe"));
+      db.close();
+      indexedDB.deleteDatabase(name);
+      if (read?.size !== bytes) return { error: { name: "ReadMismatch", message: "the Blob read back differs" } };
+      const estimate = await navigator.storage?.estimate?.();
+      return { quota: estimate?.quota ?? null, usage: estimate?.usage ?? null };
+    };
+    const timeout = new Promise((resolve) => setTimeout(() => resolve({ error: { name: "TimeoutError", message: `no answer within ${timeoutMs} ms` } }), timeoutMs));
+    return Promise.race([work().catch((e) => ({ error: { name: e?.name, message: String(e?.message ?? e) } })), timeout]);
+  }, { bytes: PREFLIGHT_BYTES, timeoutMs: PREFLIGHT_TIMEOUT_MS });
+  await page.unroute(url);
+  if (result.error) {
+    const what = result.error.name === "QuotaExceededError"
+      ? "the browser storage quota cannot hold a 5 MiB Blob"
+      : "the browser refused the IndexedDB Blob write";
+    throw stop(`storage preflight failed: ${what} (${result.error.name}: ${result.error.message})`, "free disk space, then run the tester again");
+  }
+  return result;
+}
+
+// Replaces getUserMedia with a blank canvas track and a silent audio track.
+function stubGetUserMedia() {
+  if (!globalThis.MediaDevices) return;
+  // On the prototype: WebKit can drop a property set on the mediaDevices wrapper.
+  MediaDevices.prototype.getUserMedia = async (constraints) => {
+    const tracks = [];
+    if (constraints?.video) {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
+      canvas.getContext("2d").fillRect(0, 0, 640, 480);
+      tracks.push(...canvas.captureStream().getTracks());
+    }
+    if (constraints?.audio) tracks.push(...new AudioContext().createMediaStreamDestination().stream.getTracks());
+    return new MediaStream(tracks);
+  };
+}
+
+// Highest numbered capture already on disk, so a reopened tester never overwrites.
+function lastCaptureNumber(outputDir) {
+  let entries;
+  try {
+    entries = readdirSync(path.join(outputDir, "named-states"));
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    return 0;
+  }
+  return Math.max(0, ...entries.map((e) => Number.parseInt(e, 10) || 0));
+}
+
+export async function openUsabilityTester(
+  { provisionResult, startUrl, viewport, outputDir, stubMedia = false },
+  { launch = launchWebkit, runAxe = defaultRunAxe } = {},
+) {
+  if (provisionResult?.ok !== true || provisionResult.boot?.ready !== true || typeof provisionResult.worktreePath !== "string") {
+    throw stop("the provision result has no ready app", "run usability-provision again and pass its result");
+  }
+  const { worktreePath } = provisionResult;
+  const { readyUrl } = provisionResult.boot;
+  requireStartOrigin(startUrl, readyUrl);
+  normalizeViewportSegment(viewport);
+  if (!outputDir) throw new Error("outputDir is required");
+
+  const userDataDir = createProfileDir(provisionResult);
+  const context = await launch({ repoRoot: worktreePath, userDataDir, contextOptions: viewport ? { viewport } : {} });
+  let page;
+  let storage;
+  try {
+    page = context.pages()[0] ?? await context.newPage();
+    storage = await preflightStorage(page, new URL(readyUrl).origin);
+    if (stubMedia) await context.addInitScript(stubGetUserMedia);
+    await page.goto(startUrl);
+  } catch (err) {
+    await context.close();
+    throw err;
+  }
+
+  const captures = [];
+  let number = lastCaptureNumber(outputDir);
+  let axeSkipReason = null;
+
+  async function capture(name, { interactionState } = {}) {
+    number += 1;
+    const paths = await captureNamedUiState({
+      page,
+      sliceId: "usability",
+      stateName: `${String(number).padStart(2, "0")} ${name}`,
+      viewport: page.viewportSize() ?? undefined,
+      interactionState,
+      fullPage: false, // visibility claims rest on what the viewport shows
+      outputDir,
+      repoRoot: worktreePath,
+      runAxe,
+    });
+    const ariaPath = path.join(paths.artifactDir, "aria.txt");
+    let aria;
+    try {
+      aria = await page.locator("body").ariaSnapshot();
+    } catch (err) {
+      aria = `aria snapshot unavailable: ${err.message}`;
+    }
+    await writeFile(ariaPath, `${aria}\n`, "utf8");
+    axeSkipReason ??= paths.axeSkipReason ?? null;
+    const entry = { name, artifactDir: paths.artifactDir, screenshotPath: paths.screenshotPath, statePath: paths.statePath, axePath: paths.axePath, ariaPath };
+    captures.push(entry);
+    return entry;
+  }
+
+  return {
+    page,
+    capture,
+    async login() {
+      const { config } = await loadDevLoopConfig({ repoRoot: worktreePath });
+      const recipe = resolveUiReviewDriveRecipe(config);
+      if (!recipe) throw stop("no uiReview.login recipe in the target", "declare uiReview.login in the .devloops of the target");
+      return authenticate({ page, login: recipe.login, interstitials: recipe.interstitials });
+    },
+    async pickFiles(selector, files) {
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click(selector)]);
+      await chooser.setFiles(files);
+    },
+    // Browser zoom at 200% lays the page out in half the CSS pixels.
+    async captureZoom200(name) {
+      const size = page.viewportSize();
+      if (!size) throw new Error("captureZoom200 needs a fixed viewport");
+      await page.setViewportSize({ width: Math.round(size.width / 2), height: Math.round(size.height / 2) });
+      try {
+        return await capture(`${name} zoom 200`);
+      } finally {
+        await page.setViewportSize(size);
+      }
+    },
+    async captureRootFont200(name) {
+      // CSSOM writes pass a strict CSP; an injected style element would not.
+      const previous = await page.evaluate(() => {
+        const root = document.documentElement;
+        const before = root.style.fontSize;
+        root.style.setProperty("font-size", `${Number.parseFloat(getComputedStyle(root).fontSize) * 2}px`, "important");
+        return before;
+      });
+      try {
+        return await capture(`${name} root font 200`);
+      } finally {
+        await page.evaluate((before) => { document.documentElement.style.fontSize = before; }, previous);
+      }
+    },
+    async close() {
+      await context.close();
+      return { captures, axeSkipReason, storage, stubs: stubMedia ? ["getUserMedia"] : [] };
+    },
+  };
+}
