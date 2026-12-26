@@ -18,17 +18,15 @@ const GIT_TIMEOUT_MS = 30_000;
 // Every control, format, default-ignorable (Hangul filler, variation selector), line and paragraph separator character except tab and newline.
 const CONTROL_RE = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
-// ASCII-only case folding: a case variant checks out into the same file on a case-insensitive file system.
-function isProtected(file) {
-  const lower = file.replace(/[A-Z]/g, (c) => c.toLowerCase());
-  return lower === "scripts/github/merge-pr.mjs" || lower === ".claude/hooks" || lower.startsWith(".claude/hooks/");
-}
+// Unicode case folding (`iu`): a case variant checks out into the same file on a case-insensitive file system.
+const PROTECTED_RE = /^(?:scripts\/github\/merge-pr\.mjs$|\.claude\/hooks(?:\/|$))/iu;
 
 /** The protected paths of the net diff and its bytes; `bytes` is null when a path is not UTF-8 and cannot be named to git. */
 function readHookDiff({ base, head, repoRoot }) {
   return withPinnedDiff({ base, head, repoRoot, timeout: GIT_TIMEOUT_MS }, ({ diff }) => {
-    // latin1 keeps every byte of a name, and `isProtected` reads ASCII only.
-    const raw = diff(["--name-only", "-z"]).toString("latin1").split("\0").filter(isProtected).map((n) => Buffer.from(n, "latin1"));
+    // latin1 keeps every byte of a name. A name that is not UTF-8 is matched as latin1, where only ASCII letters fold onto these paths.
+    const raw = diff(["--name-only", "-z"]).toString("latin1").split("\0").map((n) => Buffer.from(n, "latin1"))
+      .filter((n) => PROTECTED_RE.test(n.toString(isUtf8(n) ? "utf8" : "latin1")));
     const paths = raw.map((n) => n.toString("utf8"));
     if (paths.length === 0 || !raw.every((n) => isUtf8(n))) return { paths, bytes: null };
     // --full-index binds the whole old and new content. --text keeps content with a NUL byte from showing as a binary blob; no `.gitattributes` is read here.
