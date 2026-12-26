@@ -29,6 +29,11 @@ export function selectStudyPersonas(personas, shippedPersonas, limit) {
   if (!first) throw new Error(`the shipped refinement.personas list has no ${FIRST_TIME_USER_ID}`);
   const ordered = [first, ...personas.filter((p) => !isFirstTime(p))];
   const count = limit ?? ordered.length;
+  // The judge records its costs, captures and provision files under the name `judge`.
+  if (ordered.slice(0, count).some((p) => p.id === "judge")) {
+    const recovery = 'rename the "judge" entry in refinement.personas and run brief again';
+    throw Object.assign(new Error(`the persona id "judge" is taken by the judge. Recovery: ${recovery}`), { recovery });
+  }
   return {
     personas: ordered.slice(0, count).map((p) => ({ ...p, viewport: VIEWPORTS[p.device] })),
     personasNotRun: ordered.slice(count).map((p) => p.id),

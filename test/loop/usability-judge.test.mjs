@@ -129,13 +129,13 @@ test("the brief, tester and judge inputs hold every rule ID", async () => {
 });
 
 /** gh stub of the PR, the issue and the viewer. */
-function ghStub({ assignees = [], body = "Spec.", closing = [{ number: 7 }] } = {}) {
+function ghStub({ assignees = [], body = "Spec.", closing = [{ number: 7 }], prBody = "" } = {}) {
   const calls = [];
   const state = { body };
   const run = async (_gh, args) => {
     calls.push(args);
     const json = args[0] === "api" ? { login: "me" }
-      : args[0] === "pr" ? { closingIssuesReferences: closing, body: "" }
+      : args[0] === "pr" ? { closingIssuesReferences: closing, ...(args.at(-1).split(",").includes("body") && { body: prBody }) }
       : args[1] === "view" ? (args.at(-1) === "assignees" ? { assignees } : { body: state.body })
       : null;
     if (args[1] === "edit") state.body = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
@@ -173,6 +173,14 @@ test("write seeds a spike from the confirmed cluster, marks the linked issue onc
   await writeJudgeOutput({ ...write, pr: 3 }, { run: gh.run });
   assert.equal(gh.state.body, `Spec.\n\n${line}\n`);
   assert.match(readFileSync(spikeFile, "utf8"), /work in progress/u);
+});
+
+test("write holds the issue that only a Refs slice line in the PR body links", async () => {
+  const { write } = await judgedRun();
+  const gh = ghStub({ closing: [], prBody: "Refs #7 [slice: a]" });
+  const result = await writeJudgeOutput({ ...write, pr: 3 }, { run: gh.run });
+  assert.deepEqual(result.hold.map((h) => [h.issue, h.set]), [[7, true]]);
+  assert.match(gh.state.body, /^Design spike: /mu);
 });
 
 test("write sets no hold without a linked issue or on another person's issue, and names the spike", async () => {

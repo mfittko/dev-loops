@@ -53,7 +53,7 @@ Record the tokens and the wall time of each tester as it ends.
 
 `node <dev-loops-package-root>/cli/index.mjs loop usability-judge brief --run-dir <runDir>`
 
-Give the judge input to one fresh general-purpose subagent of the harness, or to a fresh session on a harness without subagents. Do not use a dev-loops role agent. The judge input is the content of `judge-brief.md`, followed by the provision, teardown and driver facts of section 3 with `judge` as the persona name. The judge needs a build only for a re-check.
+Give the judge input to one fresh general-purpose subagent of the harness, or to a fresh session on a harness without subagents. Do not use a dev-loops role agent. The judge input is the content of `judge-brief.md`, followed by the provision, teardown and driver facts of section 3 with `judge` as the persona name. The judge needs a build only for a re-check. The cleanup paragraph of section 3 also applies when the `judge` subagent ends before it removed a build, with its `judge` provision result files.
 
 Save the JSON object that the judge returns to a file under `<runDir>`. Save the costs to a second file there: `{ "<persona>": { "tokens": <n|null>, "seconds": <n> }, "judge": { ... } }`. Then run:
 
