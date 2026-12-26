@@ -18,7 +18,7 @@ import {
 } from "@dev-loops/core/loop/policy-constants";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { observeHeadCiSignals } from "./observe-head-ci.mjs";
+import { hasUnfinishedActionsSuite, observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { rerunCommand } from "./rerun-failed-ci.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
@@ -84,9 +84,12 @@ No-checks rule (grace, race-safe):
   grace settle and no --timeout 0 settle).
   (--timeout 0 single check has no waiting budget, so a clean no-checks head
   settles immediately.)
+  Exception: an unfinished GitHub Actions workflow run keeps a check-less head
+  pending, also while the run has no job; a failed check-suites read does the
+  same for that poll. Recovery for a run that never starts: cancel or re-run it.
   Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
   never settles success; the watch runs to timeout and a --timeout 0 check stays
-  unsettled.
+  unsettled. ci.headsNeverCheckless covers a head whose run never registers.
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
   ${JQ_OUTPUT_ERROR_ENVELOPE}
@@ -506,9 +509,15 @@ export async function watchCiStatus(
       { repo: options.repo, headSha: currentSha, prVisibleCheckNames: currentNames },
       { env, ghCommand, runChild },
     );
-    lastPoll = { ...state, headSha: currentSha };
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
-    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+    let terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
+    // A head about to settle check-less stays pending while a workflow run of it is unfinished.
+    if (terminal === "success" && state.ciStatus === "none"
+      && await hasUnfinishedActionsSuite({ repo: options.repo, headSha: currentSha }, { env, ghCommand, runChild })) {
+      terminal = null;
+      state.ciStatus = "pending";
+    }
+    lastPoll = { ...state, headSha: currentSha };
     if (terminal !== null) {
       return settledResult({ ...state, headSha: currentSha, attempts: attempt }, {
         settled: true,
