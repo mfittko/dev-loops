@@ -13,6 +13,8 @@ const USAGE = `Usage: dev-loops queue ensure --repo <owner/name> [--project <num
 --repair-rename    Rename semantically equivalent Status columns to the standard names
                    (e.g. "Ready" -> "Next Up"). Without this flag the helper only
                    reports rename candidates and leaves existing columns untouched.
+                   A board that this run creates needs no flag: the helper reuses its
+                   built-in Status field and renames and orders the columns.
 
 Idempotent bootstrap for a GitHub Projects V2 board used as the dev-loop queue.
 
@@ -261,10 +263,12 @@ for (const [standard, synonyms] of Object.entries(RENAME_EQUIVALENTS)) {
 
 function buildOptionInput(option) {
   const standard = STANDARD_COLUMNS.find((c) => c.name === option.name);
+  // `name` stays first (ghGraphql list encoding); the `id` keeps item Status values through an update.
   return {
     name: option.name,
     color: option.color ?? standard?.color ?? "GRAY",
     description: option.description ?? "",
+    ...(option.id ? { id: option.id } : {}),
   };
 }
 
@@ -314,9 +318,9 @@ function classifyOptions(existingOptions, repairRename) {
       if (!candidate) return buildOptionInput(option);
       appliedRenames.push({ from: candidate.from, to: candidate.to });
       return {
+        ...buildOptionInput(option),
         name: candidate.to,
         color: STANDARD_COLUMNS.find((c) => c.name === candidate.to)?.color ?? "GRAY",
-        description: option.description ?? "",
       };
     });
 
@@ -357,6 +361,7 @@ async function classifyAndRepairColumns(
   repairRename,
   env,
   runChild,
+  { sortStandard = false } = {},
 ) {
   const classification = classifyOptions(existingOptions, repairRename);
 
@@ -372,9 +377,18 @@ async function classifyAndRepairColumns(
     return { options: existingOptions, repairs: classification.repairs };
   }
 
+  if (sortStandard) {
+    // Standard columns in their canonical order; unrecognized ones stay at the end.
+    const rank = (option) => {
+      const index = STANDARD_COLUMNS.findIndex((c) => c.name === option.name);
+      return index === -1 ? STANDARD_COLUMNS.length : index;
+    };
+    classification.options.sort((a, b) => rank(a) - rank(b));
+  }
+
   const payload = await ghGraphql(UPDATE_PROJECT_FIELD, {
     fieldId,
-    options: JSON.stringify(classification.options),
+    options: classification.options,
   }, env, runChild);
 
   const updatedField = payload?.data?.updateProjectV2Field?.projectV2Field;
@@ -460,51 +474,47 @@ async function main(args, { env = process.env, runChild } = {}) {
     },
     repairs,
   });
-  const createStatusField = async (proj, failure) => {
-    const payload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, { projectId: proj.id }, env, child);
-    const newField = payload?.data?.createProjectV2Field?.projectV2Field;
-    if (!newField) throw Object.assign(new Error(failure), { code: "CREATE_FIELD_FAILED" });
-    return newField;
-  };
 
-  if (project) {
-    // Project exists — verify Status field (paginated)
-    const fieldNodes = await listAllFields(project.id, env, child);
-    const statusField = fieldNodes.find(
-      (f) => f.name === "Status" && f.options,
-    );
-
-    if (statusField) {
-      // Always classify drift for the repairs object, then mutate only when authorized.
-      const { repairs } = await classifyAndRepairColumns(
-        statusField.id,
-        statusField.options,
-        args.repairRename ?? false,
-        env,
-        child,
-      );
-      return report(project, statusField.id, await link(project), repairs);
+  // 3. Create the project when none exists
+  const created = !project;
+  if (created) {
+    const createPayload = await ghGraphql(CREATE_PROJECT, {
+      ownerId,
+      title,
+    }, env, child);
+    project = createPayload?.data?.createProjectV2?.projectV2;
+    if (!project) {
+      throw Object.assign(new Error("Failed to create project board"), { code: "CREATE_PROJECT_FAILED" });
     }
-
-    // No Status field — create it
-    const newField = await createStatusField(project, "Failed to create Status field");
-    return report(project, newField.id, await link(project), EMPTY_REPAIRS);
   }
 
-  // 3. Create project
-  const createPayload = await ghGraphql(CREATE_PROJECT, {
-    ownerId,
-    title,
-  }, env, child);
-  project = createPayload?.data?.createProjectV2?.projectV2;
-  if (!project) {
-    throw Object.assign(new Error("Failed to create project board"), { code: "CREATE_PROJECT_FAILED" });
+  // 4. Verify the Status field (paginated). A new board already has a built-in one.
+  const fieldNodes = await listAllFields(project.id, env, child);
+  const statusField = fieldNodes.find(
+    (f) => f.name === "Status" && f.options,
+  );
+
+  if (statusField) {
+    // Always classify drift for the repairs object, then mutate only when authorized.
+    // A board that this run created holds no items, so renaming and ordering are safe.
+    const { repairs } = await classifyAndRepairColumns(
+      statusField.id,
+      statusField.options,
+      created || (args.repairRename ?? false),
+      env,
+      child,
+      { sortStandard: created },
+    );
+    return report(project, statusField.id, await link(project), repairs);
   }
 
-  // 4. Link to repo if --link-repo provided, then create the Status field
-  const linkedRepo = await link(project);
-  const newField = await createStatusField(project, "Failed to create Status field on new project");
-  return report(project, newField.id, linkedRepo, EMPTY_REPAIRS);
+  // No Status field — create it
+  const payload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, { projectId: project.id }, env, child);
+  const newField = payload?.data?.createProjectV2Field?.projectV2Field;
+  if (!newField) {
+    throw Object.assign(new Error("Failed to create Status field"), { code: "CREATE_FIELD_FAILED" });
+  }
+  return report(project, newField.id, await link(project), EMPTY_REPAIRS);
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
