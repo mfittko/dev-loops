@@ -176,7 +176,7 @@ test("the ask-again text names the Claude Code session route for Pi and Codex, f
     const { recovery } = await read(f, facts, "dispatch");
     assert.ok(recovery.includes(`"${question}" (options Yes and No, under Claude Code). ${route}`), recovery);
     assert.ok(recovery.endsWith(route), recovery);
-    assert.doesNotMatch(recovery, /--grant|hook-commit-proposal|decision record/);
+    assert.doesNotMatch(recovery, /--grant|decision record/);
   }
 });
 

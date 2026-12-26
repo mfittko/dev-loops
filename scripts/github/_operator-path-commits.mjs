@@ -1,13 +1,22 @@
-// Merge precondition `operator_path_commit` (skills/docs/merge-preconditions.md item 18).
+// Merge precondition `operator_path_commit` (skills/docs/merge-preconditions.md item 18): the operator approves the final hook diff of a PR.
+import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import os from "node:os";
-import { HOOK_COMMIT_SUBJECT } from "@dev-loops/core/github/ask-hook-commit";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  approvalKeyPresent, ASK_APPROVAL_KEY_RECOVERY, buildHookDiffQuestion, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, readHookDiffGrant,
+} from "@dev-loops/core/github/ask-merge-approval";
+import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { CLAUDE_SESSION_GRANT_ROUTE } from "@dev-loops/core/loop/review-round-cap";
+import { withPinnedDiff } from "./_patch-id.mjs";
 
-export const OPERATOR_PATH_RECOVERY = `operator: rewrite the branch so that each listed commit or path change becomes an operator commit of the same change with the subject "${HOOK_COMMIT_SUBJECT}" (hook paths and the merge wrapper through loop hook-commit-proposal --lane <kind>-<n>), push the rewritten branch, re-run the gate round at the new head, then run the merge wrapper again`;
-export const OPERATOR_PATH_BASE_RECOVERY = `${OPERATOR_PATH_RECOVERY}; for a path that a merge of the default branch brings in, build the branch again from the PR base, take each listed path in the merge commit exactly as the default branch has it when that branch changed it and otherwise exactly as the PR base has it, and put every further difference into an operator commit on top`;
+export const OPERATOR_PATH_CONTROL_RECOVERY = "the lane removes the control or invisible format character from the listed file or path (only tab and newline are allowed in file text) or saves the file as UTF-8, commits, pushes, re-runs the gate round at the new head, then runs the merge wrapper again";
 export const OPERATOR_PATH_EVALUATION_RECOVERY = "call the merge wrapper again; when the same refusal repeats, hand it back";
 
 const GIT_TIMEOUT_MS = 30_000;
+// Every control, format, default-ignorable (Hangul filler, variation selector), line and paragraph separator character except tab and newline.
+const CONTROL_RE = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 // ASCII-only case folding: a case variant checks out into the same file on a case-insensitive file system.
 function isProtected(file) {
@@ -15,65 +24,60 @@ function isProtected(file) {
   return lower === "scripts/github/merge-pr.mjs" || lower === ".claude/hooks" || lower.startsWith(".claude/hooks/");
 }
 
-// An inherited GIT_DIR or GIT_WORK_TREE would point the reads at another repository.
-// A local replace ref or graft would change the subject or the ancestry that the check reads.
-// GIT_ADVICE keeps the graft-file hint out of refusal reasons; a credential prompt would wait out the timeout.
-const defaultRunGit = (args, { repoRoot }) => execFileSync("git", args, {
-  cwd: repoRoot,
-  env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: os.devNull, GIT_ADVICE: "0", GIT_TERMINAL_PROMPT: "0" },
-  encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
-});
+/** The protected paths of the net diff and its bytes; `bytes` is null when a path is not UTF-8 and cannot be named to git. */
+function readHookDiff({ base, head, repoRoot }) {
+  return withPinnedDiff({ base, head, repoRoot, timeout: GIT_TIMEOUT_MS }, ({ diff }) => {
+    // latin1 keeps every byte of a name, and `isProtected` reads ASCII only.
+    const raw = diff(["--name-only", "-z"]).toString("latin1").split("\0").filter(isProtected).map((n) => Buffer.from(n, "latin1"));
+    const paths = raw.map((n) => n.toString("utf8"));
+    if (paths.length === 0 || !raw.every((n) => isUtf8(n))) return { paths, bytes: null };
+    // --full-index binds the whole old and new content. --text keeps a head `.gitattributes` from hiding a file as a binary blob.
+    return { paths, bytes: diff(["--full-index", "--text"], paths.map((p) => `:(literal)${p}`)) };
+  });
+}
 
-const quoteAll = (paths) => paths.map((p) => JSON.stringify(p)).join(", ");
+/** Write the bytes that the digest covers to the diff file; a partial file fails the answer-time digest check. */
+export function writeProposalDiffFile({ diffFile, diffBytes }) {
+  fs.mkdirSync(path.dirname(diffFile), { recursive: true });
+  fs.rmSync(diffFile, { force: true }); // replace a symlink at the path instead of writing through it
+  fs.writeFileSync(diffFile, diffBytes, { flag: "wx" }); // exclusive create refuses an entry that reappears after the removal
+}
+
+// The main checkout holds the diff file, because the ask hook reads it there. An inherited GIT_DIR would name another repository.
+const mainCheckoutOf = (repoRoot) => path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+  cwd: repoRoot, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined }, encoding: "utf8", timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
+}).trim());
+
+// A path with a control character must not reach the terminal raw.
+const quote = (p) => JSON.stringify(p).replace(new RegExp(CONTROL_RE, "gu"), (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 /**
- * Returns null, or `{ reason, recovery }` when a non-merge commit of base..head changes a protected path
- * without the operator subject, or a protected path of the base...head diff is in no operator commit.
- * For a base other than `origin/<default branch>`, commits on the remote default branch are skipped, and a
- * path that the default branch changed passes with the content and mode of the newest such commit in head.
- * A git failure or timeout is a refusal.
+ * Returns null, or `{ reason, recovery }`. Null when the net diff base...head holds no protected path, when a signed record holds the
+ * digest of that diff, or, on a host without the hook key, when `approval` is a fresh operator approval of the merge. A git failure or
+ * timeout is a refusal. `approval` is `{ approvedBy, currentPatchId, reviews, comments }`.
  */
-export function resolveOperatorPathRefusal({ base, head, repoRoot, runGit = defaultRunGit }) {
-  const git = (...args) => runGit(args, { repoRoot });
-  const protectedIn = (output) => output.split("\0").filter(isProtected);
-  const changed = (...range) => protectedIn(git("diff", "--name-only", "--no-renames", "-z", ...range));
-  // Both rules. `upstream` is the fetched default-branch SHA, only for a PR into another base.
-  const evaluate = (upstream) => {
-    const offending = [];
-    const approved = new Set();
-    // No path-limited walk: history simplification can hide a side-branch commit.
-    const exclude = upstream ? [`^${upstream}`] : [];
-    for (const sha of git("rev-list", "--no-merges", `${base}..${head}`, ...exclude).split("\n").filter(Boolean)) {
-      const paths = protectedIn(git("diff-tree", "--root", "--no-commit-id", "-r", "--name-only", "--no-renames", "-z", sha));
-      if (paths.length === 0) continue;
-      const subject = git("log", "-1", "--no-show-signature", "--format=%s", sha).replace(/\n$/, "");
-      if (subject === HOOK_COMMIT_SUBJECT) paths.forEach((p) => approved.add(p));
-      else offending.push(`commit ${sha} ${JSON.stringify(subject)} changes ${quoteAll(paths)}`);
-    }
-    // A change that only a merge commit brings in appears in the net diff and in no listed commit.
-    let unapproved = changed(`${base}...${head}`).filter((p) => !approved.has(p));
-    if (upstream && unapproved.length > 0) {
-      const merged = git("merge-base", upstream, head).trim();
-      const brought = new Set(changed(`${base}...${merged}`));
-      const differs = new Set(changed(merged, head));
-      unapproved = unapproved.filter((p) => !brought.has(p) || differs.has(p));
-    }
-    if (unapproved.length > 0) offending.push(`changed by no operator commit: ${quoteAll(unapproved)}`);
-    if (offending.length === 0) return null;
-    return { reason: `operator-owned paths in ${base}..${head}: ${offending.join("; ")}`, recovery: upstream ? OPERATOR_PATH_BASE_RECOVERY : OPERATOR_PATH_RECOVERY };
-  };
+export function resolveOperatorPathRefusal({ base, head, repoRoot, repo, pr, approval = {}, env = process.env, readDiff = readHookDiff }) {
   try {
-    const refusal = evaluate();
-    if (!refusal) return null;
-    // The remote answers, so no local ref can widen the skip. The pattern also matches a branch such as `x/HEAD`.
-    const answer = git("ls-remote", "--symref", "origin", "HEAD").split("\n")
-      .map((line) => line.split("\t")).filter(([, ref]) => ref === "HEAD").map(([value]) => value);
-    const branch = answer.map((v) => /^ref: refs\/heads\/(.+)$/.exec(v)?.[1]).find(Boolean);
-    const sha = answer.find((v) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v));
-    if (!branch || !sha) throw new Error("git ls-remote --symref origin HEAD named no default branch and commit");
-    if (base === `origin/${branch}`) return refusal;
-    git("fetch", "--no-tags", "--no-write-fetch-head", "origin", sha);
-    return evaluate(sha);
+    const { paths, bytes } = readDiff({ base, head, repoRoot });
+    if (paths.length === 0) return null;
+    const listed = `operator-owned paths in ${base}...${head}: ${paths.map(quote).join(", ")}`;
+    if (bytes === null || !isUtf8(bytes) || CONTROL_RE.test(bytes.toString("utf8")) || paths.some((p) => CONTROL_RE.test(p) || /[\t\n]/.test(p))) {
+      return { reason: `${listed}; the hook diff is not valid UTF-8 or holds a control or invisible format character that the operator cannot see`, recovery: OPERATOR_PATH_CONTROL_RECOVERY };
+    }
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const grant = readHookDiffGrant({ repo, pr, digest }, env);
+    if (grant.granted) return null;
+    const keyless = !approvalKeyPresent(env);
+    if (keyless && verifyFreshHumanApproval({ ...approval, currentHeadSha: head }).satisfied) return null;
+    const diffFile = path.join(mainCheckoutOf(repoRoot), hookDiffPath(digest));
+    writeProposalDiffFile({ diffFile, diffBytes: bytes });
+    const ask = `ask the operator \`${buildHookDiffQuestion({ repo, pr, digest })}\` with ${HOOK_DIFF_OPTIONS_TEXT}, in its own AskUserQuestion call, and tell the operator to open ${diffFile} first; after a Yes, run the merge wrapper again; after a No, report the blocker and do not ask again (HOOK-DIFF-ASK-APPROVAL). ${CLAUDE_SESSION_GRANT_ROUTE}`;
+    const keylessExit = keyless ? ". On this host without the hook key, a fresh operator approval of the merge at this head or patch-id also satisfies this check; a standing authorization does not" : "";
+    const keyExit = grant.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} After the key fix, run the merge wrapper again. For the hook diff, do not ask the merge approval question; ` : "";
+    return {
+      reason: `${listed}; diff file ${diffFile}; no signed approval of this hook diff${grant.keyProblem ? ` can be read (${grant.keyProblem})` : ""}`,
+      recovery: `${keyExit}${ask}${keylessExit}`,
+    };
   } catch (error) {
     return { reason: `the operator path commits could not be evaluated: ${error instanceof Error ? error.message : String(error)}`, recovery: OPERATOR_PATH_EVALUATION_RECOVERY };
   }

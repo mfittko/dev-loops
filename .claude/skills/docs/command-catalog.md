@@ -136,7 +136,6 @@ Output filtering:
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
-- `scripts/loop/hook-commit-proposal.mjs` (`loop hook-commit-proposal`: Print the hook diff proposal and the exact ask question for a lane and write its diff file; --commit &lt;digest> is the operator-only commit route (HOOK-COMMIT-ASK-APPROVAL)): ` Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--commit <digest>] [--jq <filter>] [--silent] `
 - `scripts/loop/info.mjs` (`loop info`: Show read-only issue/PR state summary): ` Usage: loop info --issue <number> | loop info --pr <number> `
 - `scripts/loop/inspect-run-viewer-ci-changes.mjs`: ` Usage: inspect-run-viewer-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/inspect-run-viewer.mjs` (`inspect viewer`: Start inspection viewer): ` Usage: inspect-run-viewer.mjs [--repo <owner/name>] `

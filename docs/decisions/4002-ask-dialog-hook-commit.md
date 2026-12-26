@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-14 ([issue 4002](https://github.com/mfittko/dev-loops/issues/4002)).
+Superseded by [4086](./4086-one-hook-diff-approval-per-pr.md), 2026-12-25 ([operator decision](https://github.com/mfittko/dev-loops/issues/4086#issuecomment-8061067420))
 
 Amended by [4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md): the `Yes` description carries the proposal instead of `preview`, and `--commit <digest>` replaces the scoped script for the no-dialog route.
 

@@ -149,8 +149,6 @@ const HOOK_BUNDLE = [
   { source: "packages/core/src/loop/gate-round-retirement.mjs", target: ".claude/hooks/_gate-round-retirement.mjs", rewrites: [] },
   // Ask-dialog merge approval record and its path guard (ADR 0315).
   { source: "packages/core/src/github/ask-merge-approval.mjs", target: ".claude/hooks/_ask-merge-approval.mjs", rewrites: [['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"']] },
-  // Ask-dialog hook commit (ADR 4002).
-  { source: "packages/core/src/github/ask-hook-commit.mjs", target: ".claude/hooks/_ask-hook-commit.mjs", rewrites: [] },
 ];
 
 /** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */
