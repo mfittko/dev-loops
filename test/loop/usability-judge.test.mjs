@@ -121,6 +121,8 @@ test("the brief, tester and judge inputs hold every rule ID", async () => {
   for (const text of [judgeBrief, ...run.personas.map((p) => readFileSync(p.briefPath, "utf8"))]) {
     for (const id of ids) assert.ok(text.includes(`- ${id}`), `${id} is missing`);
   }
+  assert.doesNotMatch(judgeBrief, /Rate the consumer-app rules/u);
+  assert.match(judgeBrief, /the testers rate them\./u);
   for (const p of run.personas) assert.ok(judgeBrief.includes(p.reportPath));
   rmSync(run.personas[1].reportPath);
   assert.throws(() => writeJudgeBrief({ runDir: run.runDir }), (err) => /run brief again/u.test(err.recovery));
@@ -197,7 +199,16 @@ test("write seeds no spike without a redesign cluster and refuses a missing scre
   const judged = JSON.parse(readFileSync(write.input, "utf8"));
   Object.assign(judged.findings[0], { confirmedBy: "screenshot", screenshot: "captures/none.png" });
   writeFileSync(write.input, JSON.stringify(judged));
-  await assert.rejects(writeJudgeOutput({ ...write, branch: "b" }), /missing screenshot/u);
+  mkdirSync(path.join(run.runDir, "captures"));
+  for (const screenshot of ["captures/none.png", "captures", "."]) {
+    judged.findings[0].screenshot = screenshot;
+    writeFileSync(write.input, JSON.stringify(judged));
+    await assert.rejects(writeJudgeOutput({ ...write, branch: "b" }), /missing screenshot/u, screenshot);
+  }
+  writeFileSync(path.join(run.runDir, "captures", "shot.png"), "png");
+  judged.findings[0].screenshot = "captures/shot.png";
+  writeFileSync(write.input, JSON.stringify(judged));
+  assert.equal((await writeJudgeOutput({ ...write, branch: "b" })).ok, true);
   await assert.rejects(writeJudgeOutput({ ...write, repoRoot: tempRepo(), branch: "b" }), /is not inside --repo-root/u);
 });
 
@@ -273,6 +284,22 @@ test("a second write refuses a broken spike, adds no hold for a concluded one an
   const leftover = await writeJudgeOutput({ ...write, pr: 3 }, { run: noGh });
   assert.match(leftover.spikePath, /spike\.md$/u);
   assert.match(leftover.hold[0].note, /earlier write seeded [^]*"Design spike: /u);
+});
+
+test("a second write keeps the recorded hold for a concluded spike and for a failed PR read", async () => {
+  const { run, write } = await judgedRun();
+  await writeJudgeOutput({ ...write, pr: 3 }, { run: ghStub().run });
+  const summaryPath = path.join(run.runDir, "run-summary.json");
+  const held = () => JSON.parse(readFileSync(summaryPath, "utf8")).hold.filter((h) => h.set).map((h) => h.issue);
+
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: async () => ({ code: 1, stdout: "", stderr: "offline" }) }), /cannot read PR #3/u);
+  assert.deepEqual(held(), [7]);
+
+  const spikeFile = path.join(run.runDir, "spike.md");
+  writeFileSync(spikeFile, `${readFileSync(spikeFile, "utf8")}\n## Recommendation\n\nDiscard.\n`);
+  const concluded = await writeJudgeOutput({ ...write, pr: 3 }, { run: async () => assert.fail("no gh call") });
+  assert.deepEqual(held(), [7]);
+  assert.match(concluded.hold[1].note, /no new hold was set: [^]*already has a Recommendation; an existing "Design spike: /u);
 });
 
 test("the judge brief names the declared stubs", async () => {

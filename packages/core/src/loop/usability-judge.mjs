@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { stripFencedCode } from "./markdown-sections.mjs";
 import { parseOrThrow } from "./usability-report.mjs";
+import { judgeCitationIds } from "./usability-rule-catalog.mjs";
 
 const SEVERITIES = Object.freeze(["blocker", "major", "minor"]);
 
@@ -49,7 +50,7 @@ export function renderJudgeBrief({ flow, tasks, catalog, personas, stubs = [], d
     "",
     "## Rules",
     "",
-    `Every finding names a heuristic or a rule ID of this catalog. Rate the consumer-app rules as testers do. The prose of each shipped rule is in \`${contractPath}\`.`,
+    `Every finding names a heuristic or a rule ID of this catalog. Cite a consumer-app rule like any other rule; the testers rate them.The prose of each shipped rule is in \`${contractPath}\`.`,
     "",
     ...catalog.map((r) => `- ${r.id}${r.consumerApp ? " (consumer-app rule)" : ""}: ${r.title}`),
     "",
@@ -179,7 +180,7 @@ function rankClusters(clusters, findings) {
 /** The parsed judge output with ranked clusters, or a throw that names every failing field. */
 export function parseJudgeOutput(output, { taskCount, personaIds, catalog }) {
   const parsed = parseOrThrow(
-    judgeSchema({ taskCount, personaIds, ruleIds: catalog.map((r) => r.id) }),
+    judgeSchema({ taskCount, personaIds, ruleIds: judgeCitationIds(catalog) }),
     output,
     "the judge output",
     "have the judge return the output again with these fields fixed, then run write again",

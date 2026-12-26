@@ -4,7 +4,7 @@
  * run, `write` validates the judge output, completes the run summary and, for a
  * redesign spike, seeds the spike file and marks the linked issue.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keepSameRepoClosingRefs, viewIssue } from "@dev-loops/core/github/issue-ops";
@@ -18,7 +18,7 @@ import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mjs";
 import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
-import { parseSubcommandArgs, readJson, writeAtomic } from "./usability-report.mjs";
+import { camelCase, parseSubcommandArgs, readJson, writeAtomic } from "./usability-report.mjs";
 
 const USAGE = `Usage:
   usability-judge.mjs brief --run-dir <p>
@@ -58,7 +58,7 @@ export function parseUsabilityJudgeCliArgs(argv) {
     options,
     assign: (name, value) => {
       if (name === "pr") options.pr = parsePositiveInteger(value, "--pr", parseError);
-      else options[name.replace(/-(\w)/gu, (_, c) => c.toUpperCase())] = value;
+      else options[camelCase(name)] = value;
     },
   });
   if (!options.help && options.command === "write" && (options.pr === undefined) === (options.branch === undefined)) {
@@ -98,15 +98,16 @@ function skippedAxeRuns(runDir) {
     });
 }
 
-const noHold = (reason) => ({ issue: null, set: false, note: `no hold was set: ${reason}` });
+// `hold` starts with the set entries of earlier writes, so a note must not deny them.
+const noHold = (hold, reason) => ({ issue: null, set: false, note: `no ${hold.some((h) => h.set) ? "new " : ""}hold was set: ${reason}` });
 
-// Pushes one entry per issue into `hold` and records it, so a later failure keeps the held issues on file.
+// Keeps one entry per issue in `hold` and records it, so a later failure keeps the held issues on file.
 async function markLinkedIssues({ repo, pr, spikePath, hold, record, env, run }) {
-  if (pr === undefined) return hold.push(noHold("the study has no linked issue"));
+  if (pr === undefined) return hold.push(noHold(hold, "the study has no linked issue"));
   const view = await run("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
   if (view.code !== 0) throw new Error(`cannot read PR #${pr}: ${view.stderr.trim()}. Recovery: run write again`);
   const issues = resolveLinkedIssuesFromPr(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo));
-  if (!issues.length) return hold.push(noHold("the PR has no closing reference and no Refs slice line"));
+  if (!issues.length) return hold.push(noHold(hold, "the PR has no closing reference and no Refs slice line"));
   const line = `Design spike: ${spikePath}`;
   for (const issue of issues) {
     let entry = { issue, set: true, note: line };
@@ -130,7 +131,9 @@ async function markLinkedIssues({ repo, pr, spikePath, hold, record, env, run })
       }
       entry = { issue, set: false, note: "no hold was set: the issue is assigned to another person" };
     }
-    hold.push(entry);
+    const at = hold.findIndex((h) => h.issue === issue);
+    if (at < 0) hold.push(entry);
+    else hold[at] = entry;
     record();
   }
 }
@@ -165,7 +168,7 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }, {
     { taskCount: summary.tasks.length, personaIds, catalog: summary.catalog },
   );
   for (const f of judged.findings) {
-    if (f.confirmedBy === "screenshot" && !existsSync(path.resolve(dir, f.screenshot))) {
+    if (f.confirmedBy === "screenshot" && !statSync(path.resolve(dir, f.screenshot), { throwIfNoEntry: false })?.isFile()) {
       const recovery = "have the judge name an existing screenshot or re-check the finding, then run write again";
       throw Object.assign(new Error(`finding ${f.id} names a missing screenshot ${f.screenshot}. Recovery: ${recovery}`), { recovery });
     }
@@ -184,10 +187,11 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }, {
   if (spike && !earlier) await scaffoldSpikeFile({ ...spike, out: file });
 
   const spikePath = spike || earlier ? path.relative(root, file) : null;
-  const hold = [];
-  if (concluded) hold.push(noHold(`${spikePath} already has a Recommendation`));
+  const hold = (summary.hold ?? []).filter((h) => h.set);
+  const noNewHold = (reason) => ({ issue: null, set: false, note: `no new hold was set: ${reason}` });
+  if (concluded) hold.push(noNewHold(`${spikePath} already has a Recommendation; an existing "Design spike: ${spikePath}" line on the linked issue holds it until the line is removed`));
   else if (!spike && earlier) {
-    hold.push(noHold(`this output routes no cluster to a redesign spike, but an earlier write seeded ${spikePath}; a "Design spike: ${spikePath}" line on the linked issue still holds it until the line is removed`));
+    hold.push(noNewHold(`this output routes no cluster to a redesign spike, but an earlier write seeded ${spikePath}; a "Design spike: ${spikePath}" line on the linked issue still holds it until the line is removed`));
   }
 
   const summaryPath = path.join(dir, "run-summary.json");

@@ -6237,7 +6237,7 @@ const SPIKE_LINE = "Design spike: tmp/usability/run-x/spike.md";
 const OWN = JSON.stringify({ assignees: [{ login: "test-viewer" }] });
 
 // One issue with a clean grill, with or without the design spike line, and with or without an open linked PR.
-async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"] }) {
+async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"], env = {} }) {
   return withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const body = spike ? `${grilledFacts().body}\n\n${SPIKE_LINE}\n` : grilledFacts().body;
@@ -6250,7 +6250,7 @@ async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"] }) {
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const result = await runNodeHelper(scriptPath, args, { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: "test-run-spike", DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const result = await runNodeHelper(scriptPath, args, { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: "test-run-spike", DEVLOOPS_OWNERSHIP_BYPASS: undefined }), ...env } });
     return { ...result, log: await readFile(stub.ghLogPath, "utf8") };
   }, { prefix: "resolve-dev-loop-design-spike-" });
 }
@@ -6271,6 +6271,27 @@ for (const linkedPr of [false, true]) {
     assert.equal(JSON.parse(released.stdout).selectedStrategy, linkedPr ? "external_pr_followup" : "local_implementation");
   });
 }
+
+test("on Claude Code the exit-spike recovery names the study checkout, not the startup checkout", async () => {
+  const held = await spikeHoldStart({ spike: true, linkedPr: false, env: { CLAUDECODE: "1", CODEX_THREAD_ID: undefined } });
+  assert.equal(held.code, 1, held.stdout);
+  const { error } = JSON.parse(held.stderr.trim().split("\n").at(-1));
+  assert.match(error, /dev-loops-run --repo-root <checkout that ran the study> scripts\/refine\/exit-spike\.mjs --spike-file/u);
+});
+
+test("a failed issue body read stops a start with an open linked PR before the PR is read", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      linkedPrEntries()[0],
+      { assertArgs: ["issue", "view", "--json", "body"], exitCode: 1, stderr: "gh: offline\n" },
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNodeHelper(scriptPath, ["--issue", "735"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+    assert.equal(result.code, 1, result.stdout);
+    assert.match(result.stderr, /offline/u);
+    assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /"pr","view"/u);
+  }, { prefix: "resolve-dev-loop-design-spike-offline-" });
+});
 
 test("--ux-refine ignores the design spike line", async () => {
   await withTempDir(async (tempDir) => {

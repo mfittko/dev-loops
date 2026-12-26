@@ -46,10 +46,10 @@ const FLAGS = {
   write: ["run-dir", "persona", "input"],
 };
 
-const camelCase = (name) => name.replace(/-(\w)/gu, (_, c) => c.toUpperCase());
+export const camelCase = (name) => name.replace(/-(\w)/gu, (_, c) => c.toUpperCase());
 
 /** The argument loop of a usability CLI with the subcommands `brief` and `write`. `assign` stores a flag value. */
-export function parseSubcommandArgs(argv, { flags, required, parseError, options, assign = (name, value) => { options[camelCase(name)] = value; } }) {
+export function parseSubcommandArgs(argv, { flags, required, parseError, options, assign }) {
   const names = [...new Set(Object.values(flags).flat())];
   const { tokens } = parseArgs({
     args: [...argv],
