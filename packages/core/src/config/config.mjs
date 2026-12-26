@@ -3229,7 +3229,7 @@ export function resolveGateAngleContract(config, gate) {
   const mandatoryAngles = gateConfig.mandatoryAngles.filter((a) => !gateConfig.excludeAngles.includes(a));
   let pool = resolveGateContractBasePool(config, gate);
   // The security-seam override may record threat-model even when the gate does
-  // not pool it, so it is never a foreign angle. It runs only through the override.
+  // not pool it, so it is never a foreign angle.
   if (pool !== null && SEAM_GATES.has(gate) && !pool.includes(SECURITY_SEAM_ANGLE)) pool = [...pool, SECURITY_SEAM_ANGLE];
   return { mandatoryAngles, pool };
 }
