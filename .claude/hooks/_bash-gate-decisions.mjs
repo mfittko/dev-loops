@@ -152,7 +152,7 @@ export const BASH_GATE_RULES = Object.freeze([
  */
 export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "create", aliases: ["new"], wrapper: "scripts/github/create-issue.mjs", flags: "" },
-  { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file" },
+  { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file | --add-label | --remove-label | --add-assignee | --remove-assignee | --milestone" },
   { subcmd: "issue", verb: "close", wrapper: "scripts/github/edit-issue.mjs", flags: "--state closed --reason completed" },
   { subcmd: "issue", verb: "reopen", wrapper: "scripts/github/edit-issue.mjs", flags: "--state open" },
   { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
@@ -208,7 +208,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
-  "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, so only the lane-branch lease push and the release tag forms run." },
+  "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch." },
   "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: the draft_gate evidence must exist before the PR leaves draft." },
   SUBAGENT_EXTERNAL_WRITE: { class: "escalate", reason: "authority: a subagent writes to GitHub only through the sanctioned wrappers, and anything else, such as issue creation, the orchestrator performs." },
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
@@ -597,7 +597,7 @@ function decideBashGateDenyUnmarked(facts) {
       ruleId: "MAIN-AGENT-ORCHESTRATOR-PUSH",
       reason:
         "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. " +
-        "Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.",
+        "Push a release tag with `git push origin v<version>`. The operator runs the push of a rewritten lane branch.",
     };
   }
   // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`comment`/`edit` and `gh pr comment` on the
@@ -675,13 +675,13 @@ function decideBashGateDenyUnmarked(facts) {
     };
   }
 
-  // The `gh api` merge endpoint and the two GraphQL merge mutations bypass merge-pr.mjs the same way a raw `gh pr merge` does.
+  // The `gh api` merge endpoint and the GraphQL merge mutations bypass merge-pr.mjs the same way a raw `gh pr merge` does.
   if (inManagedRepo && commandContainsGhApiMerge(command, managedSlug)) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
         "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
-        "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
+        "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
     };
   }
 
