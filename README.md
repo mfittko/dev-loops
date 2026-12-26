@@ -268,6 +268,8 @@ git --git-dir=/tmp/mirror worktree add /tmp/run /tmp/mirror/main
 docker run -it --rm -e GH_TOKEN="$GH_TOKEN" -v "$HOME/.pi:/home/node/.pi" -v /tmp/run:/workspace dev-loops pi
 ```
 
+To run dev-loops with Claude Code on a long-running pod, use the separate [pod image](docker/pod/README.md).
+
 ## Development
 
 ```bash

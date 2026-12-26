@@ -52,6 +52,11 @@ test("automation pins Bun 1.4.1 and preserves intentional npm publication", asyn
   assert.match(docker, /^CMD \["node", "cli\/index\.mjs"\]$/m);
 });
 
+test("the pod image pins the Bun version of packageManager", async () => {
+  const [pkg, docker] = await Promise.all([json("package.json"), read("docker/pod/Dockerfile")]);
+  assert.equal(`bun@${docker.match(/^ARG BUN_VERSION=(.+)$/m)?.[1]}`, pkg.packageManager);
+});
+
 test("the npm publish job runs in the npm environment", async () => {
   const workflow = parse(await read(".github/workflows/npm-publish.yml"));
   assert.equal(workflow.jobs.publish.environment, "npm");
