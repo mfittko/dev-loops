@@ -18,7 +18,7 @@ Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (W
 
 ## Variables
 
-`G` and `A` are your context's `round.paths.context` and `.judge`. `<F>` stands for the literal value of `round.paths.fanin`. In every command write the literal values of `$W`, `$R`, `$N`, `$GATE`, `$H`, `$SLUG`, `$G`, `$A` and `$D`: the Bash gate resolves a redirect target only from a literal path. Set `PJ`, `PRIORS`, `PREV`, `HARNESS`, `BASE`, `FOCUS` and `REASON` in the Bash call that uses them.
+`G` and `A` are your context's `round.paths.context` and `.judge`. `<F>` stands for the literal value of `round.paths.fanin`. The Bash hook resolves a redirect target only from a literal path. Set the other variables in the Bash call that uses them, or write their literal values.
 
 ```sh
 W="<target.checkout of your context>"; R="<target.repo>"; N=<target.pr>; GATE=<gate>; H=<headSha>

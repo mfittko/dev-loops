@@ -74,7 +74,7 @@ When you find an RFC-worthy technical decision:
 ## Output
 Return:
 - The execution identity so the dispatcher can verify both receipts
-- The refinement that the Refinement contract defines
+- The refinement that the Refinement contract defines, or `close` or `narrow` with the evidence when the problem claim does not hold
 - When an audit artifact is provided: an `Audit inputs` subsection with prioritized findings, highest-value follow-up candidates, and an explicit `Will not rewrite/broaden in this phase` statement
 - Any RFC escalation needed to the parent session / human operator
 
