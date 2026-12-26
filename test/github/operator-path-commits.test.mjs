@@ -193,6 +193,17 @@ for (const [name, file] of Object.entries({
   });
 }
 
+test("the diff file holds a protected file with a decomposed Unicode name next to another protected file", () => {
+  const repo = makeRepo();
+  repo.write(HOOK, "hook-content\n");
+  repo.write("src/x.mjs", "decomposed-content\n");
+  repo.commit("fix(x): hook");
+  commitName(repo, ".claude/hooks/e\u0301.mjs");
+  const diff = readFileSync(diffFileOf(repo, repo.check()), "utf8");
+  assert.match(diff, /^\+hook-content$/mu);
+  assert.match(diff, /^\+decomposed-content$/mu);
+});
+
 test("a path that only resembles a protected path stays unprotected", () => {
   const repo = makeRepo();
   for (const file of [".claude/hoo\u212A\u017F-old/a.mjs", "scripts/github/merge-pr.mj\u017Fx", ".claude/ho\u00F6ks/a.mjs"]) commitName(repo, file);
