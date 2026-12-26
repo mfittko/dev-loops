@@ -420,7 +420,7 @@ Before any merge-ready or final-approval claim, run `detect-pr-gate-coordination
 
 ### Merge-ready preconditions
 
-See [Merge Preconditions](../docs/merge-preconditions.md). Verify: zero unresolved threads (via `node <dev-loops-package-root>/cli/index.mjs gate capture-threads`), visible clean `draft_gate` + current-head `pre_approval_gate`, green CI. Fresh-context review follows [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md).
+See [Merge Preconditions](../docs/merge-preconditions.md). Verify: zero unresolved threads (via `node <dev-loops-package-root>/cli/index.mjs gate capture-threads`), visible clean `draft_gate` + current-head `pre_approval_gate`, the CI precondition in [item 2 of Merge Preconditions](../docs/merge-preconditions.md#required-before-merge). Fresh-context review follows [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md).
 
 ### Human approval checkpoint
 

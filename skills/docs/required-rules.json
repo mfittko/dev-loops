@@ -1137,6 +1137,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "RELEASE-MERGE-HOLD",
+      "enforcement": "doc"
+    },
+    {
       "id": "RELEASE-MILESTONE-SAVINGS-FIRST",
       "enforcement": "doc"
     },

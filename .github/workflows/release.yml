@@ -1,6 +1,6 @@
 name: Create GitHub Release
 
-# Tagging is the only manual release step for prereleases; a stable release
+# Pushing the tag is the only step that starts a release; a stable release
 # also requires the operator "approve release v<version>" comment first (see
 # "Operator release approval gate" in skills/docs/release-runbook.md). Pushing
 # a "v*" tag creates the GitHub Release, then dispatches npm-publish.yml
@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: write
       actions: write
-      # #1901: the approval gate reads issue search + issue comments via
+      # #1901: the approval gate reads the repository's issue comments via
       # GITHUB_TOKEN; explicit permissions default missing scopes to none.
       issues: read
     steps:
