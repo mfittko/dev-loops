@@ -5554,6 +5554,12 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     assert.equal(result.baseFreshness.status, "base_fetch_failed");
   });
 
+  it("a failed fetch keeps the action and records the recovery", async () => {
+    const result = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness: async () => ({ ok: false, error: "base_fetch_failed", recovery: "allow the sandbox write" }) });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+    assert.deepEqual(result.baseFreshness, { status: "base_fetch_failed", base: "main", recovery: "allow the sandbox write" });
+  });
+
   it("base_head_unresolved keeps the action and records the status", async () => {
     const result = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness: async () => ({ ok: false, error: "base_head_unresolved" }) });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
@@ -6276,6 +6282,18 @@ test("the growth read refreshes origin/<base> first: a stale ref that reads 761 
   assert.equal(failed.blockedOn, "operator_decision");
   assert.match(failed.reason, /growth_unread: .*could not be read \(base_fetch_failed: network down\).*rerun.*--operator-focus-file/);
   assert.doesNotMatch(failed.reason, /growth_past_forecast/);
+});
+
+test("a failed growth fetch names its recovery in capBrakesWarning and in the growth_unread reason", async () => {
+  const evaluateSize = async () => { throw new Error("the size read must not run after a failed fetch"); };
+  const failed = await detectWithForecast({
+    checkBaseFreshness: async () => ({ ok: false, error: "base_fetch_failed", message: "network down", recovery: "allow the sandbox write" }),
+    evaluateSize,
+  });
+  assert.match(failed.capBrakesWarning, /\(base_fetch_failed: network down; recovery: allow the sandbox write\)/);
+  assert.match(failed.reason, /growth_unread: .*\(base_fetch_failed: network down; recovery: allow the sandbox write\)/);
+  const thrown = await detectWithForecast({ checkBaseFreshness: async () => { throw new Error("boom"); }, evaluateSize });
+  assert.match(thrown.capBrakesWarning, /; recovery: retry the detector; fix the network or git remote access/);
 });
 
 test("a growth size read that throws with a forecast stops the lane instead of routing the fixer", async () => {
