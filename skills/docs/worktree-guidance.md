@@ -374,6 +374,14 @@ node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escap
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
 
+The installs that dev-loops starts itself (the worktree install, the `ui_review` provision install, which the usability study also uses, and the lockfile command of `resolve-pr-conflicts`) get the same filtered environment as a declared validation command. The filter removes every variable whose name looks like a secret, every `GH_*`, `GITHUB_*` and `npm_*` variable (`npm_config_registry` included) and the Git repository pointers. An operator who needs some of them in an install, for example for a private registry, names them, comma-separated, in `DEV_LOOPS_INSTALL_ENV` in the shell:
+
+```sh
+export DEV_LOOPS_INSTALL_ENV=NPM_TOKEN
+```
+
+A named variable is visible to the package manager and to every script that the install runs. `DEV_LOOPS_INSTALL_ENV` has no effect on declared validation commands.
+
 Consumer note: in a consumer repository, run package-manager commands from the worktree root with the worktree's own binary, for example `./bin/yarn` or `corepack yarn`. Check that PATH does not put the main checkout's `bin/`, or another checkout's binaries, ahead of the worktree's. A command found there writes to that checkout instead of the worktree. Pin the package-manager version, for example with the `packageManager` field in `package.json` and corepack enabled. Without a pin, a system binary of another version can rewrite the lockfile.
 
 ## Coordination and collision checks
