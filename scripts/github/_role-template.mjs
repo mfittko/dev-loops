@@ -144,7 +144,7 @@ Use the execution context's \`target.checkout\` and \`target.branch\` for the wo
 
 When the target repository holds \`changes/README.md\`, read it before writing a fragment.
 
-Run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\` (<!-- rule-ref: VALIDATE-TARGETED-FIRST --> \`VALIDATE-TARGETED-FIRST\`).
+In a dev-loops checkout, run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\` (<!-- rule-ref: VALIDATE-TARGETED-FIRST --> \`VALIDATE-TARGETED-FIRST\`).
 
 ## Commit form
 
