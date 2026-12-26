@@ -54,6 +54,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
+  commandKillsByPattern,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -126,6 +127,7 @@ export const BASH_GATE_RULES = Object.freeze([
   "OPS-NO-INLINE-INTERPRETER",
   "COPILOT-FOLLOWUP-WAIT-TOOLS",
   "OPS-NO-TIMEOUT-WRAPPER",
+  "OPS-NO-PATTERN-KILL",
   "OPERATOR-DECISION-RECORDER",
   "SUBISSUE-NO-ADHOC-BYPASS",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
@@ -166,6 +168,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
   "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170. Every word of the loop must be a literal: a `$` expansion, a glob in a `test` or `[` argument, or a long `grep` option such as `--quiet` makes it an unbounded loop.",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
+  "OPS-NO-PATTERN-KILL": "stop a background task by its id, or run `kill <pid>` with a PID that you started",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER": "use scripts/github/reply-resolve-review-thread.mjs or reply-resolve-review-threads.mjs",
@@ -476,6 +479,17 @@ function decideBashGateDenyUnmarked(facts) {
         "OPS-NO-TIMEOUT-WRAPPER: do not wrap sanctioned dev-loops commands in `timeout N`: it is blocked because the wrapper hides the " +
         "`dev-loops-run` head from operator allow rules. Run the command bare. Wait/probe tools bound " +
         "themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout.",
+    };
+  }
+
+  // OPS-NO-PATTERN-KILL: a name or pattern matches the processes of every lane on the machine.
+  if (inManagedRepo && commandKillsByPattern(command)) {
+    return {
+      ruleId: "OPS-NO-PATTERN-KILL",
+      reason:
+        "OPS-NO-PATTERN-KILL: `killall` and `pkill` (except `pkill -P <literal pid>`) select processes by name or pattern, " +
+        "which also stops the runs of other sessions on this machine. Stop only a process you started: stop a background task " +
+        "by its id, or list candidates with `pgrep -fl <pattern>`, confirm the working directory, then run `kill <pid>`.",
     };
   }
 
