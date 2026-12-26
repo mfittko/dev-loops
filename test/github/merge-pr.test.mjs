@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -2904,6 +2905,153 @@ test("without a marker only a verified native Codex child is refused, with the h
   assert.match(threw.mergePrFailure.recovery, /^a subagent stops and hands back.*orchestrator merges$/);
   assert.equal((await mergePr(baseOptions(), ownerRuntime({}, context("rejected")).runtime)).merged, true);
   assert.equal((await mergePr(baseOptions({ check: true }), ownerRuntime({}, context("valid")).runtime)).check, true);
+});
+
+// ---- merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2) ----
+const ARTIFACT_REL = `tmp/gate-context/mfittko-dev-loops/pr-5/pre_approval_gate-${HEAD}.validation.json`;
+const PASSING_ARTIFACT = { ok: true, allPassed: true, repo: "mfittko/dev-loops", pr: 5, headSha: HEAD, suites: [{ name: "test", exitCode: 0 }] };
+const NO_CHECKS = [];
+const QUEUED = [{ __typename: "CheckRun", name: "build", status: "QUEUED", conclusion: "" }];
+const CANCELLED = [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "CANCELLED" }];
+const FAILED = [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" }];
+
+/** A temp git repo as the merge cwd; `artifact` is an object, raw text, or null for none. `linked` writes it into a linked worktree. */
+async function withCiWaiver({ rollup = NO_CHECKS, artifact = PASSING_ARTIFACT, linked = false, requireCi = false } = {}, fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "merge-ci-waiver-"));
+  try {
+    const main_ = path.join(root, "main");
+    await mkdir(main_);
+    runGitFixture(main_, ["init", "-q", "-b", "main"]);
+    runGitFixture(main_, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"]);
+    let holder = main_;
+    if (linked) {
+      holder = path.join(root, "lane");
+      runGitFixture(main_, ["worktree", "add", "-q", "--detach", holder]);
+    }
+    if (artifact !== null) {
+      await mkdir(path.dirname(path.join(holder, ARTIFACT_REL)), { recursive: true });
+      await writeFile(path.join(holder, ARTIFACT_REL), typeof artifact === "string" ? artifact : JSON.stringify(artifact));
+    }
+    const make = () => {
+      const made = makeRuntime({ prView: { statusCheckRollup: rollup }, configExtra: requireCi === null ? {} : { merge: { requireCi } } });
+      made.runtime.cwd = main_;
+      return made;
+    };
+    return await fn(make);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const ciFailure = (result) => result.failures.find((f) => f.precondition === "ci_green");
+const refusalOf = (runtime) => mergePr(baseOptions(), runtime).then(() => assert.fail("expected a refusal"), (e) => e.mergePrFailure);
+
+test("default config: no checks and a passing artifact refuses with ci_green and no ciRequirement", async () => {
+  await withCiWaiver({ requireCi: null }, async (make) => {
+    const result = await mergePr(baseOptions({ check: true }), make().runtime);
+    assert.equal(ciFailure(result).reason, "CI is not green on the current head (status=none)");
+    assert.equal("ciRequirement" in result, false);
+    assert.equal("ciRequirement" in (await refusalOf(make().runtime)), false);
+  });
+});
+
+test("merge.requireCi:false: a passing artifact satisfies ci_green from the main checkout or a linked worktree", async () => {
+  for (const linked of [false, true]) {
+    await withCiWaiver({ linked }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.equal(result.ciRequirement, "waived_by_config");
+    });
+  }
+});
+
+test("merge.requireCi:false: a real run merges with no checks, a queued check or a cancelled check", async () => {
+  for (const rollup of [NO_CHECKS, QUEUED, CANCELLED]) {
+    await withCiWaiver({ rollup }, async (make) => {
+      const { runtime, calls } = make();
+      const result = await mergePr(baseOptions(), runtime);
+      assert.equal(result.merged, true);
+      assert.equal(result.ciRequirement, "waived_by_config");
+      assert.equal(mergeCalls(calls).length, 1);
+    });
+  }
+});
+
+test("merge.requireCi:false: a failed check, also beside a pending one, and an unreadable rollup still refuse", async () => {
+  for (const [rollup, status] of [[FAILED, "failure"], [[...FAILED, ...QUEUED], "failure"], [null, null]]) {
+    await withCiWaiver({ rollup }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.equal(ciFailure(result).reason, status === null ? "CI status rollup unavailable" : `CI is not green on the current head (status=${status})`);
+      assert.equal("ciRequirement" in result, false);
+      assert.equal("ciRequirement" in (await refusalOf(make().runtime)), false);
+    });
+  }
+});
+
+test("merge.requireCi:false: green CI passes without an artifact and reports no ciRequirement", async () => {
+  await withCiWaiver({ rollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], artifact: null }, async (make) => {
+    const result = await mergePr(baseOptions(), make().runtime);
+    assert.equal(result.merged, true);
+    assert.equal("ciRequirement" in result, false);
+  });
+});
+
+test("merge.requireCi:false: a missing artifact refuses with the resolve-validation recovery command", async () => {
+  for (const rollup of [NO_CHECKS, QUEUED]) {
+    await withCiWaiver({ rollup, artifact: null }, async (make) => {
+      const checked = await mergePr(baseOptions({ check: true }), make().runtime);
+      const refused = await refusalOf(make().runtime);
+      for (const result of [checked, refused]) {
+        const { reason } = ciFailure(result);
+        assert.equal("ciRequirement" in result, false);
+        assert.ok(reason.includes(HEAD), reason);
+        assert.match(reason, /validation\.mode: local/);
+        const command = reason.match(/run `dev-loops-run --repo-root <checkout> cli\/index\.mjs gate resolve-validation ([^`]+)`/)[1];
+        assert.deepEqual(parseResolveValidationArgs(command.split(" ")), parseResolveValidationArgs(
+          ["--profile", "auto", "--repo", "mfittko/dev-loops", "--pr", "5", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--base", "main"],
+        ));
+      }
+    });
+  }
+});
+
+test("merge.requireCi:false: a failed, incomplete, unrun or foreign artifact refuses with the same recovery", async () => {
+  const bad = {
+    failed: { ...PASSING_ARTIFACT, ok: false, allPassed: false, suites: [{ name: "test", exitCode: 1 }] },
+    notAllPassed: { ...PASSING_ARTIFACT, allPassed: false },
+    notOk: { ...PASSING_ARTIFACT, ok: false },
+    failedSuite: { ...PASSING_ARTIFACT, suites: [{ name: "a", exitCode: 0 }, { name: "b", exitCode: 1 }] },
+    incomplete: { ...PASSING_ARTIFACT, ok: false, status: "incomplete", allPassed: false, suites: [] },
+    notConfigured: { ...PASSING_ARTIFACT, status: "not_configured", allPassed: false, suites: [] },
+    ciAuthoritative: { ...PASSING_ARTIFACT, authority: "ci-authoritative", suites: [] },
+    noSuites: { ...PASSING_ARTIFACT, suites: undefined },
+    unreadable: "{not json",
+    nullDocument: "null",
+    otherRepo: { ...PASSING_ARTIFACT, repo: "other/repo" },
+    otherPr: { ...PASSING_ARTIFACT, pr: 6 },
+    otherHead: { ...PASSING_ARTIFACT, headSha: "0".repeat(40) },
+  };
+  for (const [label, artifact] of Object.entries(bad)) {
+    await withCiWaiver({ artifact }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.match(ciFailure(result)?.reason ?? "", /gate resolve-validation --profile auto/, label);
+      assert.equal("ciRequirement" in result, false, label);
+    });
+  }
+});
+
+test("merge.requireCi comes from the PR base, not from the checkout", async () => {
+  for (const [base, checkout] of [[false, true], [true, false]]) {
+    await withCiWaiver({}, async (make) => {
+      const { runtime } = make();
+      const config = (requireCi) => ({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 }, merge: { requireCi } });
+      runtime.readDevloopsSource = () => ({ ok: true, raw: JSON.stringify(config(base)), path: ".devloops.json" });
+      runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : config(checkout), errors: [] });
+      const result = await mergePr(baseOptions({ check: true }), runtime);
+      assert.equal(result.ciRequirement, base ? undefined : "waived_by_config");
+      assert.equal(Boolean(ciFailure(result)), base);
+    });
+  }
 });
 
 test("usage text lists merge_owner_required and the null approvalPath of a signed Codex recovery", async () => {

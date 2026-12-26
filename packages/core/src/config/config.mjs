@@ -1084,6 +1084,11 @@ const PostMergeConfig = z.strictObject({
  */
 const StandingAuthorizationsConfig = z.strictObject({});
 
+/** `merge`: merge preconditions of `merge-pr.mjs`, read from the PR base (MERGE-PRECOND-REQUIRED item 2). */
+const MergeConfig = z.strictObject({
+  requireCi: z.boolean().default(true).describe("Merge CI precondition (default true). false lets a passing local validation artifact stand in for absent, pending or cancelled checks; unlike gates.*.requireCi: false, a failed check still refuses the merge."),
+});
+
 /**
  * `trust`: extra comment authors trusted by the shared predicate. Read only from
  * the default branch's `.devloops` by scripts/github/_comment-trust-config.mjs.
@@ -1152,6 +1157,7 @@ export const DevLoopConfigSchema = z.strictObject({
   worktree: WorktreeConfig.optional(),
   uiReview: UiReviewConfig.optional(),
   postMerge: PostMergeConfig.optional(),
+  merge: MergeConfig.optional(),
   standingAuthorizations: StandingAuthorizationsConfig.optional(),
   decisions: DecisionsConfig.optional(),
   trust: TrustConfig.optional(),
@@ -1285,6 +1291,7 @@ export const FileConfigSchema = z.strictObject({
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
   uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),
   postMerge: PostMergeConfig.partial().describe("Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).").optional(),
+  merge: MergeConfig.partial().describe("Merge preconditions of merge-pr.mjs, read from the PR base branch.").optional(),
   standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it).").optional(),
   decisions: DecisionsConfig.describe("Decision-record settings read by the ADR tripwire.").optional(),
   trust: TrustConfig.describe("Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.").optional(),

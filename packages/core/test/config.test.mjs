@@ -926,6 +926,28 @@ describe("schema validation", () => {
 
 });
 
+describe("merge config", () => {
+  test("loads merge.requireCi as a boolean and rejects another type or an unknown key", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "merge-config-"));
+    try {
+      const load = async (merge) => {
+        await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, merge }));
+        return loadDevLoopConfig({ repoRoot: dir });
+      };
+      for (const requireCi of [true, false]) {
+        const ok = await load({ requireCi });
+        assert.deepEqual(ok.errors, []);
+        assert.equal(ok.config.merge.requireCi, requireCi);
+      }
+      for (const bad of [{ requireCi: "false" }, { requireCi: 0 }, { requireCI: false }, false]) {
+        assert.match(JSON.stringify((await load(bad)).errors), /merge/u);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("decisions config", () => {
   test("loads decisions.triggerPaths and rejects an unknown key or a bad list", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "decisions-config-"));
