@@ -404,28 +404,27 @@ describe("ensure-queue-board", () => {
           { id: "opt3", name: "Done", color: "GREEN" },
         ],
       };
-      const expectedOptions = [
-        { id: "opt1", name: "Todo", color: "RED" },
-        { id: "opt2", name: "Doing", color: "YELLOW" },
-        { id: "opt3", name: "Done", color: "GREEN" },
-        { id: "new1", name: "Backlog", color: "GRAY" },
-        { id: "new2", name: "Next Up", color: "BLUE" },
-        { id: "new3", name: "In Progress", color: "YELLOW" },
-      ];
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([nonStandardField]) },
-        { payload: updateFieldResponse(expectedOptions) },
+        { payload: updateFieldResponse() },
         { payload: repoIdPayload() },
         { payload: linkRepoResponse() },
       ];
+      const calls = [];
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
+        { env: {}, runChild: recordingRunChild(responses, calls) },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.statusFieldId, "PVTSSF_nonstd");
+      assert.deepEqual(sentOptions(calls).map((o) => [o.name, o.id]), [
+        ["Todo", "opt1"],
+        ["Doing", "opt2"],
+        ["Done", "opt3"],
+        ["Next Up", undefined],
+      ]);
     });
 
     it("auto-repairs existing status field and links repo together", async () => {
@@ -722,7 +721,6 @@ describe("rename/reconcile drift", () => {
         { id: "opt2", name: "Ready" },
         { id: "opt3", name: "Next" },
         { id: "opt4", name: "In Progress" },
-        { id: "opt5", name: "Done" },
       ],
     };
     const responses = [
