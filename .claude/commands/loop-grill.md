@@ -1,14 +1,14 @@
 ---
-description: "Run a structured Socratic Q&A grill session against an issue or plan file before the dev loop starts."
-argument-hint: "<issue-number> | <path/to/plan.md> [--auto] [--challenge]"
+description: "Run a structured Socratic Q&A grill session against an issue, pull request or plan file before the dev loop starts."
+argument-hint: "<issue-number> | <pr-url-or-number> | <path/to/plan.md> [--auto] [--challenge]"
 ---
 <!-- GENERATED from commands/loop-grill.command.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 Invoke the `loop-grill` skill with `$ARGUMENTS`. Parse the argument list before acting:
 
 1. **Argument parsing (fail-closed):**
-   - If `$ARGUMENTS` is empty, print `Error: missing argument — provide an issue number or a path to a plan file.` and stop without mutating anything.
-   - Split `$ARGUMENTS` into tokens. The first token is the target (`<issue-number>` or `<path/to/plan.md>`). Remaining tokens may include `--auto` and `--challenge`. Any other flag produces `Error: unrecognized flag '<flag>' — only --auto and --challenge are supported.` and stops. An agent passes `--challenge` only when the operator asked for it.
+   - If `$ARGUMENTS` is empty, print `Error: missing argument — provide an issue number, a pull request number or URL, or a path to a plan file.` and stop without mutating anything.
+   - Split `$ARGUMENTS` into tokens. The first token is the target (`<issue-number>`, `<pr-url-or-number>` or `<path/to/plan.md>`). Remaining tokens may include `--auto` and `--challenge`. Any other flag produces `Error: unrecognized flag '<flag>' — only --auto and --challenge are supported.` and stops. An agent passes `--challenge` only when the operator asked for it.
    - If the first token looks like an integer, treat it as a tracker-first issue number. Verify the issue exists via `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json number,url` (exit non-zero = not found); if not found, print `Error: issue #<n> not found.` and stop. When the returned `url` ends in `/pull/<n>`, the number is a pull request: pass it to the skill as a pull request, the same as the URL form.
    - A pull request URL as first token is not a plan file path: pass it to the skill, which names the reason when challenge mode cannot run.
    - Otherwise, if the first token is a path, resolve it relative to the repo root (or as absolute). If the file does not exist, print `Error: plan file not found: <path>` and stop.

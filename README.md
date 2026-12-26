@@ -50,7 +50,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | info | `/loop-info <issue\|pr>` | `/dev-loops info <issue\|pr>` | Read-only state summary |
 | status | `/loop-status` | `/dev-loops status` | Readiness check (gh auth, git repo, subagent) |
 | enqueue | `/loop-enqueue <issue\|pr\|text>` | — | Queue an issue/PR, or capture an idea as a grilled issue |
-| grill | `/loop-grill <issue\|plan> [--auto] [--challenge]` | — | Socratic Q&A grill of an issue or plan before the loop; challenge mode has a second model attack the design of an issue |
+| grill | `/loop-grill <issue\|pr\|plan> [--auto] [--challenge]` | — | Socratic Q&A grill of an issue, pull request or plan before the loop; challenge mode has a second model attack the design of an issue |
 | queue-status | `/loop-queue-status` | — | Show the queue board grouped by column |
 | review | `/loop-review <pr>` | — | Run a standalone, on-demand review pass over a PR (no gate obligations) |
 | review-ui | `/loop-review-ui <pr>` | — | Review a PR in a running-app UI loop |
