@@ -455,7 +455,7 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     try {
       regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env: installEnv(env) });
     } catch (error) {
-      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.${INSTALL_ENV_HINT}`);
     }
     if (regen.code !== 0) {
       await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.${INSTALL_ENV_HINT}`);

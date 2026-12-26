@@ -139,7 +139,7 @@ function withStubPnpm(script, run) {
 }
 
 test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, adds --ignore-workspace without an own workspace file and drops a node_modules link", () => {
-  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; printf '%s\\n' "$COREPACK_ENV_FILE"; } > "$(dirname "$0")/record"`, (stubDir) => {
+  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; printf '%s\\n' "$COREPACK_ENV_FILE"; printf 'token=%s\\n' "$NPM_TOKEN"; } > "$(dirname "$0")/record"`, (stubDir) => {
     const worktree = path.join(stubDir, "worktree");
     const other = path.join(stubDir, "other");
     mkdirSync(worktree);
@@ -152,14 +152,18 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
 
     // The helper must set CI itself, also on a runner that already exports CI=true.
     const realCi = process.env.CI;
+    const realToken = process.env.NPM_TOKEN;
     process.env.CI = "0";
+    process.env.NPM_TOKEN = "leak-marker";
     try {
       assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
     } finally {
       if (realCi === undefined) delete process.env.CI;
       else process.env.CI = realCi;
+      if (realToken === undefined) delete process.env.NPM_TOKEN;
+      else process.env.NPM_TOKEN = realToken;
     }
-    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0"]);
+    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0", "token="]);
     assert.equal(existsSync(path.join(worktree, "node_modules")), false);
     assert.equal(existsSync(path.join(other, "marker")), true);
 

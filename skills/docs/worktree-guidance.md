@@ -374,7 +374,7 @@ node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escap
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
 
-The installs that dev-loops starts itself (the worktree install, the `ui_review` provision install, which the usability study also uses, and the lockfile command of `resolve-pr-conflicts`) get the same filtered environment as a declared validation command. The filter removes every variable whose name looks like a secret, every `GH_*`, `GITHUB_*` and `npm_*` variable (`npm_config_registry` included) and the Git repository pointers. An operator who needs some of them in an install, for example for a private registry, names them, comma-separated, in `DEV_LOOPS_INSTALL_ENV` in the shell:
+The worktree dependency installs that dev-loops starts itself (the worktree install, the `ui_review` provision install, which the usability study also uses, and the lockfile command of `resolve-pr-conflicts`) get the same filtered environment as a declared validation command. The filter removes every variable whose name contains `token`, `secret`, `password`, `passwd`, `credential`, `apikey` or `api_key` (in any letter case), every `GH_*`, `GITHUB_*` and `npm_*` variable (`npm_config_registry` included) and the Git repository pointers. An operator who needs some of them in an install, for example for a private registry, names them, comma-separated, in `DEV_LOOPS_INSTALL_ENV` in the shell:
 
 ```sh
 export DEV_LOOPS_INSTALL_ENV=NPM_TOKEN

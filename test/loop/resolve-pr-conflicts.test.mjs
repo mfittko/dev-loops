@@ -968,7 +968,7 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     try {
       const head = git(workDir, ["rev-parse", "HEAD"]);
       const thrower = async () => { throw new Error("spawn npm ENOENT"); };
-      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT/);
+      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT.*DEV_LOOPS_INSTALL_ENV/);
       assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
       assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
       const retry = recorder();
