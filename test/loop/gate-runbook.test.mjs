@@ -164,7 +164,8 @@ test("AC1: the review route skips the lifecycle steps and omits the CI, spec and
 test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write with --inline-reason and verifiedItems", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
   const write = commandOf("write-findings-log", (s) => s.includes("inline_single_agent")).span;
-  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  for (const flag of ["--verdict clean", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
+  assert.doesNotMatch(step, /\$VERDICT|`VERDICT`/);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
   assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
   assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "$F/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
