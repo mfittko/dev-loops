@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-20 ([issue 4225](https://github.com/mfittko/dev-loops/issues/4225)).
 
+Amended by [3131](./3131-first-time-user-shipped-persona.md): decision 3, the shipped persona list holds a fourth entry.
+
 ## Context
 
 A UI issue meets its first persona review after the PR exists. The `loop-review-ui` run then finds a usability problem as a fix round on built code, and the fix can change what the user sees. The grill refines the issue before any code exists, so it is the cheaper place to find the same problems.
