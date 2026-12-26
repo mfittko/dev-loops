@@ -1,0 +1,154 @@
+// Tester side of the usability study: persona selection, the tester brief and the
+// report schema. Pure; scripts/loop/usability-report.mjs does the IO.
+import { z } from "zod";
+import { judgeCitationIds, testerRubricRules } from "./usability-rule-catalog.mjs";
+
+export const FIRST_TIME_USER_ID = "first-time-user";
+
+const VIEWPORTS = Object.freeze({
+  phone: Object.freeze({ width: 390, height: 844 }),
+  desktop: Object.freeze({ width: 1280, height: 800 }),
+});
+
+const RUBRIC_POINTS = Object.freeze(["snappy", "selfExplaining", "noRedundancy", "grouping"]);
+
+const ACTIONS = Object.freeze([
+  ["reload", "reload the page in the same tab"],
+  ["new tab", "open the current URL in a second tab of the same profile"],
+  ["relaunch", "close the browser and open it again with the same profile"],
+  ["fresh profile", "close the browser, delete the profile directory and open the browser again"],
+]);
+
+/**
+ * `first-time-user` first (the shipped entry when the list has none), the rest in
+ * list order. `limit` only lowers the count.
+ */
+export function selectStudyPersonas(personas, shippedPersonas, limit) {
+  const isFirstTime = (p) => p.id === FIRST_TIME_USER_ID;
+  const first = personas.find(isFirstTime) ?? shippedPersonas.find(isFirstTime);
+  if (!first) throw new Error(`the shipped refinement.personas list has no ${FIRST_TIME_USER_ID}`);
+  const ordered = [first, ...personas.filter((p) => !isFirstTime(p))];
+  const count = limit ?? ordered.length;
+  return {
+    personas: ordered.slice(0, count).map((p) => ({ ...p, viewport: VIEWPORTS[p.device] })),
+    personasNotRun: ordered.slice(count).map((p) => p.id),
+  };
+}
+
+/** Rubric keys of one task: the four points, then the consumer-app rules. */
+export const rubricKeys = (catalog) => [...RUBRIC_POINTS, ...testerRubricRules(catalog).map((r) => r.id)];
+
+function exampleReport(personaId, tasks, keys) {
+  const rubric = Object.fromEntries(keys.map((key) => [key, { rating: "pass|fail", reason: "why" }]));
+  return {
+    persona: personaId,
+    outcome: "pass|fail",
+    tasks: tasks.map((_, i) => ({
+      task: i + 1,
+      outcome: "pass|fail",
+      rubric,
+      baseline: { outcome: "pass|fail", rubric, comparison: "better|equal|worse", reason: "why" },
+    })),
+    friction: [{
+      severity: "blocker|major|minor",
+      description: "what went wrong",
+      quote: "the exact UI text",
+      screenshot: "path of the viewport screenshot",
+      rule: "a catalog rule ID (or give heuristic instead)",
+      heuristic: "a named heuristic",
+      environmentOnly: false,
+    }],
+    hesitations: ["where you stopped to think"],
+    worked: ["what worked"],
+    environmentNotes: ["setup problems"],
+  };
+}
+
+/** The whole tester input: persona, goals and rules. It never holds flow steps. */
+export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks }) {
+  return [
+    `# Usability tester: ${persona.id}`,
+    "",
+    persona.brief,
+    `Device: ${persona.device}, viewport ${persona.viewport.width}x${persona.viewport.height}.`,
+    "",
+    "## Goals",
+    "",
+    "Reach each goal in the running app. Nobody tells you how.",
+    "",
+    ...tasks.map((task, i) => `${i + 1}. ${task}`),
+    "",
+    "## Rules",
+    "",
+    "Rate each consumer-app rule in the rubric of every task. The prose of each shipped rule is in skills/docs/usability-study-contract.md of the dev-loops package.",
+    "",
+    ...catalog.map((r) => `- ${r.id}${r.consumerApp ? " (consumer-app rule)" : ""}: ${r.title}`),
+    "",
+    "## Conduct",
+    "",
+    "- Report every hesitation, misreading and annoyance with a severity. Never praise or soften.",
+    "- Read your own screenshot before each decision. A visibility claim rests on a viewport screenshot.",
+    "- Run every goal on the candidate build and on the baseline build, and compare them.",
+    "- Use synthetic credentials only.",
+    ...(zoomChecks ? ["- Also capture the main screens with captureZoom200 and captureRootFont200."] : []),
+    "",
+    "## Action words",
+    "",
+    ...ACTIONS.map(([word, meaning]) => `- ${word}: ${meaning}.`),
+    "",
+    "## Stub services",
+    "",
+    ...(stubs.length
+      ? ["These services are stubs. Set environmentOnly to true on a failure that only a stub causes.", "", ...stubs.map((s) => `- ${s}`)]
+      : ["None declared."]),
+    "",
+    "## Report",
+    "",
+    "Return one JSON object in this shape and no other text. Do not write it to a file.",
+    "",
+    "```json",
+    JSON.stringify(exampleReport(persona.id, tasks, rubricKeys(catalog)), null, 2),
+    "```",
+    "",
+  ].join("\n");
+}
+
+const text = z.string().trim().min(1);
+const passFail = z.enum(["pass", "fail"]);
+
+function reportSchema({ persona, taskCount, keys, ruleIds }) {
+  const rubric = z.strictObject(Object.fromEntries(keys.map((key) => [key, z.strictObject({ rating: passFail, reason: text })])));
+  const task = z.strictObject({
+    task: z.number().int(),
+    outcome: passFail,
+    rubric,
+    baseline: z.strictObject({ outcome: passFail, rubric, comparison: z.enum(["better", "equal", "worse"]), reason: text }),
+  });
+  const friction = z.strictObject({
+    severity: z.enum(["blocker", "major", "minor"]),
+    description: text,
+    quote: text,
+    screenshot: text,
+    rule: z.enum(ruleIds).optional(),
+    heuristic: text.optional(),
+    environmentOnly: z.boolean(),
+  }).refine((f) => f.rule !== undefined || f.heuristic !== undefined, { message: "name a rule or a heuristic" });
+  return z.strictObject({
+    persona: z.literal(persona),
+    outcome: passFail,
+    tasks: z.array(task).length(taskCount).refine((list) => list.every((t, i) => t.task === i + 1), { message: "tasks must be numbered 1 to n in goal order" }),
+    friction: z.array(friction),
+    hesitations: z.array(text),
+    worked: z.array(text),
+    environmentNotes: z.array(text),
+  });
+}
+
+/** The parsed report, or a throw that names every failing field. */
+export function parseTesterReport(report, { persona, taskCount, catalog }) {
+  const result = reportSchema({ persona, taskCount, keys: rubricKeys(catalog), ruleIds: judgeCitationIds(catalog) }).safeParse(report);
+  if (result.success) return result.data;
+  const recovery = "have the tester return the report again with these fields fixed, then run write again";
+  const issues = result.error.issues.map((i) => `${i.path.join(".") || "<report>"}: ${i.message}`).join("; ");
+  throw Object.assign(new Error(`the report of ${persona} does not match the schema: ${issues}. Recovery: ${recovery}`), { recovery });
+}

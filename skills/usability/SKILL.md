@@ -1,0 +1,46 @@
+---
+name: usability
+description: >-
+  Standalone usability study of one flow. Persona testers work from a goal in the
+  running app, and the route writes one schema-valid report per tester.
+allowed-tools: read bash write subagent
+user-invocable: false
+---
+
+# Usability study
+
+The [usability study contract](../docs/usability-study-contract.md) owns the stages, the rule catalog and the report schema. The study runs on request and blocks no transition. No stage writes product code.
+
+## 1. Goals
+
+Write each task of the `--flow` flow as a goal that a new user would have. A goal names the outcome only. Do not name a screen, a control, a selector or an order of actions, also when the `uiReview.flows` recipe or the diff holds them.
+
+## 2. Briefs
+
+`node <dev-loops-package-root>/cli/index.mjs loop usability-report brief --repo-root <checkout> --flow <name> --goal <text> [--goal <text>] [--personas <n>] [--stub <text>]`
+
+Pass `--stub` once for each service that the target app replaces with a stub. The output names the `runDir`, one `briefPath` and `reportPath` per persona, and `personasNotRun`.
+
+## 3. Testers
+
+Give each persona to one fresh general-purpose subagent of the harness, or to a fresh session on a harness without subagents. Do not use a dev-loops role agent. Run the testers one after another.
+
+The tester input is the content of its `briefPath`, followed by these run facts and no task hint:
+
+- Provision the candidate build: `node <dev-loops-package-root>/cli/index.mjs loop usability-provision --repo-root <checkout> (--pr <n> | --branch <name>) --out <runDir>/<persona>-candidate.json`.
+- After the pass, remove it: `node <dev-loops-package-root>/cli/index.mjs loop ui-review-teardown --repo-root <checkout> --provision-result <that file> --confirm`.
+- Then do the same for the baseline with `--branch <base branch of the target>` and `<persona>-baseline.json`, and remove it too. A stopped provision run also needs the teardown.
+- Drive with `openUsabilityTester`, the export of `scripts/loop/usability-driver.mjs` in the dev-loops package, imported by absolute path into a script under `<runDir>`. Pass the parsed provision result as `provisionResult`, `boot.readyUrl` as `startUrl`, the viewport of the persona, and `<runDir>/captures/<persona>/<candidate|baseline>` as `outputDir`. `login()` signs in, `capture(name)` takes a viewport screenshot and `close()` ends the pass.
+- For the action `new tab`, open a tab with `page.context().newPage()`, load the URL and call `capture(name, tab)`.
+
+## 4. Reports
+
+Save the JSON object that the tester returns to a file under `<runDir>`, then run:
+
+`node <dev-loops-package-root>/cli/index.mjs loop usability-report write --run-dir <runDir> --persona <id> --input <file>`
+
+The route writes the report. A tester writes no report file. A refusal names each failing field. Give it to the same tester, save the corrected object and run `write` again.
+
+## 5. Summary
+
+Report the `runDir`, the report paths and `personasNotRun` to the operator. Judging and routing the findings is not part of this route yet.
