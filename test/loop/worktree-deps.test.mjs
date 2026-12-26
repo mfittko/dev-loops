@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { defaultInstallDeps, depsFingerprint, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+import { INSTALL_ENV_HINT, defaultInstallDeps, depsFingerprint, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-"));
@@ -31,6 +31,46 @@ test("defaultInstallDeps: runs bun install --frozen-lockfile --ignore-scripts", 
     else process.env.BUN_BIN = realBin;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Runs the default install with a stub bun that records its environment, under extra process variables.
+function installWithEnv(extra, stubExit = 0) {
+  const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-env-"));
+  const record = path.join(dir, "env.txt");
+  const stub = path.join(dir, "stub-bun.sh");
+  writeFileSync(stub, `#!/bin/sh\nenv > "${record}"\necho boom >&2\nexit ${stubExit}\n`);
+  chmodSync(stub, 0o755);
+  const vars = { BUN_BIN: stub, DEV_LOOPS_INSTALL_ENV: undefined, ...extra };
+  const saved = Object.keys(vars).map((key) => [key, process.env[key]]);
+  const set = (key, value) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; };
+  try {
+    for (const [key, value] of Object.entries(vars)) set(key, value);
+    const result = defaultInstallDeps(dir);
+    return { result, env: readFileSync(record, "utf8") };
+  } finally {
+    for (const [key, value] of saved) set(key, value);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("defaultInstallDeps: the package manager gets PATH and HOME and no secret-named variable", () => {
+  const { env } = installWithEnv({ NPM_TOKEN: "leak-marker" });
+  assert.match(env, /^PATH=/m);
+  assert.match(env, /^HOME=/m);
+  assert.doesNotMatch(env, /^NPM_TOKEN=/m);
+});
+
+test("defaultInstallDeps: DEV_LOOPS_INSTALL_ENV keeps only the named filtered variable", () => {
+  const { env } = installWithEnv({ NPM_TOKEN: "keep", OTHER_SECRET: "drop", DEV_LOOPS_INSTALL_ENV: " NPM_TOKEN , ,UNSET_NAME,constructor" });
+  assert.match(env, /^NPM_TOKEN=keep$/m);
+  assert.doesNotMatch(env, /^OTHER_SECRET=/m);
+  assert.doesNotMatch(env, /^(UNSET_NAME|constructor)=/m);
+});
+
+test("defaultInstallDeps: a failed install names DEV_LOOPS_INSTALL_ENV", () => {
+  const { result } = installWithEnv({}, 1);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /^boom .*DEV_LOOPS_INSTALL_ENV/);
 });
 
 test("refreshDepsIfChanged: editing only a workspace package.json triggers an install", () => {
@@ -99,7 +139,7 @@ function withStubPnpm(script, run) {
 }
 
 test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, adds --ignore-workspace without an own workspace file and drops a node_modules link", () => {
-  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; printf '%s\\n' "$COREPACK_ENV_FILE"; } > "$(dirname "$0")/record"`, (stubDir) => {
+  withStubPnpm(`{ printf '%s\\n' "$*"; pwd -P; printf '%s\\n' "$CI"; printf '%s\\n' "$COREPACK_ENV_FILE"; printf 'token=%s\\n' "$NPM_TOKEN"; } > "$(dirname "$0")/record"`, (stubDir) => {
     const worktree = path.join(stubDir, "worktree");
     const other = path.join(stubDir, "other");
     mkdirSync(worktree);
@@ -112,14 +152,21 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
 
     // The helper must set CI itself, also on a runner that already exports CI=true.
     const realCi = process.env.CI;
+    const realToken = process.env.NPM_TOKEN;
+    const realInstallEnv = process.env.DEV_LOOPS_INSTALL_ENV;
     process.env.CI = "0";
+    process.env.NPM_TOKEN = "leak-marker";
+    delete process.env.DEV_LOOPS_INSTALL_ENV;
     try {
       assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
     } finally {
       if (realCi === undefined) delete process.env.CI;
       else process.env.CI = realCi;
+      if (realToken === undefined) delete process.env.NPM_TOKEN;
+      else process.env.NPM_TOKEN = realToken;
+      if (realInstallEnv !== undefined) process.env.DEV_LOOPS_INSTALL_ENV = realInstallEnv;
     }
-    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0"]);
+    assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0", "token="]);
     assert.equal(existsSync(path.join(worktree, "node_modules")), false);
     assert.equal(existsSync(path.join(other, "marker")), true);
 
@@ -136,11 +183,11 @@ test("ensureDeps: a failed pnpm install reports the stdout tail when stderr is e
     let stderr = "";
     process.stderr.write = (chunk) => { stderr += chunk; return true; };
     try {
-      assert.deepEqual(ensureDeps(stubDir), { ran: true, ok: false, exitCode: 1, reason: "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install" });
+      assert.deepEqual(ensureDeps(stubDir), { ran: true, ok: false, exitCode: 1, reason: `ERR_PNPM_OUTDATED_LOCKFILE  Cannot install${INSTALL_ENV_HINT}` });
     } finally {
       process.stderr.write = realWrite;
     }
-    assert.equal(stderr, "[worktree-deps] WARN pnpm install failed (continuing): ERR_PNPM_OUTDATED_LOCKFILE  Cannot install\n");
+    assert.equal(stderr, `[worktree-deps] WARN pnpm install failed (continuing): ERR_PNPM_OUTDATED_LOCKFILE  Cannot install${INSTALL_ENV_HINT}\n`);
   });
 });
 

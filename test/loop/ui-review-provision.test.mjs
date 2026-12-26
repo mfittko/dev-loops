@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { afterAll as after, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
 import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mjs";
+import { INSTALL_ENV_HINT, installEnv } from "../../scripts/loop/_worktree-deps.mjs";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
@@ -705,12 +706,39 @@ test("installDeps: runs the frozen install matching the lockfile (injected exec,
   const noLock = await installDeps({ worktreePath: lockFixture([]) }, () => assert.fail("must not exec"));
   assert.equal(noLock.ok, false);
   const failing = await installDeps({ worktreePath: lockFixture(["yarn.lock"]) }, () => { throw Object.assign(new Error("x"), { stderr: "boom", stdout: "out" }); });
-  assert.deepEqual(failing, { ok: false, detail: "yarn install --frozen-lockfile failed: boom" });
+  assert.deepEqual(failing, { ok: false, detail: `yarn install --frozen-lockfile failed: boom${INSTALL_ENV_HINT}` });
+});
+
+test("installDeps: the package manager gets the filtered environment plus the DEV_LOOPS_INSTALL_ENV names, and a failure names that variable", async () => {
+  const wt = lockFixture(["bun.lock"]);
+  const record = path.join(wt, "env.txt");
+  const stub = path.join(wt, "stub-bun.sh");
+  writeFileSync(stub, `#!/bin/sh\nenv > "${record}"\nexit 1\n`);
+  chmodSync(stub, 0o755);
+  const vars = { BUN_BIN: stub, NPM_TOKEN: "keep", OTHER_SECRET: "leak-marker", DEV_LOOPS_INSTALL_ENV: "NPM_TOKEN" };
+  const saved = Object.keys(vars).map((key) => [key, process.env[key]]);
+  let result;
+  try {
+    Object.assign(process.env, vars);
+    result = await installDeps({ worktreePath: wt });
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const env = readFileSync(record, "utf8");
+  assert.match(env, /^PATH=/m);
+  assert.match(env, /^HOME=/m);
+  assert.match(env, /^NPM_TOKEN=keep$/m);
+  assert.doesNotMatch(env, /^OTHER_SECRET=/m);
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /DEV_LOOPS_INSTALL_ENV/);
 });
 
 const PNPM_FAILED = "pnpm install --frozen-lockfile failed";
 
-/** Detail of a pnpm install whose exec throws `props`; also checks exec got no env. */
+/** Detail of a pnpm install whose exec throws `props`, without the recovery hint; also checks exec got a filtered env. */
 async function failedInstallDetail(props) {
   let options;
   const r = await installDeps({ worktreePath: lockFixture(["pnpm-lock.yaml"]) }, (_b, _a, o) => {
@@ -718,8 +746,9 @@ async function failedInstallDetail(props) {
     throw Object.assign(new Error("Command failed"), props);
   });
   assert.equal(r.ok, false);
-  assert.equal("env" in options, false);
-  return r.detail;
+  assert.deepEqual(options.env, installEnv(process.env));
+  assert.ok(r.detail.endsWith(INSTALL_ENV_HINT));
+  return r.detail.slice(0, -INSTALL_ENV_HINT.length);
 }
 
 test("installDeps: an empty or whitespace-only stderr falls back to stdout with the exit status", async () => {
