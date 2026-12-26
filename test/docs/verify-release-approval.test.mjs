@@ -19,8 +19,8 @@ const AFTER = "2026-09-04T12:05:00Z";
 const BEFORE = "2026-09-04T11:00:00Z";
 
 /**
- * Write a fake `gh` into a fresh PATH dir. The stub answers the two gh calls
- * the CLI makes for a stable version (candidate search + comment fetch) with
+ * Write a fake `gh` into a fresh PATH dir. The stub answers the one gh call
+ * the CLI makes for a stable version (the repository comment read) with
  * scripted payloads; any unmatched invocation exits 1 so a test cannot pass
  * by accident.
  */
@@ -303,7 +303,7 @@ test("verifyReleaseApproval: stable + no approval record -> named refusal", () =
     repo: "mfittko/dev-loops",
     operator: "mfittko",
     releaseCommitDate: RELEASE_REF,
-    runChild: () => JSON.stringify({ items: [] }), // search returns no candidates
+    runChild: () => "[[]]", // no comments since the release commit
   });
   assert.equal(result.ok, false);
   assert.equal(result.applies, true);
@@ -311,95 +311,57 @@ test("verifyReleaseApproval: stable + no approval record -> named refusal", () =
   assert.match(result.refusal, /Blanket merge authorizations and generic continue instructions do NOT satisfy/);
 });
 
-test("verifyReleaseApproval: a search hit whose comments contain no matching operator comment still refuses", () => {
-  // The search (commenter + phrase) can return an issue where the operator
-  // commented on something else and another user wrote the phrase — the
-  // comment-level verification must catch that instead of trusting the search.
-  let call = 0;
-  const result = verifyReleaseApproval({
+/** The v1.0.0 check of `o/n` against one scripted `gh` answer. */
+function verifyWith(pages) {
+  return verifyReleaseApproval({
     version: "1.0.0",
     repo: "o/n",
     operator: "op",
     releaseCommitDate: RELEASE_REF,
-    runChild: () => (call++ === 0 ? JSON.stringify({ items: [{ number: 42 }] }) : JSON.stringify([
-      { user: { login: "other" }, body: "approve release v1.0.0", created_at: AFTER },
-    ])),
+    runChild: () => (typeof pages === "string" ? pages : JSON.stringify(pages)),
   });
+}
+
+test("verifyReleaseApproval: one paged comment read since the release commit date, and no search call", () => {
+  const calls = [];
+  verifyReleaseApproval({
+    version: "1.0.0",
+    repo: "o/n",
+    releaseCommitDate: RELEASE_REF,
+    runChild: (cmd, args) => { calls.push([cmd, ...args]); return "[[]]"; },
+  });
+  assert.deepEqual(calls, [["gh", "api", "-X", "GET", "repos/o/n/issues/comments", "-f", `since=${RELEASE_REF}`, "-f", "per_page=100", "--paginate", "--slurp"]]);
+});
+
+test("verifyReleaseApproval: a phrase written by another author still refuses", () => {
+  const result = verifyWith([[{ user: { login: "other" }, body: "approve release v1.0.0", created_at: AFTER }]]);
   assert.equal(result.ok, false);
   assert.match(result.refusal, /no explicit operator release approval record/);
 });
 
-test("verifyReleaseApproval: multi-page --slurp comment payload is parsed correctly", () => {
-  let call = 0;
-  const result = verifyReleaseApproval({
-    version: "1.0.0",
-    repo: "o/n",
-    operator: "op",
-    releaseCommitDate: RELEASE_REF,
-    runChild: () => {
-      if (call++ === 0) return JSON.stringify({ items: [{ number: 42 }] });
-      return JSON.stringify([
-        [{ user: { login: "other" }, body: "noise", created_at: AFTER }],
-        [{ user: { login: "op" }, body: "approve release v1.0.0", created_at: AFTER }],
-      ]);
-    },
-  });
+test("verifyReleaseApproval: an approval on the second page passes", () => {
+  const result = verifyWith([
+    [{ user: { login: "other" }, body: "noise", created_at: AFTER }],
+    [{ user: { login: "op" }, body: "approve release v1.0.0", created_at: AFTER }],
+  ]);
   assert.equal(result.ok, true);
   assert.match(result.message, /verified/);
 });
 
 test("verifyReleaseApproval: a quoted/agent-authored occurrence in comments does NOT pass (#1941)", () => {
-  let call = 0;
-  const result = verifyReleaseApproval({
-    version: "1.0.0",
-    repo: "o/n",
-    operator: "op",
-    releaseCommitDate: RELEASE_REF,
-    runChild: () => {
-      if (call++ === 0) return JSON.stringify({ items: [{ number: 42 }] });
-      return JSON.stringify([
-        { user: { login: "op" }, body: "Post `approve release v1.0.0` as a comment.", created_at: AFTER },
-      ]);
-    },
-  });
+  const result = verifyWith([[{ user: { login: "op" }, body: "Post `approve release v1.0.0` as a comment.", created_at: AFTER }]]);
   assert.equal(result.ok, false);
   assert.match(result.refusal, /no explicit operator release approval record/);
 });
 
-test("verifyReleaseApproval: a stale (pre-release-commit) approval in comments does NOT pass (#1941)", () => {
-  let call = 0;
-  const result = verifyReleaseApproval({
-    version: "1.0.0",
-    repo: "o/n",
-    operator: "op",
-    releaseCommitDate: RELEASE_REF,
-    runChild: () => {
-      if (call++ === 0) return JSON.stringify({ items: [{ number: 42 }] });
-      return JSON.stringify([
-        { user: { login: "op" }, body: "approve release v1.0.0", created_at: BEFORE },
-      ]);
-    },
-  });
+test("verifyReleaseApproval: a comment created before the release commit and updated after it is refused as stale", () => {
+  const result = verifyWith([[{ user: { login: "op" }, body: "approve release v1.0.0", created_at: BEFORE, updated_at: AFTER }]]);
   assert.equal(result.ok, false);
   assert.match(result.refusal, /stale|predate/i);
 });
 
-test("verifyReleaseApproval: a fresh genuine operator approval passes (#1941)", () => {
-  let call = 0;
-  const result = verifyReleaseApproval({
-    version: "1.0.0",
-    repo: "o/n",
-    operator: "op",
-    releaseCommitDate: RELEASE_REF,
-    runChild: () => {
-      if (call++ === 0) return JSON.stringify({ items: [{ number: 42 }] });
-      return JSON.stringify([
-        { user: { login: "op" }, body: "Re-cut verified — approve release v1.0.0", created_at: AFTER },
-      ]);
-    },
-  });
-  assert.equal(result.ok, true);
-  assert.match(result.message, /verified/);
+test("verifyReleaseApproval: output that is not JSON fails closed (throws)", () => {
+  assert.throws(() => verifyWith("<html>502</html>"), /non-JSON output/);
 });
 
 test("verifyReleaseApproval: an unresolvable release commit date fails closed (throws)", () => {
@@ -407,19 +369,9 @@ test("verifyReleaseApproval: an unresolvable release commit date fails closed (t
     version: "1.0.0",
     repo: "o/n",
     operator: "op",
-    runChild: () => JSON.stringify({ items: [] }),
+    runChild: () => "[[]]",
     runGit: () => "not-a-date\n",
   }), /release commit date/);
-});
-
-test("verifyReleaseApproval: an invalid --operator login fails closed before any gh call", () => {
-  assert.throws(() => verifyReleaseApproval({
-    version: "1.0.0",
-    repo: "o/n",
-    operator: "op inject:qualifier",
-    releaseCommitDate: RELEASE_REF,
-    runChild: () => { throw new Error("gh must not be called"); },
-  }), /not a valid GitHub login shape/);
 });
 
 test("verifyReleaseApproval: a padded version is trimmed before matching (entrypoint normalization)", () => {
@@ -428,7 +380,7 @@ test("verifyReleaseApproval: a padded version is trimmed before matching (entryp
     repo: "o/n",
     operator: "op",
     releaseCommitDate: RELEASE_REF,
-    runChild: () => JSON.stringify({ items: [] }),
+    runChild: () => "[[]]",
   });
   assert.equal(result.ok, false);
   assert.match(result.refusal, /approve release v1\.0\.0/);
@@ -448,7 +400,7 @@ test("verifyReleaseApproval: default operator resolves from the --repo slug owne
       if (cmd === "gh" && Array.isArray(args) && args[0] === "api" && args[1] === "repo") {
         throw new Error("gh api repo must not be called for default operator resolution");
       }
-      return JSON.stringify({ items: [] });
+      return "[[]]";
     },
   });
   assert.equal(result.ok, false);
@@ -498,7 +450,7 @@ test("CLI: prerelease version passes with no gh invocation at all", () => {
 
 test("CLI: stable version with no approval record is refused (exit 1, named refusal)", () => {
   const stub = stubbedGhDir([
-    ["search/issues", { items: [] }],
+    ["repos/o/n/issues/comments", [[]]],
   ]);
   try {
     const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
@@ -512,11 +464,10 @@ test("CLI: stable version with no approval record is refused (exit 1, named refu
 
 test("CLI: stable version with a fresh matching operator comment passes (exit 0)", () => {
   const stub = stubbedGhDir([
-    ["search/issues", { items: [{ number: 42 }] }],
-    ["issues/42/comments", [
+    ["repos/o/n/issues/comments", [[
       { user: { login: "other" }, body: "some noise", created_at: AFTER },
       { user: { login: "op" }, body: "looks good — approve release v1.0.0", created_at: AFTER },
-    ]],
+    ]]],
   ]);
   try {
     const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
@@ -529,10 +480,9 @@ test("CLI: stable version with a fresh matching operator comment passes (exit 0)
 
 test("CLI: a stale approval comment is refused end-to-end (exit 1, #1941)", () => {
   const stub = stubbedGhDir([
-    ["search/issues", { items: [{ number: 42 }] }],
-    ["issues/42/comments", [
+    ["repos/o/n/issues/comments", [[
       { user: { login: "op" }, body: "approve release v1.0.0", created_at: BEFORE },
-    ]],
+    ]]],
   ]);
   try {
     const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
@@ -573,23 +523,6 @@ test("CLI: a failed gh call is logged with rateLimited from its stderr (#3445)",
     assert.equal(records.at(-1).rateLimited, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("CLI: candidate search requests per_page=100 (GitHub default 30 would silently truncate)", () => {
-  // The stub only answers the search call when the args carry per_page=100;
-  // if it regresses the stub exits 1 and the CLI reports gh failure, so this
-  // test fails closed on the arg itself.
-  const stub = stubbedGhDir([
-    ["search/issues .*per_page=100", { items: [] }],
-  ]);
-  try {
-    const r = runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], stub.env);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /no explicit operator release approval record found/);
-    assert.doesNotMatch(r.stdout, /failed closed/);
-  } finally {
-    stub.cleanup();
   }
 });
 
