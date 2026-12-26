@@ -153,8 +153,10 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
     // The helper must set CI itself, also on a runner that already exports CI=true.
     const realCi = process.env.CI;
     const realToken = process.env.NPM_TOKEN;
+    const realInstallEnv = process.env.DEV_LOOPS_INSTALL_ENV;
     process.env.CI = "0";
     process.env.NPM_TOKEN = "leak-marker";
+    delete process.env.DEV_LOOPS_INSTALL_ENV;
     try {
       assert.deepEqual(defaultInstallDeps(worktree), { ok: true });
     } finally {
@@ -162,6 +164,7 @@ test("defaultInstallDeps: a pnpm lockfile runs a frozen script-free install, add
       else process.env.CI = realCi;
       if (realToken === undefined) delete process.env.NPM_TOKEN;
       else process.env.NPM_TOKEN = realToken;
+      if (realInstallEnv !== undefined) process.env.DEV_LOOPS_INSTALL_ENV = realInstallEnv;
     }
     assert.deepEqual(record(), [`${args} --ignore-workspace`, realpathSync(worktree), "true", "0", "token="]);
     assert.equal(existsSync(path.join(worktree, "node_modules")), false);
