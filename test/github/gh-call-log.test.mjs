@@ -143,16 +143,27 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"]);
+const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mjs"]);
 
-function sourceFiles(dir) {
-  return readdirSync(path.join(REPO_ROOT, dir)).flatMap((name) => {
+function sourceFiles(dir, root = REPO_ROOT) {
+  return readdirSync(path.join(root, dir)).flatMap((name) => {
     const rel = `${dir}/${name}`;
-    if (name === "node_modules" || name === "test" || name === "tests") return [];
-    if (statSync(path.join(REPO_ROOT, rel)).isDirectory()) return sourceFiles(rel);
-    return rel.endsWith(".mjs") && !/\.test\.mjs$/u.test(name) ? [rel] : [];
+    // dist is the build output of gh-wire.
+    if (name === "node_modules" || name === "test" || name === "tests" || name === "dist") return [];
+    if (statSync(path.join(root, rel)).isDirectory()) return sourceFiles(rel, root);
+    return /\.(?:mjs|ts)$/u.test(name) && !/\.(?:test\.mjs|test\.ts|d\.ts)$/u.test(name) ? [rel] : [];
   });
 }
+
+test("the file walk reports a direct gh start in a .ts file", async () => {
+  await withTempDir(async (dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "x.ts"), 'spawn("gh", args);\n');
+    const offenders = sourceFiles("src", dir).filter((file) => hasUnrecordedGhCall(readFileSync(path.join(dir, file), "utf8")));
+    assert.deepEqual(offenders, ["src/x.ts"]);
+  });
+  assert.ok(sourceFiles("packages").includes("packages/gh-wire/src/gh-call-log.ts"));
+});
 
 test("no non-test source spawns gh outside the recording helpers", () => {
   const offenders = ["scripts", "packages", "skills", "cli"]

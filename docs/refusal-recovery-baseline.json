@@ -65,7 +65,6 @@
   "scripts/lib/jq-output.mjs": 4,
   "cli/index.mjs": 1,
   "packages/core/src/debt/remediation-to-issue.mjs": 1,
-  "packages/core/src/github/gh.mjs": 1,
   "packages/core/src/github/review-threads.mjs": 1,
   "packages/core/src/loop/async-start-contract.mjs": 1,
   "packages/core/src/loop/base-merge-verdict-carry.mjs": 10,
@@ -91,5 +90,6 @@
   "packages/core/src/loop/ui-review-provision.mjs": 1,
   "packages/core/src/loop/validation-record.mjs": 1,
   "packages/core/src/loop/watcher-exclusivity.mjs": 1,
-  "packages/core/src/loop/worktree-guard.mjs": 5
+  "packages/core/src/loop/worktree-guard.mjs": 5,
+  "packages/gh-wire/src/gh.ts": 1
 }

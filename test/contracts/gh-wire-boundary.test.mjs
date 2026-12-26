@@ -35,7 +35,6 @@ const GH_WIRE_MODULES = [
   "github/gh.mjs",
   "github/gh-call-log.mjs",
   "github/gh-throttle.mjs",
-  "github/gh-throttle-slot.mjs",
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
   "projects/board-access.mjs",
@@ -46,7 +45,14 @@ const GH_WIRE_MODULES = [
   "github/issue-writes.mjs",
 ].map((file) => path.join(CORE, "src", file));
 // Members of the group that moved to packages/gh-wire; their old path is one export statement.
-const RE_EXPORTS = ["github/repo-slug.mjs"].map((file) => path.join(CORE, "src", file));
+const RE_EXPORTS = [
+  "github/repo-slug.mjs",
+  "github/run-child.mjs",
+  "github/gh.mjs",
+  "github/gh-call-log.mjs",
+  "github/gh-throttle.mjs",
+  "github/test-mode-write-guard.mjs",
+].map((file) => path.join(CORE, "src", file));
 const PACKAGE = "@dev-loops/gh-wire";
 const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");
 const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
@@ -102,8 +108,13 @@ test("an outside target is reported in each form", () => {
 const sourceFiles = (dirs = ["scripts", "cli", "packages/core/src"], pattern = /\.mjs$/u) => dirs.flatMap((dir) =>
   readdirSync(path.join(ROOT, dir), { recursive: true }).filter((name) => pattern.test(name)).map((name) => path.join(ROOT, dir, name)));
 
+// The release approval check runs without node_modules, so it starts the slot script by path.
+const startsSlotScript = (file, { form, target }) => form === "url" && target.endsWith("/gh-wire/src/gh-throttle-slot.ts")
+  && file === path.join(ROOT, "scripts", "release", "verify-release-approval.mjs");
+
 // A package import by name, or by a relative path into packages/gh-wire, outside a re-export file.
 const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : referencesOf(source, file)
+  .filter((ref) => !(ref.target && startsSlotScript(file, ref)))
   .filter(({ target }) => target !== null && (target === PACKAGE || target.startsWith(`${PACKAGE}/`)
     || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${PACKAGE_DIR}${path.sep}`))))
   .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
@@ -172,6 +183,7 @@ test("every importer of a gh transport module loads config/gh-settings.mjs", () 
 test("runChild has exactly one instance", async () => {
   assert.equal(primitives.runChild, runChild);
   assert.equal(scriptPrimitives.runChild, runChild);
+  assert.equal((await import(PACKAGE)).runChild, runChild);
   assert.ok(isLiveExecutor(runChild));
   const bin = await mkdtemp(path.join(os.tmpdir(), "gh-wire-once-"));
   const savedPath = process.env.PATH;

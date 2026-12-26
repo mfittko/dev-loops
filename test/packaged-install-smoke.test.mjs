@@ -99,6 +99,14 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       'const wire = await import("@dev-loops/gh-wire");',
       'const slug = await import("@dev-loops/core/github/repo-slug");',
       'for (const name of Object.keys(slug)) if (slug[name] !== wire[name]) { console.error("not from gh-wire: " + name); process.exit(1); }',
+      // One runChild in the installed tree, and the built package starts its synchronous slot child.
+      'const primitives = await import("@dev-loops/core/cli/primitives");',
+      'if (primitives.runChild !== wire.runChild || !wire.isLiveExecutor(primitives.runChild)) { console.error("runChild has two instances"); process.exit(1); }',
+      'const { execFileSync } = await import("node:child_process");',
+      'const { existsSync } = await import("node:fs");',
+      'execFileSync("git", ["init", "--quiet"], { timeout: 30_000 });',
+      "wire.takeGhSlotSync({ env: { ...process.env, DEV_LOOPS_GH_STUB: \"\" } });",
+      'if (!existsSync("tmp/gh-throttle/next-slot")) { console.error("no next-slot file"); process.exit(1); }',
       'console.log("OK " + subpaths.length + " subpaths imported");',
     ].join("\n");
     writeFileSync(probePath, probeSource);
