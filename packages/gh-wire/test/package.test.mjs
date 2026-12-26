@@ -2,11 +2,12 @@
 // prove the packed result installs and runs in an empty project outside this repository.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
+import { ensureWritableNpmCacheEnv } from "../../../test/_helpers.mjs";
 
 const PACKAGE_DIR = path.resolve(import.meta.dirname, "..");
 const BUILD = path.join(PACKAGE_DIR, "build.mjs");
@@ -15,7 +16,7 @@ const RESULTS = ["confirmed", "already satisfied", "rejected", "partial", "unkno
 
 const tmp = mkdtempSync(path.join(tmpdir(), "gh-wire-test-"));
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
-const run = (command, args, cwd) => spawnSync(command, args, { cwd, encoding: "utf8", timeout: 120_000 });
+const run = (command, args, cwd, env) => spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 120_000 });
 const ok = (result) => {
   assert.equal(result.status, 0, `${result.error ?? ""}${result.stdout}${result.stderr}`);
   return result.stdout;
@@ -53,11 +54,12 @@ test("the source manifest is private and the built manifest names only built fil
 });
 
 test("the packed package installs into an empty project, runs under Node and type-checks a consumer", () => {
-  const [packed] = JSON.parse(ok(run("npm", ["pack", "--json", "--pack-destination", tmp, path.join(built, "dist")], tmp)));
+  const npmEnv = ensureWritableNpmCacheEnv(process.env);
+  const [packed] = JSON.parse(ok(run("npm", ["pack", "--json", "--pack-destination", tmp, path.join(built, "dist")], tmp, npmEnv)));
   const project = path.join(tmp, "consumer");
   mkdirSync(project);
   writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
-  ok(run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--cache", path.join(tmp, "npm-cache"), path.join(tmp, packed.filename)], project));
+  ok(run("npm", ["install", "--offline", "--no-audit", "--no-fund", path.join(tmp, packed.filename)], project, npmEnv));
   assert.ok(!existsSync(path.join(project, "node_modules", "dev-loops")));
   assert.ok(!existsSync(path.join(project, "node_modules", "@dev-loops", "core")));
 
@@ -75,6 +77,7 @@ test("the packed package installs into an empty project, runs under Node and typ
 for (const [name, source, code] of [
   ["an enum, which Node cannot strip", "export enum Color { Red }\n", /TS1294/u],
   ["a type error", 'export const count: number = "one";\n', /TS2322/u],
+  ["a type import without `type`, which Node cannot strip", 'import { WriteResult } from "./write-result.ts";\nexport const result: WriteResult = "confirmed";\n', /TS1484/u],
 ]) {
   test(`the build stops on ${name} and writes no package`, () => {
     const dir = copyPackage(`broken-${code.source}`);
@@ -95,6 +98,11 @@ test("an empty directory argument or a directory without src deletes no foreign 
   writeFileSync(kept, "");
   assert.notEqual(run("node", [BUILD, dir]).status, 0);
   assert.ok(existsSync(kept), "a directory without src");
-  ok(run("node", [BUILD, ""], dir));
-  assert.ok(existsSync(kept), "an empty argument builds the package of the script");
+  // Run a copy of the script, so the empty argument never rebuilds the checkout's dist.
+  const own = copyPackage("own");
+  cpSync(BUILD, path.join(own, "build.mjs"));
+  symlinkSync(path.resolve(TSC, "../../.."), path.join(own, "node_modules"));
+  ok(run("node", [path.join(own, "build.mjs"), ""], dir));
+  assert.ok(existsSync(kept), "an empty argument keeps the dist of the working directory");
+  assert.ok(existsSync(path.join(own, "dist", "index.js")), "an empty argument builds the package of the script");
 }, 120_000);

@@ -19,6 +19,7 @@ const result = spawnSync(process.execPath, [
   tsc,
   "--strict",
   "--erasableSyntaxOnly",
+  "--verbatimModuleSyntax",
   "--noEmitOnError",
   "--declaration",
   "--rewriteRelativeImportExtensions",
