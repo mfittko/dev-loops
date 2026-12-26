@@ -33,6 +33,16 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
 
 const FALLBACK = "COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK";
 
+test("the developer and quality templates write the hand-back file that the join rule reads", () => {
+  const file = "tmp/work-order-executions/<executionIdentity>.handback.json";
+  for (const template of ["agents/templates/developer.md", "agents/templates/quality.md"]) {
+    assert.ok(read(template).includes(`On Claude Code, as the last step before the hand-back, write the JSON object \`{ "outcome": "done", "report": "<hand-back text>" }\` to \`${file}\` in the checkout of the order.`), template);
+  }
+  const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
+  assert.ok(contract.includes(`A developer or quality worker joins in the same way. \`--artifact\` is \`<checkout>/${file}\`. \`--after\` is \`<executionIdentity>.json\` in the same directory, which the emitter writes. After a \`timeout\`, follow \`${FALLBACK}\`. Act on \`report\`.`));
+  assert.doesNotMatch(contract, /developer child writes none/);
+});
+
 test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows the join rule and names the Pi equivalent", () => {
   const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
   assert.ok(contract.includes(`<!-- rule: ${FALLBACK} -->`));
@@ -51,7 +61,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(contract, /A ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`, because red or unreadable CI writes no handoff\./);
   assert.match(contract, /Pi: no fallback is needed\. The child call blocks/);
   assert.match(contract, /An interim notification \("has not reported yet", "waiting on its own background work"\) changes nothing: it is not the join, and the join goes on/);
-  assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`\. That notification is the join signal/);
+  assert.match(contract, /except after a `timeout` under `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`\. The gate coordinator's notification is the join signal/);
   assert.match(contract, /A full-phase fixer that exits before step 6 publishes the report/);
   const antiPattern = read("skills/docs/anti-patterns.md");
   assert.ok(!antiPattern.includes("GATE-EXEC-WAVE-JOIN") && antiPattern.includes(`\`${FALLBACK}\``));

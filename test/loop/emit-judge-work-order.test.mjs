@@ -675,7 +675,7 @@ test("operator focus: the round renders before the required reads and is pinned;
     const plainText = await readFile(plain.promptPath, "utf8");
     assert.ok(!plainText.includes("Operator focus") && !("operatorFocus" in plain.workOrder));
     // Absent focus leaves the first required read followed directly by one blank line and the work order.
-    assert.match(plainText, /once and follow the role template it prints together with this context\.\n\n## Work order\n/);
+    assert.match(plainText, /once and follow the role template it prints together with this context\. Run it alone, with no redirect or pipe\.\n\n## Work order\n/);
     const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000001-bbbbbbbb" });
     const text = await readFile(plan.promptPath, "utf8");
     assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Work order"));
