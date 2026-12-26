@@ -133,7 +133,7 @@ function relativeTarget() {
 // real path is what runs. Fail closed: same exit code as the missing-arg case above.
 const target = path.isAbsolute(rel) ? absoluteTarget(rel) : relativeTarget();
 if (!target) {
-  console.error(`dev-loops-run: rejecting script path outside the resolved root: '${rel}'; pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package`);
+  console.error(`dev-loops-run: rejecting script path outside the resolved root: '${rel}'; pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package; run a script of another repository through its package script or test runner`);
   process.exit(2);
 }
 const r = spawnSync(process.execPath, [target, ...argv.slice(1)], { stdio: "inherit", cwd });
