@@ -55,6 +55,7 @@ test("merge hold covers every release issue, excepts the needed fix and filters 
   for (const term of [
     "every orchestrator MUST read every open issue titled `Release <milestone title>`, whatever the milestone of the PR it merges",
     "except a fix that the named release PR needs",
+    'list-issues.mjs --repo <owner/repo> --limit 1000 | jq \'[.issues[] | select(.title | startswith("Release ")) | {number, title}]\'',
     '--json comments | jq \'[.issue.comments[] | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))',
   ]) {
     assert.ok(prose.includes(term), term);

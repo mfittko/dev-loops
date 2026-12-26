@@ -100,7 +100,9 @@ them as open checks.
    ```bash
    # post (the body names the release PR)
    dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <release-issue> --body-file <hold-file> --allowed-refs <release-pr>
-   # read before a merge
+   # find the open release issues before a merge; keep --limit, the default returns only 30 issues
+   dev-loops-run scripts/github/list-issues.mjs --repo <owner/repo> --limit 1000 | jq '[.issues[] | select(.title | startswith("Release ")) | {number, title}]'
+   # read each release issue before a merge
    dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <release-issue> --json comments | jq '[.issue.comments[] | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) | {author: .author.login, createdAt, body}]'
    ```
 
