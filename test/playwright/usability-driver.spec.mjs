@@ -35,8 +35,13 @@ test("a tester follows an app redirect, keeps its profile and captures viewport 
     stubMedia: true,
   };
   const launch = (options) => launchWebkit({ ...options, importPlaywright: () => playwright });
+  const rootFontSizes = [];
+  const runAxe = async (page) => {
+    rootFontSizes.push(await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize)));
+    return { violations: [] };
+  };
   try {
-    const tester = await openUsabilityTester(input, { launch });
+    const tester = await openUsabilityTester(input, { launch, runAxe });
     expect(tester.page.url()).toBe(`${url}/home`);
     await tester.page.evaluate(() => localStorage.setItem("tester", "kept"));
     await tester.pickFiles("#file", upload);
@@ -47,6 +52,8 @@ test("a tester follows an app redirect, keeps its profile and captures viewport 
     expect(existsSync(shot.axePath)).toBe(true);
     await tester.captureZoom200("home");
     await tester.captureRootFont200("home");
+    // One entry per capture: plain, zoom 200, root font 200.
+    expect(rootFontSizes[2]).toBe(rootFontSizes[0] * 2);
     expect(await tester.page.evaluate(() => document.documentElement.style.fontSize)).toBe("");
     const summary = await tester.close();
     expect(summary.stubs).toEqual(["getUserMedia"]);
@@ -57,6 +64,36 @@ test("a tester follows an app redirect, keeps its profile and captures viewport 
     const again = await openUsabilityTester(input, { launch });
     expect(await again.page.evaluate(() => localStorage.getItem("tester"))).toBe("kept");
     await again.close();
+  } finally {
+    await stopFixtureServer(server);
+  }
+});
+
+test("an aborted Blob write stops the storage preflight as refused, not as a timeout", async ({}, testInfo) => {
+  const worktreePath = testInfo.outputPath("worktree");
+  mkdirSync(worktreePath, { recursive: true });
+  const { server, url } = await startFixtureServer(makeApp);
+  const launch = async (options) => {
+    const context = await launchWebkit({ ...options, importPlaywright: () => playwright });
+    await context.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = put.apply(this, args);
+        this.transaction.abort();
+        return request;
+      };
+    });
+    return context;
+  };
+  try {
+    const error = await openUsabilityTester({
+      provisionResult: { ok: true, worktreePath, boot: { ready: true, readyUrl: url } },
+      startUrl: `${url}/`,
+      viewport: { width: 390, height: 844 },
+      outputDir: testInfo.outputPath("artifacts"),
+    }, { launch }).then(() => null, (err) => err);
+    expect(error?.message).toContain("refused the IndexedDB Blob write");
+    expect(error.message).not.toContain("TimeoutError");
   } finally {
     await stopFixtureServer(server);
   }

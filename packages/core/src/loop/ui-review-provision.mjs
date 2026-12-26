@@ -31,15 +31,17 @@ import { MUST_FIX } from "./ui-review-drive.mjs";
  *
  * @param {object} input
  * @param {string} input.repoRoot - Absolute path to the primary checkout.
- * @param {number} input.pr - PR number whose head is provisioned.
- * @param {string} [input.branch] - Branch to check out (default: pr-<n>).
+ * @param {number} [input.pr] - PR number whose head is provisioned.
+ * @param {string} [input.branch] - Branch to check out (default: pr-<n>). A call
+ *   without `pr` targets the head of this branch.
  * @param {boolean} [input.ackDestructiveMigration] - Explicit ack unblocking a
  *   destructive/blocked migration. Fail-closed: absent means "not acknowledged".
  * @param {object} seams - Injected IO (all required except clock/log defaults).
- * @param {(a:{repoRoot:string,pr:number,branch?:string})=>Promise<{path:string,created:boolean,reused:boolean}>} seams.ensureWorktree
+ * @param {(a:{repoRoot:string,pr?:number,branch?:string})=>Promise<{path:string,created:boolean,reused:boolean}>} seams.ensureWorktree
  * @param {(a:{worktreePath:string,repoRoot:string})=>{ok:boolean,message?:string,mainWorktreePath?:string|null}} seams.assertNotPrimary
- * @param {(a:{worktreePath:string,repoRoot:string,pr:number})=>Promise<{ok:boolean,sha?:string|null,detail?:string}>} [seams.pinPrHead] -
- *   Pin the worktree to the PR head and report the resolved SHA. Optional only
+ * @param {(a:{worktreePath:string,repoRoot:string,pr?:number})=>Promise<{ok:boolean,sha?:string|null,detail?:string}>} [seams.pinPrHead] -
+ *   Pin the worktree to the PR head (to the branch head for a call without `pr`)
+ *   and report the resolved SHA. Optional only
  *   for back-compat: omitting it leaves the ref UNVERIFIED and is logged as such.
  *   Runs after the primary-checkout guard, never before.
  * @param {(a:{repoRoot:string,worktreePath:string})=>Promise<{changed:boolean,detail:string}>} seams.detectDepDelta
@@ -49,7 +51,7 @@ import { MUST_FIX } from "./ui-review-drive.mjs";
  *   Caller policy on the resolved recipe; a non-null result stops before migrate and boot.
  * @param {(a:{worktreePath:string,recipe:object,runCwd:string})=>Promise<{pending:string[],destructive:string[],detail:string}>} seams.inspectMigrations — MUST run in `runCwd` (the guard-validated absolute cwd), never re-derive it
  * @param {(a:{worktreePath:string,recipe:object,runCwd:string})=>Promise<{ok:boolean,applied:number,detail:string}>} seams.applyMigrations — MUST run in `runCwd`
- * @param {(a:{worktreePath:string,recipe:object,runCwd:string,pr:number})=>Promise<{pid:number|null,detail:string,logFile?:string,exited?:()=>({code:number|null,signal:string|null}|null),logTail?:()=>string,onExit?:Promise<unknown>}>} seams.bootApp — MUST run in `runCwd`.
+ * @param {(a:{worktreePath:string,recipe:object,runCwd:string,pr?:number})=>Promise<{pid:number|null,detail:string,logFile?:string,exited?:()=>({code:number|null,signal:string|null}|null),logTail?:()=>string,onExit?:Promise<unknown>}>} seams.bootApp — MUST run in `runCwd`.
  *   Optional `exited()`/`logTail()`/`logFile`: when `exited()` returns a value after a
  *   failed probe, the poll stops at once with a `boot-exited` finding (exit code/signal + log tail).
  * @param {(url:string)=>Promise<boolean>} seams.probe
@@ -108,7 +110,7 @@ export async function provisionAndBoot(
   let headSha = null;
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
-  const base = () => ({ pr,branch: branch ?? null, headSha, findings, logs });
+  const base = () => ({ pr: pr ?? null, branch: branch ?? null, headSha, findings, logs });
   const stop = (stopReason, finding, extra = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);

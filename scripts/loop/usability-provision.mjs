@@ -106,7 +106,7 @@ function refuseSharedData(recipe) {
     stopReason: "shared tester data: uiReview.run.rowTeardown.withWorktree is not true",
     kind: "shared-tester-data",
     message: "each usability tester needs its own data set, so the review database must live inside its worktree",
-    recovery: "keep the review database inside the worktree and set uiReview.run.rowTeardown.withWorktree: true in the .devloops of the target (commit and push it), then remove this worktree with `loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm` and run provision again",
+    recovery: "keep the review database inside the worktree and set uiReview.run.rowTeardown.withWorktree: true in the .devloops of the target (it replaces rowTeardown.deleteCommand, because the config accepts only one of the two keys; commit and push it), then remove this worktree with `loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm` and run provision again",
   };
 }
 
@@ -155,10 +155,13 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
   );
 
   // Every run makes a new worktree, so the core's repair-in-place recovery does not apply here.
-  const failedInstall = result.findings.find((finding) => finding.kind === "dep-install");
-  if (!failedInstall) return result;
-  failedInstall.recovery = "read depInstall.detail, fix the cause on the target branch or in the environment, remove this worktree with `loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm` and run provision again; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that run";
-  return { ...result, recovery: failedInstall.recovery };
+  const teardown = "`loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm`";
+  const stopped = result.findings.find((finding) => finding.kind === "dep-install" || finding.kind === "ready-url-in-use");
+  if (!stopped) return result;
+  stopped.recovery = stopped.kind === "dep-install"
+    ? `read depInstall.detail, fix the cause on the target branch or in the environment, remove this worktree with ${teardown} and run provision again; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that run`
+    : `${stopped.recovery}; this run's worktree stays on disk, so also remove it with ${teardown}`;
+  return { ...result, recovery: stopped.recovery };
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {

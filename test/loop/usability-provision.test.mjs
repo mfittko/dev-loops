@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { parseUsabilityProvisionCliArgs, provisionUsabilityTester, runCli } from "../../scripts/loop/usability-provision.mjs";
 import { runCli as teardownCli } from "../../scripts/loop/ui-review-teardown.mjs";
+import { probe } from "../../scripts/loop/ui-review-provision.mjs";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const tempRoots = [];
@@ -75,8 +76,12 @@ test("each tester gets its own worktree and data for a branch and a PR head, and
     assert.equal(result.headSha, head);
     assert.equal(readFileSync(path.join(result.worktreePath, "data.txt"), "utf8"), result.worktreePath);
     results.push(result);
+    assert.equal(result.pr, target.pr ?? null);
     killApps(); // one app instance at a time
-    await new Promise((r) => setTimeout(r, 200));
+    for (let tries = 0; await probe(result.boot.readyUrl); tries += 1) {
+      assert.ok(tries < 100, `the killed app still answers at ${result.boot.readyUrl}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
   assert.equal(new Set(results.map((r) => r.worktreePath)).size, 3);
   assert.equal(runGitFixture(root, ["branch", "--list", "usability-*"]).trim(), "");
@@ -99,6 +104,7 @@ test("a recipe without rowTeardown.withWorktree is refused before the app boots,
     assert.equal(result.ok, false);
     assert.equal(result.findings[0].kind, "shared-tester-data");
     assert.match(result.recovery, /withWorktree: true.*ui-review-teardown .*--provision-result .*--confirm/u);
+    if (rowTeardown.includes("deleteCommand")) assert.match(result.recovery, /replaces rowTeardown\.deleteCommand.*only one of the two keys/u);
     assert.equal(result.boot, undefined);
     assert.equal(existsSync(path.join(result.worktreePath, "data.txt")), false);
   }
@@ -150,6 +156,14 @@ test("a failed dependency install names teardown and a fresh provision as the re
   assert.equal(result.findings[0].recovery, result.recovery);
   assert.match(result.recovery, /target branch.*ui-review-teardown --repo-root .*--provision-result .*--confirm.*CI=true/u);
   assert.doesNotMatch(result.recovery, /node_modules so that/u);
+});
+
+test("a busy readyUrl keeps the core recovery and adds the teardown of this run's worktree", async () => {
+  const { root } = await fixture();
+  const result = await provisionUsabilityTester({ repoRoot: root, branch: "feature/x" }, { probe: async () => true });
+  assert.equal(result.findings[0].kind, "ready-url-in-use");
+  assert.equal(result.findings[0].recovery, result.recovery);
+  assert.match(result.recovery, /earlier boot pid.*stop the process that serves .*this run's worktree.*ui-review-teardown --repo-root .*--provision-result .*--confirm/u);
 });
 
 test("a branch that origin does not have, or an invalid name, is refused before a worktree exists", async () => {

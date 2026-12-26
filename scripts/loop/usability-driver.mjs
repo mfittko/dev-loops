@@ -150,16 +150,13 @@ export async function openUsabilityTester(
   }
 
   const captures = [];
-  let axeSkipReason = null;
-
-  async function capture(name, { interactionState } = {}) {
+  async function capture(name) {
     number += 1;
     const paths = await captureNamedUiState({
       page,
       sliceId: "usability",
       stateName: `${String(number).padStart(2, "0")} ${name}`,
       viewport: page.viewportSize() ?? undefined,
-      interactionState,
       fullPage: false, // visibility claims rest on what the viewport shows
       outputDir,
       repoRoot: worktreePath,
@@ -173,8 +170,7 @@ export async function openUsabilityTester(
       aria = `aria snapshot unavailable: ${err.message}`;
     }
     await writeFile(ariaPath, `${aria}\n`, "utf8");
-    axeSkipReason ??= paths.axeSkipReason ?? null;
-    const entry = { name, artifactDir: paths.artifactDir, screenshotPath: paths.screenshotPath, statePath: paths.statePath, axePath: paths.axePath, ariaPath };
+    const entry = { name, artifactDir: paths.artifactDir, screenshotPath: paths.screenshotPath, statePath: paths.statePath, axePath: paths.axePath, ariaPath, axeSkipReason: paths.axeSkipReason ?? null };
     captures.push(entry);
     return entry;
   }
@@ -220,7 +216,7 @@ export async function openUsabilityTester(
     },
     async close() {
       await context.close();
-      return { captures, axeSkipReason, storage, stubs: stubMedia ? ["getUserMedia"] : [] };
+      return { captures, storage, stubs: stubMedia ? ["getUserMedia"] : [] };
     },
   };
 }

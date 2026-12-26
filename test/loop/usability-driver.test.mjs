@@ -146,7 +146,7 @@ test("captures are viewport shots that keep the axe result and never overwrite",
   assert.notEqual(first.artifactDir, second.artifactDir);
   assert.deepEqual(JSON.parse(readFileSync(first.axePath, "utf8")), { violations: [] });
   assert.equal(readFileSync(first.ariaPath, "utf8"), "- main\n");
-  assert.equal(summary.axeSkipReason, null);
+  assert.ok(summary.captures.every((c) => c.axeSkipReason === null));
   assert.equal(summary.captures.length, 4);
   assert.deepEqual(seen.viewports, [{ width: 195, height: 422 }, { width: 390, height: 844 }]);
 
@@ -156,13 +156,26 @@ test("captures are viewport shots that keep the axe result and never overwrite",
   await again.close();
 });
 
+test("the summary names each skipped axe run with its own reason", async () => {
+  const { launch } = fakeBrowser();
+  const outcomes = ["navigated away", null, "analysis timed out"];
+  const runAxe = async () => {
+    const reason = outcomes.shift();
+    return reason ? { skipped: true, reason } : { violations: [] };
+  };
+  const tester = await open({ worktreePath: tempDir() }, { launch, runAxe });
+  for (const name of ["a", "b", "c"]) await tester.capture(name);
+  const { captures } = await tester.close();
+  assert.deepEqual(captures.map((c) => [c.name, c.axeSkipReason]), [["a", "navigated away"], ["b", null], ["c", "analysis timed out"]]);
+});
+
 test("with axe not installed, axe.json and the summary hold the skip reason", async () => {
   const { launch } = fakeBrowser();
   const absent = (page, repoRoot) => defaultRunAxe(page, repoRoot, async () => { throw new Error("absent"); });
   const tester = await open({ worktreePath: tempDir() }, { launch, runAxe: absent });
   const shot = await tester.capture("home");
   const summary = await tester.close();
-  assert.match(summary.axeSkipReason, /@axe-core\/playwright not resolvable/u);
+  assert.match(summary.captures[0].axeSkipReason, /@axe-core\/playwright not resolvable/u);
   assert.equal(JSON.parse(readFileSync(shot.axePath, "utf8")).skipped, true);
 });
 
