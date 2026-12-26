@@ -51,8 +51,9 @@ Output (stdout, JSON with --json):
    auto-resolved additive-CHANGELOG or root-lockfile case. "verified" is true when every base
    \`validation.paths\` command for the resolved files passed, and false when none applies
    (a clean merge, or a resolved file with no mapped command); it is absent with --no-verify. "deps" is present only when the
-   dependency install ran, that is when the fingerprint of bun.lock and the workspace
-   package.json files differs from the stamp or no stamp exists.)
+   dependency install ran, that is when the fingerprint of the lockfile (bun.lock, else
+   pnpm-lock.yaml) and the workspace package.json files differs from the stamp or no
+   stamp exists.)
 Error output:
   { "ok": false, "error": "...", "conflictFiles": ["..."] }
 

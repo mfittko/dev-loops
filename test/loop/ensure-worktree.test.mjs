@@ -1415,7 +1415,7 @@ test("ensure: no bun.lock skips the install", async () => {
   const repo = makeRepo();
   try {
     const created = await ensureWorktree({ repoRoot: repo.root, issue: 24 }, { installDeps: () => assert.fail("must not install") });
-    assert.deepEqual(created.deps, { ok: true, ran: false, reason: "no bun.lock" });
+    assert.deepEqual(created.deps, { ok: true, ran: false, reason: "no bun.lock or pnpm-lock.yaml" });
   } finally {
     repo.cleanup();
   }
