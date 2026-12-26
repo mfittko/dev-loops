@@ -415,6 +415,17 @@ test("normalizeFixerDispositionHandoff accepts a reviewId entry and refuses both
   assert.throws(handoff(reviewEntry({ fixingCommitSha: [FULL] })), /full 40-character SHA/);
 });
 
+test("only a fix_not_after_review reason names its remedy", () => {
+  const remedy = /commit the fix after the reviewed commit, push, rewrite the handoff, run the verifier again/;
+  const handoff = { headSha: FULL, dispositions: [reviewEntry()] };
+  const stale = evaluateFixerDisposition({ handoff, containment: { [FULL]: true }, fixAfterReview: { [FULL]: false } });
+  assert.match(stale.reason, /fix_not_after_review/);
+  assert.match(stale.reason, remedy);
+  const missing = evaluateFixerDisposition({ handoff, containment: { [FULL]: false } });
+  assert.equal(missing.ok, false);
+  assert.doesNotMatch(missing.reason, remedy);
+});
+
 test("a tackled thread entry needs the full 40-character SHA; a short SHA never reaches the evaluator", () => {
   const entry = (over) => ({ threadId: "PRRT_T1", fixingCommitSha: FULL, disposition: "tackled", ...over });
   const normalize = (over) => () => normalizeFixerDispositionHandoff({ headSha: FULL, dispositions: [entry(over)] });

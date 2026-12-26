@@ -141,7 +141,7 @@ async function loadReviewBodySnapshot({ repo, pr, reviewId, headSha, fetchReview
   const review = reviews.find((r) => r?.node_id === reviewId);
   const where = `${repo}#${pr}`;
   if (!review) throw new Refusal(`no review of ${where} has node id ${reviewId}; pass the review node id that scripts/github/view-pr.mjs --json reviews reports, or use --threads-file for inline threads`);
-  if (!["CHANGES_REQUESTED", "COMMENTED"].includes(review.state)) throw new Refusal(`review ${reviewId} has state ${review.state}; only a CHANGES_REQUESTED or COMMENTED review carries feedback to fix`);
+  if (!["CHANGES_REQUESTED", "COMMENTED"].includes(review.state)) throw new Refusal(`review ${reviewId} has state ${review.state}; only a CHANGES_REQUESTED or COMMENTED review carries feedback to fix; pass the node id of a CHANGES_REQUESTED or COMMENTED review, or use --threads-file`);
   const body = typeof review.body === "string" ? review.body : "";
   if (body.trim() === "") throw new Refusal(`review ${reviewId} has an empty body; feedback in inline threads goes through --threads-file`);
   const login = review.user?.login ?? "";

@@ -265,6 +265,17 @@ test("selectLinkedWorktreeRoot does not bind without a derivable branch identity
   });
 });
 
+test("a slice worktree binds an issue target; another issue's digits and a local_branch slug do not", async () => {
+  await withWorktreeDirs("bind-local-slice-", ["main", "work"], async (dirs) => {
+    const bind = (branch, options) => selectLinkedWorktreeRoot(
+      registrations(dirs.main, [linkedWorktree(dirs.work, `refs/heads/${branch}`)]), dirs.work, "refs/heads/issue-42", options);
+    assert.equal(bind("issue-42-docs", { allowSlice: true }), realpathSync(dirs.work));
+    assert.equal(bind("issue-42", { allowSlice: true }), realpathSync(dirs.work));
+    assert.equal(bind("issue-421", { allowSlice: true }), undefined);
+    assert.equal(bind("issue-42-docs"), undefined);
+  });
+});
+
 test("selectLinkedWorktreeRoot does not bind an unregistered cwd", async () => {
   await withWorktreeDirs("bind-local-unregistered-", ["main", "issue42", "stray"], async (dirs) => {
     const entries = registrations(dirs.main, [linkedWorktree(dirs.issue42, "refs/heads/issue-42")]);
@@ -277,7 +288,9 @@ test("selectLinkedWorktreeRoot does not bind an unregistered cwd", async () => {
   });
 });
 
-test("build-handoff-envelope binds cwd to an existing non-namespaced issue worktree", async () => {
+for (const [branch, localBranch] of [["issue-42"], ["issue-42-docs"], ["issue-42-docs", "issue-42"]]) test(localBranch
+  ? `build-handoff-envelope does not bind a worktree on ${branch} for local_branch target ${localBranch}`
+  : `build-handoff-envelope binds cwd to an existing non-namespaced worktree on ${branch}`, async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "bind-local-e2e-"));
   try {
     const { execFileSync } = await import("node:child_process");
@@ -292,14 +305,26 @@ test("build-handoff-envelope binds cwd to an existing non-namespaced issue workt
     await writeFile(path.join(repoDir, "README.md"), "fixture\n", "utf8");
     git(repoDir, "add", "README.md");
     git(repoDir, "commit", "-m", "init");
-    git(repoDir, "worktree", "add", "-b", "issue-42", worktreeDir);
+    git(repoDir, "worktree", "add", "-b", branch, worktreeDir);
 
-    await writeFile(path.join(tempDir, "resolver.json"), `${JSON.stringify(makeResolverOutput())}\n`, "utf8");
+    const output = makeResolverOutput();
+    if (localBranch) {
+      const target = { kind: "local_branch", branch: localBranch };
+      Object.assign(output.canonicalStateSummary, { target });
+      Object.assign(output.bundle.activeArtifact, target, { issue: null });
+      Object.assign(output.bundle.canonicalState.target, target, { issue: null });
+    }
+    await writeFile(path.join(tempDir, "resolver.json"), `${JSON.stringify(output)}\n`, "utf8");
     const result = await runNode(["--input", path.join(tempDir, "resolver.json")], { cwd: worktreeDir });
     assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
     const envelope = JSON.parse(result.stdout.trim());
-    assert.equal(envelope.cwd, realpathSync(worktreeDir).replace(/\\/g, "/"),
-      `cwd must be the existing worktree root, got ${envelope.cwd}`);
+    const worktreeRoot = realpathSync(worktreeDir).replace(/\\/g, "/");
+    if (localBranch) {
+      assert.equal(envelope.target.branch, localBranch);
+      assert.notEqual(envelope.cwd, worktreeRoot);
+    } else {
+      assert.equal(envelope.cwd, worktreeRoot, `cwd must be the existing worktree root, got ${envelope.cwd}`);
+    }
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
