@@ -12,7 +12,10 @@ import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/g
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
-import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { readFile } from "node:fs/promises";
+import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
+import { deriveLoopCiStatusFromRollup, resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
@@ -38,7 +41,6 @@ import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mjs"
 import { detectPostConvergenceSignificantChange } from "../loop/_post-convergence-change.mjs";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
 import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mjs";
-import { resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
@@ -182,7 +184,10 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   active run as failures instead; the reason names the run id when one is known, and a head
   change names the old and the new head; after an optional wait line, the
   refusal JSON is the last stderr line),
-  human_approver, mergeable, ci_green, title_markers, gate_evidence,
+  human_approver, mergeable, ci_green (merge.requireCi:false in the base .devloops
+  lets a passing local validation artifact stand in for absent, pending or cancelled
+  checks and adds ciRequirement:"waived_by_config" to the --check and merge results;
+  item 2 of skills/docs/merge-preconditions.md), title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
   secret_scan, operator_path_commit, deferral_target_closing (a same-repository closing issue holds a
   trusted deferral comment from this PR and the PR body has a Non-goals reopen line
@@ -248,7 +253,8 @@ Merge classes:
              approval question under Claude Code, or use an APPROVED review on the
              current head.
 
-Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge }
+Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge, ciRequirement }
+  ciRequirement: "waived_by_config" when a local validation artifact satisfied ci_green; else absent
   droppedActItems: [{ fingerprint, decision }] for each open act item that the --operator-focus-file rejected at the
   act-list check, on the merge and --check results; [] without the flag, without an act list, or when the
   evidence check failed; absent on a refusal
@@ -639,6 +645,32 @@ const SELF_PATH = fileURLToPath(import.meta.url);
 
 // Every post-merge git call targets the main checkout the origin check validated.
 const scrubGitEnv = (env) => ({ ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+
+// merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2): the identity and pass checks of the artifact reuse in
+// resolve-validation. The lane worktree writes the file, so every linked checkout is read and one passing copy is enough.
+async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
+  const relPath = buildGateArtifactPath({ repo, pr, gate: "pre_approval_gate", headSha, suffix: ".validation.json" });
+  for (const root of resolveLedgerCheckouts(cwd)) {
+    try {
+      const a = JSON.parse(await readFile(path.resolve(root, relPath), "utf8"));
+      // run-gate-validation.mjs writes this path without `profile`; only a resolve-validation artifact counts.
+      if (typeof a.profile === "string" && a.ok === true && a.allPassed === true && a.repo === repo && a.pr === pr && String(a.headSha).toLowerCase() === headSha.toLowerCase()
+        && a.suites.length > 0 && a.suites.every((s) => s.exitCode === 0)) return true;
+    } catch { /* an absent, unreadable or malformed artifact is not evidence */ }
+  }
+  return false;
+}
+
+// Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
+async function resolveCiFact({ rollup, config, repo, pr, headSha, baseRefName, cwd }) {
+  const ciGreen = resolveCiGreenFromRollup(rollup);
+  if (ciGreen.green || config?.merge?.requireCi !== false || !Array.isArray(rollup)
+    || !["pending", "none"].includes(deriveLoopCiStatusFromRollup(rollup).status)) return { ciGreen, waived: false };
+  if (await hasPassingValidationArtifact({ repo, pr, headSha, cwd })) return { ciGreen: { green: true, reason: null }, waived: true };
+  const command = `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation --profile auto --repo ${repo} --pr ${pr} --gate pre_approval_gate --head-sha ${headSha} --base ${shellQuote(baseRefName)}`;
+  const reason = `${ciGreen.reason}; merge.requireCi is false and no passing local validation artifact exists for head ${headSha}; recovery: in a clean worktree at the head, run \`${command}\`, with validation.mode: local on the default branch, then call merge-pr again`;
+  return { ciGreen: { ...ciGreen, reason }, waived: false };
+}
 
 async function defaultFastForward({ mainCheckout, env }) {
   const run = (command) => new Promise((resolve) => {
@@ -1260,12 +1292,14 @@ export async function mergePr(options, runtime = {}) {
   const askApproval = filterAskApprovalComments({ comments, repo: options.repo, pr: Number(options.pr), currentHeadSha, currentPatchId, env });
   const approverAssumed = options.check === true && options.humanApprovedBy === undefined;
   const unresolvedChangesRequestedCount = countUnresolvedHumanChangesRequested(rawReviews);
+  const ci = await resolveCiFact({ rollup: prView?.statusCheckRollup, config: configLoad?.config, repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRefName, cwd });
+  const ciRequirementFields = ci.waived ? { ciRequirement: "waived_by_config" } : {};
   const verdict = evaluateMergePreconditions({
     // --check without an approver passes a sentinel isValidGithubLogin rejects, so no account can match it and the report names the approval still needed.
     humanApprovedBy: approverAssumed ? CHECK_NO_APPROVER : options.humanApprovedBy,
     mergeable: typeof prView?.mergeable === "string" ? prView.mergeable : null,
     mergeStateStatus: typeof prView?.mergeStateStatus === "string" ? prView.mergeStateStatus : null,
-    ciGreen: resolveCiGreenFromRollup(prView?.statusCheckRollup),
+    ciGreen: ci.ciGreen,
     title: typeof prView?.title === "string" ? prView.title : null,
     gateEvidence: {
       ok: evidence.ok === true && !evidenceHeadMismatch,
@@ -1379,6 +1413,7 @@ export async function mergePr(options, runtime = {}) {
       copilotConvergenceState: verdict.copilotConvergenceState,
       copilotDisposition: verdict.copilotDisposition,
       droppedActItems,
+      ...ciRequirementFields,
     };
   }
 
@@ -1561,6 +1596,7 @@ export async function mergePr(options, runtime = {}) {
     copilotBodyDisposition: verdict.copilotBodyDisposition,
     droppedActItems,
     postMerge,
+    ...ciRequirementFields,
   };
 }
 

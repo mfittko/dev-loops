@@ -77,7 +77,7 @@ Before merge, ALL of the following MUST hold:
 2. ✅ CI green (`success`) on current head. The bounded zero-suite `crediblyGreen`
    exception never substitutes for this: `evaluatePrGateCoordination` fails it closed
    identically to a real CI failure at the pre-approval and final-approval boundaries
-   (#552). It only extends the draft-gate wait until CI actually settles green.
+   (#552). It only extends the draft-gate wait until CI actually settles green. One waiver exists: `merge.requireCi: false` in the `.devloops` of the PR base branch (default `true`, ADR 4501). It covers absent, pending, cancelled and stale checks at the current head. A failed check still refuses, also beside pending checks, and so does an unreadable status rollup. The loop's own gate-evidence contexts (`gate-evidence`, `gate-evidence-runner`, `gate-evidence-reporter`, `head-declared-keys`) do not count as failed checks here, because their own preconditions cover them. `gates.*.requireCi: false` differs: it also waives a failed check. Under the waiver, a passing local validation artifact for the head satisfies this item: `tmp/gate-context/<owner>-<repo>/pr-<n>/pre_approval_gate-<headSha>.validation.json` in any linked checkout, as `gate resolve-validation` writes it. Its `repo`, `pr` and `headSha` equal the PR under merge, `ok` and `allPassed` are `true`, `profile` is a string, and `suites` is not empty with `exitCode` 0 in every entry. A `ci-only` or `not_configured` artifact never passes. The file is unsigned. With no passing artifact, `ci_green` fails and names the `gate resolve-validation` command, which needs `validation.mode: local` on the default branch. `merge-pr` reports `ciRequirement: "waived_by_config"` when the artifact satisfied this item.
 3. ✅ Draft gate satisfied — clean `draft_gate` verdict per `GATE-COMMENT-VERDICT-VALUES` ([Checkpoint Verdict Comment Contract](./gate-review-comment-contract.md))
 4. ✅ Pre-approval gate satisfied — clean `pre_approval_gate` verdict on the current head, same rule. `merge-pr` accepts a carried verdict only when the posted carried-heads record holds an entry for the current head and re-classifying the bound heads reproduces that entry's evidence ([`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`](./gate-review-sub-loop-contract.md))
 5. ✅ All review threads resolved
@@ -430,7 +430,7 @@ A marker is allowed only while the PR is still in draft; it must be removed befo
 
 An operator MAY record a standing merge authorization that applies to every PR whose
 full gate pipeline passes: clean `draft_gate` and `pre_approval_gate` verdicts at the
-current head, zero unresolved review threads, a green gate-evidence audit, and green CI.
+current head, zero unresolved review threads, a green gate-evidence audit, and green CI (or the `merge.requireCi: false` waiver of item 2 in [Required before merge](#required-before-merge)).
 A standing authorization is valid only when all of the following hold:
 
 - the repo config sets `autonomy.humanMergeOnly: false` (the config alone authorizes nothing)
