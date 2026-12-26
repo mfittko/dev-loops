@@ -54,7 +54,7 @@ export const MERGE_CLASS = Object.freeze({ DRAIN: "drain", ESCALATED: "escalated
 
 /**
  * Classify the merge. An `escalate`/`block` size outcome, a T1-touching diff,
- * or an explicit stable-release merge is ESCALATED — a standing authorization
+ * or a stable-release merge (detected or flagged) is ESCALATED — a standing authorization
  * never satisfies it; it needs a fresh per-merge operator approval. Everything
  * else is a normal DRAIN merge.
  */

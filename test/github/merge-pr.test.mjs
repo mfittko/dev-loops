@@ -585,6 +585,11 @@ for (const [name, base, head, mergeClass] of [
   ["no root package.json", { "CHANGELOG.md": "## 1.3.0\n\n- a\n" }, { "CHANGELOG.md": "## 1.3.0\n\n- b\n" }, "drain"],
   ["no root CHANGELOG.md", { "package.json": '{"version":"1.3.0"}' }, { "package.json": '{"version":"1.3.0"}' }, "drain"],
   ["a package.json without a version", { "package.json": "{}" }, { "package.json": "{}" }, "drain"],
+  ["a package.json absent only at the base", { "CHANGELOG.md": "## 1.0.0\n\n- a\n" }, { "package.json": '{"version":"1.0.0"}', "CHANGELOG.md": "## 1.0.0\n\n- a\n" }, "drain"],
+  ["a package.json version absent only at the base", { "package.json": "{}" }, rootFiles("1.0.0"), "drain"],
+  ["a CHANGELOG.md absent only at the base", { "package.json": '{"version":"1.3.0"}' }, rootFiles("1.3.0"), "drain"],
+  ["a stable bump with build metadata that holds a hyphen", rootFiles("1.3.0"), rootFiles("1.4.0+build-7"), "escalated"],
+  ["new entries under a heading for a v-prefixed version", rootFiles("v1.3.0"), rootFiles("v1.3.0", "- a\n- b"), "escalated"],
   ["invalid package.json JSON", rootFiles("1.3.0"), { ...rootFiles("1.3.0"), "package.json": "{" }, "escalated"],
 ]) {
   test(`without --stable-release, ${name} gives merge class ${mergeClass}`, async () => {
@@ -633,7 +638,7 @@ test("a failed merge-base raises the merge class to escalated", async () => {
 
 test("the default merge-base read compares the head with the branch point, not the moved base tip", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "merge-base-release-"));
-  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull }, encoding: "utf8", timeout: 30_000 }).trim();
+  const git = (...args) => runGitFixture(dir, args);
   const commit = async (version) => {
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ version }));
     git("add", "package.json");
@@ -641,7 +646,7 @@ test("the default merge-base read compares the head with the branch point, not t
     return git("rev-parse", "HEAD");
   };
   try {
-    git("init", "-q");
+    initGitFixture(dir, { commit: null });
     const branchPoint = await commit("1.3.0");
     const tip = await commit("1.4.0-pre.1");
     git("checkout", "-q", branchPoint);
@@ -1653,7 +1658,7 @@ test("merge-pr default evidence probe shells the same detect-checkpoint-evidence
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
-import { resolverTestEnv, runGitFixture } from "../_helpers.mjs";
+import { initGitFixture, resolverTestEnv, runGitFixture } from "../_helpers.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 

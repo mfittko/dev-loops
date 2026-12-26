@@ -32,9 +32,12 @@ export function detectStableRelease({ repoRoot, base, head, readSource, mergeBas
     const baseLog = read(from, "CHANGELOG.md");
     // Build metadata may hold "-", so only the part before "+" decides.
     if (typeof headVersion !== "string" || headVersion.split("+")[0].includes("-")) return false;
+    if (baseVersion === undefined) return false;
     if (headVersion !== baseVersion) return true;
-    if (headLog === null) return false;
-    return extractChangelogSection(headLog, headVersion) !== extractChangelogSection(baseLog ?? "", headVersion);
+    if (headLog === null || baseLog === null) return false;
+    // A heading may omit the "v" that the root version holds.
+    const bare = headVersion.replace(/^v/, "");
+    return extractChangelogSection(headLog, bare) !== extractChangelogSection(baseLog, bare);
   } catch {
     return true;
   }
