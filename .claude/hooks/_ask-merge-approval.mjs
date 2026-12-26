@@ -17,7 +17,7 @@
  * and the operator's light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY, `readLightTrackGrant`).
  * Each reader accepts only a record whose signed question parses as its own template.
  * A fourth question, the Copilot body disposition (ADR 3300), posts a marker comment and writes no record.
- * A fifth question approves the hook diff of a PR (HOOK-DIFF-ASK-APPROVAL, `readHookDiffGrant`) and writes the third record kind.
+ * A fifth question approves the hook diff of a PR (HOOK-DIFF-ASK-APPROVAL, `readHookDiffGrant`) and writes the fourth record kind.
  * Only node: imports and the shell tokenizer, which the hook bundle vendors next to this file.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
