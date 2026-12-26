@@ -12,6 +12,7 @@
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.10.0",
+        "@dev-loops/gh-wire": "^0.1.0-pre.1",
         "@playwright/test": "^1.60.0",
         "typescript": "5.9.3",
       },
@@ -43,6 +44,10 @@
         "zod": "^4.6.6",
       },
     },
+    "packages/gh-wire": {
+      "name": "@dev-loops/gh-wire",
+      "version": "0.1.0-pre.1",
+    },
   },
   "packages": {
     "@axe-core/playwright": ["@axe-core/playwright@4.13.0", "", { "dependencies": { "axe-core": "~4.13.0" }, "peerDependencies": { "playwright-core": ">= 1.0.0" } }, "sha512-6YLx+kxXu5GJceG4ozFg+33a2EMTdjYwWGloJ3sb9Kta5pp+ZNS53uxGVog5JetIY8s++P5UrtX+cri+u0VAVg=="],
@@ -52,6 +57,8 @@
     "@dagrejs/graphlib": ["@dagrejs/graphlib@2.2.4", "", {}, "sha512-mepCf/e9+SKYy1d02/UkvSy6+6MoyXhVxP8lLDfA7BPE1X1d4dR0sZznmbM8/XVJ1GPM+Svnx7Xj6ZweByWUkw=="],
 
     "@dev-loops/core": ["@dev-loops/core@workspace:packages/core"],
+
+    "@dev-loops/gh-wire": ["@dev-loops/gh-wire@workspace:packages/gh-wire"],
 
     "@playwright/test": ["@playwright/test@1.60.0", "", { "dependencies": { "playwright": "1.60.0" }, "bin": { "playwright": "cli.js" } }, "sha512-O71yZIbAh/PxDMNGns37GHBIfrVkEVyn+AXyIa5dOTfb4/xNvRWV+Vv/NMbNCtODB/pO7vLlF2OTmMVLhmr7Ag=="],
 
