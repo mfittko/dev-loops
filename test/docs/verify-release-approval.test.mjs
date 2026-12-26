@@ -662,7 +662,7 @@ test("CLI: --package gh-wire reads the gh-wire approval and refuses the dev-loop
 });
 
 test("CLI: --package without a value or with a malformed name is a usage error", () => {
-  for (const args of [["--package"], ["--package", ""], ["--package", "gh wire"], ["--package", "(.*)"]]) {
+  for (const args of [["--package"], ["--package", ""], ["--package", "gh wire"], ["--package", "(.*)"], ["--package", "other"]]) {
     const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n", ...args]);
     assert.equal(r.status, 2, JSON.stringify(args));
   }

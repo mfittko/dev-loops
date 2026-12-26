@@ -9,9 +9,12 @@
  * the publish commands themselves, which is the operator acting directly and
  * outside this check's scope). Blanket merge authorizations and generic
  * "continue" instructions never satisfy it. A prerelease (rc/next/beta/…)
- * is out of scope here — its publishing flow is unchanged.
+ * is out of scope here — its publishing flow is unchanged. With
+ * `--package gh-wire` the only accepted record is
+ * `approve release gh-wire v<version>`.
  *
- * Usage (release.yml / npm-publish.yml):
+ * Usage (release.yml / npm-publish.yml; gh-wire-release.yml adds
+ * `--package gh-wire`):
  *
  *   node scripts/release/verify-release-approval.mjs \
  *     --version "${VERSION}" --repo "${GITHUB_REPOSITORY}"
@@ -33,13 +36,13 @@ import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { resolveNpmDistTag } from "./resolve-npm-dist-tag.mjs";
 import { isDirectCliRun } from "../lib/direct-run.mjs";
 
-const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--package <name>] [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]
+const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--package gh-wire] [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]
 Fail-closed operator-approval gate for STABLE releases (#1901, #1941). A stable
 version requires a top-level issue comment by the operator stating "approve
 release v<version>" — not quoted in a code span / handoff text, not negated, and
 posted AFTER the release commit being tagged (default: git HEAD committer date;
-override with --release-commit-date). With --package <name> (gh-wire) the only
-accepted text is "approve release <name> v<version>". Prereleases pass through
+override with --release-commit-date). With --package gh-wire the only
+accepted text is "approve release gh-wire v<version>". Prereleases pass through
 unchanged. Exit 0 pass, 1 refusal/gh failure, 2 usage.
 ${JQ_OUTPUT_USAGE}`;
 
@@ -181,7 +184,8 @@ function isGenuineApprovalAssertion(body, pattern) {
 /**
  * The only accepted approval record: a comment by the operator whose body
  * states `approve release v<version>` (leading `v` optional, case-insensitive,
- * whitespace-tolerant). Anything else — a blanket merge authorization, a
+ * whitespace-tolerant), or, with `packageName`,
+ * `approve release <packageName> v<version>` (`v` required). Anything else — a blanket merge authorization, a
  * generic "continue", an approval for a DIFFERENT version (including a
  * prerelease of the same X.Y.Z, e.g. `v1.0.0-rc.7` ≠ `v1.0.0`), or a comment
  * by anyone else — does not match, so the gate fails closed.
@@ -435,7 +439,7 @@ function releaseName(version, packageName) {
   return packageName ? `${packageName} v${version}` : `v${version}`;
 }
 
-export function verifyReleaseApproval({ version, repo, packageName = null, operator = null,releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync } = {}) {
+export function verifyReleaseApproval({ version, repo, packageName = null, operator = null, releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync } = {}) {
   version = version.trim();
   const distTag = resolveNpmDistTag(version); // throws on garbage -> usage error upstream
   if (distTag !== "latest") {
@@ -467,7 +471,7 @@ export function verifyReleaseApproval({ version, repo, packageName = null, opera
 }
 
 function parseArgs(argv) {
-  const options = { version: null, repo: null, packageName: null, operator: null,releaseCommitDate: null, jq: undefined, silent: false };
+  const options = { version: null, repo: null, packageName: null, operator: null, releaseCommitDate: null, jq: undefined, silent: false };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === "--version") {
@@ -475,9 +479,9 @@ function parseArgs(argv) {
     } else if (token === "--repo") {
       options.repo = argv[++i] ?? null;
     } else if (token === "--package") {
-      // A missing or malformed name must not fall back to the dev-loops approval text.
+      // Only a name the operator-line registry covers; any other value must not fall back to the dev-loops text.
       options.packageName = argv[++i] ?? "";
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(options.packageName)) usageError("--package requires a package name such as gh-wire");
+      if (options.packageName !== "gh-wire") usageError("--package accepts only gh-wire");
     } else if (token === "--operator") {
       options.operator = argv[++i] ?? null;
     } else if (token === "--release-commit-date") {
