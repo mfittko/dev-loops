@@ -321,7 +321,9 @@ export function escapeProse(value) {
     // A wrapped operator phrase or summon token starts or ends with a backtick that
     // would fuse with the span's delimiter run, so keep the two runs apart with a space.
     out += CLOSES_WITH_DELIMITER_RE.test(before) ? `${before} ` : before;
-    const inner = neutralizeMarkerDelimiters(match[2]).trim();
+    let inner = neutralizeMarkerDelimiters(match[2]).trim();
+    // sanitizeCopilotSummonTokens ends a span at a shorter or longer backtick run, so make tokens in such a span inert.
+    if (inner.includes("`")) inner = inner.replace(/([@/])(copilot)/gi, "$1\u200D$2");
     // A backtick at either edge would fuse with the delimiter run, so pad both
     // sides with one space (CommonMark strips one space from each side).
     const pad = inner.startsWith("`") || inner.endsWith("`") ? " " : "";

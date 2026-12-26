@@ -50,7 +50,11 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
 
   const view = JSON.parse(await read("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,headRefName,baseRefName,isCrossRepository,state"]));
   if (view.state !== "OPEN") {
-    throw refusal(`the PR state is ${view.state ?? "missing"}, not OPEN`, "reopen the PR and run the script again, or stop: a PR that is not open needs no base refresh");
+    const recovery = {
+      CLOSED: `reopen the PR and ${RERUN}, or stop`,
+      MERGED: "stop: a merged PR needs no base refresh",
+    }[view.state] ?? REPEAT;
+    throw refusal(`the PR state is ${view.state || "missing"}, not OPEN`, recovery);
   }
   // A fork head lives on another remote, so `git push origin` would not update the PR.
   if (view.isCrossRepository !== false) {

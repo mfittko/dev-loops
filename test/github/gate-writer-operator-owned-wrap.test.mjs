@@ -28,6 +28,9 @@ test("a code span stays intact after escapeProse and then sanitizeCopilotSummonT
     ["`code`@copilot", "`code` `@copilot`"],
     ["@copilot`code`", "`@copilot` `code`"],
     ["see /copilot`code`", "see `/copilot` `code`"],
+    // A span that holds a backtick run: the shared sanitizer misreads it, so its tokens go inert.
+    ["`a `` @copilot b`", "`a `` @\u200Dcopilot b`"],
+    ["`a``@copilot`", "`a``@\u200Dcopilot`"],
   ]) {
     assert.equal(sanitizeCopilotSummonTokens(escapeProse(input)), expected, input);
   }

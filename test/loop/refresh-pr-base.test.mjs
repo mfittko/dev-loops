@@ -195,13 +195,17 @@ for (const [name, setup, message] of [
   });
 }
 
-for (const state of ["CLOSED", "MERGED", undefined]) {
+for (const [state, recovery] of [
+  ["CLOSED", "reopen the PR and run the script again, or stop"],
+  ["MERGED", "stop: a merged PR needs no base refresh"],
+  [undefined, REPEAT],
+]) {
   test(`a PR in state ${state ?? "missing"} refuses with a recovery before any merge or push`, async () => {
     const r = await run({ view: { ...VIEW, state } });
     assert.equal(r.code, 1);
     assert.equal(r.out.ok, false);
     assert.match(r.out.error, /not OPEN/);
-    assert.match(r.out.recovery, /reopen the PR and run the script again/);
+    assert.equal(r.out.recovery, recovery);
     assert.equal(r.resolve.length, 0);
     assert.equal(r.pushes.length, 0);
     assert.ok(r.calls[0].args.at(-1).split(",").includes("state"));
