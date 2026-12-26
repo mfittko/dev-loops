@@ -365,9 +365,9 @@ Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts`. With a `pnpm
 `bun.lock` it is `CI=true COREPACK_ENV_FILE=0 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile`,
 plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its own. `ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`. The install passes `--ignore-scripts` (and for pnpm `--ignore-pnpmfile`), so this install runs no lifecycle script or `.pnpmfile.cjs` of PR content on the operator's machine. A repository that needs its `.pnpmfile.cjs` or a workspace build has a manual step: the lane runs it in the worktree after `ensure-worktree`. If the frozen install reports manifest/lockfile drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
-`scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
-resolve to that checkout's own `packages/core` (walking up from the checkout root like
-node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
+`scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` or `@dev-loops/gh-wire` does not
+resolve to that checkout's own `packages/core` or `packages/gh-wire` (walking up from the checkout root like
+node, and for `@dev-loops/gh-wire` also from `packages/core`): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
 

@@ -89,7 +89,7 @@ architecture-beta
 
 Type: `block-beta`
 
-The runtime layers from the harness surfaces down to external tools. The insight: the stack is mostly top-down, with three known skips. The Pi extension imports seven core subpaths (`config`, `harness` and five `loop/*` modules) and one script module (`scripts/loop/inspect-run-viewer/managed-instance.mjs`), counted with `grep -hoE "from ['\"][^'\"]+['\"]" extension/*.ts extension/*.mjs`. `lib/dev-loops-core.mjs` dynamically imports `scripts/loop/print-gates.mjs`. The Claude hooks skip the launcher and use vendored core copies. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `.claude/hooks/hooks.json` and `packages/core/package.json` (dependencies `yaml`, `zod`, `@secretlint/core`).
+The runtime layers from the harness surfaces down to external tools. The insight: the stack is mostly top-down, with three known skips. The Pi extension imports seven core subpaths (`config`, `harness` and five `loop/*` modules) and one script module (`scripts/loop/inspect-run-viewer/managed-instance.mjs`), counted with `grep -hoE "from ['\"][^'\"]+['\"]" extension/*.ts extension/*.mjs`. `lib/dev-loops-core.mjs` dynamically imports `scripts/loop/print-gates.mjs`. The Claude hooks skip the launcher and use vendored core copies. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `.claude/hooks/hooks.json` and `packages/core/package.json` (dependencies `@dev-loops/gh-wire`, `yaml`, `zod`, `@secretlint/core`).
 
 ```mermaid
 block-beta
@@ -99,6 +99,7 @@ block-beta
   F["cli/index.mjs namespace router"]:3
   G["scripts: github, loop, projects, refine, docs, release"]:3
   H["@dev-loops/core: loop, github, config, tracker, harness"]:3
+  L["@dev-loops/gh-wire"]:3
   I["gh CLI"] J["git"] K["yaml, zod, secretlint"]
 ```
 
@@ -108,7 +109,7 @@ block-beta
 
 Type: `flowchart`
 
-Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and eight vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs` and `test/core-runtime-boundary.test.mjs`.
+Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and eight vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs`, `packages/core/src/github/repo-slug.mjs` and `test/core-runtime-boundary.test.mjs`.
 
 ```mermaid
 flowchart LR
@@ -122,6 +123,7 @@ flowchart LR
   cli["cli/"]
   scripts["scripts/"]
   core["packages/core/src"]
+  ghWire["packages/gh-wire/src"]
   agentsDir --> gen
   skillsDir --> gen
   cmdDir --> gen
@@ -136,6 +138,7 @@ flowchart LR
   lib -->|"print-gates"| scripts
   scripts --> core
   skillsDir -->|"2 of 6 skill scripts"| core
+  core --> ghWire
 ```
 
 <a id="d5"></a>

@@ -26,6 +26,8 @@ function copyPackage(name) {
   const dir = path.join(tmp, name);
   mkdirSync(dir);
   for (const entry of ["package.json", "src"]) cpSync(path.join(PACKAGE_DIR, entry), path.join(dir, entry), { recursive: true });
+  // The source uses Node types, which a copy outside the repository resolves only through this link.
+  symlinkSync(path.resolve(PACKAGE_DIR, "../../node_modules"), path.join(dir, "node_modules"));
   return dir;
 }
 
@@ -103,7 +105,6 @@ test("an empty directory argument or a directory without src deletes no foreign 
   // Run a copy of the script, so the empty argument never rebuilds the checkout's dist.
   const own = copyPackage("own");
   cpSync(BUILD, path.join(own, "build.mjs"));
-  symlinkSync(path.resolve(TSC, "../../.."), path.join(own, "node_modules"));
   ok(run("node", [path.join(own, "build.mjs"), ""], dir));
   assert.ok(existsSync(kept), "an empty argument keeps the dist of the working directory");
   assert.ok(existsSync(path.join(own, "dist", "index.js")), "an empty argument builds the package of the script");

@@ -18,9 +18,7 @@ function countedLines(output) {
   return output.split(/\r?\n/u).flatMap((line) => {
     const match = /^(?:(\S.*?)\(\d+,\d+\): )?error (TS\d+): (.*)$/u.exec(line);
     if (!match) return [];
-    const [, file = NO_FILE, code, message] = match;
-    // shortcut: TS2591 and node: TS2307 need @types/node, drop the filter when @types/node is added
-    if (code === "TS2591" || (code === "TS2307" && message.startsWith("Cannot find module 'node:"))) return [];
+    const [, file = NO_FILE] = match;
     return [{ file, line }];
   });
 }
@@ -86,7 +84,7 @@ function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
   return output;
 }
 
-test("the count parser counts error lines per file and skips the @types/node errors", () => {
+test("the count parser counts error lines per file, missing Node types included", () => {
   const output = [
     "packages/core/src/b.mjs(3,7): error TS2322: Type 'string' is not assignable to type 'number'.",
     "packages/core/src/a.mjs(1,1): error TS2739: Type '{}' is missing properties:",
@@ -99,7 +97,7 @@ test("the count parser counts error lines per file and skips the @types/node err
     "",
   ].join("\n");
   assert.deepEqual(Object.entries(countErrors(output)), [
-    [NO_FILE, 1], ["packages/core/src/a.mjs", 2], ["packages/core/src/b.mjs", 2],
+    [NO_FILE, 1], ["packages/core/src/a.mjs", 4], ["packages/core/src/b.mjs", 2],
   ]);
 });
 

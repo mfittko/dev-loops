@@ -295,7 +295,7 @@ validation:
     - { match: "packages/core/test/*.test.mjs", surface: core, commands: ["bun scripts/run-bun-test.mjs {path}"], gateSuites: [test:core] }
     - { match: "packages/core/package.json", surface: core, commands: ["bun run test:core", "bun run test:pack"] }
     - { match: "packages/core/**", surface: core, commands: ["bun run assets:check", "bun run test:core"] }
-    - { match: "packages/gh-wire/**", surface: gh-wire, commands: ["bun run test:gh-wire"] }
+    - { match: "packages/gh-wire/**", surface: gh-wire, commands: ["bun run test:core", "bun run test:gh-wire"] }
     - { match: ["test/loop/*.test.mjs", "test/github/*.test.mjs", "test/docs/*.test.mjs", "test/projects/*.test.mjs", "test/pages/*.test.mjs", "test/security/*.test.mjs"], surface: scripts, commands: ["bun scripts/run-bun-test.mjs {path}"], gateSuites: [test:scripts] }
     - { match: "scripts/claude/generate-claude-assets.mjs", surface: generated, commands: ["bun run assets:check", "bun run test:doc-guard"] }
     - { match: ["docs/presentations/introducing-dev-loops.html", "test/playwright/intro-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:intro-deck"] }

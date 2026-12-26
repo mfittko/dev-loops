@@ -1061,6 +1061,49 @@ test("runBunTest refuses a worktree whose @dev-loops/core is unresolved or escap
   } finally { await rm(main, { recursive: true, force: true }); }
 });
 
+test("runBunTest refuses a worktree whose @dev-loops/gh-wire link is missing or points to another checkout (WORKTREE-DEPS-ISOLATED)", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "wire-res-"));
+  try {
+    const main = path.join(root, "main");
+    const wt = path.join(main, "tmp", "worktrees", "wt");
+    const link = async (checkout, name, target = checkout) => {
+      await mkdir(path.join(checkout, "node_modules", "@dev-loops"), { recursive: true });
+      await symlink(path.join(target, "packages", name), path.join(checkout, "node_modules", "@dev-loops", name));
+    };
+    for (const checkout of [main, wt]) {
+      for (const name of ["core", "gh-wire"]) await mkdir(path.join(checkout, "packages", name), { recursive: true });
+    }
+    await link(wt, "core");
+    const refused = async (code) => {
+      assert.equal(checkCoreResolutionBeforeImport(wt).code, code);
+      await assert.rejects(runBunTest(["example.test.mjs"], { repoRoot: wt, spawnImpl: () => assert.fail("must not spawn") }), (error) => {
+        assert.equal(error.code, code);
+        assert.match(error.message, /@dev-loops\/gh-wire.*WORKTREE-DEPS-ISOLATED.*bun install --frozen-lockfile/);
+        return true;
+      });
+    };
+
+    // No link anywhere at or above the worktree.
+    await refused("worktree_core_unresolved");
+    // Missing in the worktree: resolves up the tree to main's copy.
+    await link(main, "gh-wire");
+    await refused("worktree_core_escapes");
+    // Linked to another checkout from inside the worktree.
+    await link(wt, "gh-wire", main);
+    await refused("worktree_core_escapes");
+
+    await rm(path.join(wt, "node_modules", "@dev-loops", "gh-wire"));
+    await link(wt, "gh-wire");
+    assert.equal(checkCoreResolutionBeforeImport(wt).ok, true);
+
+    // Core resolves from packages/core first: a nested link wins over the correct root link.
+    const nested = path.join(wt, "packages", "core", "node_modules", "@dev-loops");
+    await mkdir(nested, { recursive: true });
+    await symlink(path.join(main, "packages", "gh-wire"), path.join(nested, "gh-wire"));
+    await refused("worktree_core_escapes");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("the CLI refuses an unresolved worktree core before any @dev-loops/core import (typed message, not ERR_MODULE_NOT_FOUND)", async () => {
   const fx = await mkdtemp(path.join(tmpdir(), "core-cli-"));
   try {
