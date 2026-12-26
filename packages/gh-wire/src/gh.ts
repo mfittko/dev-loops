@@ -44,7 +44,7 @@ export function rateLimitedError(prefix: string, detail: unknown, cause?: unknow
 }
 
 /** Rewrap a failed sync gh call, keeping the typed `code` and `resetAt` (RATE_LIMITED, GH_THROTTLE_UNAVAILABLE) and the original error as `cause`. */
-export function ghCommandFailed(err: any): Error & { code?: string; resetAt?: string | null; cause: unknown } {
+export function ghCommandFailed(err: unknown): Error & { code?: string; resetAt?: string | null; cause: unknown } {
   return Object.assign(new Error(`gh command failed: ${err instanceof Error ? err.message : String(err)}`), { code: (err as any)?.code, resetAt: (err as any)?.resetAt, cause: err });
 }
 

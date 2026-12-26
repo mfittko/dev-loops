@@ -118,8 +118,9 @@ test("ghSync records a success, and records then rethrows a failure", async () =
 const RAW_SPAWNERS = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync)\(/u;
 const GH_CALL = /(?<![.\w])(\w+)\(\s*(?:"gh"|ghCommand)\s*,/gu;
 const RECORDING_CALLS = new Set(["spawnRecorded", "execFileSyncRecorded"]);
-const GH_COMMAND_SEAM_DEFAULT = /ghCommand[^\n]*\b(?:exec|runChild)\s*=\s*execFileSync\b/u;
-const SPAWN_SEAM_DEFAULT = /\bspawnImpl\s*=\s*spawn\b/u;
+// The optional group skips a TypeScript annotation, which may hold "=>" and commas.
+const GH_COMMAND_SEAM_DEFAULT = /ghCommand[^\n]*\b(?:exec|runChild)\s*(?::(?:=>|[^=\n])*)?=\s*execFileSync\b/u;
+const SPAWN_SEAM_DEFAULT = /\bspawnImpl\s*(?::(?:=>|[^=\n])*)?=\s*spawn\b/u;
 
 /**
  * True when `source` passes the literal "gh" or `ghCommand` as the command to a raw child_process
@@ -185,6 +186,12 @@ test("the call-site guard flags gh passed to raw spawners and local wrappers, an
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn, ghCommand } = o;'), true);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn } = o; run("gh", a);'), true);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawnRecorded } = o;'), false);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: ExecFile = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: (c: string, a: string[]) => Buffer = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand: string, spawnImpl: typeof spawn = spawn) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: ExecFile = execFileSyncRecorded) {}'), false);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand: string, spawnImpl: typeof spawn = spawnRecorded) {}'), false);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn } = o;'), false, "a non-gh spawn seam is accepted");
   assert.equal(hasUnrecordedGhCall("ghSync(args)"), false);
   assert.equal(hasUnrecordedGhCall('spawn("git", args)'), false);

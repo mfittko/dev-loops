@@ -10,7 +10,7 @@
  * is unpaced.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -246,7 +246,7 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
  * rate limit or a pre-send transport failure backs off once and retries; a second secondary limit throws `RATE_LIMITED`.
  * The last argument is a test seam.
  */
-export function ghExecFileSync(command: string, args: string[], options?: any, { execFile = execFileSync, takeSlotSync = takeGhSlotSync, backoff = sleepSync }: { execFile?: ExecFile; takeSlotSync?: (options: { env?: NodeJS.ProcessEnv; cwd?: string }) => unknown; backoff?: (ms: number) => unknown } = {}): any {
+export function ghExecFileSync(command: string, args: string[], options?: ExecFileSyncOptions & { cwd?: string }, { execFile = execFileSync, takeSlotSync = takeGhSlotSync, backoff = sleepSync }: { execFile?: ExecFile; takeSlotSync?: (options: { env?: NodeJS.ProcessEnv; cwd?: string }) => unknown; backoff?: (ms: number) => unknown } = {}): string | Buffer {
   const attempt = () => {
     if (command === "gh" && !isUnpaced(options?.env)) takeSlotSync({ env: options?.env, cwd: options?.cwd });
     return execFile(command, args, options);

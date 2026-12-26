@@ -133,12 +133,12 @@ function recordedExecFileSync(command: string, args: string[], options?: ExecFil
 }
 
 /** Throttled (slot, one secondary-limit or transport backoff) `execFileSync("gh", args, options)`; each spawn is recorded. Rethrows the original error. */
-export function ghSync(args: string[], options: ExecFileSyncOptions & { cwd?: string } = {}): any {
+export function ghSync(args: string[], options: ExecFileSyncOptions & { cwd?: string } = {}): string | Buffer {
   return ghExecFileSync("gh", args, options, { execFile: recordedExecFileSync });
 }
 
 /** Command-aware `execFileSync` default for seams that take a command: records only `gh` calls. */
-export function execFileSyncRecorded(command: string, args: string[], options?: ExecFileSyncOptions & { cwd?: string }): any {
+export function execFileSyncRecorded(command: string, args: string[], options?: ExecFileSyncOptions & { cwd?: string }): string | Buffer {
   return command === "gh" ? ghSync(args, options) : execFileSync(command, args, options);
 }
 
