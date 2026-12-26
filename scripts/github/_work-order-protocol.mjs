@@ -172,7 +172,7 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
   return "";
 }
 
-// The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission).
+// The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission), and of an emitted worker context whose stored bytes no longer match its receipt or order (materialization_mismatch).
 const REEMIT_RECOVERY = "re-emit the context with its emitter, then dispatch the new pointer";
 
 const defaultTmpRoot = (cwd) => { try { return resolveGateArtifactTmpRoot(cwd); } catch { return "(unresolved)"; } };
