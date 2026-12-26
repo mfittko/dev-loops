@@ -331,6 +331,9 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
  * Acceptance by execution identity (ADR 2482, the coordinator hand-back of ADR 0274): the index entry of `execution` names its
  * ref and digest, and both the context receipt and the template receipt must match. `role` names the registered role of the hand-back.
  * Returns the `verifyPullReceipt` result; an unresolved execution throws a WorkOrderRefusal.
+ * For an emitted worker role the receipt's materializationHash must equal the sha256 of the stored context, and that context must
+ * hold the order's JSON (this binds the absolute paths that workOrderDigest leaves out). The text around the JSON is not rendered
+ * again, so a renderer change after the pull does not refuse the hand-back.
  */
 export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role }) {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
@@ -342,8 +345,11 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
   }
-  if (EMITTED_WORKER_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
-    return { ok: false, reason: "materialization_mismatch", recovery: `pull the context of ${execution} again` };
+  if (EMITTED_WORKER_ROLES.includes(role)) {
+    const context = await readFile(unit.materializationPath).catch(() => null);
+    if (context === null || check.receipt.materializationHash !== materializationHash(context) || !context.includes(JSON.stringify(unit.workOrder, null, 2))) {
+      return { ok: false, reason: "materialization_mismatch", recovery: REEMIT_RECOVERY };
+    }
   }
   if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {
     return { ...check, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
