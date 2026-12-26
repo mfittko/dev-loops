@@ -139,7 +139,8 @@ gitignored, worktree-local `tmp/gate-context` bundle it writes is present for th
   entry, without copying the array. Duplicate names appear once and retain their
   mandatory/prunable status. `enabled: false` excludes an entry, including a
   mandatory one, and is a hard ceiling against later additions, except the
-  security-sensitive-seam override for `threat-model` below. A disabled entry that
+  security-sensitive-seam override and the `mustRerun` entry for `threat-model` below, and a
+  `mustRerun` angle with an open act item. A disabled entry that
   the resolved set omits is recorded as `dropped` with reason `config_disabled`.
   - `dynamic.subtractive` defaults ON: retain relevant angles and record each
     dropped angle's rationale. Enabled `mandatory: true` entries always survive.
@@ -162,7 +163,7 @@ gitignored, worktree-local `tmp/gate-context` bundle it writes is present for th
   runs it past `enabled: false` in a `draft_gate` round, or in a `pre_approval_gate` round at a
   head where no `draft_gate` round ran `threat-model`, and records it as an added angle, whether
   or not the gate's pool lists it. The draft and `pre_approval` contract pools always admit it, so a seam-added record is never foreign.
-  Pool admission alone never selects it: when the gate's config does not enable `threat-model`, only this override or an explicit `--angles` set runs it, and the override does not re-run it in a `pre_approval_gate` round after a `draft_gate` round that ran `threat-model` at the same head. Its prompt returns an exhaustive trust-boundary checklist, not a spot-check. `input-validation` is likewise part of the core `LOGIC_CHANGE` subset, not pool-only.
+  Pool admission alone never selects it: when the gate's config does not enable `threat-model`, only this override, a `mustRerun` entry of the round's carry-forward plan (which runs it past `enabled: false`) or an explicit `--angles` set runs it, and the override does not re-run it in a `pre_approval_gate` round after a `draft_gate` round that ran `threat-model` at the same head. Its prompt returns an exhaustive trust-boundary checklist, not a spot-check. `input-validation` is likewise part of the core `LOGIC_CHANGE` subset, not pool-only.
 - the preamble produces one or more review handoff artifacts (branch, head SHA, PR/issue
   scope, acceptance criteria, touched files, validation posture). The resolved angle set
   and its rationale are written as a deterministic handoff artifact under

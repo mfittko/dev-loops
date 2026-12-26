@@ -2171,6 +2171,18 @@
       "additionalProperties": false,
       "description": "Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify)."
     },
+    "merge": {
+      "type": "object",
+      "properties": {
+        "requireCi": {
+          "default": true,
+          "description": "Merge CI precondition (default true). false lets a passing local validation artifact stand in for absent, pending or cancelled checks; unlike gates.*.requireCi: false, a failed check still refuses the merge.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Merge preconditions of merge-pr.mjs, read from the PR base branch."
+    },
     "standingAuthorizations": {
       "type": "object",
       "properties": {},

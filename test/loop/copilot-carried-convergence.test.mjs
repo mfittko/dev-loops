@@ -847,6 +847,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
       detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: HEAD, draftGate: null }),
       fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},
+      readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       isAncestor: () => true,
       detectOriginSlug: () => REPO,
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),

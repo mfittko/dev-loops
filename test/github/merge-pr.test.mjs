@@ -8,6 +8,8 @@ import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
+import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
+import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
@@ -17,11 +19,13 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 const MERGE_COMMIT = "aaaa1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
+const MERGE_BASE = "bbbb1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 
 // A drain merge asserting a recorded standing authorization (--standing-authorization).
 function baseOptions(overrides = {}) {
@@ -130,6 +134,7 @@ function makeRuntime({
       fetchPrHead: () => {},
       postMergeComment: async (c) => { calls.comments.push(c); },
       isAncestor: () => true,
+      mergeBase: () => MERGE_BASE,
       computePatchId: () => null,
       detectOriginSlug: () => "mfittko/dev-loops",
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
@@ -552,11 +557,113 @@ test("a config load/validation error fails closed (cannot verify humanMergeOnly 
 function baseConfigRuntime(baseConfig, overrides) {
   const made = makeRuntime(overrides);
   const refs = [];
-  made.runtime.readDevloopsSource = (_root, ref) => { refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
+  // The stable-release detection reads root files through the same reader, at the head too.
+  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => { if (file.includes("dev")) refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
   const headConfig = { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } };
   made.runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : headConfig, errors: [] });
   return { ...made, refs };
 }
+
+// Root files per ref: the merge base, the base tip, and any other ref as the head. A missing key is an absent file.
+function releaseRuntime(base, head, tip = base, overrides) {
+  const made = makeRuntime(overrides);
+  made.runtime.readDevloopsSource = (_root, ref, file = ".devloops") => ({ ok: true, raw: ({ [MERGE_BASE]: base, "origin/main": tip }[ref] ?? head)[file] ?? null, path: file });
+  return made;
+}
+const rootFiles = (version, entries = "- a") => ({ "package.json": JSON.stringify({ version }), "CHANGELOG.md": `# Changelog\n\n## 1.3.0\n\n${entries}\n` });
+const checkOf = async (runtime, argv = ["--standing-authorization"]) => {
+  const stdout = captureStream();
+  assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", ...argv], { ...runtime, stdout }), 0);
+  return JSON.parse(stdout.get());
+};
+
+for (const [name, base, head, mergeClass] of [
+  ["a prerelease to stable version bump", rootFiles("1.4.0-pre.2"), rootFiles("1.4.0"), "escalated"],
+  ["new entries under an unchanged stable version", rootFiles("1.3.0"), rootFiles("1.3.0", "- a\n- b"), "escalated"],
+  ["a stable to prerelease bump", rootFiles("1.3.0"), rootFiles("1.4.0-pre.1"), "drain"],
+  ["a changes/ fragment alone", rootFiles("1.3.0"), { ...rootFiles("1.3.0"), "changes/x.md": "- x" }, "drain"],
+  ["no root package.json", { "CHANGELOG.md": "## 1.3.0\n\n- a\n" }, { "CHANGELOG.md": "## 1.3.0\n\n- b\n" }, "drain"],
+  ["no root CHANGELOG.md", { "package.json": '{"version":"1.3.0"}' }, { "package.json": '{"version":"1.3.0"}' }, "drain"],
+  ["a package.json without a version", { "package.json": "{}" }, { "package.json": "{}" }, "drain"],
+  ["a package.json absent only at the base", { "CHANGELOG.md": "## 1.0.0\n\n- a\n" }, { "package.json": '{"version":"1.0.0"}', "CHANGELOG.md": "## 1.0.0\n\n- a\n" }, "drain"],
+  ["a package.json version absent only at the base", { "package.json": "{}" }, rootFiles("1.0.0"), "drain"],
+  ["a CHANGELOG.md absent only at the base", { "package.json": '{"version":"1.3.0"}' }, rootFiles("1.3.0"), "drain"],
+  ["a stable bump with build metadata that holds a hyphen", rootFiles("1.3.0"), rootFiles("1.4.0+build-7"), "escalated"],
+  ["new entries under a heading for a v-prefixed version", rootFiles("v1.3.0"), rootFiles("v1.3.0", "- a\n- b"), "escalated"],
+  ["invalid package.json JSON", rootFiles("1.3.0"), { ...rootFiles("1.3.0"), "package.json": "{" }, "escalated"],
+]) {
+  test(`without --stable-release, ${name} gives merge class ${mergeClass}`, async () => {
+    const result = await checkOf(releaseRuntime(base, head).runtime);
+    assert.equal(result.mergeClass, mergeClass);
+    // A standing authorization satisfies the drain class only.
+    assert.equal(result.failures.some((f) => f.precondition === "merge_approval"), mergeClass === "escalated");
+  });
+}
+
+test("a failed root file read raises the merge class to escalated", async () => {
+  const { runtime } = makeRuntime();
+  runtime.readDevloopsSource = (_root, _ref, file) => (file === "CHANGELOG.md" ? { ok: false } : { ok: true, raw: null, path: ".devloops" });
+  assert.equal((await checkOf(runtime)).mergeClass, "escalated");
+});
+
+test("a detected stable release keeps merge class escalated when the size outcome is missing", async () => {
+  const evidence = { ok: true, sizeOutcome: null, touchesT1: false, failures: [] };
+  const { runtime } = releaseRuntime(rootFiles("1.4.0-pre.2"), rootFiles("1.4.0"), undefined, { evidence });
+  const result = await checkOf(runtime);
+  assert.equal(result.mergeClass, "escalated");
+  assert.equal(result.sizeClass, null);
+});
+
+test("--stable-release alone still gives merge class escalated", async () => {
+  const { runtime } = releaseRuntime({}, {});
+  assert.equal((await checkOf(runtime, ["--standing-authorization", "--stable-release"])).mergeClass, "escalated");
+});
+
+test("a PR that is only behind its base fails base_not_integrated alone, in --check and before a merge", async () => {
+  const behind = () => {
+    const made = makeRuntime({ prView: { mergeStateStatus: "BEHIND", body: "b" } });
+    made.runtime.isAncestor = () => false;
+    return made;
+  };
+  assert.deepEqual((await checkOf(behind().runtime)).failures.map((f) => f.precondition), ["base_not_integrated"]);
+  const { runtime, calls } = behind();
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("a base tip that moved past a stable version does not escalate a PR that lacks the base", async () => {
+  const { runtime } = releaseRuntime(rootFiles("1.3.0"), rootFiles("1.3.0"), rootFiles("1.4.0-pre.1", "- a\n- b"));
+  runtime.isAncestor = () => false;
+  const result = await checkOf(runtime);
+  assert.deepEqual(result.failures.map((f) => f.precondition), ["base_not_integrated"]);
+});
+
+test("a failed merge-base raises the merge class to escalated", async () => {
+  const { runtime } = releaseRuntime(rootFiles("1.3.0"), rootFiles("1.3.0"));
+  runtime.mergeBase = () => { throw new Error("no merge base"); };
+  assert.equal((await checkOf(runtime)).mergeClass, "escalated");
+});
+
+test("the default merge-base read compares the head with the branch point, not the moved base tip", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-base-release-"));
+  const git = (...args) => runGitFixture(dir, args);
+  const commit = async (version) => {
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ version }));
+    git("add", "package.json");
+    git("commit", "-qm", version, "--allow-empty");
+    return git("rev-parse", "HEAD");
+  };
+  try {
+    initGitFixture(dir, { commit: null });
+    const branchPoint = await commit("1.3.0");
+    const tip = await commit("1.4.0-pre.1");
+    git("checkout", "-q", branchPoint);
+    const head = await commit("1.3.0");
+    assert.equal(detectStableRelease({ repoRoot: dir, base: tip, head, readSource: readHeadDevloopsSource }), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 still needs the Copilot review", async () => {
   const { runtime, refs } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
@@ -571,7 +678,8 @@ test("the last base .devloops read follows the base fetch", async () => {
   const { runtime } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
   const order = [];
   const baseRead = runtime.readDevloopsSource;
-  runtime.readDevloopsSource = (...args) => { order.push("read"); return baseRead(...args); };
+  // Only the config reads count; the stable-release detection reads through the same reader.
+  runtime.readDevloopsSource = (...args) => { if ((args[2] ?? ".devloops").includes("dev")) order.push("read"); return baseRead(...args); };
   runtime.fetchPrHead = () => { order.push("fetch"); };
   try { await mergePr(baseOptions(), runtime); } catch { /* the Copilot refusal is expected; only the call order matters */ }
   assert.ok(order.includes("fetch"));
@@ -603,8 +711,8 @@ test("merge reads the base defaults layer, so a disk maxCopilotRounds 0 still ne
     await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n");
     const { runtime } = makeRuntime({ detectorInternalOnly: false });
     runtime.loadConfig = (options) => loadDevLoopConfig({ ...options, repoRoot: dir });
-    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults file.
-    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults"
+    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults or root release file.
+    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName !== undefined
       ? { ok: true, raw: null, path: baseName }
       : { ok: true, raw: "version: 1\nautonomy:\n  humanMergeOnly: false\n", path: ".devloops.yaml" });
     let threw = null;
@@ -1558,7 +1666,7 @@ test("merge-pr default evidence probe shells the same detect-checkpoint-evidence
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
-import { resolverTestEnv, runGitFixture } from "../_helpers.mjs";
+import { initGitFixture, resolverTestEnv, runGitFixture } from "../_helpers.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -2904,6 +3012,164 @@ test("without a marker only a verified native Codex child is refused, with the h
   assert.match(threw.mergePrFailure.recovery, /^a subagent stops and hands back.*orchestrator merges$/);
   assert.equal((await mergePr(baseOptions(), ownerRuntime({}, context("rejected")).runtime)).merged, true);
   assert.equal((await mergePr(baseOptions({ check: true }), ownerRuntime({}, context("valid")).runtime)).check, true);
+});
+
+// ---- merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2) ----
+const ARTIFACT_REL = `tmp/gate-context/mfittko-dev-loops/pr-5/pre_approval_gate-${HEAD}.validation.json`;
+const PASSING_ARTIFACT = { ok: true, allPassed: true, repo: "mfittko/dev-loops", pr: 5, headSha: HEAD, profile: "targeted", suites: [{ name: "test", exitCode: 0 }] };
+const NO_CHECKS = [];
+const QUEUED = [{ __typename: "CheckRun", name: "build", status: "QUEUED", conclusion: "" }];
+const CANCELLED = [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "CANCELLED" }];
+const FAILED = [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" }];
+
+/** A temp git repo as the merge cwd; `artifact` is an object, raw text, or null for none. `linked` writes it into a linked worktree; `mainArtifact` is then a second copy in the main checkout. */
+async function withCiWaiver({ rollup = NO_CHECKS, artifact = PASSING_ARTIFACT, linked = false, mainArtifact = null, requireCi = false } = {}, fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "merge-ci-waiver-"));
+  try {
+    const main_ = path.join(root, "main");
+    await mkdir(main_);
+    runGitFixture(main_, ["init", "-q", "-b", "main"]);
+    runGitFixture(main_, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"]);
+    let holder = main_;
+    if (linked) {
+      holder = path.join(root, "lane");
+      runGitFixture(main_, ["worktree", "add", "-q", "--detach", holder]);
+    }
+    for (const [dir, content] of [[holder, artifact], [main_, mainArtifact]]) {
+      if (content === null) continue;
+      await mkdir(path.dirname(path.join(dir, ARTIFACT_REL)), { recursive: true });
+      await writeFile(path.join(dir, ARTIFACT_REL), typeof content === "string" ? content : JSON.stringify(content));
+    }
+    const make = () => {
+      const made = makeRuntime({ prView: { statusCheckRollup: rollup }, configExtra: requireCi === null ? {} : { merge: { requireCi } } });
+      made.runtime.cwd = main_;
+      return made;
+    };
+    return await fn(make);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const ciFailure = (result) => result.failures.find((f) => f.precondition === "ci_green");
+const refusalOf = (runtime) => mergePr(baseOptions(), runtime).then(() => assert.fail("expected a refusal"), (e) => e.mergePrFailure);
+
+test("default config: no checks and a passing artifact refuses with ci_green and no ciRequirement", async () => {
+  await withCiWaiver({ requireCi: null }, async (make) => {
+    const result = await mergePr(baseOptions({ check: true }), make().runtime);
+    assert.equal(ciFailure(result).reason, "CI is not green on the current head (status=none)");
+    assert.equal("ciRequirement" in result, false);
+    assert.equal("ciRequirement" in (await refusalOf(make().runtime)), false);
+  });
+});
+
+test("merge.requireCi:false: a passing artifact satisfies ci_green from the main checkout or a linked worktree", async () => {
+  for (const linked of [false, true]) {
+    await withCiWaiver({ linked }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.equal(result.ciRequirement, "waived_by_config");
+    });
+  }
+});
+
+test("merge.requireCi:false: a passing artifact in one linked checkout passes beside a failing one in another", async () => {
+  const failing = { ...PASSING_ARTIFACT, ok: false, allPassed: false, suites: [{ name: "test", exitCode: 1 }] };
+  await withCiWaiver({ linked: true, mainArtifact: failing }, async (make) => {
+    const result = await mergePr(baseOptions({ check: true }), make().runtime);
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+    assert.equal(result.ciRequirement, "waived_by_config");
+  });
+});
+
+test("merge.requireCi:false: a real run merges with no checks, a queued check or a cancelled check", async () => {
+  for (const rollup of [NO_CHECKS, QUEUED, CANCELLED]) {
+    await withCiWaiver({ rollup }, async (make) => {
+      const { runtime, calls } = make();
+      const result = await mergePr(baseOptions(), runtime);
+      assert.equal(result.merged, true);
+      assert.equal(result.ciRequirement, "waived_by_config");
+      assert.equal(mergeCalls(calls).length, 1);
+    });
+  }
+});
+
+test("merge.requireCi:false: a failed check, also beside a pending one, and an unreadable rollup still refuse", async () => {
+  for (const [rollup, status] of [[FAILED, "failure"], [[...FAILED, ...QUEUED], "failure"], [null, null]]) {
+    await withCiWaiver({ rollup }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.equal(ciFailure(result).reason, status === null ? "CI status rollup unavailable" : `CI is not green on the current head (status=${status})`);
+      assert.equal("ciRequirement" in result, false);
+      assert.equal("ciRequirement" in (await refusalOf(make().runtime)), false);
+    });
+  }
+});
+
+test("merge.requireCi:false: green CI passes without an artifact and reports no ciRequirement", async () => {
+  await withCiWaiver({ rollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], artifact: null }, async (make) => {
+    const result = await mergePr(baseOptions(), make().runtime);
+    assert.equal(result.merged, true);
+    assert.equal("ciRequirement" in result, false);
+  });
+});
+
+test("merge.requireCi:false: a missing artifact refuses with the resolve-validation recovery command", async () => {
+  for (const rollup of [NO_CHECKS, QUEUED]) {
+    await withCiWaiver({ rollup, artifact: null }, async (make) => {
+      const checked = await mergePr(baseOptions({ check: true }), make().runtime);
+      const refused = await refusalOf(make().runtime);
+      for (const result of [checked, refused]) {
+        const { reason } = ciFailure(result);
+        assert.equal("ciRequirement" in result, false);
+        assert.ok(reason.includes(HEAD), reason);
+        assert.match(reason, /validation\.mode: local/);
+        const command = reason.match(/run `dev-loops-run --repo-root <checkout> cli\/index\.mjs gate resolve-validation ([^`]+)`/)[1];
+        assert.deepEqual(parseResolveValidationArgs(command.split(" ")), parseResolveValidationArgs(
+          ["--profile", "auto", "--repo", "mfittko/dev-loops", "--pr", "5", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--base", "main"],
+        ));
+      }
+    });
+  }
+});
+
+test("merge.requireCi:false: a failed, incomplete, unrun or foreign artifact refuses with the same recovery", async () => {
+  const bad = {
+    failed: { ...PASSING_ARTIFACT, ok: false, allPassed: false, suites: [{ name: "test", exitCode: 1 }] },
+    notAllPassed: { ...PASSING_ARTIFACT, allPassed: false },
+    notOk: { ...PASSING_ARTIFACT, ok: false },
+    failedSuite: { ...PASSING_ARTIFACT, suites: [{ name: "a", exitCode: 0 }, { name: "b", exitCode: 1 }] },
+    incomplete: { ...PASSING_ARTIFACT, ok: false, status: "incomplete", allPassed: false, suites: [] },
+    notConfigured: { ...PASSING_ARTIFACT, status: "not_configured", allPassed: false, suites: [] },
+    ciAuthoritative: { ...PASSING_ARTIFACT, authority: "ci-authoritative", suites: [] },
+    noSuites: { ...PASSING_ARTIFACT, suites: undefined },
+    noProfile: { ...PASSING_ARTIFACT, profile: undefined },
+    unreadable: "{not json",
+    nullDocument: "null",
+    otherRepo: { ...PASSING_ARTIFACT, repo: "other/repo" },
+    otherPr: { ...PASSING_ARTIFACT, pr: 6 },
+    otherHead: { ...PASSING_ARTIFACT, headSha: "0".repeat(40) },
+  };
+  for (const [label, artifact] of Object.entries(bad)) {
+    await withCiWaiver({ artifact }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.match(ciFailure(result)?.reason ?? "", /gate resolve-validation --profile auto/, label);
+      assert.equal("ciRequirement" in result, false, label);
+    });
+  }
+});
+
+test("merge.requireCi comes from the PR base, not from the checkout", async () => {
+  for (const [base, checkout] of [[false, true], [true, false]]) {
+    await withCiWaiver({}, async (make) => {
+      const { runtime } = make();
+      const config = (requireCi) => ({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 }, merge: { requireCi } });
+      runtime.readDevloopsSource = () => ({ ok: true, raw: JSON.stringify(config(base)), path: ".devloops.json" });
+      runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : config(checkout), errors: [] });
+      const result = await mergePr(baseOptions({ check: true }), runtime);
+      assert.equal(result.ciRequirement, base ? undefined : "waived_by_config");
+      assert.equal(Boolean(ciFailure(result)), base);
+    });
+  }
 });
 
 test("usage text lists merge_owner_required and the null approvalPath of a signed Codex recovery", async () => {

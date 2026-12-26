@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # The approval check searches issues and reads their comments.
+      # The approval check reads the repository's issue comments.
       issues: read
     steps:
       - name: Check out repository
