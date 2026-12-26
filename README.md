@@ -86,7 +86,7 @@ Installed from npm, point at the bundled copy: `claude --plugin-dir node_modules
 
 The dev-loops source checkout disables the plugin in its own `.claude/settings.json`, so the checkout hooks are the only hook source there. A contributor puts `.claude/bin` on `PATH` so that `dev-loops-run` resolves without the plugin.
 
-The plugin also ships the loop board, a read-only Claude Code pane over `dev-loops loop board` with a toast for each new operator action:
+The plugin also ships the loop board, a read-only Claude Code pane over `dev-loops loop board` with a toast for each new operator action. It lists units of open PRs only:
 
 - `/loop-board` opens the pane and refreshes it every 120 s.
 - `/loop-board off` stops the refresh.
