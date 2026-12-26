@@ -23,7 +23,7 @@ The hand-back format of [3318](./3318-handback-questions-operator-scope.md) stay
 1. Before a question goes to the operator, the asking agent applies a confirmation test. The categories "scope departures" and "undecidable spec" are narrowed. The text is in the [main-agent contract](../../skills/docs/main-agent-contract.md).
 2. An edit that passes the no-effect test needs no operator decision. The test is in `SPEC-AUTHORITY-SPEC-CHANGE-RECORD` in [spec authority](../../skills/docs/spec-authority-contract.md).
 3. Every operator question carries a recommended option with reason and source. `MERGE-ASK-APPROVAL` is exempt.
-4. The orchestrator records each decision that it takes itself in the spec of record.
+4. The orchestrator records in the spec of record each hand-back question and open spec decision that it decides itself, and each no-effect edit that it makes.
 
 ## Alternatives rejected
 
@@ -34,4 +34,4 @@ The hand-back format of [3318](./3318-handback-questions-operator-scope.md) stay
 
 ## Consequences
 
-The rules are `doc` enforced. The verdict still shows the `**Spec change:**` line for a no-effect edit, and the recorded line quotes both texts. No code, validator check, hook or judge condition changes.
+The new text is `doc` enforced. The runtime check of `SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT` is unchanged. The verdict still shows the `**Spec change:**` line for a no-effect edit, and the recorded line quotes both texts. No code, validator check, hook or judge condition changes.
