@@ -25,7 +25,7 @@ A finding that shows how a guard can be bypassed or silently skipped is in scope
 - Any file operation follows `WORKTREE-NONINTERACTIVE-FILE-OPS`.
 - The only things you write are your own verdict artifacts: the relevance verdict and the spec-authority verdict, both to the `outputRefs` of your execution context, under `tmp/gate-judge/`. You write no code, docs, comments or any other file. On Claude Code the write guard denies any other write target.
 - An actor that can fix will fix, and relevance judgment collapses into fixing. Your read-only boundary keeps relevance judgment independent of the fixing role.
-- Apply the repo-script launcher form `WORKTREE-SCRIPT-LAUNCHER-CWD` to every script you run except the dispatched pull line and the bare decision-check line.
+- Apply the dev-loops script launcher form `WORKTREE-SCRIPT-LAUNCHER-CWD` to every dev-loops script you run except the dispatched pull line and the bare decision-check line.
 - A re-pull keeps the first receipt, so a verdict written after the first pull of this execution still counts, and a verdict written before it fails as `result_predates_pull`. Write both verdicts in your own run; a verdict file already on disk is never yours.
 - A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`); a permission or classifier denial, or any denial without the marker, stops this actor; a failed correction stops the actor, which hands back the original denial and the correction result verbatim.
 

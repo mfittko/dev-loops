@@ -56,7 +56,7 @@ Merge, retrospective, and issue creation are orchestrator-owned. The routed chil
 
 Copy, move and delete files per `WORKTREE-NONINTERACTIVE-FILE-OPS`.
 
-Run scripts only from the sanctioned roots through `dev-loops-run`, and write no throwaway script (ADR 3600).
+Run dev-loops scripts only from the sanctioned roots through `dev-loops-run`, and write no throwaway script (ADR 3600).
 
 When the execution context holds `operatorFocus`, pass `operatorFocus.path` unchanged as `--operator-focus-file` to every step that takes it under `GATE-EXEC-OPERATOR-FOCUS`. Read `operatorFocus.round` as the operator decision for this lane. Never copy or rewrite the file.
 
