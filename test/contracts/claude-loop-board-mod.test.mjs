@@ -3,6 +3,7 @@ import { test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { newToasts, register, renderBoard } from "../../.claude/hooks/loop-board.mjs";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 
@@ -277,6 +278,28 @@ test("after a reload each pending action toasts once more", async () => {
   const after = stubSession(state);
   await (await load(after)).run();
   assert.deepEqual(toastsOf(after), ["PR 7: approve merge (gates clean)", "PR 9: approve merge (gates clean)"]);
+});
+
+// `claude plugin validate` refuses a call that hands `$` to anything but a top-level function.
+test("the mod passes $ only to top-level functions", () => {
+  const text = fs.readFileSync(path.join(hooksDir, "loop-board.mjs"), "utf8");
+  const source = ts.createSourceFile("loop-board.mjs", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const isFunction = (node) => node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
+  const topLevel = new Set(source.statements.flatMap((statement) => {
+    if (ts.isFunctionDeclaration(statement)) return [statement.name.text];
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return [];
+    return statement.declarationList.declarations.filter((decl) => isFunction(decl.initializer)).map((decl) => decl.name.text);
+  }));
+  const passed = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.arguments.some((arg) => ts.isIdentifier(arg) && arg.text === "$")) {
+      passed.push(node.expression.getText());
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(passed.length, "expected at least one call that passes $");
+  assert.deepEqual(passed.filter((callee) => !topLevel.has(callee)), []);
 });
 
 test("hooks.json declares the mod module next to the hooks", () => {
