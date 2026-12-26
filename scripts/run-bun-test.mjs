@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 export function checkCoreResolutionBeforeImport(root) {
   const real = (p) => { try { return realpathSync(p); } catch { return null; } };
   const fix = "Run `bun install --frozen-lockfile` inside the worktree.";
-  const check = (name) => {
+  const check = (name, from = root) => {
     const own = real(path.join(root, "packages", name));
     if (own === null) return { ok: true };
-    for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
       const found = real(path.join(dir, "node_modules", "@dev-loops", name));
       if (found !== null) {
         if (found === own) return { ok: true };
@@ -28,8 +28,8 @@ export function checkCoreResolutionBeforeImport(root) {
     }
     return { ok: false, code: "worktree_core_unresolved", message: `node_modules/@dev-loops/${name} does not resolve to this checkout's packages/${name} (WORKTREE-DEPS-ISOLATED). ${fix}` };
   };
-  const core = check("core");
-  return core.ok ? check("gh-wire") : core;
+  // Core resolves gh-wire from packages/core first, so a nested link there wins over the root link.
+  return [check("core"), check("gh-wire"), check("gh-wire", path.join(root, "packages", "core"))].find((result) => !result.ok) ?? { ok: true };
 }
 
 // import.meta.main exists from Node 24.2.0; on Node 24.0 and 24.1 it is undefined, so compare paths instead of failing open.

@@ -1095,6 +1095,12 @@ test("runBunTest refuses a worktree whose @dev-loops/gh-wire link is missing or 
     await rm(path.join(wt, "node_modules", "@dev-loops", "gh-wire"));
     await link(wt, "gh-wire");
     assert.equal(checkCoreResolutionBeforeImport(wt).ok, true);
+
+    // Core resolves from packages/core first: a nested link wins over the correct root link.
+    const nested = path.join(wt, "packages", "core", "node_modules", "@dev-loops");
+    await mkdir(nested, { recursive: true });
+    await symlink(path.join(main, "packages", "gh-wire"), path.join(nested, "gh-wire"));
+    await refused("worktree_core_escapes");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

@@ -367,7 +367,7 @@ plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its 
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
 `scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` or `@dev-loops/gh-wire` does not
 resolve to that checkout's own `packages/core` or `packages/gh-wire` (walking up from the checkout root like
-node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
+node, and for `@dev-loops/gh-wire` also from `packages/core`): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
 
