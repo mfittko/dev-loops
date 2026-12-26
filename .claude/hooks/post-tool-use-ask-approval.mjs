@@ -115,7 +115,7 @@ if (hookDiff) {
     declined: "the operator declined the hook diff, so the merge stays blocked. Do not ask again; report the blocker and wait for the operator",
     unknown_shape: "the AskUserQuestion payload has no string answer for the hook diff question, so asking again cannot help",
     near_miss: `the question does not equal the hook diff template. If the operator declined, report the decline and do not ask again. ${HOOK_DIFF_ASK_AGAIN}`,
-    other: `the answer was not exactly "Yes" to a hook diff question whose options are exactly Yes and No (single select). ${HOOK_DIFF_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a hook diff question whose options are exactly Yes and No (single select). If the operator declined, report the decline and do not ask again. ${HOOK_DIFF_ASK_AGAIN}`,
   };
   tell(`HOOK-DIFF-ASK-APPROVAL: nothing recorded: ${reasons[hookDiffOutcome]}.`);
 } else if (grantOutcome !== null) {
