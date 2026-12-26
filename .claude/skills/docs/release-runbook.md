@@ -1,12 +1,31 @@
 # Release runbook
 
 Releasing is fully automated from a tag. **Pushing a `v<version>` tag is the
-only manual step** for prereleases; a **stable** cut additionally requires the
+only step that starts a release**; a **stable** cut additionally requires the
 operator `approve release v<version>` comment after the release PR merges and **before** the tag push — see
 [Operator release approval gate](#operator-release-approval-gate-stable-releases).
-Everything after the tag is hands-off.
+The workflows run everything after the tag, and step 3 confirms the result.
 
 ## Procedure
+
+**Release check (stable releases, before the release PR).** Run one complete
+dev-loop on Codex and one on Pi, each from startup to a clean
+`pre_approval_gate`, with the last prerelease installed:
+
+```bash
+pi install npm:dev-loops@<prerelease>    # Pi
+npm install -g dev-loops@<prerelease>    # Codex
+```
+
+Run both from a repository other than a dev-loops checkout, so the installed
+prerelease supplies the toolchain. Post the evidence on the release issue:
+
+```bash
+dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <release-issue> --body-file <evidence-file>
+```
+
+The operator can move the runs behind the release. The release issue then lists
+them as open checks.
 
 1. On a release branch cut from the current `main` (merged, green), bump every release surface with the sanctioned,
    atomic bump script — the **only supported bump path**:
@@ -63,6 +82,25 @@ Everything after the tag is hands-off.
    `pre_approval_gate`) like any other PR, and it lands as a squash merge.
    No step of a release pushes to `main`.
 
+   <!-- rule: RELEASE-MERGE-HOLD -->
+   **Merge hold** (`RELEASE-MERGE-HOLD`). The orchestrator that opens a release PR
+   MUST post a merge hold on the release issue and name that PR. Every
+   orchestrator MUST read the release issue before a merge. While the hold is
+   open, it MUST NOT merge another PR into `main`. The hold ends when the named PR
+   is merged or closed.
+
+   ```bash
+   # post (the body names the release PR)
+   dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <release-issue> --body-file <hold-file> --allowed-refs <release-pr>
+   # read before a merge
+   dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <release-issue> --json comments
+   ```
+
+   **Release PR text.** A criterion of a release PR states a relation, for example
+   "each earlier entry is unchanged and present once, and each fragment entry is
+   present once". Counts stand under Validation, because the next merge changes
+   them.
+
    <!-- rule: RELEASE-COMMIT-EXPLICIT-STAGING -->
    **Staging the release commit** (`RELEASE-COMMIT-EXPLICIT-STAGING`). Stage the exact release files explicitly
    (the version bump, `CHANGELOG.md`, `bun.lock`, and any regenerated
@@ -71,7 +109,15 @@ Everything after the tag is hands-off.
    Before committing, run `git status --porcelain` and verify every
    staged path is an intended release file; abort the commit if anything
    unexpected is staged.
-2. After the release PR merges, tag the squash commit on `main` and push the tag:
+2. After the release PR merges, tag the squash commit on `main`. Push the tag
+   only after the CI run of that commit on `main` succeeded, because the publish
+   job refuses a commit without a successful CI run:
+
+   ```bash
+   dev-loops-run scripts/github/probe-ci-status.mjs --repo <owner/repo> --commit <sha>   # status must be success
+   ```
+
+   Then tag and push:
 
    ```bash
    git tag -a v<version> -m v<version> <sha>
@@ -86,6 +132,16 @@ Everything after the tag is hands-off.
    merge is stale, because the gate compares it with the committer date of the
    tagged squash commit. The gate refuses a stable tag with no approval record (see
    [Operator release approval gate](#operator-release-approval-gate-stable-releases)).
+
+3. After every tag, confirm the version on npm. Both commands print the version:
+
+   ```bash
+   npm view dev-loops@<version> version
+   npm view @dev-loops/core@<version> version
+   ```
+
+   If one does not, read the publish run and follow its recovery
+   ([Failure modes](#failure-modes)).
 
 That is the whole manual flow. Do **not** create the GitHub Release by hand —
 the workflow does it (and is idempotent if you already created one).
@@ -111,7 +167,9 @@ The publish workflow uses npm for package packing, registry queries, dist-tag
 selection, and `npm publish --provenance`.
 
 **Deterministic enforcement (fail closed).** Both release workflows run
-`scripts/release/verify-release-approval.mjs` before anything is published:
+`scripts/release/verify-release-approval.mjs` before anything is published. It
+reads the issue and PR comments of the repository that were updated since the
+release commit date, with paging:
 
 - `release.yml` (fired by the `v*` tag push) refuses — no GitHub Release, no
   npm-publish dispatch — with a named refusal when no operator approval record
@@ -195,6 +253,9 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   **never** `latest`, so a release candidate is opt-in (`npm install dev-loops@rc`)
   and cannot become the default `npm install dev-loops`.
 
+  Before it publishes, the job requires at least one successful `ci.yml` run of
+  the tagged commit (`event=push`, `branch=main`). It does not repeat the suites.
+
   The publish job runs in the GitHub environment `npm`, whose tag rule allows
   only `v*` tags. On npm, each package (`dev-loops` and `@dev-loops/core`) must
   have exactly one trusted publisher with these values: repository
@@ -221,6 +282,18 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   ```
 
   Here `<sha>` is the squash commit of the fix PR on `main`, taken from its merge report or `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <fix-pr> --json mergeCommit`.
+- The publish job refuses with `No successful CI run of commit <sha> on main`:
+  the CI run of the tagged commit failed, is missing or has not finished, and
+  nothing was published. Wait for the run or rerun its failed jobs, then dispatch
+  the publish again:
+
+  ```bash
+  gh run list --workflow ci.yml --commit <sha>
+  gh run rerun <run-id> --failed
+  gh workflow run npm-publish.yml --ref v<version>
+  ```
+
+  A real defect goes through a new release PR.
 - npm refuses the publish: the operator deletes the trusted publisher of the
   refused package and creates it again (npm does not allow changing an existing
   one) with the exact values under

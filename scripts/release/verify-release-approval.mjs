@@ -344,60 +344,29 @@ function runGh(args, { ghCommand = "gh", runChild = ghExecFileSync } = {}) {
 }
 
 /**
- * Candidate issues: search for issues where the operator commented on text
- * matching the per-release approval phrase, then verify the AUTHORING comment
- * exactly (search `commenter:` alone would match any operator comment on an
- * issue where someone ELSE wrote the phrase — verify the operator authored it).
- * Bounded to 100 candidates via `per_page=100` (the GitHub search default is
- * 30, which silently truncates a busy repo before the real approval is seen).
+ * Candidate comments: every issue and PR comment of the repository updated since
+ * the release commit date, all pages. Search is not used because its index lags.
+ * The author, text and freshness checks stay in resolveApprovalState.
  * Raw `gh api` output is parsed in-script via `JSON.parse` (not `gh --jq`), so
  * the gate's decision never depends on jq parsing behavior.
  */
-function fetchApprovalCandidates({ repo, operator, ghCommand, runChild }) {
-  const searchOut = runGh(
-    ["api", "-X", "GET", "search/issues", "-f", `q=repo:${repo} commenter:${operator} "approve release"`, "-f", "per_page=100"],
+function fetchApprovalCandidates({ repo, since, ghCommand, runChild }) {
+  const body = runGh(
+    ["api", "-X", "GET", `repos/${repo}/issues/comments`, "-f", `since=${since}`, "-f", "per_page=100", "--paginate", "--slurp"],
     { ghCommand, runChild },
   );
-  let candidates = [];
+  let parsed;
   try {
-    candidates = (JSON.parse(searchOut)?.items ?? []).map((item) => item?.number).filter((n) => Number.isInteger(n)).slice(0, 100);
+    parsed = JSON.parse(body);
   } catch {
-    throw new Error(`release-approval search returned non-JSON output — fail closed`);
+    throw new Error(`release-approval comment fetch returned non-JSON output — fail closed`);
   }
-  const comments = [];
-  for (const issueNumber of candidates) {
-    const body = runGh(
-      ["api", "repos/" + repo + "/issues/" + issueNumber + "/comments", "--paginate", "--slurp"],
-      { ghCommand, runChild },
-    );
-    try {
-      const parsed = JSON.parse(body);
-      // --slurp wraps every page into one array of page-arrays; a single page
-      // may still arrive flat. Accept all three shapes (array-of-arrays, flat
-      // array, lone object) so a >30-comment tracking issue never fails closed
-      // on a pagination artifact.
-      const collect = (c) => {
-        const author = c?.user?.login;
-        const commentBody = c?.body;
-        if (typeof author === "string" && typeof commentBody === "string") {
-          // created_at is required to enforce the post-date/staleness check;
-          // a comment without it can never verify as fresh downstream.
-          comments.push({ author, body: commentBody, createdAt: c?.created_at });
-        }
-      };
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (Array.isArray(item)) item.forEach(collect);
-          else collect(item);
-        }
-      } else {
-        collect(parsed);
-      }
-    } catch {
-      throw new Error(`release-approval comment fetch returned non-JSON output — fail closed`);
-    }
-  }
-  return comments;
+  // --slurp wraps every page into one array of page-arrays. created_at is
+  // required downstream: a comment without it can never verify as fresh.
+  return [parsed]
+    .flat(2)
+    .filter((c) => typeof c?.user?.login === "string" && typeof c?.body === "string")
+    .map((c) => ({ author: c.user.login, body: c.body, createdAt: c.created_at }));
 }
 
 /**
@@ -442,12 +411,7 @@ export function verifyReleaseApproval({ version, repo, operator = null, releaseC
   if (!operatorLogin) {
     throw new Error("operator login could not be resolved (repo slug has no owner) — fail closed");
   }
-  // Reject a --operator override that could inject extra GitHub search
-  // qualifiers (spaces, colons, quotes) into `commenter:<login>`.
-  if (!/^[a-zA-Z0-9-]+$/.test(operatorLogin)) {
-    throw new Error(`operator login "${operatorLogin}" is not a valid GitHub login shape — fail closed`);
-  }
-  const comments = fetchApprovalCandidates({ repo, operator: operatorLogin, ghCommand, runChild });
+  const comments = fetchApprovalCandidates({ repo, since: releaseRef, ghCommand, runChild });
   const decision = resolveApprovalState({ version, operator: operatorLogin, comments, releaseRef });
   if (!decision.approved) {
     return { ok: false, applies: true, refusal: decision.refusal };
