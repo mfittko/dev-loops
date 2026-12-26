@@ -241,6 +241,11 @@ If the polling interval is 1 minute, do not treat silence shorter than one full 
 <!-- rule: OPS-NO-TIMEOUT-WRAPPER -->
 `OPS-NO-TIMEOUT-WRAPPER`: Coordinator and agent flows MUST NOT wrap a sanctioned dev-loops command in `timeout N`: the wrapper hides the `dev-loops-run` head from operator allow rules (issue 2755). Run the command bare. Wait and probe tools bound themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout. The Bash-gate hook denies the wrapped form with this rule ID.
 
+## Hard rule: no pattern kill
+
+<!-- rule: OPS-NO-PATTERN-KILL -->
+`OPS-NO-PATTERN-KILL`: An agent MUST stop only a process that it started, by its task id or its PID. It MUST NOT select a process by name, by pattern or by a PID list computed from either one. An agent MUST stop each background task that it started, by its id, before it hands back. To find a PID, list candidates with `pgrep -fl <pattern>`, confirm the working directory of the process, then run `kill <pid>`. The Claude Bash gate denies, for every actor in a managed repository, `killall` and every `pkill` form except `pkill -P <pid>` with a literal number. The hook sees only a literal `pkill` or `killall` command word, also behind a wrapper, in `$(...)`, in backticks and in `bash -c` or `eval` text. It does not see `kill $(pgrep ...)`, `xargs kill`, a loop over `ps` output, a command name built at run time or a `find -exec` form outside that walk; this rule forbids them too. Enforcement is Claude Code only, and Pi stays convention-only.
+
 ## Hard rule: policy-hook denial is recoverable
 
 <!-- rule: OPS-POLICY-HOOK-DENIAL-RECOVERABLE -->

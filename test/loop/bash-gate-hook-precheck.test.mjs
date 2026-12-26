@@ -704,3 +704,9 @@ for (const [branch, [command, agentType, extraEnv, { humanMergeOnly = branch ===
     });
   });
 }
+
+test("the hook denies a kill by pattern for every actor", async () => {
+  await withManagedRepo(async (root) => {
+    denyForEveryActor(root, 'pkill -f "bun test"', /OPS-NO-PATTERN-KILL/);
+  });
+});
