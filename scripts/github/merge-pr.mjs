@@ -44,6 +44,7 @@ import { readRequestNotObservable } from "../loop/_unobservable-review-request-r
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
+import { detectStableRelease } from "./_merge-stable-release.mjs";
 import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
@@ -133,6 +134,12 @@ Optional:
   --stable-release             Mark this as a stable-release merge, forcing the
                                escalated approval class (a standing authorization
                                never satisfies it). Does NOT tag or publish.
+                               The wrapper also detects one without the flag: the
+                               head changes the root package.json version to one
+                               without a prerelease suffix, or changes that
+                               version's CHANGELOG.md section, since its merge
+                               base with origin/<base> (a failed merge-base, read
+                               or parse counts as one).
   --standing-authorization     Assert a recorded standing merge authorization
                                applies (autonomy.humanMergeOnly:false is not, by
                                itself, a standing authorization). Only then can a
@@ -239,7 +246,7 @@ Merge classes:
   drain      normal merge — satisfied by a recorded standing authorization
              (asserted via --standing-authorization, and only when
              autonomy.humanMergeOnly is false) OR a fresh operator approval.
-  escalated  size escalate/block, T1-touching, or --stable-release — requires a
+  escalated  size escalate/block, T1-touching, or a stable release (detected or --stable-release) — requires a
              fresh per-merge operator approval; a standing authorization does not
              satisfy it. Fresh approval = a head-pinned APPROVED review by
              <login>, else a head-pinned operator comment "approve merge <headSha>",
@@ -1039,6 +1046,7 @@ export async function mergePr(options, runtime = {}) {
     readMergeDiff = defaultReadMergeDiff,
     checkOperatorPathCommits = resolveOperatorPathRefusal,
     isAncestor = defaultIsAncestor,
+    mergeBase,
     computePatchId = defaultComputePatchId,
     postMergeComment = defaultPostMergeComment,
     checkpointDir = undefined,
@@ -1213,6 +1221,8 @@ export async function mergePr(options, runtime = {}) {
   const fetchReason = resolveBaseFetchRefusal({ options, baseRefName, headSha: currentHeadSha, repoRoot, fetchPrHead, detectOriginSlug });
   // The policy reloads once here, after the run-list resolution and the base fetch, so it reads the base the fetch just updated (ADR 0234 keeps the gate-evidence head read separate).
   await loadAndCheckConfig();
+  const stableRelease = options.stableRelease === true
+    || detectStableRelease({ repoRoot, base: `origin/${baseRefName}`, head: currentHeadSha, readSource: readDevloopsSource, mergeBase });
   // A patch-id approval marker counts only when the head contains the base tip (ADR 0279); any error leaves head-only matching.
   let currentPatchId = null;
   if (fetchReason === null) {
@@ -1315,7 +1325,7 @@ export async function mergePr(options, runtime = {}) {
     reviews: submittedReviews,
     comments: askApproval.comments,
     standingAuthorized,
-    stableRelease: options.stableRelease === true,
+    stableRelease,
     copilotAbsentReviewDisposition,
     copilotBodyDisposition,
     copilotLaterReviewRefusal,
@@ -1344,7 +1354,7 @@ export async function mergePr(options, runtime = {}) {
         : null;
   const { approval, failures: preconditionFailures } = projectMergeApproval({
     verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
-    stableRelease: options.stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
+    stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
   });
   if (approval.codexRecovery && approval.sizeClass && prView?.state === "OPEN" && prView.isDraft === false && fetchReason === null) {
     approval.approvalHandoff = buildDecisionHandoff({
