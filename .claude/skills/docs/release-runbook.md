@@ -124,8 +124,10 @@ them as open checks.
    job refuses a commit without a successful CI run:
 
    ```bash
-   gh run list --workflow ci.yml --commit <sha>   # full 40-hex SHA; the run must show completed success
+   dev-loops-run scripts/github/gh-read.mjs runs --repo <owner/repo> --workflow ci.yml --commit <sha>   # full 40-hex SHA; the run must show completed success
    ```
+
+   While the run is in progress, wait for it with `gh run watch <run-id> --repo <owner/repo>`, where `<run-id>` is the `databaseId` of the result.
 
    Then tag and push:
 
@@ -288,6 +290,8 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   gh run cancel <publish-run-id>          # 1. stop the publish run first
   # 2. fix the content through a release PR (pre-PR review and both gates), squash merge it
   # push the tag only after the CI run of <sha> succeeded, as in step 2
+  # the workflow keeps an existing Release with its old notes; skip this command when no Release exists
+  gh release delete v<version> --yes
   git tag -d v<version> && git push origin :refs/tags/v<version>
   git tag -a v<version> -m v<version> <sha> && git push origin v<version>   # 3. re-cut the tag
   ```
@@ -299,14 +303,15 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   publish again only after that CI run succeeded:
 
   ```bash
-  gh run list --workflow ci.yml --commit <sha>
+  dev-loops-run scripts/github/gh-read.mjs runs --repo <owner/repo> --workflow ci.yml --commit <sha>
   gh run rerun <run-id> --failed
   gh workflow run npm-publish.yml --ref v<version>
   ```
 
   A real defect, or a commit with no CI run, goes through a new release PR.
-  When that PR keeps the version, delete the tag and create it again on the new
-  squash commit as in `RELEASE-CANCEL-PUBLISH-FIRST`.
+  When that PR keeps the version, delete the GitHub Release and the tag, then
+  create the tag again on the new squash commit as in
+  `RELEASE-CANCEL-PUBLISH-FIRST`.
 - npm refuses the publish: the operator deletes the trusted publisher of the
   refused package and creates it again (npm does not allow changing an existing
   one) with the exact values under
