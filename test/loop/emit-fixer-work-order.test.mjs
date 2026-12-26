@@ -1110,7 +1110,7 @@ test("AC4: the review source refuses an unknown review, a wrong state, an empty 
   await withFixture(async ({ head, emit }) => {
     const refuses = (reviews, pattern, over = {}) => assert.rejects(emitReview(emit, reviews, over), pattern);
     await refuses([reviewFor(head)], /no review of o\/r#7 has node id PRR_NOPE/, { reviewId: "PRR_NOPE" });
-    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}`));
+    for (const state of ["APPROVED", "DISMISSED", "PENDING"]) await refuses([reviewFor(head, { state })], new RegExp(`has state ${state}.*pass the node id of a CHANGES_REQUESTED or COMMENTED review, or use --threads-file`));
     await refuses([reviewFor(head, { body: "  \n" })], /empty body/);
     await refuses([reviewFor(head, { user: { login: "dependabot[bot]", type: "Bot" } })], /by the bot dependabot\[bot\]/);
     for (const login of ["copilot-helper[bot]", "copilot-swe-agent[bot]"]) await refuses([copilotReviewFor(head, { user: { login, type: "Bot" } })], /by the bot copilot-/);

@@ -311,7 +311,10 @@ function formatIncompleteReason(incomplete) {
   const parts = incomplete.map((entry) => (
     `${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`} (expected commit ${entry.expectedCommit ?? "unknown"}, failed step: ${entry.failedStep})`
   ));
-  return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. `
+  const remedy = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.FIX_NOT_AFTER_REVIEW)
+    ? "For fix_not_after_review: commit the fix after the reviewed commit, push, rewrite the handoff, run the verifier again. "
+    : "";
+  return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. ${remedy}`
     + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.`;
 }
 

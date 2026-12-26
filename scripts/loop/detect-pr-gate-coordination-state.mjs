@@ -1541,6 +1541,7 @@ export function declineClosedActFps(context, logs, items) {
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
  * An all-PR-body list beside a pending human decision is not `bodyOnly`: its `blockers` are `pending_human_decision`, and it is null past the ceiling or once the spec digest changed.
+ * On either gate, a list whose every decidable act item is closed (deferred, rejected or declined) beside a pending human decision carries the same blockers, with `openActCount` the number of pending items, under the same two null conditions.
  * A head with no live ledger that is a base-only merge of the reviewed head carries that list as `carriedToHead` at every round up to the ceiling (ADR 0294, ADR 0332 decision 4).
  * Past the cap round, with `operatorCleared`, a head that follows the reviewed head by merges only (a conflicted merge included, `isBaseMergeRound`) carries the decided list the same way, as `{ carriedToHead, operatorCleared: true }`.
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers (those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer), or the `pending_human_decision` blockers above.
@@ -1570,8 +1571,19 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const routingBlockers = (round) => pastCapBlockers(log.findings, { round, cap })
     .filter((blocker) => !operatorCleared || blocker.reason === "severity_disagreement");
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
+  // The poster refuses a clean post while a human decision is pending, so that list is the operator's.
+  // Null past the ceiling, and once another spec digest shows the operator answered: the route then yields to the next gate round.
+  const pendingDecision = (ledger, ledgerHead, round, openActCount) => {
+    const pinned = ledger.specAuthority?.specDigest;
+    const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
+    if (answered || decideCapRound({ round, cap }).reason === "round_cap_reached") return null;
+    const blockers = listOpenActItems(ledger.findings).filter((f) => f.pendingHumanDecision).map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
+    return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount, blockers };
+  };
+  const pendingCount = allOpen.filter((f) => f.pendingHumanDecision).length;
   // A ready PR can have actionable findings even when no inline thread exists.
   if (gate === "pre_approval_gate") {
+    if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1, pendingCount);
     if (open.length === 0) return allDeferred ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
@@ -1595,17 +1607,14 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
       if (baseOnly) break;
     }
   }
+  if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1, pendingCount);
   if (open.length === 0) return allDeferred && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the ceiling (cap+2) the earlier routing holds.
   const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
-  // The poster refuses the converged post while a human decision is pending, so that list is the operator's and never `bodyOnly`.
-  const pending = listOpenActItems(log.findings).filter((f) => f.pendingHumanDecision);
-  // Another spec digest means the operator answered: the record is inert, so the route yields to the next gate round.
-  const pinned = log.specAuthority?.specDigest;
-  const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
-  if (open.every(isDeltaBodyItem) && pending.length > 0) return !pastCeiling && !answered ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: pending.map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` })) } : null;
+  // A body-only list beside a pending decision is never `bodyOnly`.
+  if (open.every(isDeltaBodyItem) && listOpenActItems(log.findings).some((f) => f.pendingHumanDecision)) return pendingDecision(log, ledgerHead, round, open.length);
   if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   const pastCap = cap > 0 && round > cap;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).

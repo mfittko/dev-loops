@@ -112,6 +112,26 @@ test("parseReconcileDraftGateCliArgs rejects unknown arguments", () => {
 });
 
 
+test("reconcile-draft-gate refuses a failed reviews read with a recovery and writes nothing", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reconcile-draft-gate-reviews-read-"));
+  try {
+    const calls = [];
+    const runChild = async (command, args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: '{"headRefOid":"abc123456789"}\n', stderr: "" };
+      if (args.some((arg) => arg.includes("/comments"))) return { code: 0, stdout: "[]\n", stderr: "" };
+      return { code: 1, stdout: "", stderr: "HTTP 502\n" };
+    };
+    await assert.rejects(
+      () => reconcileDraftGate({ repo: "owner/repo", pr: 17 }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tempDir, runChild }),
+      (err) => /reviews read failed/.test(err.message) && /rerun .*reconcile-draft-gate\.mjs --repo owner\/repo --pr 17/.test(err.recovery),
+    );
+    assert.deepEqual(calls.filter((call) => /^pr (ready|checks)|graphql|--method|-X /.test(call)), []);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("reconcile-draft-gate --help describes the script as optional manual recovery", async () => {
   const result = await runNode(["--help"]);
 

@@ -17,8 +17,21 @@ import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mj
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mjs";
 
 const SHA = "a".repeat(40);
+
+test("a code span stays intact after escapeProse and then sanitizeCopilotSummonTokens", () => {
+  for (const [input, expected] of [
+    ["\\@copilot `code`", "&#92;`@copilot` `code`"],
+    ["\\\\/copilot-review `code`", "&#92;&#92;`/copilot-review` `code`"],
+    ["`code`@copilot", "`code` `@copilot`"],
+    ["@copilot`code`", "`@copilot` `code`"],
+    ["see /copilot`code`", "see `/copilot` `code`"],
+  ]) {
+    assert.equal(sanitizeCopilotSummonTokens(escapeProse(input)), expected, input);
+  }
+});
 const MARKER = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} operator -->`;
 const PHRASES = [
   `approve merge ${SHA}`,
