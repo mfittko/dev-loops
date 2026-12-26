@@ -92,6 +92,7 @@ gates:
       # threat-model is overridden on a SECURITY_SENSITIVE_SEAM diff: the
       # resolver adds it back past enabled: false in a draft_gate round, or in a
       # pre_approval_gate round at a head where no draft_gate round ran threat-model.
+      # A mustRerun entry of threat-model in the carry-forward plan also runs past enabled: false.
       - name: threat-model
         enabled: false
       - name: renderer-security
