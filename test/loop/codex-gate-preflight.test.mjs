@@ -31,6 +31,8 @@ function fixture({ action = "run_draft_gate", mode = "full_fanout", liveHead = h
       assert.ok(args[0].endsWith("resolve-gate-dispatch.mjs"));
       assert.ok(args.includes("origin/release"));
       assert.ok(args.includes(head));
+      assert.equal(args[args.indexOf("--repo") + 1], "owner/repo");
+      assert.equal(args[args.indexOf("--pr") + 1], "42");
       assert.equal(args.includes("--full-label"), fullLabel);
       return JSON.stringify({ ok: true, mode });
     },

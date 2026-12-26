@@ -32,6 +32,8 @@ import { createGitClient, main as validateChangelog } from "../docs/validate-cha
 import { readFileSync } from "node:fs";
 import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mjs";
 import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mjs";
+import { viewIssue } from "./view-issue.mjs";
+import { SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
 const USAGE = `Usage: create-pr.mjs [gh pr create args...]
 Canonical PR-creation wrapper around \`gh pr create\`. Every PR opened through this
 tool is ALWAYS a draft and is self-assigned by default. Never call raw \`gh pr create\`.
@@ -85,6 +87,7 @@ Behavior:
   - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\`/\`--template\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\` always (gh would source a body this wrapper cannot check); add a decision record instead (the operator writes a waiver in the GitHub UI)
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
   - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
+  - with \`--issue <n>\`, adds \`--label gate:adversarial\` when that issue carries the label; a failed label read warns and creates the PR without it
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
@@ -110,6 +113,7 @@ Exit codes:
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = buildParseError(USAGE);
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
+const ISSUE_LABEL_READ_TIMEOUT_MS = 30_000;
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
 // Bare and inline-boolean forms, mirroring DRAFT_FLAG_PATTERN below: every
 // matching token is consumed (never forwarded to gh, which rejects unknown
@@ -824,6 +828,16 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     }
     if (guard.replaced) {
       process.stderr.write(`[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #${guard.replaced} for issue #${closingIssue}.\n`);
+    }
+  }
+  // The operator's second-model request on the issue carries to its new PR (ADR 4177).
+  if (issue !== null) {
+    try {
+      const boundedRun = (command, args, env, stdin) => (runtime.runChild ?? _runChild)(command, args, env, stdin, { timeoutMs: ISSUE_LABEL_READ_TIMEOUT_MS });
+      const { issue: view } = await viewIssue({ repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN), issue, fields: "labels" }, { env: runtime.env, ghCommand: runtime.ghCommand, run: boundedRun });
+      if (view.labels.some((label) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
+    } catch (error) {
+      warnings.push(`could not read the labels of issue ${issue} (${error.message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
     }
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
