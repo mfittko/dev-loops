@@ -33,6 +33,8 @@ write-findings-log\`, then \`dev-loops pr ready-for-review\` (or \`dev-loops pr
 restore-ready\` if CI is blocking) — instead of reconciling.
 Fail-closed guards:
   - Refuses to reconcile if any draft_gate evidence already exists on the PR.
+  - Refuses ("reviews read failed") and writes nothing when the PR reviews cannot
+    be read. Recovery: rerun the command once the reviews read succeeds.
   - Refuses ("Viewer lookup failed") and writes nothing when a comment or review
     needs the viewer lookup and \`gh api user\` fails. Recovery: make
     \`gh api user\` return the login that posts gate verdicts (check it with
@@ -202,6 +204,12 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
   const headSha = initialEvidence.currentHeadSha;
   if (!headSha) {
     throw new Error(`Could not resolve current head SHA for PR #${options.pr}`);
+  }
+  if (initialEvidence.reviewsReadFailed === true) {
+    throw Object.assign(
+      new Error(`PR #${options.pr} reviews read failed, so existing draft_gate evidence is unknown. Refusing to write.`),
+      { recovery: `rerun dev-loops-run scripts/github/reconcile-draft-gate.mjs --repo ${options.repo} --pr ${options.pr} once the PR reviews can be read` },
+    );
   }
   if (initialEvidence.draftGate?.visible) {
     throw new Error(

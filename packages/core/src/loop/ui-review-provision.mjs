@@ -1,8 +1,9 @@
 /**
  * Provision + boot orchestrator for the ui_review route (Stage 1).
  *
- * Provisions an isolated worktree for a PR head and boots the branch's app to a
- * ready state, then hands off a booted app for the running-app review stages.
+ * Provisions an isolated worktree for a PR head (or, for the usability study,
+ * a branch head) and boots the branch's app to a ready state, then hands off a
+ * booted app for the running-app review stages.
  * The orchestration is a fail-closed sequence:
  *
  *   1. create-or-reuse the PR worktree (fetch before) and provision it
@@ -30,23 +31,27 @@ import { MUST_FIX } from "./ui-review-drive.mjs";
  *
  * @param {object} input
  * @param {string} input.repoRoot - Absolute path to the primary checkout.
- * @param {number} input.pr - PR number whose head is provisioned.
- * @param {string} [input.branch] - Branch to check out (default: pr-<n>).
+ * @param {number} [input.pr] - PR number whose head is provisioned.
+ * @param {string} [input.branch] - Branch to check out (default: pr-<n>). A call
+ *   without `pr` targets the head of this branch.
  * @param {boolean} [input.ackDestructiveMigration] - Explicit ack unblocking a
  *   destructive/blocked migration. Fail-closed: absent means "not acknowledged".
  * @param {object} seams - Injected IO (all required except clock/log defaults).
- * @param {(a:{repoRoot:string,pr:number,branch?:string})=>Promise<{path:string,created:boolean,reused:boolean}>} seams.ensureWorktree
+ * @param {(a:{repoRoot:string,pr?:number,branch?:string})=>Promise<{path:string,created:boolean,reused:boolean}>} seams.ensureWorktree
  * @param {(a:{worktreePath:string,repoRoot:string})=>{ok:boolean,message?:string,mainWorktreePath?:string|null}} seams.assertNotPrimary
- * @param {(a:{worktreePath:string,repoRoot:string,pr:number})=>Promise<{ok:boolean,sha?:string|null,detail?:string}>} [seams.pinPrHead] -
- *   Pin the worktree to the PR head and report the resolved SHA. Optional only
+ * @param {(a:{worktreePath:string,repoRoot:string,pr?:number})=>Promise<{ok:boolean,sha?:string|null,detail?:string}>} [seams.pinPrHead] -
+ *   Pin the worktree to the PR head (to the branch head for a call without `pr`)
+ *   and report the resolved SHA. Optional only
  *   for back-compat: omitting it leaves the ref UNVERIFIED and is logged as such.
  *   Runs after the primary-checkout guard, never before.
  * @param {(a:{repoRoot:string,worktreePath:string})=>Promise<{changed:boolean,detail:string}>} seams.detectDepDelta
  * @param {(a:{worktreePath:string})=>Promise<{ok:boolean,detail:string}>} seams.installDeps
  * @param {(worktreePath:string)=>Promise<object|null>} seams.resolveRunRecipe
+ * @param {(recipe:object)=>({stopReason:string,kind:string,message:string,recovery:string}|null)} [seams.refuseRecipe] -
+ *   Caller policy on the resolved recipe; a non-null result stops before migrate and boot.
  * @param {(a:{worktreePath:string,recipe:object,runCwd:string})=>Promise<{pending:string[],destructive:string[],detail:string}>} seams.inspectMigrations — MUST run in `runCwd` (the guard-validated absolute cwd), never re-derive it
  * @param {(a:{worktreePath:string,recipe:object,runCwd:string})=>Promise<{ok:boolean,applied:number,detail:string}>} seams.applyMigrations — MUST run in `runCwd`
- * @param {(a:{worktreePath:string,recipe:object,runCwd:string,pr:number})=>Promise<{pid:number|null,detail:string,logFile?:string,exited?:()=>({code:number|null,signal:string|null}|null),logTail?:()=>string,onExit?:Promise<unknown>}>} seams.bootApp — MUST run in `runCwd`.
+ * @param {(a:{worktreePath:string,recipe:object,runCwd:string,pr?:number})=>Promise<{pid:number|null,detail:string,logFile?:string,exited?:()=>({code:number|null,signal:string|null}|null),logTail?:()=>string,onExit?:Promise<unknown>}>} seams.bootApp — MUST run in `runCwd`.
  *   Optional `exited()`/`logTail()`/`logFile`: when `exited()` returns a value after a
  *   failed probe, the poll stops at once with a `boot-exited` finding (exit code/signal + log tail).
  * @param {(url:string)=>Promise<boolean>} seams.probe
@@ -68,6 +73,7 @@ export async function provisionAndBoot(
     detectDepDelta,
     installDeps,
     resolveRunRecipe,
+    refuseRecipe,
     inspectMigrations,
     applyMigrations,
     bootApp,
@@ -102,7 +108,9 @@ export async function provisionAndBoot(
     log(msg);
   };
   let headSha = null;
-  const base = () => ({ pr, branch: branch ?? null, headSha, findings, logs });
+  const targetKind = pr ? "PR" : "branch";
+  const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
+  const base = () => ({ pr: pr ?? null, branch: branch ?? null, headSha, findings, logs });
   const stop = (stopReason, finding, extra = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
@@ -136,17 +144,17 @@ export async function provisionAndBoot(
     const pin = await pinPrHead({ worktreePath, repoRoot, pr });
     if (!pin?.ok) {
       return stop(
-        `cannot pin PR head: ${pin?.detail ?? "unknown failure"}`,
+        `cannot pin ${targetKind} head: ${pin?.detail ?? "unknown failure"}`,
         {
           kind: "pr-head-unpinned",
           severity: MUST_FIX,
-          message: `the worktree could not be pinned to PR #${pr}'s head, so it cannot be reviewed as that PR: ${pin?.detail ?? "unknown failure"}`,
+          message: `the worktree could not be pinned to ${targetLabel}'s head, so it cannot be reviewed as that ${targetKind}: ${pin?.detail ?? "unknown failure"}`,
         },
         { worktreePath },
       );
     }
     headSha = pin.sha ?? null;
-    record(`worktree pinned to PR head ${headSha ?? "(sha unknown)"}${pin.detail ? ` (${pin.detail})` : ""}`);
+    record(`worktree pinned to ${targetKind} head ${headSha ?? "(sha unknown)"}${pin.detail ? ` (${pin.detail})` : ""}`);
   } else {
     // Never silent: a caller without the seam gets an unverified ref, which is
     // exactly the failure mode this step exists to close.
@@ -182,6 +190,12 @@ export async function provisionAndBoot(
       { kind: "run-recipe-missing", severity: MUST_FIX, message: "declare uiReview.run.command + readyUrl in .devloops" },
       { worktreePath, depInstall },
     );
+  }
+
+  const refusal = refuseRecipe?.(recipe);
+  if (refusal) {
+    const { stopReason, kind, message, recovery } = refusal;
+    return stop(stopReason, { kind, severity: MUST_FIX, message, recovery }, { worktreePath, depInstall, recovery });
   }
 
   // 4b. Resolve + validate the run recipe's cwd ONCE, here — the single source

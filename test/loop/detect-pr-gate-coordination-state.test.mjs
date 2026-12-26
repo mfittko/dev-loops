@@ -4813,7 +4813,7 @@ const PENDING = { ...ACT, severity: "high", summary: "undecidable", line: 21, pe
 for (const [label, findings, deferred, expected] of [
   ["a nit-only decidable list returns null at round 2", [{ ...ACT, severity: "nit" }, PENDING], [], null],
   ["one medium decidable item counts alone", [ACT, PENDING], [], 1],
-  ["every decidable item operator-deferred returns null, never deferredAll", [ACT, PENDING], [ACT], null],
+  ["every decidable item operator-deferred routes the pending decision, never deferredAll", [ACT, PENDING], [ACT], "pending"],
 ]) {
   test(`3056: resolveDraftOpenActList leaves a pending human decision out: ${label}`, async () => {
     const fixture = await actListFixture({ "": { findings } });
@@ -4822,7 +4822,11 @@ for (const [label, findings, deferred, expected] of [
       await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: "2026-11-13T00:00:00.000Z", findings: [] }));
       const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
       const result = await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set(deferred.map(fingerprintFinding)) });
-      assert.deepEqual(result, expected === null ? null : { headSha: fixture.headSha, openActCount: expected, blockers: [] });
+      if (expected === "pending") {
+        assert.equal(result.openActCount, 1);
+        assert.equal(result.deferredAll, undefined);
+        assert.deepEqual(result.blockers.map((b) => b.reason), ["pending_human_decision"]);
+      } else assert.deepEqual(result, expected === null ? null : { headSha: fixture.headSha, openActCount: expected, blockers: [] });
     } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
   });
 }
@@ -4875,11 +4879,38 @@ test("3056: an edited linked issue releases the operator route while the PR desc
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
-test("3056: a pre_approval_gate list with a declined decidable item and a pending item returns null, never deferredAll", async () => {
+for (const [gate, isDraft] of [["draft_gate", true], ["pre_approval_gate", false]]) {
+  test(`${gate}: closed decidable items beside a pending decision route to the operator until the spec changes`, async () => {
+    const specDigest = `sha256:${"d".repeat(64)}`;
+    const fixture = await actListFixture({ "": { findings: [ACT, PENDING], specAuthority: { specDigest } } }, { ledgerGate: gate });
+    try {
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
+      const options = { repoRoot: fixture.tempDir, cap: 0, gate, deferred: new Set([fingerprintFinding(ACT)]) };
+      const list = await resolveDraftOpenActList({ ...context, currentSpecDigests: [specDigest] }, options);
+      assert.equal(list.openActCount, 1);
+      assert.deepEqual(list.blockers.map((b) => b.reason), ["pending_human_decision"]);
+      assert.equal(await resolveDraftOpenActList({ ...context, currentSpecDigests: [`sha256:${"e".repeat(64)}`] }, options), null);
+      const body = renderGateReviewCommentBody({ gate, headSha: fixture.headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction: "fix" });
+      const focus = path.join(fixture.tempDir, "focus.json");
+      await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "defer" }] }), "utf8");
+      // A failed linked-issue read keeps the recorded digest in force (see the case above).
+      const route = await resolveDraftOpenActList(await fixture.load({ linkedIssueBody: null, isDraft, draftGateBody: body }), { repoRoot: fixture.tempDir, cap: 0, gate, deferred: options.deferred });
+      assert.deepEqual(route.blockers.map((b) => b.reason), ["pending_human_decision"]);
+      const result = await fixture.detect({ operatorFocusFile: focus }, { linkedIssueBody: null, isDraft, draftGateBody: body });
+      assert.equal(result.nextAction, "report_blocked", result.reason);
+      assert.equal(result.blockedOn, "operator_decision");
+    } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+  });
+}
+
+test("3056: a pre_approval_gate list with a declined decidable item and a pending item routes the pending decision, never deferredAll", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT, PENDING] } }, { ledgerGate: "pre_approval_gate" });
   try {
     const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
-    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), null);
+    const list = await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" });
+    assert.equal(list.deferredAll, undefined);
+    assert.equal(list.openActCount, 1);
+    assert.deepEqual(list.blockers.map((b) => b.reason), ["pending_human_decision"]);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 

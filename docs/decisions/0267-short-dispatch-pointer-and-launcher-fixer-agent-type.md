@@ -10,6 +10,8 @@ Amends [0179](./0179-judge-in-standalone-review.md) for the judge exemption: the
 
 Implements step 2 of [0115](./0115-dispatch-pointer-carries-the-execution-identity-alone.md), which [0164](./0164-coordinator-execution-identity-prefix.md) already amends.
 
+Amended by [3717](./3717-thread-mode-judge-pointer-exemption.md): a judge pointer whose ref names `external_threads` is exempt from `GATE_COORDINATOR_REQUIRED` too.
+
 Builds on the records that already amend the ones touched here:
 
 - ADR 0213 and ADR 0233 amend 0107.
