@@ -35,7 +35,7 @@ A replacement of the pod keeps the volume and ends running work. Give the pod a 
 | `latest` | the newest build of `main` |
 | `sha-<short commit>` | the build of one commit |
 
-A new image is published when `docker/pod/**` or its workflow changes on `main`. The tags do not follow the releases of dev-loops.
+A new image is published when `docker/pod/**` or its workflow changes on `main`. A re-run of an older workflow run moves `latest` back to the commit of that run. The tags do not follow the releases of dev-loops.
 
 ## Start
 
