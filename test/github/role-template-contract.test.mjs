@@ -17,21 +17,43 @@ import {
 } from "../../scripts/github/_work-order-protocol.mjs";
 import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
-import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
-import { materializeCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
+import { main as emitFanout } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { materializeCoordinatorWorkOrder, runCli as emitCoordinator } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { runCli as emitGateCoordinator } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
+import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
 const BASH_HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
-const run = (script, args, cwd) => {
+const spawnRun = (script, args, cwd) => {
   ensureTrustConfigCheckout(cwd, script);
   return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
+};
+// The exported entry of each command. The entry block of a `main` script writes a throw and exits 2 (the runInProcess default).
+// A `runCli` entry block has no catch, so node exits 1 on a throw.
+const exitOneOnThrow = (runCli) => async (argv) => {
+  try { return await runCli(argv); } catch (error) { process.stderr.write(`${error.stack}\n`); return 1; }
+};
+const ENTRIES = new Map(Object.entries({
+  "github/pull-work-order": (argv) => pullMain(argv),
+  "github/emit-fanout-dispatch": (argv) => emitFanout(argv),
+  "loop/emit-coordinator-work-order": exitOneOnThrow((argv) => emitCoordinator(argv)),
+  "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
+  "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
+  "loop/validate-coordinator-handback": exitOneOnThrow((argv) => validateHandback({ argv })),
+}).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mjs`), entry]));
+const run = async (script, args, cwd) => {
+  const entry = ENTRIES.get(script);
+  assert.ok(entry, script); // a case that needs a process calls spawnRun itself
+  ensureTrustConfigCheckout(cwd, script);
+  return runInProcess(() => entry(args), { cwd });
 };
 const withRoot = async (fn) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "dev-loops-role-template-")));
@@ -52,7 +74,7 @@ const emitters = {
     await writeFile(path.join(dir, `${gate}-${head}.json`), JSON.stringify({ fanout: { groups: [{ name: angle, angles: [angle] }] }, requiredReads: [
       { kind: "evidence", path: "tmp/evidence.md", sha256: materializationHash(evidence), bytes: evidence.length, required: true },
     ] }), "utf8");
-    const emitted = run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     return JSON.parse(emitted.stdout).units[0];
   },
@@ -75,19 +97,19 @@ const emitters = {
       bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42 + variant, pr: null, branch: null, phase: null }, selectedStrategy: "issue_intake",
       executionMode: "bounded_handoff", nextAction: "Normalize the issue", requiredReads: ["skills/docs/public-dev-loop-contract.md"], routeKind: "route", selectedGate: "issue_intake",
     } }));
-    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(root, "tmp")], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const out = JSON.parse(emitted.stdout);
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
   async "gate-coordinator"(root, variant = 0) {
     initGitFixture(root, { branch: "issue-1" });
-    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs"), [
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs"), [
       "--repo", "o/r", "--pr", String(7 + variant), "--gate", "draft_gate", "--head-sha", String(variant + 5).repeat(40).slice(0, 40), "--harness", "claude",
     ], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const out = JSON.parse(emitted.stdout);
-    const context = run(PULL, [out.executionIdentity], root);
+    const context = await run(PULL, [out.executionIdentity], root);
     assert.equal(context.status, 0, context.stderr || context.stdout);
     return { ...out, workOrder: JSON.parse(context.stdout.split("\n```json\n").at(-1).slice(0, -5)) };
   },
@@ -97,12 +119,12 @@ for (const role of EMITTED_WORKER_ROLES) {
     initGitFixture(root, { branch: "issue-1" });
     const planFile = path.join(root, `plan-${variant}.md`);
     await writeFile(planFile, `# Plan ${variant}\n`);
-    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-worker-work-order.mjs"), [
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-worker-work-order.mjs"), [
       "--role", role, "--repo", "o/r", "--harness", "claude", "--plan-file", planFile,
     ], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const out = JSON.parse(emitted.stdout);
-    const context = run(PULL, [out.executionIdentity], root);
+    const context = await run(PULL, [out.executionIdentity], root);
     assert.equal(context.status, 0, context.stderr || context.stdout);
     return { ...out, workOrder: JSON.parse(context.stdout.split("\n```json\n").at(-1).slice(0, -5)) };
   };
@@ -166,7 +188,7 @@ for (const role of Object.keys(emitters)) {
 
       // The context pull: the exact line of the dispatch pointer. It prints no template section.
       const pointerArgs = unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" ");
-      const context = run(PULL, pointerArgs, root);
+      const context = await run(PULL, pointerArgs, root);
       assert.equal(context.status, 0, context.stdout + context.stderr);
       assert.equal(context.stdout.includes(`# ${role} role template`), false);
       assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing", "a crash between the two pulls leaves a named outcome");
@@ -181,7 +203,7 @@ for (const role of Object.keys(emitters)) {
       assert.equal(hook.status, 0, hook.stderr);
       const bindingFile = path.join(root, "tmp/work-order-receipts/fixer-agents", `${createHash("sha256").update(`${unit.workOrderRef}\n${unit.workOrderDigest}\n${unit.executionIdentity}\ntemplate`).digest("hex")}.json`);
       assert.deepEqual(JSON.parse(readFileSync(bindingFile, "utf8")).agentId, `agent-${role}`, `${role}: the template pull binding names the agent`);
-      const template = run(PULL, argsOf(line), root);
+      const template = await run(PULL, argsOf(line), root);
       assert.equal(template.status, 0, template.stdout + template.stderr);
       assert.ok(template.stdout.startsWith(`# ${role} role template\n`));
       assert.equal(template.stdout.includes("## First required read"), false, "the template pull prints no context field");
@@ -211,7 +233,7 @@ for (const role of Object.keys(emitters)) {
 
       // A3: the lookup form, run in the checkout the context came from, prints every section with the digest the context names and writes no receipt.
       const before = await readdir(root);
-      const lookup = run(PULL, ["--role", role], root);
+      const lookup = await run(PULL, ["--role", role], root);
       assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
       const header = `digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`;
       assert.ok(lookup.stdout.startsWith(`${header}# ${role} role template\n`));
@@ -220,7 +242,7 @@ for (const role of Object.keys(emitters)) {
 
       // A role other than the identity's refuses.
       const other = Object.values(IDENTITY_ROLES).find((candidate) => candidate !== role);
-      assert.equal(refusalOf(run(PULL, ["--role", other, unit.executionIdentity], root)).refusal, "dispatch_identity_mismatch");
+      assert.equal(refusalOf(await run(PULL, ["--role", other, unit.executionIdentity], root)).refusal, "dispatch_identity_mismatch");
 
       // A second execution in its own checkout, compared with the first.
       const b = await emitters[role](rootB, 1);
@@ -229,9 +251,9 @@ for (const role of Object.keys(emitters)) {
       assert.equal(pin.digest, b.workOrder.roleTemplate.digest);
       assert.notEqual(pin.path, b.workOrder.roleTemplate.path, "each checkout stores its own copy of the same bytes");
       assert.equal(stored, await readFile(b.workOrder.roleTemplate.path, "utf8"));
-      const contextB = run(PULL, b.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), rootB);
+      const contextB = await run(PULL, b.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), rootB);
       assert.equal(contextB.status, 0, contextB.stdout + contextB.stderr);
-      const pulledB = run(PULL, argsOf(firstReadLine(contextB.stdout)), rootB);
+      const pulledB = await run(PULL, argsOf(firstReadLine(contextB.stdout)), rootB);
       assert.equal(pulledB.status, 0, pulledB.stdout + pulledB.stderr);
       assert.equal(template.stdout, pulledB.stdout);
 
@@ -239,13 +261,13 @@ for (const role of Object.keys(emitters)) {
       const pinB = b.workOrder.roleTemplate;
       const receiptB = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8");
       await writeFile(pinB.path, `${await readFile(pinB.path, "utf8")}tampered\n`);
-      const changed = run(PULL, ["--role", role, b.executionIdentity], rootB);
+      const changed = await run(PULL, ["--role", role, b.executionIdentity], rootB);
       const body = refusalOf(changed);
       assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
       assert.equal(changed.stdout.includes(`# ${role} role template`), false, "the refusal prints no template bytes");
       assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8"), receiptB);
       await rm(pinB.path);
-      assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
+      assert.equal(refusalOf(await run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
     }));
   }, 2 * resolveBunTestTimeoutMs());
 }
@@ -253,10 +275,10 @@ for (const role of Object.keys(emitters)) {
 test("a context without an index entry, or an index entry without a context, refuses with a named recovery (A11)", async () => {
   await withRoot(async (root) => {
     const plan = await emitters.judge(root);
-    const unknown = refusalOf(run(PULL, ["j1-deadbeef"], root));
+    const unknown = refusalOf(spawnRun(PULL, ["j1-deadbeef"], root)); // the one spawned refusal
     assert.deepEqual({ refusal: unknown.refusal, recovery: /re-emit the context/.test(unknown.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
     await rm(plan.planPath);
-    const noContext = refusalOf(run(PULL, [plan.executionIdentity], root));
+    const noContext = refusalOf(await run(PULL, [plan.executionIdentity], root));
     assert.deepEqual({ refusal: noContext.refusal, recovery: /re-emit the context/.test(noContext.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
     assert.equal((await verifyPullReceipt({ receiptTmpRoot: receiptRoot(root), role: "judge", ...plan })).reason, "receipt_missing");
     assert.match((await verifyPullReceipt({ receiptTmpRoot: receiptRoot(root), role: "judge", ...plan })).recovery, /pull-work-order\.mjs j\d+-[0-9a-f]{8}/);
@@ -308,12 +330,12 @@ test("two review rounds with different angle selections at one revision pin one 
     const [coverage, security] = [await emitters.review(root, 0, "coverage"), await emitters.review(root, 1, "security")];
     assert.deepEqual([coverage.workOrder.assignedAngles, security.workOrder.assignedAngles], [["coverage"], ["security"]]);
     assert.equal(coverage.workOrder.roleTemplate.digest, security.workOrder.roleTemplate.digest, "the angle selection does not change the digest");
-    const lookup = run(PULL, ["--role", "review"], root);
+    const lookup = await run(PULL, ["--role", "review"], root);
     assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
     assert.ok(lookup.stdout.startsWith(`digest: ${coverage.workOrder.roleTemplate.digest}\n`), "the lookup digest equals the digest the emitted contexts name");
     for (const [unit, own, other] of [[coverage, "coverage", "security"], [security, "security", "coverage"]]) {
-      assert.equal(run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root).status, 0);
-      const printed = run(PULL, ["--role", "review", unit.executionIdentity], root);
+      assert.equal((await run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root)).status, 0);
+      const printed = await run(PULL, ["--role", "review", unit.executionIdentity], root);
       assert.equal(printed.status, 0, printed.stdout + printed.stderr);
       assert.ok(printed.stdout.includes(`### Angle: ${own} `) && !printed.stdout.includes(`### Angle: ${other} `), `the bound pull prints only the ${own} angle`);
     }
@@ -584,13 +606,13 @@ test("a consumer repo that is not the dev-loops source pulls the template built 
     await writeFile(path.join(consumer, ".devloops"), "version: 1\n", "utf8");
     // The consumer carries no template source and no contract docs: the toolchain at REPO_ROOT owns both.
     assert.equal(existsSync(path.join(consumer, "agents")) || existsSync(path.join(consumer, "skills")), false);
-    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(consumer, "tmp")], consumer);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(consumer, "tmp")], consumer);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const unit = JSON.parse(emitted.stdout);
     const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
-    const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), consumer);
+    const context = spawnRun(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), consumer); // the one spawned success
     assert.equal(context.status, 0, context.stdout + context.stderr);
-    const template = run(PULL, argsOf(firstReadLine(context.stdout)), consumer);
+    const template = await run(PULL, argsOf(firstReadLine(context.stdout)), consumer);
     assert.equal(template.status, 0, template.stdout + template.stderr);
     const pin = workOrder.roleTemplate;
     assert.equal(materializationHash(readFileSync(pin.path, "utf8")), pin.digest, "the stored bytes are the pinned template");
@@ -631,8 +653,8 @@ test("the emitter refuses a required read without a before step, a path in both 
 });
 
 const EMIT_COORDINATOR = path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs");
-const emitFresh = (root, { issue = 42, harness = "claude" } = {}) => {
-  const emitted = run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", String(issue), "--tmp-root", path.join(root, "tmp")], root);
+const emitFresh = async (root, { issue = 42, harness = "claude" } = {}) => {
+  const emitted = await run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", String(issue), "--tmp-root", path.join(root, "tmp")], root);
   assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
   return JSON.parse(emitted.stdout);
 };
@@ -642,17 +664,17 @@ const contextPull = (root, unit) => run(PULL, unit.dispatchPrompt.match(/pull-wo
 test("a fresh coordinator that crashes between its pulls, or before the first, is refused at acceptance with the missing pull as its recovery (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const unit = emitFresh(root);
+    const unit = await emitFresh(root);
     // Crash before any pull: no context receipt.
     const none = await verifyPullReceipt(freshQuery(root, unit));
     assert.deepEqual({ reason: none.reason, recovery: none.recovery.includes(`pull-work-order.mjs ${unit.executionIdentity}`) }, { reason: "receipt_missing", recovery: true });
     // Crash after the context pull and before the template pull: the context receipt exists, the template receipt does not.
-    assert.equal(contextPull(root, unit).status, 0);
+    assert.equal((await contextPull(root, unit)).status, 0);
     const half = await verifyPullReceipt(freshQuery(root, unit));
     assert.equal(half.reason, "template_receipt_missing");
     assert.match(half.recovery, new RegExp(`pull-work-order\\.mjs --role coordinator ${unit.executionIdentity}`));
     // The named recovery, run as written, completes the pair.
-    assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0);
+    assert.equal((await run(PULL, ["--role", "coordinator", unit.executionIdentity], root)).status, 0);
     assert.equal((await verifyPullReceipt(freshQuery(root, unit))).ok, true);
   });
 });
@@ -660,16 +682,16 @@ test("a fresh coordinator that crashes between its pulls, or before the first, i
 test("a fresh coordinator context without an index entry, or an index entry without a context, refuses with a re-emit recovery (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const expectRefusal = (unit) => {
-      const body = refusalOf(run(PULL, [unit.executionIdentity], root));
+    const expectRefusal = async (unit) => {
+      const body = refusalOf(await run(PULL, [unit.executionIdentity], root));
       assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
     };
-    const noIndex = emitFresh(root, { issue: 42 });
+    const noIndex = await emitFresh(root, { issue: 42 });
     await rm(executionIndexPath(receiptRoot(root), noIndex.executionIdentity));
-    expectRefusal(noIndex);
-    const noContext = emitFresh(root, { issue: 43 });
+    await expectRefusal(noIndex);
+    const noContext = await emitFresh(root, { issue: 43 });
     await rm(noContext.planPath);
-    expectRefusal(noContext);
+    await expectRefusal(noContext);
     assert.equal((await verifyPullReceipt(freshQuery(root, noContext))).reason, "receipt_missing");
   });
 });
@@ -677,13 +699,13 @@ test("a fresh coordinator context without an index entry, or an index entry with
 test("a fresh coordinator re-emission of identical inputs rebuilds the same ref, digest and plan; different content cannot take an indexed identity (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const first = emitFresh(root);
+    const first = await emitFresh(root);
     const plan = await readFile(first.planPath, "utf8");
-    const again = emitFresh(root);
+    const again = await emitFresh(root);
     assert.deepEqual({ ref: again.workOrderRef, digest: again.workOrderDigest, planPath: again.planPath }, { ref: first.workOrderRef, digest: first.workOrderDigest, planPath: first.planPath });
     assert.notEqual(again.executionIdentity, first.executionIdentity, "a re-emission is a new execution of the same unit");
     assert.equal(await readFile(again.planPath, "utf8"), plan, "the plan holds no execution identity");
-    for (const unit of [first, again]) assert.equal(contextPull(root, unit).status, 0);
+    for (const unit of [first, again]) assert.equal((await contextPull(root, unit)).status, 0);
     const entry = { executionIdentity: first.executionIdentity, workOrderRef: first.workOrderRef, workOrderDigest: first.workOrderDigest };
     await writeExecutionIndex(receiptRoot(root), entry);
     await assert.rejects(writeExecutionIndex(receiptRoot(root), { ...entry, workOrderDigest: `sha256:${"0".repeat(64)}` }), { refusal: "execution_index_collision" });
@@ -693,20 +715,20 @@ test("a fresh coordinator re-emission of identical inputs rebuilds the same ref,
 test("a fresh coordinator context re-emitted for changed authority gets a new ref, and the superseded pointer refuses with dispatch_reference_mismatch (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const old = emitFresh(root, { harness: "claude" });
-    assert.equal(contextPull(root, old).status, 0, "the unit pulls while it is the current emission of its target");
-    const other = emitFresh(root, { issue: 43 });
-    const next = emitFresh(root, { harness: "codex" });
+    const old = await emitFresh(root, { harness: "claude" });
+    assert.equal((await contextPull(root, old)).status, 0, "the unit pulls while it is the current emission of its target");
+    const other = await emitFresh(root, { issue: 43 });
+    const next = await emitFresh(root, { harness: "codex" });
     assert.notEqual(next.workOrderDigest, old.workOrderDigest);
     assert.notEqual(next.workOrderRef, old.workOrderRef, "changed content is a new reference, never an overwrite");
     // The later emission for the same target supersedes the older execution; another target and the new unit stay valid.
-    const body = refusalOf(run(PULL, [old.executionIdentity], root));
+    const body = refusalOf(await run(PULL, [old.executionIdentity], root));
     assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
-    assert.equal(refusalOf(run(PULL, ["--role", "coordinator", old.executionIdentity], root)).refusal, "dispatch_reference_mismatch");
-    assert.equal(contextPull(root, next).status, 0);
-    assert.equal(contextPull(root, other).status, 0);
+    assert.equal(refusalOf(await run(PULL, ["--role", "coordinator", old.executionIdentity], root)).refusal, "dispatch_reference_mismatch");
+    assert.equal((await contextPull(root, next)).status, 0);
+    assert.equal((await contextPull(root, other)).status, 0);
     // A Codex emission prints its own harness section and none of the Claude one (A8).
-    const codexTemplate = run(PULL, ["--role", "coordinator", next.executionIdentity], root);
+    const codexTemplate = await run(PULL, ["--role", "coordinator", next.executionIdentity], root);
     assert.equal(codexTemplate.status, 0, codexTemplate.stderr || codexTemplate.stdout);
     assert.deepEqual({ claude: codexTemplate.stdout.includes("## Claude CLI invocation"), codex: codexTemplate.stdout.includes("## Codex bootstrap") }, { claude: false, codex: true });
   });
@@ -716,24 +738,24 @@ test("a fresh coordinator context carries the route flags as a typed startup fie
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
     const emit = (...args) => run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", ...args, "--tmp-root", path.join(root, "tmp")], root);
-    const plain = JSON.parse(emit("--pr", "7").stdout);
-    const flagged = emit("--pr", "7", "--review", "--auto");
+    const plain = JSON.parse((await emit("--pr", "7")).stdout);
+    const flagged = await emit("--pr", "7", "--review", "--auto");
     assert.equal(flagged.status, 0, flagged.stderr || flagged.stdout);
     const unit = JSON.parse(flagged.stdout);
     assert.deepEqual(JSON.parse(readFileSync(unit.planPath, "utf8")).workOrder.startup, { review: true, auto: true });
     assert.notEqual(unit.workOrderDigest, plain.workOrderDigest, "the route flags are part of the digest");
-    const context = contextPull(root, unit);
+    const context = await contextPull(root, unit);
     assert.equal(context.status, 0, context.stdout + context.stderr);
     assert.match(context.stdout, /"startup": \{\s+"review": true,\s+"auto": true\s+\}/);
-    const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+    const template = await run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
     assert.match(template.stdout, /--review` for `review`, `--ui-review` for `uiReview`, `--ux-refine` for `uxRefine` and `--lightweight` for `lightweight`/);
     assert.match(template.stdout, /## Claude CLI invocation/);
     // The flags `loop startup` rejects refuse before any write.
     for (const args of [["--issue", "7", "--review"], ["--pr", "7", "--review", "--ui-review"], ["--pr", "7", "--lightweight"]]) {
-      assert.equal(refusalOf(emit(...args)).ok, false, args.join(" "));
+      assert.equal(refusalOf(await emit(...args)).ok, false, args.join(" "));
     }
-    assert.equal(emit("--issue", "7", "--lightweight", "--ui-review").status, 1);
-    assert.equal(emit("--issue", "7", "--lightweight").status, 0);
+    assert.equal((await emit("--issue", "7", "--lightweight", "--ui-review")).status, 1);
+    assert.equal((await emit("--issue", "7", "--lightweight")).status, 0);
   });
 });
 
@@ -749,23 +771,23 @@ test("a fresh spike, plan-file or issue-less lightweight start emits a keyed con
       { args: ["--lightweight", "--lightweight-text", "  rename the flag  "], startup: { lightweight: true, lightweightText: "rename the flag" }, key: "light", line: "`startup.lightweightText`" },
     ];
     for (const { args, startup, key, line } of starts) {
-      const emitted = emitStart(root, args);
+      const emitted = await emitStart(root, args);
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
       const unit = JSON.parse(emitted.stdout);
       assert.match(unit.workOrderRef, new RegExp(`^coordinator:o/r#${key}-[0-9a-f]{16}:fresh:[0-9a-f]{12}$`));
       const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
       const keyed = key === "light" ? { ...startup, lightweightKey: unit.workOrderRef.split("#")[1].split(":")[0] } : startup;
       assert.deepEqual({ target: workOrder.target, startup: workOrder.startup, handoff: workOrder.handoff }, { target: { repo: "o/r" }, startup: keyed, handoff: undefined });
-      const context = contextPull(root, unit);
+      const context = await contextPull(root, unit);
       assert.equal(context.status, 0, context.stdout + context.stderr);
       assert.ok(context.stdout.includes(Object.keys(startup)[Object.keys(startup).length - 1]), "the context prints its startup field");
-      const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+      const template = await run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
       assert.equal(template.status, 0, template.stdout + template.stderr);
       assert.ok(template.stdout.includes(line), `the template names ${line}`);
       const packet = path.join(root, `packet-${key}.json`);
       await writeFile(packet, JSON.stringify({ pr: 7, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
       // No issue and no pull request in the target: the default check compares nothing and accepts the unit.
-      assert.equal(run(VALIDATE_HANDBACK, ["--packet", packet, "--execution", unit.executionIdentity], root).status, 0, key);
+      assert.equal((await run(VALIDATE_HANDBACK, ["--packet", packet, "--execution", unit.executionIdentity], root)).status, 0, key);
     }
   });
 });
@@ -773,28 +795,28 @@ test("a fresh spike, plan-file or issue-less lightweight start emits a keyed con
 test("the same fresh spike start emitted again with changed authority supersedes the earlier execution, and another path is another unit (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const emit = (args) => { const emitted = emitStart(root, args); assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout); return JSON.parse(emitted.stdout); };
-    const first = emit(["--spike", "docs/s1.md"]);
-    const again = emit(["--spike", "docs/../docs/s1.md"]);
+    const emit = async (args) => { const emitted = await emitStart(root, args); assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout); return JSON.parse(emitted.stdout); };
+    const first = await emit(["--spike", "docs/s1.md"]);
+    const again = await emit(["--spike", "docs/../docs/s1.md"]);
     assert.equal(again.workOrderRef, first.workOrderRef, "a path is normalized before it is hashed");
-    const changed = emit(["--spike", "docs/s1.md", "--auto"]);
+    const changed = await emit(["--spike", "docs/s1.md", "--auto"]);
     assert.notEqual(changed.workOrderRef, first.workOrderRef);
     assert.equal(path.dirname(path.dirname(changed.planPath)), path.dirname(path.dirname(first.planPath)), "one unit key, one current record");
-    const body = refusalOf(run(PULL, [first.executionIdentity], root));
+    const body = refusalOf(await run(PULL, [first.executionIdentity], root));
     assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
-    assert.equal(contextPull(root, changed).status, 0);
-    const other = emit(["--spike", "docs/s2.md"]);
+    assert.equal((await contextPull(root, changed)).status, 0);
+    const other = await emit(["--spike", "docs/s2.md"]);
     assert.notEqual(path.dirname(path.dirname(other.planPath)), path.dirname(path.dirname(first.planPath)), "two spike paths are two units");
-    assert.equal(contextPull(root, other).status, 0);
-    assert.equal(contextPull(root, changed).status, 0, "the other unit supersedes nothing");
-    const plan = emit(["--plan-file", "docs/s1.md"]);
+    assert.equal((await contextPull(root, other)).status, 0);
+    assert.equal((await contextPull(root, changed)).status, 0, "the other unit supersedes nothing");
+    const plan = await emit(["--plan-file", "docs/s1.md"]);
     assert.notEqual(path.dirname(path.dirname(plan.planPath)), path.dirname(path.dirname(first.planPath)), "a plan file and a spike of one path are two units");
-    const text = emit(["--lightweight", "--lightweight-text", "one"]);
-    const textAgain = emit(["--lightweight", "--lightweight-text", " one "]);
+    const text = await emit(["--lightweight", "--lightweight-text", "one"]);
+    const textAgain = await emit(["--lightweight", "--lightweight-text", " one "]);
     assert.equal(textAgain.workOrderRef, text.workOrderRef, "the text is trimmed before it is hashed");
     const keyOf = (unit) => JSON.parse(readFileSync(unit.planPath, "utf8")).workOrder.startup.lightweightKey;
     assert.equal(keyOf(textAgain), keyOf(text), "the same trimmed text gives the same key");
-    assert.notEqual(keyOf(emit(["--lightweight", "--lightweight-text", "two"])), keyOf(text));
+    assert.notEqual(keyOf(await emit(["--lightweight", "--lightweight-text", "two"])), keyOf(text));
   });
 });
 
@@ -814,18 +836,18 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
       ["--spike", "a.md", "--review"], ["--spike", "a.md", "--lightweight-text", "t"], ["--issue", "7", "--lightweight", "--lightweight-text", "t"],
       ["--lightweight"], ["--lightweight", "--lightweight-text", ""], ["--lightweight", "--lightweight-text", "  "], ["--lightweight-text", "t"], ["--spike", ""], ["--plan-file", " "], [],
     ]) {
-      const body = refusalOf(emitStart(root, args));
+      const body = refusalOf(await emitStart(root, args));
       assert.deepEqual({ ok: body.ok, recovery: typeof body.recovery }, { ok: false, recovery: "string" }, args.join(" "));
     }
     for (const [name, args, refusal] of [["an unknown harness", ["--entry", "fresh", "--harness", "claud"], "unsupported_adapter"], ["an unknown entry", ["--entry", "bogus", "--harness", "claude", "--input", "x.json"], "invalid_entry"]]) {
-      const body = refusalOf(run(EMIT_COORDINATOR, [...args, "--repo", "o/r", ...(args.includes("--input") ? [] : ["--issue", "7"]), "--tmp-root", path.join(root, "tmp")], root));
+      const body = refusalOf(await run(EMIT_COORDINATOR, [...args, "--repo", "o/r", ...(args.includes("--input") ? [] : ["--issue", "7"]), "--tmp-root", path.join(root, "tmp")], root));
       assert.deepEqual({ refusal: body.refusal, recovery: typeof body.recovery }, { refusal, recovery: "string" }, name);
     }
     assert.throws(() => assertContextReads("judge", { requiredReads: [{ path: "x.md", before: "nope" }] }, REPO_ROOT), (err) => typeof err.recovery === "string", "invalid_context_reads carries a recovery");
     assert.throws(() => buildDispatchPayload({ role: "coordinator", harness: "codex", prompt: "p", executionIdentity: "bad" }), (err) => err.refusal === "invalid_execution_identity" && typeof err.recovery === "string");
     await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
     assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
-    const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
+    const queue = refusalOf(await run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
     assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");
   });
 });
@@ -833,7 +855,7 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
 test("a fresh coordinator entry emits a context with a target and no handoff, and its hand-back is accepted only with both receipts (A8)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(root, "tmp")], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const unit = JSON.parse(emitted.stdout);
     const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
@@ -841,7 +863,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     assert.match(unit.workOrderRef, /^coordinator:o\/r#42:fresh:[0-9a-f]{12}$/);
     assert.match(unit.dispatchPayload.subagent_type, /(?:^|:)dev-loop$/);
     // The context and the template pull run the exact lines the emitter wrote.
-    const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
+    const context = await run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
     assert.equal(context.status, 0, context.stdout + context.stderr);
     const packet = path.join(root, "packet.json");
     await writeFile(packet, JSON.stringify({ pr: 7, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
@@ -853,7 +875,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     };
     const withoutTemplate = await accept(unit.executionIdentity);
     assert.deepEqual({ code: withoutTemplate.code, refusal: withoutTemplate.result.refusal, recovery: /pull-work-order\.mjs --role coordinator c\d+-[0-9a-f]{8}/.test(withoutTemplate.result.recovery) }, { code: 1, refusal: "template_receipt_missing", recovery: true });
-    const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+    const template = await run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
     assert.equal(template.status, 0, template.stdout + template.stderr);
     assert.match(template.stdout, /## Fresh entry/);
     assert.equal(template.stdout.includes("## Codex bootstrap"), false);
@@ -862,7 +884,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     const unknown = await validateHandback({ argv: ["--packet", packet, "--execution", "c1-deadbeef"], stdout: { write() {} }, stderr: { write() {} }, verifyReceipts: async () => ({ ok: false, reason: "receipt_missing", recovery: "pull the context" }) });
     assert.equal(unknown, 1);
     // A target that names no issue or pull request refuses before any write.
-    const bad = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
+    const bad = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(bad.status, 1);
   });
 });
@@ -870,9 +892,9 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
 test("a coordinator hand-back whose pull request differs from the pull request of its work order is refused (m7)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const unit = JSON.parse(run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", "--tmp-root", path.join(root, "tmp")], root).stdout);
-    assert.equal(contextPull(root, unit).status, 0);
-    assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0);
+    const unit = JSON.parse((await run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", "--tmp-root", path.join(root, "tmp")], root)).stdout);
+    assert.equal((await contextPull(root, unit)).status, 0);
+    assert.equal((await run(PULL, ["--role", "coordinator", unit.executionIdentity], root)).status, 0);
     const accept = async (pr) => {
       const packet = path.join(root, `packet-${pr}.json`);
       await writeFile(packet, JSON.stringify({ pr, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
@@ -890,10 +912,10 @@ test("a coordinator hand-back whose pull request differs from the pull request o
 test("the bound template pull checks the context bytes before it prints the template (m1)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const unit = emitFresh(root);
+    const unit = await emitFresh(root);
     const order = path.join(path.dirname(unit.planPath), `order-${unit.executionIdentity}.md`);
     await writeFile(order, `${await readFile(order, "utf8")}tampered\n`);
-    const pulled = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+    const pulled = await run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
     assert.equal(refusalOf(pulled).refusal, "local_materialization_integrity_failure");
     assert.equal(pulled.stdout.includes("coordinator role template"), false, "nothing of the template is printed");
     assert.equal(existsSync(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity)), false, "no template receipt is written");
@@ -903,9 +925,9 @@ test("the bound template pull checks the context bytes before it prints the temp
 test("a result counts only when it postdates the later of the context receipt and the template receipt (m2)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const unit = emitFresh(root);
-    assert.equal(contextPull(root, unit).status, 0);
-    assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0);
+    const unit = await emitFresh(root);
+    assert.equal((await contextPull(root, unit)).status, 0);
+    assert.equal((await run(PULL, ["--role", "coordinator", unit.executionIdentity], root)).status, 0);
     const result = path.join(root, "result.json");
     await writeFile(result, "{}");
     const query = { ...freshQuery(root, unit), resultPath: result };
@@ -966,23 +988,23 @@ test("the default hand-back check compares the target of the current unit and re
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
     const VALIDATE = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mjs");
-    const emitPr = (...flags) => {
-      const emitted = run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", ...flags, "--tmp-root", path.join(root, "tmp")], root);
+    const emitPr = async (...flags) => {
+      const emitted = await run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", ...flags, "--tmp-root", path.join(root, "tmp")], root);
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
       return JSON.parse(emitted.stdout);
     };
-    const pulled = (unit) => (assert.equal(contextPull(root, unit).status, 0), assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0), unit);
+    const pulled = async (unit) => (assert.equal((await contextPull(root, unit)).status, 0), assert.equal((await run(PULL, ["--role", "coordinator", unit.executionIdentity], root)).status, 0), unit);
     // No injected verifyReceipts: the CLI runs its own default check from the checkout.
     const handback = async (unit, pr) => {
       const packet = path.join(root, `packet-${pr}.json`);
       await writeFile(packet, JSON.stringify({ pr, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
-      const result = run(VALIDATE, ["--packet", packet, "--execution", unit.executionIdentity], root);
+      const result = await run(VALIDATE, ["--packet", packet, "--execution", unit.executionIdentity], root);
       return { code: result.status, refusal: JSON.parse(result.stdout).refusal };
     };
-    const old = pulled(emitPr());
+    const old = await pulled(await emitPr());
     assert.deepEqual(await handback(old, 7), { code: 0, refusal: undefined });
     assert.deepEqual(await handback(old, 8), { code: 1, refusal: "execution_target_mismatch" });
-    const next = pulled(emitPr("--review"));
+    const next = await pulled(await emitPr("--review"));
     assert.notEqual(next.workOrderRef, old.workOrderRef);
     assert.deepEqual(await handback(next, 7), { code: 0, refusal: undefined });
     assert.deepEqual(await handback(old, 7), { code: 1, refusal: "dispatch_reference_mismatch" });
@@ -992,20 +1014,20 @@ test("the default hand-back check compares the target of the current unit and re
 test("a current record that is unreadable, malformed or without a workOrderRef refuses the pull; only a missing record is no record (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const unit = emitFresh(root);
-    assert.equal(contextPull(root, unit).status, 0);
+    const unit = await emitFresh(root);
+    assert.equal((await contextPull(root, unit)).status, 0);
     const current = path.join(path.dirname(path.dirname(unit.planPath)), "current.json");
     assert.equal(JSON.parse(await readFile(current, "utf8")).workOrderRef, unit.workOrderRef);
     for (const body of ["", "{", "{}", "[]", "null", '{"workOrderRef":5}']) {
       await writeFile(current, body);
-      assert.equal(refusalOf(contextPull(root, unit)).refusal, "local_materialization_integrity_failure", JSON.stringify(body));
+      assert.equal(refusalOf(await contextPull(root, unit)).refusal, "local_materialization_integrity_failure", JSON.stringify(body));
     }
     await rm(current);
     await mkdir(current); // EISDIR on read
-    const refused = refusalOf(contextPull(root, unit));
+    const refused = refusalOf(await contextPull(root, unit));
     assert.deepEqual({ refusal: refused.refusal, recovery: /re-emit/.test(refused.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
     await rm(current, { recursive: true });
-    assert.equal(contextPull(root, unit).status, 0, "no record at all (ENOENT) leaves the unit valid");
+    assert.equal((await contextPull(root, unit)).status, 0, "no record at all (ENOENT) leaves the unit valid");
   });
 });
 
