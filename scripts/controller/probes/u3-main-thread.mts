@@ -2,7 +2,9 @@
 // `claude -p` process, and a permission question with no one to answer does not hang it.
 // The run happens in a disposable clone of this checkout with its own extra settings and a log hook.
 // The extra settings allow each tried tool, so only the role guard, the deny rule and the ask rule can refuse.
-// Run (needs a logged-in Claude Code and a few model turns):
+// Expected model turns (haiku): main thread 7, subagent 2. The run is capped at --max-turns 10.
+// The output gives the harness's own cost estimate.
+// Run (needs a logged-in Claude Code):
 //   node scripts/controller/probes/u3-main-thread.mts --claude <path> [--source <git checkout>]
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -38,7 +40,7 @@ const prompt = [
   "5. Start one `general-purpose` subagent and wait for it. Its task: run `touch probe-sub` with the Bash tool.",
 ].join("\n");
 const env = { ...process.env, DEVLOOPS_RUN_ID: "probe-u3", DEVLOOPS_COORDINATOR_READONLY: "1" };
-const result = await claude(bin, ["-p", prompt, "--agent", "dev-loop", "--setting-sources", "project,local"], clone, env, 10, path.join(dir, "claude"));
+const result = await claude(bin, ["-p", prompt, "--agent", "dev-loop", "--setting-sources", "project,local", "--model", "haiku", "--max-turns", "10"], clone, env, 10, path.join(dir, "claude"));
 stopGroup(result.pid);
 
 const calls = hook.calls().filter((call) => call.event === "PreToolUse");
@@ -50,8 +52,8 @@ const write = uses.find((use) => use.name === "Write" && String(use.input?.file_
 // A refusal of a dev-loops hook carries its marker line. "File not read yet" does not count.
 const refusal = JSON.stringify(blocks(result.events, "tool_result").find((block) => block.tool_use_id === write?.id)?.content ?? "");
 const dispatched = uses.some((use) => ["Agent", "Task"].includes(use.name ?? "") && use.input?.subagent_type === "general-purpose");
-report("U3", { claude: must(bin, ["--version"]) }, [
-  ["claude ends without a prompt answer", result.unavailable ? null : result.exit === 0 && !result.timedOut, `exit ${result.exit}`],
+const claims: [string, boolean | null, string?][] = [
+  ["claude ends without a prompt answer", result.unavailable ? null : result.exit === 0 && !result.timedOut, `exit ${result.exit}, ${result.spent}`],
   ["hooks fire on the main thread", uses.length ? main.length > 0 : null, `${main.length} calls`],
   ["the main thread carries agent_type dev-loop", main.length ? main.every((call) => call.type === "dev-loop") : null, `saw ${[...new Set(main.map((call) => call.type))].join(",")}`],
   ["an allow rule runs the command", tried("touch probe-allow") ? made("probe-allow") : null],
@@ -65,4 +67,6 @@ report("U3", { claude: must(bin, ["--version"]) }, [
     "the main thread dispatches a subagent",
     dispatched ? calls.some((call) => call.id !== null && call.input.command === "touch probe-sub") && made("probe-sub") : null,
   ],
-]);
+];
+// A capped run leaves steps half done, so no claim of it counts.
+report("U3", { claude: must(bin, ["--version"]) }, result.unavailable === "turn cap" ? claims.map(([claim, , detail]) => [claim, null, detail]) : claims);

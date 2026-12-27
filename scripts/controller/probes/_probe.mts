@@ -67,7 +67,7 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
 }
 
 export type Block ={ type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown };
-export type Event = { type?: string; subtype?: string; apiKeySource?: string; is_error?: boolean; result?: string; message?: { content?: Block[] | string } };
+export type Event = { type?: string; subtype?: string; apiKeySource?: string; is_error?: boolean; result?: string; num_turns?: number; total_cost_usd?: number; message?: { content?: Block[] | string } };
 
 /** The content blocks of one type in a `stream-json` output, subagent messages included. */
 export function blocks(events: Event[], type: string): Block[] {
@@ -103,15 +103,30 @@ export async function claude(bin: string, args: string[], cwd: string, env: Node
       return [];
     }
   });
-  // A run that the login or the quota stopped attempted nothing that a probe can judge.
-  const last = events.find((event) => event.type === "result");
-  const error = last ? (last.is_error ? (last.result ?? "") : "") : stderr;
-  const unavailable = /usage limit|rate limit|quota|credit balance|overloaded/i.test(error)
-    ? "quota"
-    : /log ?in|authenticat|api key|oauth/i.test(error)
-      ? "login"
-      : null;
-  return { pid, exit, timedOut, events, unavailable };
+  // A run that the login, the quota or the turn cap stopped proves nothing that a probe can judge.
+  const results = events.filter((event) => event.type === "result");
+  const error = results.length ? (results.find((event) => event.is_error)?.result ?? "") : stderr;
+  const unavailable = results.some((event) => event.subtype === "error_max_turns")
+    ? "turn cap"
+    : /usage limit|rate limit|quota|credit balance|overloaded/i.test(error)
+      ? "quota"
+      : /log ?in|authenticat|api key|oauth/i.test(error)
+        ? "login"
+        : null;
+  const cut = timedOut || stderr.includes("Background tasks still running");
+  const spent = `${spend(results)}${cut ? ", work was stopped, so the cost can be higher" : ""}${unavailable ? `, stopped by: ${unavailable}` : ""}`;
+  return { pid, exit, timedOut, events, unavailable, spent };
+}
+
+/**
+ * Turns and cost of one run. `num_turns` counts the main-thread turns of one result, so it is summed.
+ * `total_cost_usd` is the running total of the run, subagents included, so the largest value counts.
+ */
+function spend(results: Event[]): string {
+  const turns = results.map((event) => event.num_turns);
+  const costs = results.map((event) => event.total_cost_usd).filter((cost): cost is number => typeof cost === "number" && cost > 0);
+  const sum = turns.length && turns.every((turn) => typeof turn === "number") ? turns.reduce((total, turn) => total + (turn as number), 0) : "unknown";
+  return `main-thread turns ${sum}, cost (harness estimate) ${costs.length ? `$${Math.max(...costs).toFixed(4)}` : "unknown"}`;
 }
 
 export type Call = { event: string; tool: string; input: Record<string, unknown>; type: string | null; id: string | null; at: number };
