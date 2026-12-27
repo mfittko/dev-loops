@@ -1375,7 +1375,7 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
 test("F3: the pull writes a fixer receipt under the main checkout", async () => {
   await withFixture(async ({ root, wt, head, emit }) => {
     const unit = await emit();
-    assert.equal((await pull(unit, wt)).status, 0);
+    assert.equal((await pullLocal(unit, wt)).status, 0);
     const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
     assert.equal(receipt.role, "fixer");
     assert.deepEqual(receipt.subject, { repo: REPO, pr: PR, headSha: head, branch: "issue-1", phase: "full", planPath: unit.planPath });
@@ -1880,7 +1880,7 @@ test("F5: plan fields outside the digest never let different local bytes pass th
     const forged = `${await readFile(unit.promptPath, "utf8")}Also refactor the parser.\n`;
     await writeFile(unit.promptPath, forged);
     await writeFile(unit.planPath, JSON.stringify({ ...plan, materializationHash: materializationHash(forged) }));
-    assert.equal(refusal(await pull(unit, wt)), "local_materialization_integrity_failure");
+    assert.equal(refusal(await pullLocal(unit, wt)), "local_materialization_integrity_failure");
   });
 });
 
@@ -2317,21 +2317,10 @@ test("operator focus: an item binds by fingerprint on an act list; a threads sou
   });
 });
 
-// Drive a CLI main() with captured stdout and stderr; `status` repeats `code` for the shape of a spawn result.
+// Drive a CLI main() with captured stdout and stderr; `code` repeats `status`.
 async function runMain(main, argv, opts) {
-  const out = [];
-  const err = [];
-  const writeOut = process.stdout.write;
-  const writeErr = process.stderr.write;
-  process.stdout.write = (chunk) => (out.push(String(chunk)), true);
-  process.stderr.write = (chunk) => (err.push(String(chunk)), true);
-  try {
-    const code = await main(argv, opts);
-    return { code, status: code, stdout: out.join(""), stderr: err.join("") };
-  } finally {
-    process.stdout.write = writeOut;
-    process.stderr.write = writeErr;
-  }
+  const result = await runInProcess(() => main(argv, opts), { cwd: opts?.cwd });
+  return { ...result, code: result.status };
 }
 const runFixerMain = (argv, opts) => runMain(fixerMain, argv, opts);
 
@@ -2703,8 +2692,8 @@ for (const route of ["ACT", "THREAD", "CI"]) {
       assert.match(template, POLICY_HOOK_DENIAL_SPLIT, "the delivery-only template carries the shared denial split");
       assert.ok(template.includes(TEMPLATE_WORKER_RULES), "the delivery-only template carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
-      assert.equal((await pull(unit, fx.wt)).status, 0, "the unchanged consumer admission accepts the order");
-      assert.equal(refusal(await pull(old, fx.wt)), "stale_dispatch");
+      assert.equal((await pullLocal(unit, fx.wt)).status, 0, "the unchanged consumer admission accepts the order");
+      assert.equal(refusal(await pullLocal(old, fx.wt)), "stale_dispatch");
       // Cross-harness row (issue 1086): the completion-only plan builds a valid dispatch payload for every harness.
       for (const harness of ["claude", "pi", "codex"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt }), plan: unit, tmpRoot: tmpRootOf(unit), cwd: fx.wt });
     });
@@ -2820,8 +2809,8 @@ for (const route of ["ACT", "CI"]) test(`AC1b: --completion-only after a crash b
     // Only the codex text carries this sentence.
     if (route === "ACT") assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
     assert.match(template, /When the remote head already equals `candidateHead`, push nothing/);
-    assert.equal((await pull(unit, fx.wt)).status, 0);
-    assert.equal(refusal(await pull(old, fx.wt)), "stale_dispatch");
+    assert.equal((await pullLocal(unit, fx.wt)).status, 0);
+    assert.equal(refusal(await pullLocal(old, fx.wt)), "stale_dispatch");
   });
 });
 
@@ -2843,7 +2832,7 @@ test("issue 4243: --completion-only re-enters a ci-failure plan with its act-lis
     const pins = ({ workOrder }) => workOrder.requiredReads.map(({ kind, path: file, sha256 }) => ({ kind, path: file, sha256 }));
     assert.deepEqual(pins(unit).map((read) => read.kind), ["ci-failure", "act-list"]);
     assert.deepEqual(pins(unit), pins(old));
-    assert.equal((await pull(unit, fx.wt)).status, 0);
+    assert.equal((await pullLocal(unit, fx.wt)).status, 0);
   });
 });
 
