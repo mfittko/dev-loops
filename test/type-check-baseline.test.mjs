@@ -121,7 +121,7 @@ function strictFailure(cwd = root) {
   const lines = [...unchecked, ...errors];
   if (lines.length === 0) return "";
   return [
-    `${lines.length} errors in the strict check of .mts files: fix the type annotation that each error names.`,
+    `${lines.length} errors in the strict check of .mts files: ${errors.length > 0 ? "fix the type annotation that each error names" : `change the include and exclude lists of ${STRICT}`}.`,
     `Rerun: ${unchecked.length > 0 ? TEST_RERUN : `${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`}`,
     ...lines,
   ].join("\n");
@@ -161,6 +161,7 @@ test("a .mts file with a type error fails the strict check, and the message name
     runGitFixture(repo, ["add", ...files, ...unchecked, "scripts/removed.mts"]);
     rmSync(path.join(repo, "scripts/removed.mts"));
     const reported = strictFailure(repo).split("\n");
+    assert.match(reported[0], /: change the include and exclude lists of tsconfig\.strict\.json\.$/u);
     assert.equal(reported[1], `Rerun: ${TEST_RERUN}`);
     assert.deepEqual(reported.slice(2).map((line) => line.split(":")[0]).sort(), [...unchecked].sort());
     for (const line of reported.slice(2)) assert.match(line, /include and exclude lists of tsconfig\.strict\.json/u);
