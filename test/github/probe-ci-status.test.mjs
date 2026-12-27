@@ -1343,7 +1343,7 @@ test("watch-commit-ci throws when gh run list does not return a JSON array", asy
           { repo: "owner/repo", commit: "sha-main-7", pollIntervalMs: 10, timeoutMs: 0 },
           fastDeps(env),
         ),
-        /gh run list did not return a JSON array/,
+        /no field workflow_runs/,
       );
     },
     { expectedCommit: "sha-main-7" },

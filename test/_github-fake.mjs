@@ -49,11 +49,8 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
   assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
   comments: {
     pageInfo: { hasNextPage: false, endCursor: null },
-    nodes: comments.map((comment, at) => ({
-      id: `IC_${at}`, author: { login: "viewer" }, authorAssociation: "OWNER", body: "", createdAt: "2026-01-01T00:00:00Z",
-      includesCreatedEdit: false, isMinimized: false, minimizedReason: null, reactionGroups: [], url: "u", viewerDidAuthor: false,
-      ...comment,
-    })),
+    // A comment keeps the fields of the stub, so a case can leave an author or an association out.
+    nodes: comments.map((comment) => ({ reactionGroups: [], ...comment })),
   },
 });
 

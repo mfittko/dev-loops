@@ -354,6 +354,17 @@ test("a write that was never sent throws",async () => {
   await assert.rejects(sendWrite((request) => octokit.request("POST /x", { request })), { code: "GH_REQUEST_UNSTUBBED_IN_TEST" });
 });
 
+test("the signal of a client ends a request that does not answer and a rate-limit wait", async () => {
+  let sent = 0;
+  const hang = (_url, { signal }) => new Promise((_, reject) => { sent += 1; signal.addEventListener("abort", () => reject(signal.reason)); });
+  const stuck = await client({ fetch: hang, signal: AbortSignal.timeout(100) });
+  await assert.rejects(stuck.request("GET /a"), /timed out|aborted/u);
+  assert.equal(sent, 1);
+  const { baseUrl } = await serve(() => SECONDARY);
+  const limited = await client({ baseUrl, signal: AbortSignal.timeout(500) });
+  await assert.rejects(limited.request("GET /a"), { name: "AbortError" });
+});
+
 test("a gh call and an Octokit call of one checkout share the interval", async () => {
   configureGhThrottle({ loadIntervalMs: () => 1000 });
   const bin = path.join(tmp, "mixed");

@@ -48,7 +48,8 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     const title = "Retain planned recovery details";
     const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
     addLocalOrigin(cwd);
-    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z" };
+    // `minimizedReason` and `reactionGroups` are on every comment that the read returns.
+    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", reactionGroups: [] };
     const stranger = { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." };
     const comments = [owner, stranger, {}];
     const gh = await writeGhStub(cwd, [
