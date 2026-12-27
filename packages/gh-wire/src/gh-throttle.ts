@@ -6,8 +6,9 @@
  * do not share pacing. A caller reserves a slot under the lock, releases it, then
  * sleeps until its slot. The limiter never fails open: a lock that cannot be taken
  * in time, an unreadable state file, or a cwd outside a git checkout throws
- * `GH_THROTTLE_UNAVAILABLE`. Only a gh attested as a stub (`DEV_LOOPS_GH_STUB`)
- * is unpaced.
+ * `GH_THROTTLE_UNAVAILABLE`. A gh call attested as a stub (`DEV_LOOPS_GH_STUB`)
+ * is unpaced. An Octokit request skips the slot under that variable only when
+ * `fetch` is stubbed or the host is local.
  */
 
 import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
@@ -50,6 +51,8 @@ export interface TakeGhSlotOptions extends Omit<Partial<SlotOptions>, "root"> {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   execFile?: ExecFile;
+  /** Take the slot also under `DEV_LOOPS_GH_STUB`: the call does not go through `gh`. */
+  ignoreStub?: boolean;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -212,12 +215,12 @@ export async function acquireSlot({
   if (wait > 0) await sleep(wait);
 }
 
-/** No pacing for a gh attested as a stub (`GH_STUB_ATTESTATION_ENV`, set by the writeGhStub helper): a stub sends no traffic. Test mode alone is paced. */
+/** No pacing for a gh attested as a stub (`GH_STUB_ATTESTATION_ENV`, set by the writeGhStub helper): a stub sends no traffic. Test mode alone is paced. The attestation covers no HTTP request (`ignoreStub`). */
 export const isUnpaced = (env?: NodeJS.ProcessEnv): boolean => Boolean(env?.[GH_STUB_ATTESTATION_ENV] || process.env[GH_STUB_ATTESTATION_ENV]);
 
 /** Default slot taker for the real `gh` path: resolves root and interval lazily. */
 export async function takeGhSlot(opts: TakeGhSlotOptions = {}): Promise<void> {
-  if (isUnpaced(opts.env)) return;
+  if (!opts.ignoreStub && isUnpaced(opts.env)) return;
   const root = resolveMainRoot({ ...(opts.execFile && { execFile: opts.execFile }), cwd: opts.cwd });
   const intervalMs = opts.intervalMs ?? await resolveIntervalMs(root);
   await acquireSlot({ ...opts, root, intervalMs });

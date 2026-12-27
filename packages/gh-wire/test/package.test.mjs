@@ -2,12 +2,12 @@
 // prove the packed result installs and runs in an empty project outside this repository.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
-import { ensureWritableNpmCacheEnv } from "../../../test/_helpers.mjs";
+import { ensureWritableNpmCacheEnv, linkGhWireNodeModules } from "../../../test/_helpers.mjs";
 
 const PACKAGE_DIR = path.resolve(import.meta.dirname, "..");
 const BUILD = path.join(PACKAGE_DIR, "build.mjs");
@@ -26,8 +26,7 @@ function copyPackage(name) {
   const dir = path.join(tmp, name);
   mkdirSync(dir);
   for (const entry of ["package.json", "src"]) cpSync(path.join(PACKAGE_DIR, entry), path.join(dir, entry), { recursive: true });
-  // The source uses Node types, which a copy outside the repository resolves only through this link.
-  symlinkSync(path.resolve(PACKAGE_DIR, "../../node_modules"), path.join(dir, "node_modules"));
+  linkGhWireNodeModules(dir);
   return dir;
 }
 
@@ -63,12 +62,28 @@ test("the packed package installs into an empty project, runs under Node and typ
   const project = path.join(tmp, "consumer");
   mkdirSync(project);
   writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
-  ok(run("npm", ["install", "--offline", "--no-audit", "--no-fund", tarball], project, npmEnv));
+  // The dependencies come from the npm cache, or from the registry.
+  ok(run("npm", ["install", "--prefer-offline", "--no-audit", "--no-fund", tarball], project, npmEnv));
   assert.ok(!existsSync(path.join(project, "node_modules", "dev-loops")));
   assert.ok(!existsSync(path.join(project, "node_modules", "@dev-loops", "core")));
 
   const stdout = ok(run("node", ["--input-type=module", "-e", 'import { WRITE_RESULTS } from "@dev-loops/gh-wire"; console.log(JSON.stringify(WRITE_RESULTS));'], project));
   assert.deepEqual(JSON.parse(stdout), RESULTS);
+
+  // One read of the installed client, answered by a server in the same process.
+  const read = `
+    import { createServer } from "node:http";
+    import { createGitHubClient } from "@dev-loops/gh-wire";
+    const server = createServer((_, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"number":7}'));
+    server.listen(0, "127.0.0.1", async () => {
+      const octokit = await createGitHubClient({ baseUrl: "http://127.0.0.1:" + server.address().port });
+      console.log((await octokit.request("GET /a")).data.number);
+      server.closeAllConnections();
+      server.close();
+    });`;
+  ok(run("git", ["init", "--quiet"], project));
+  const env = { PATH: process.env.PATH, GH_TOKEN: "local-token" };
+  assert.equal(ok(run("node", ["--input-type=module", "-e", read], project, env)).trim(), "7");
 
   const typeCheck = (literal) => {
     writeFileSync(path.join(project, "consumer.ts"), `import type { WriteResult } from "@dev-loops/gh-wire";\nexport const result: WriteResult = ${JSON.stringify(literal)};\n`);
