@@ -105,8 +105,8 @@ const DOD_SECTION_PATTERNS = Object.freeze([
   // `$`-anchored alias silently disarms the PR-side DoD read and false-blocks
   // the issue side.
   /^definition of done\b.*$/i,
-  /^done\b.*$/i,
   /^dod\b.*$/i,
+  /^done\b.*$/i,
 ]);
 
 /**
@@ -842,6 +842,7 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   // on nothing — it unions and deep-flattens. Do not "unify" these reads: the
   // two failure directions are both deliberate (issue side = safe direction,
   // PR side = fail-closed gate).
+  // Non-goals is read with sub-headings, unlike AC and DoD.
 
   const acItems = acceptanceSection ? extractChecklistItems(acceptanceSection.bodyLines.join("\n")) : [];
   // Unticked AC checkboxes (`- [ ]`) of the spec-of-record — the
@@ -1380,10 +1381,14 @@ const ACCEPTED_SECTION_PATTERNS = Object.freeze({
   nonGoals: PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns,
 });
 
-// The section of one family: an exact name first, else another accepted form. -1 when none matches.
+// The section of one family: an exact name first, then the decorated first accepted name, then an alias. -1 when none matches.
 function findAcceptedSectionIndex(sections, family) {
-  const exact = findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family]);
-  return exact !== -1 ? exact : findSpecSectionIndex(sections, ACCEPTED_SECTION_PATTERNS[family]);
+  const patterns = ACCEPTED_SECTION_PATTERNS[family];
+  for (const tier of [SPEC_SECTION_NAME_PATTERNS[family], [patterns[0]], patterns]) {
+    const index = findSpecSectionIndex(sections, tier);
+    if (index !== -1) return index;
+  }
+  return -1;
 }
 
 /** True when the Non-goals section holds a line outside fenced code, sub-headings included. Pure. */
@@ -1411,12 +1416,15 @@ export function readSpecSectionBodies(body) {
     nonGoals: findAcceptedSectionIndex(sections, "nonGoals"),
   };
   const selected = new Set(Object.values(indices).filter((index) => index !== -1));
-  const read = (index) =>
-    index === -1 ? null : flattenSectionDeep(sections, index, (i) => selected.has(i));
+  // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
+  const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set(["acceptanceCriteria", "definitionOfDone"]
+    .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
+  const read = (index, skip = selected) =>
+    index === -1 ? null : flattenSectionDeep(sections, index, (i) => skip.has(i));
   return {
     acceptanceCriteria: read(indices.acceptanceCriteria),
     definitionOfDone: read(indices.definitionOfDone),
-    nonGoals: read(indices.nonGoals),
+    nonGoals: read(indices.nonGoals, nonGoalsSkip),
   };
 }
 

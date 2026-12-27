@@ -64,6 +64,27 @@ test("the exact section heading wins over another accepted form", () => {
   assertOneAnswer([...others, headingBody(exact, "###")].join("\n"), "exact after others");
 });
 
+test("a decorated spelled-out name wins over an alias at a better heading level", () => {
+  const body = [
+    "## AC / DoD matrix", "| Criterion | Evidence |", "|---|---|", "| the feature works | a test proves it |",
+    "### Acceptance criteria (v2)", "- [ ] real", "## Non-goals", "- n1",
+  ].join("\n");
+  assert.deepEqual(detectIssueRefinementArtifact({ body }).uncheckedAcItems, ["real"]);
+});
+
+test("a decorated DoD heading wins over a Done heading", () => {
+  const body = "## DoD (v2)\n- [ ] real\n## Done so far\n- [x] progress\n";
+  assert.deepEqual(detectIssueRefinementArtifact({ body }).dodItems, ["real"]);
+});
+
+test("with a valid matrix a Done sub-section stays in the Non-goals text", () => {
+  const body = [
+    "| Criterion | Evidence |", "|---|---|", "| the feature works | a test proves it |",
+    "## Non-goals", "- n1", "### Done elsewhere", "- n2",
+  ].join("\n");
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, ["n1", "n2"]);
+});
+
 test("an empty or fenced-only Non-goals section is missing for the floor and refine verify", () => {
   for (const content of ["", "```\n- x\n```", "### Later"]) {
     const body = `## Out of scope\n${content}\n`;
