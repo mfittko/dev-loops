@@ -562,7 +562,11 @@ test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --js
 
 // The commands that change files, branches or GitHub state outside a single gh write. Each row
 // builds a state that the command changes when the output flags are valid (the control test).
-const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+const gitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+};
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, env: gitEnv, encoding: "utf8" });
 
 async function initRepo(dir) {

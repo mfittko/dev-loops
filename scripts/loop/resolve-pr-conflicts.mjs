@@ -59,7 +59,8 @@ Error output:
 
 ${JQ_OUTPUT_USAGE}
 (--jq/--silent apply to the JSON error output always, and to the success output
-with --json; the default non-JSON success summary is unaffected.)
+with --json; the default non-JSON success summary is unaffected. A malformed --jq
+or --fields is refused with exit 2 before the merge, also without --json.)
 
 Exit codes:
   0  Clean merge (incl. already up to date) or auto-resolved additive CHANGELOG / root lockfile
