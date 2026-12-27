@@ -450,6 +450,16 @@ test("detect-reviewer-loop-state does not treat a requested Copilot review as re
   assert.equal(output.state, "waiting_for_review_request");
 });
 
+test("detect-reviewer-loop-state reports review_requested for two requested human reviewers", async () => {
+  const output = await detectWith({ requested: ["human", "other-human"] });
+  assert.equal(output.snapshot.reviewRequested, true);
+});
+
+test("detect-reviewer-loop-state counts an empty COMMENTED review of the one requested human reviewer", async () => {
+  const output = await detectWith({ requested: ["loop-account"], reviews: [EMPTY_REVIEW] });
+  assert.equal(output.snapshot.submittedReviewPresent, true);
+});
+
 test("detect-reviewer-loop-state keeps a PR with only non-human reviews on the Copilot loop", async () => {
   const { snapshot } = await detectWith({ reviews: NON_HUMAN_REVIEWS });
   const reviewerState = interpretReviewerLoopState(snapshot).state;
