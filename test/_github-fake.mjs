@@ -18,12 +18,13 @@ export const FAKE_GITHUB_ENV = { GH_TOKEN: "fake-token", DEV_LOOPS_GH_STUB: "1" 
  * value, or a function of `(url, requestBody)`; a `Response` is returned as it is. An unknown route is a
  * 422, which the client does not repeat.
  */
-export function fakeGitHubFetch(routes) {
+export function fakeGitHubFetch(source) {
   const requests = [];
   const fetch = async (address, { method, body } = {}) => {
     const url = new URL(address);
     requests.push(`${method} ${url.pathname}${url.search}`);
     const key = `${method} ${url.pathname}`;
+    const routes = typeof source === "function" ? source() : source;
     const route = Object.hasOwn(routes, key) ? routes[key] : githubAnswer({ message: `fake GitHub: no route ${key}` }, 422);
     const answer = typeof route === "function" ? route(url, body ? JSON.parse(body) : undefined) : route;
     // Octokit pagination reads the address of the answer.
@@ -34,6 +35,75 @@ export function fakeGitHubFetch(routes) {
 
 export const githubAnswer = (body, status = 200, type = "application/json") =>
   new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": type } });
+
+// --- CI and issue reads ------------------------------------------------------
+
+const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
+
+/**
+ * Every gh-wire client of this process answers from `routes` until `restore`: no login, no pacing and no
+ * request leaves the process. `routes` as for `fakeGitHubFetch`, or a function that returns them.
+ */
+export function installFakeGitHub(routes) {
+  const real = globalThis.fetch;
+  const { fetch, requests } = fakeGitHubFetch(routes);
+  fetch[FAKE_FETCH] = true;
+  globalThis.fetch = fetch;
+  return { requests, restore: () => { globalThis.fetch = real; } };
+}
+
+// An issue in the shape of `gh issue view --json`, with a value for every field.
+const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => ({
+  author: { login: "viewer" }, body: "", closed: false, closedAt: null, createdAt: "2026-01-01T00:00:00Z", id: `I_${issue.number}`,
+  milestone: null, state: "OPEN", title: "", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/o/r/issues/${issue.number}`,
+  ...issue,
+  labels: { nodes: labels.map((label) => ({ id: `L_${label.name}`, description: "", color: "000000", ...label })) },
+  assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
+  comments: {
+    pageInfo: { hasNextPage: false, endCursor: null },
+    nodes: comments.map((comment, at) => ({
+      id: `IC_${at}`, author: { login: "viewer" }, authorAssociation: "OWNER", body: "", createdAt: "2026-01-01T00:00:00Z",
+      includesCreatedEdit: false, isMinimized: false, minimizedReason: null, reactionGroups: [], url: "u", viewerDidAuthor: false,
+      ...comment,
+    })),
+  },
+});
+
+const pageOf = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+
+/**
+ * The routes of the CI and issue reads of one repository, from plain data. `pr` is `{ number, headRefOid }`
+ * with `rollup` as its check names. `checkRuns`, `statuses`, `suites` and `runs` belong to every commit,
+ * or are a function of the commit. A missing list is empty. `issues` are shaped as `gh issue view --json`.
+ */
+export function githubReadRoutes({ repo, pr, rollup = [], checkRuns = [], statuses = [], suites = [], runs = [], issues = [], commits = [] }) {
+  const graphql = (_url, { query, variables }) => {
+    if (query.includes("statusCheckRollup")) {
+      if (variables.pr !== pr?.number) return githubAnswer({ errors: [{ message: `fake GitHub: no pull request ${variables.pr}` }] });
+      const contexts = pageOf(rollup.map((name) => ({ __typename: "CheckRun", name })));
+      return { data: { repository: { pullRequest: { headRefOid: pr.headRefOid, commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] } } } } };
+    }
+    if (query.includes("issueOrPullRequest(")) {
+      const issue = issues.find((entry) => entry.number === variables.number);
+      return issue
+        ? { data: { repository: { issue: issueNode(issue) } } }
+        : { data: { repository: { issue: null } }, errors: [{ message: `Could not resolve to an issue or pull request with the number of ${variables.number}.` }] };
+    }
+    const nodes = pageOf(issues.map(issueNode));
+    return query.includes("search(") ? { data: { search: nodes } } : { data: { repository: { issues: nodes } } };
+  };
+  const routes = { "POST /graphql": graphql };
+  if (pr) routes[`GET /repos/${repo}/pulls/${pr.number}`] = { head: { sha: pr.headRefOid } };
+  for (const sha of new Set([...commits, ...(pr ? [pr.headRefOid] : [])])) {
+    const commit = `GET /repos/${repo}/commits/${sha}`;
+    const rows = (list) => (typeof list === "function" ? list(sha) : list);
+    routes[`${commit}/check-runs`] = () => ({ check_runs: rows(checkRuns) });
+    routes[`${commit}/status`] = () => ({ statuses: rows(statuses) });
+    routes[`${commit}/check-suites`] = () => ({ check_suites: rows(suites) });
+  }
+  routes[`GET /repos/${repo}/actions/runs`] = (url) => ({ workflow_runs: typeof runs === "function" ? runs(url.searchParams.get("head_sha")) : runs });
+  return routes;
+}
 
 // --- state -----------------------------------------------------------------
 

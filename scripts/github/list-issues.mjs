@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { listIssues as coreListIssues } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
@@ -9,7 +9,7 @@ import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, mat
 const STATES = new Set(["open", "closed", "all"]);
 
 const USAGE = `Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>]
-List/filter repository issues. Thin wrapper over \`gh issue list\` — use this instead
+List/filter repository issues, as \`gh issue list\` does — use this instead
 of an agent-level raw \`gh issue list\` so the loop's internal-tooling record stays
 clean (#993). The queue tool lists the project board, not arbitrary issue queries;
 this fills that gap (siblings: comment-issue.mjs, fetch-ci-logs.mjs).
@@ -17,7 +17,7 @@ Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
 Optional:
   --state <open|closed|all>     Issue state filter (default open)
-  --label <l>                   Filter by label (repeatable; AND-combined by gh)
+  --label <l>                   Filter by label (repeatable; AND-combined)
   --limit <n>                   Return at most <n> issues (default 30)
 Output (stdout, JSON):
   { "ok": true, "issues": [{ "number": 17, "title": "...", "state": "open", "labels": ["bug"] }, ...] }
@@ -27,7 +27,7 @@ ${JQ_OUTPUT_USAGE}
 --jq path matching no field in the output exits 2 listing the real paths.
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -109,8 +109,8 @@ export function parseListIssuesCliArgs(argv) {
   return options;
 }
 
-export async function listIssues(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
-  return coreListIssues(options, { env, ghCommand, run });
+export async function listIssues(options, runtime = {}) {
+  return coreListIssues(options, runtime);
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {

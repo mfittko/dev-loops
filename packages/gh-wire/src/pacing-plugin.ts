@@ -19,6 +19,8 @@ export interface PacingOptions {
   sleep?: (ms: number) => Promise<unknown>;
   /** `fetch` is a stub, so no request reaches a network. */
   stubbed?: boolean;
+  /** `globalThis.fetch` is a marked test fake. */
+  fake?: boolean;
 }
 
 const SLOW_ATTEMPT_MS = 10_000;
@@ -51,7 +53,7 @@ function usedUp(headers: Record<string, string>) {
 }
 
 export function pacing(octokit: Octokit, options: OctokitOptions): void {
-  const { env, cwd, stubbed = false } = options.pacing as PacingOptions;
+  const { env, cwd, stubbed = false, fake = false } = options.pacing as PacingOptions;
 
   // Registration order is nesting order: the log is innermost, inside the slot.
   octokit.hook.wrap("request", async (request, sent: any) => {
@@ -95,6 +97,7 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
   });
   octokit.hook.before("request", async (sent) => {
     const url = new URL(sent.url, sent.baseUrl);
+    if (fake) return;
     assertGithubRequestStubbedInTestMode(url, stubbed);
     // A gh stub attests no HTTP traffic: it skips the slot only for a request that reaches no network.
     await takeGhSlot({ env, cwd, ignoreStub: !(stubbed || isLocalHost(url)) });

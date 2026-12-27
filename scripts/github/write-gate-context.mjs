@@ -3942,7 +3942,7 @@ export async function resolvePrSpecContext(options, { run = runChild, env = proc
     for (const { repo, number, label } of targets) {
       let issue;
       try {
-        ({ issue } = await viewIssue({ repo, issue: number, fields: "body" }, { env, ghCommand, run }));
+        ({ issue } = await viewIssue({ repo, issue: number, fields: "body" }, { env }));
       } catch (error) {
         throw new Error(
           `gate-context spec resolution failed: PR #${options.pr} closes issue ${label} but its body could not be read (${error?.message ?? error}). Refusing to write a bundle whose briefing prefix would omit the acceptance criteria it claims to carry. Pass --issue-body/--acceptance-criteria explicitly to build without GitHub access.`,

@@ -794,8 +794,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // The operator's second-model request on the issue carries to its new PR (ADR 4177).
   if (issue !== null) {
     try {
-      const boundedRun = (command, args, env, stdin) => (runtime.runChild ?? _runChild)(command, args, env, stdin, { timeoutMs: ISSUE_LABEL_READ_TIMEOUT_MS });
-      const { issue: view } = await viewIssue({ repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN), issue, fields: "labels" }, { env: runtime.env, ghCommand: runtime.ghCommand, run: boundedRun });
+      const { issue: view } = await viewIssue({ repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN), issue, fields: "labels" }, { env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
       if (view.labels.some((label) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
     } catch (error) {
       warnings.push(`could not read the labels of issue ${issue} (${error.message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);

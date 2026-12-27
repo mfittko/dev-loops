@@ -76,7 +76,7 @@ No-checks rule (grace, race-safe):
   before settling success (ciStatus "none"): a genuinely check-less repo still
   settles instead of hanging, while a late first check is awaited. If the PR's
   statusCheckRollup lists EXPECTED checks while the APIs still report zero, that
-  is pending (checks expected, not yet reported), never none. A gh-api / parse
+  is pending (checks expected, not yet reported), never none. A failed or unusable read
   failure is never treated as empty — it forces pending so the watch keeps
   polling, and a persistent error settles as "timeout", never fabricated green.
   Exception: when the GraphQL head read is rate limited, the head is read over
@@ -221,8 +221,7 @@ async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
  * Provider-agnostic: covers GitHub Actions, CircleCI, and any external
  * commit-status / check-run reported against the commit.
  *
- * `fetchError` is true when a `gh api` call failed (non-zero exit) or returned
- * an unparseable / malformed payload. The caller MUST NOT treat a fetchError as
+ * `fetchError` is true when a read failed or returned an unusable payload. The caller MUST NOT treat a fetchError as
  * a genuine empty (no-checks) state — a transient API error would otherwise
  * fabricate green. On fetchError, ciStatus is forced to "pending" so the watch
  * keeps polling (and a persistent error settles as "timeout", never success).

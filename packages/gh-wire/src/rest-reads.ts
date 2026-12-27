@@ -69,7 +69,7 @@ const STATE_TERM = /(?:^|\s)"?(?:is:(?:closed|open|merged)|state:)/u;
  * The terms of a caller in one group, as `gh` sends them, so an `OR` stays inside the repository and the
  * type. A parenthesis or a quote without its partner would leave the group, so it is refused.
  */
-function grouped(terms: string): string {
+export function grouped(terms: string): string {
   const bare = terms.replace(/\\./gu, "").replace(/"[^"]*"/gu, "");
   let depth = 0;
   for (const char of bare) {
@@ -97,21 +97,29 @@ export async function listPullRequests(
         state === "open" && STATE_TERM.test(search) ? "" : SEARCH_STATES[state], "type:pr",
       ].filter(Boolean).join(" "),
     };
+  const nodes = await allNodes(async (after, remaining) => {
+    const data: any = await client.graphql(query, { ...variables, first: Math.min(100, remaining), after });
+    return search === undefined ? data?.repository?.pullRequests : data?.search;
+  }, "pull requests", limit);
+  return nodes.map((node) => mapPr(node, fields));
+}
+
+/** The nodes of all pages of a GraphQL connection, at most `limit`. `noun` names them in the cursor refusal. */
+export async function allNodes(read: (after: string | null, remaining: number) => Promise<any>, noun: string, limit = Infinity): Promise<any[]> {
   const nodes: any[] = [];
   for (let after: string | null = null; ;) {
-    const data: any = await client.graphql(query, { ...variables, first: Math.min(100, limit - nodes.length), after });
-    const connection = search === undefined ? data?.repository?.pullRequests : data?.search;
+    const connection: any = await read(after, limit - nodes.length);
     nodes.push(...needList(connection, "nodes"));
     if (nodes.length >= limit || !connection.pageInfo?.hasNextPage) break;
     const next: unknown = connection.pageInfo.endCursor;
-    if (typeof next !== "string" || !next || next === after) throw new Error("GitHub announced another page of pull requests without a new cursor. Run the command again.");
+    if (typeof next !== "string" || !next || next === after) throw new Error(`GitHub announced another page of ${noun} without a new cursor. Run the command again.`);
     after = next;
   }
-  return nodes.slice(0, limit).map((node) => mapPr(node, fields));
+  return nodes.slice(0, limit);
 }
 
 /** The rows under `key` of all pages of a REST list, until a short page or `limit` rows. */
-async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity): Promise<any[]> {
+export async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity): Promise<any[]> {
   const rows: any[] = [];
   for (let page = 1; rows.length < limit; page += 1) {
     const answer = await get(client, route, { ...params, per_page: 100, page });

@@ -112,7 +112,7 @@ async function markLinkedIssues({ repo, pr, spikePath, hold, record, env, run })
   for (const issue of issues) {
     let entry = { issue, set: true, note: line };
     try {
-      const { body = "" } = (await viewIssue({ repo, issue, fields: "body" }, { env, run })).issue;
+      const { body = "" } = (await viewIssue({ repo, issue, fields: "body" }, { env })).issue;
       if (!designSpikeFiles(body).includes(spikePath)) {
         const next = `${body.trimEnd()}\n\n${line}\n`;
         if (designSpikeFiles(next).includes(spikePath)) {
