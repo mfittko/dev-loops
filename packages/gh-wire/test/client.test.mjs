@@ -426,6 +426,22 @@ test("a gh that is missing or does not answer has its own message", async () => 
   await assert.rejects(createGitHubClient({ env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` } }), /did not answer within 10 s/u);
 }, 30_000);
 
+test("a redirect on the same origin is followed, and a write is not turned into a read", async () => {
+  const { requests, baseUrl } = await serve((request) => (request.url === "/new" ? { body: { ok: 1 } } : { status: 301, headers: { location: "/new" } }));
+  const octokit = await client({ baseUrl });
+  assert.deepEqual((await octokit.request("GET /old")).data, { ok: 1 });
+  await assert.rejects(sendWrite((request) => octokit.request("POST /old", { request })), { code: "GH_API_ERROR" });
+  assert.deepEqual(requests.map(({ method, url }) => `${method} ${url}`), ["GET /old", "GET /new", "POST /old"]);
+});
+
+test("a read that timed out is not repeated", async () => {
+  let sent = 0;
+  const late = async () => { sent += 1; throw new DOMException("The operation timed out.", "TimeoutError"); };
+  const octokit = await client({ fetch: late });
+  await assert.rejects(octokit.request(PULL, pull), /timed out/u);
+  assert.equal(sent, 1);
+});
+
 test("www.github.com and api.github.com in GH_HOST mean github.com", async () => {
   for (const host of ["www.github.com", "api.github.com"]) {
     const urls = [];
@@ -436,9 +452,11 @@ test("www.github.com and api.github.com in GH_HOST mean github.com", async () =>
 });
 
 test("GH_HOST sends REST and GraphQL to that host with its enterprise token", async () => {
-  const { requests, baseUrl } = await serve(() => ({ body: { data: {} } }));
+  let away;
+  const { requests, baseUrl } = await serve((request) => (request.url === "/api/v3/moved" ? { status: 302, headers: { location: away } } : { body: { data: {} } }));
   const urls = [];
   const other = await serve(() => ({ body: {} }));
+  away = `${other.baseUrl}/a`;
   // Only the GHES host is rewritten, so a request to another origin would reach its server.
   const local = (url, options) => {
     if (new URL(url).host !== "github.example.com") return fetch(url, options);
@@ -448,7 +466,10 @@ test("GH_HOST sends REST and GraphQL to that host with its enterprise token", as
   env = { ...env, GH_HOST: "github.example.com", GH_ENTERPRISE_TOKEN: "enterprise-token" };
   const octokit = await client({ fetch: local });
   await assert.rejects(octokit.request(`GET ${other.baseUrl}/a`), (error) => error.message.includes(new URL(other.baseUrl).host) && /GH_HOST/u.test(error.recovery));
+  await assert.rejects(octokit.request("GET /moved"), (error) => error.message.includes(new URL(other.baseUrl).host) && /GH_HOST/u.test(error.recovery));
   assert.equal(other.requests.length, 0);
+  urls.length = 0;
+  requests.length = 0;
   await octokit.request(PULL, pull);
   await octokit.graphql("query{ x }");
   assert.deepEqual(urls, ["https://github.example.com/api/v3/repos/o/r/pulls/7", "https://github.example.com/api/graphql"]);

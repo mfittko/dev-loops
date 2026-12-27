@@ -11,17 +11,28 @@ export function need(answer: any, key: string): any {
   return answer[key];
 }
 
-const ACTOR = "{__typename login ... on User{id name}}";
+/** `answer[key]`, which must be a list. */
+export function needList(answer: any, key: string): any[] {
+  const value = need(answer, key);
+  if (!Array.isArray(value)) throw new Error(`The field ${key} of the answer of GitHub is not a list.`);
+  return value;
+}
 
+const ACTOR = "{login ... on User{id name}}";
+
+// As `gh` does: an actor that is no user, also a deleted one (null), prints as a bot.
 const actor = (value: any) => {
-  if (value === null) return null;
-  const login = need(value, "login");
-  return need(value, "__typename") === "Bot"
-    ? { is_bot: true, login: `app/${login}` }
-    : { id: value.id, is_bot: false, login, name: value.name ?? "" };
+  const login = value === null ? "" : need(value, "login");
+  return value?.id
+    ? { id: value.id, is_bot: false, login, name: value.name ?? "" }
+    : { is_bot: true, login: `app/${login}` };
 };
 
-const connection = (value: any): any[] => need(value, "nodes");
+// As `gh` does: an organization has no name here, an empty name is left out, and a deleted owner is an empty login.
+const owner = (value: any) =>
+  value === null ? { login: "" } : { id: value.id, ...(value.name && { name: value.name }), login: need(value, "login") };
+
+const connection = (value: any): any[] => needList(value, "nodes");
 
 // `gh` prints an empty text where GraphQL answers null.
 const withText = (key: string) => (row: any) => ({ ...row, [key]: row[key] ?? "" });
@@ -41,7 +52,7 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
   ),
   reviewDecision: { map: (value) => value ?? "" },
   author: { select: `author${ACTOR}`, map: actor },
-  mergedBy: { select: `mergedBy${ACTOR}`, map: actor },
+  mergedBy: { select: `mergedBy${ACTOR}`, map: (value) => value && actor(value) },
   assignees: { select: "assignees(first:100){nodes{id login name databaseId}}", map: (value) => connection(value).map(withText("name")) },
   labels: { select: "labels(first:100){nodes{id name description color}}", map: (value) => connection(value).map(withText("description")) },
   closingIssuesReferences: {
@@ -49,7 +60,7 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
     map: connection,
   },
   headRepository: { select: "headRepository{id name nameWithOwner}" },
-  headRepositoryOwner: { select: "headRepositoryOwner{login ... on User{id name} ... on Organization{id name}}" },
+  headRepositoryOwner: { select: "headRepositoryOwner{id login ... on User{name}}", map: owner },
   mergeCommit: { select: "mergeCommit{oid}" },
   potentialMergeCommit: { select: "potentialMergeCommit{oid}" },
   milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },

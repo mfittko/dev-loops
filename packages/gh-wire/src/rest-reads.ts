@@ -4,7 +4,7 @@
  */
 
 import type { GitHubClient } from "./client.ts";
-import { mapPr, need, prSelection } from "./pr-fields.ts";
+import { mapPr, need, needList, prSelection } from "./pr-fields.ts";
 
 export interface RepoTarget { owner: string; repo: string }
 export interface PageTarget extends RepoTarget { page: number; perPage: number }
@@ -62,6 +62,23 @@ export interface PullRequestFilter {
 
 const PR_STATES = { open: ["OPEN"], closed: ["CLOSED", "MERGED"], merged: ["MERGED"], all: ["OPEN", "CLOSED", "MERGED"] };
 const SEARCH_STATES = { open: "state:open", closed: "state:closed", merged: "is:merged", all: "" };
+// A search with one of these terms chooses the state itself, so `gh` adds no `state:open`.
+const STATE_TERM = /(?:^|\s)"?(?:is:(?:closed|open|merged)|state:)/u;
+
+/**
+ * The terms of a caller in one group, as `gh` sends them, so an `OR` stays inside the repository and the
+ * type. A parenthesis or a quote without its partner would leave the group, so it is refused.
+ */
+function grouped(terms: string): string {
+  const bare = terms.replace(/\\./gu, "").replace(/"[^"]*"/gu, "");
+  let depth = 0;
+  for (const char of bare) {
+    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    if (depth < 0) break;
+  }
+  if (depth !== 0 || bare.includes('"')) throw new Error("A parenthesis or a double quote of the search has no partner. Add it, or remove the single one.");
+  return `( ${terms} )`;
+}
 
 /** At most `limit` pull requests with the named fields. A `search` uses the search of GitHub, as `gh pr list` does. */
 export async function listPullRequests(
@@ -71,19 +88,37 @@ export async function listPullRequests(
   const selection = `pageInfo{hasNextPage endCursor} nodes{${prSelection(fields)}}`;
   const query = search === undefined
     ? `query($owner:String!,$name:String!,$first:Int!,$after:String,$states:[PullRequestState!],$head:String,$base:String){repository(owner:$owner,name:$name){pullRequests(first:$first,after:$after,states:$states,headRefName:$head,baseRefName:$base,orderBy:{field:CREATED_AT,direction:DESC}){${selection}}}}`
-    : `query($q:String!,$first:Int!,$after:String){search(type:ISSUE,query:$q,first:$first,after:$after){${selection.replace("nodes{", "nodes{... on PullRequest{")}}}}`;
+    : `query($q:String!,$first:Int!,$after:String){search(type:ISSUE_ADVANCED,query:$q,first:$first,after:$after){${selection.replace("nodes{", "nodes{... on PullRequest{")}}}}`;
   const variables = search === undefined
     ? { owner, name: repo, states: PR_STATES[state], head: head ?? null, base: base ?? null }
-    : { q: [`repo:${owner}/${repo}`, "is:pr", SEARCH_STATES[state], head && `head:${head}`, base && `base:${base}`, search].filter(Boolean).join(" ") };
+    : {
+      q: [
+        grouped(search), `repo:${owner}/${repo}`, base && `base:${base}`, head && `head:${head}`,
+        state === "open" && STATE_TERM.test(search) ? "" : SEARCH_STATES[state], "type:pr",
+      ].filter(Boolean).join(" "),
+    };
   const nodes: any[] = [];
-  for (let after: string | null = null; nodes.length < limit;) {
+  for (let after: string | null = null; ;) {
     const data: any = await client.graphql(query, { ...variables, first: Math.min(100, limit - nodes.length), after });
     const connection = search === undefined ? data?.repository?.pullRequests : data?.search;
-    nodes.push(...need(connection, "nodes"));
-    if (!connection.pageInfo?.hasNextPage) break;
-    after = connection.pageInfo.endCursor;
+    nodes.push(...needList(connection, "nodes"));
+    if (nodes.length >= limit || !connection.pageInfo?.hasNextPage) break;
+    const next: unknown = connection.pageInfo.endCursor;
+    if (typeof next !== "string" || !next || next === after) throw new Error("GitHub announced another page of pull requests without a new cursor. Run the command again.");
+    after = next;
   }
   return nodes.slice(0, limit).map((node) => mapPr(node, fields));
+}
+
+/** The rows under `key` of all pages of a REST list, until a short page or `limit` rows. */
+async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity): Promise<any[]> {
+  const rows: any[] = [];
+  for (let page = 1; rows.length < limit; page += 1) {
+    const batch = needList(await get(client, route, { ...params, per_page: 100, page }), key);
+    rows.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return rows.slice(0, limit);
 }
 
 const NO_TIME = "0001-01-01T00:00:00Z";
@@ -92,21 +127,19 @@ const NO_TIME = "0001-01-01T00:00:00Z";
 export async function searchIssues(client: GitHubClient, { owner, repo, terms, limit }: RepoTarget & { terms: string[]; limit: number }): Promise<object[]> {
   // As `gh` does: a term with a space is quoted, after the colon of a qualifier.
   const quoted = terms.map((term) => (/\s/u.test(term) ? term.replace(/^([\w.-]+:)?(.*)$/u, (_, key = "", value) => `${key}"${value}"`) : term));
-  const q = [...quoted, `repo:${owner}/${repo}`, "type:issue"].join(" ");
-  const rows: any[] = [];
-  for (let page = 1; rows.length < limit; page += 1) {
-    const batch = need(await get(client, "GET /search/issues", { q, per_page: 100, page }), "items");
-    rows.push(...batch);
-    if (batch.length < 100) break;
-  }
-  return rows.slice(0, limit).map((row) => {
+  const q = [grouped(quoted.join(" ")), `repo:${owner}/${repo}`, "type:issue"].join(" ");
+  // Octokit keeps a `+` of a `q` parameter as it is, and GitHub reads it as a space, so `q` goes in the route.
+  const rows = await allRows(client, `GET /search/issues?q=${encodeURIComponent(q)}`, { advanced_search: true }, "items", limit);
+  return rows.map((row) => {
+    // `gh` calls an author a bot only when it has no id.
     const user = need(row, "user");
-    const bot = user?.type === "Bot";
+    const id = user?.node_id ?? "";
+    const login = user?.login ?? "";
     return {
-      author: { id: user?.node_id, is_bot: bot, login: bot ? `app/${user.login.replace(/\[bot\]$/u, "")}` : user?.login, type: user?.type, url: user?.html_url },
+      author: { id, is_bot: !id, login: id ? login : `app/${login}`, type: user?.type ?? "", url: user?.html_url ?? "" },
       closedAt: need(row, "closed_at") ?? NO_TIME,
       createdAt: need(row, "created_at"),
-      labels: need(row, "labels").map((label: any) => ({ color: label.color, description: label.description ?? "", id: label.node_id, name: label.name })),
+      labels: needList(row, "labels").map((label: any) => ({ color: label.color, description: label.description ?? "", id: label.node_id, name: label.name })),
       number: need(row, "number"),
       state: need(row, "state"),
       title: need(row, "title"),
@@ -117,8 +150,19 @@ export async function searchIssues(client: GitHubClient, { owner, repo, terms, l
 }
 
 /** The workflows of the repository. A run answer holds no workflow name. */
-async function listWorkflows(client: GitHubClient, { owner, repo }: RepoTarget): Promise<any[]> {
-  return client.paginate("GET /repos/{owner}/{repo}/actions/workflows", { owner, repo, per_page: 100 }) as Promise<any[]>;
+const listWorkflows = (client: GitHubClient, { owner, repo }: RepoTarget) =>
+  allRows(client, "GET /repos/{owner}/{repo}/actions/workflows", { owner, repo }, "workflows");
+
+// A file name or an id names one workflow. A name matches the active workflows, as `gh run list` does.
+function workflowRef(workflows: any[], workflow: string): number | string {
+  if (/^\d+$|\.ya?ml$/iu.test(workflow)) return workflow;
+  const matches = workflows.filter((entry) => entry.state === "active" && entry.name.toLowerCase() === workflow.toLowerCase());
+  if (matches.length === 0) throw new Error(`Could not find any workflows named ${workflow}`);
+  if (matches.length > 1) {
+    const files = matches.map((entry) => entry.path.split("/").at(-1)).join(" ");
+    throw new Error(`More than one workflow is named ${workflow}: ${files}. Name one of these files in place of the name.`);
+  }
+  return matches[0].id;
 }
 
 const runFields = (run: any, workflows: any[]) => ({
@@ -128,9 +172,9 @@ const runFields = (run: any, workflows: any[]) => ({
   databaseId: need(run, "id"),
   displayTitle: need(run, "display_title"),
   event: need(run, "event"),
-  headBranch: need(run, "head_branch"),
+  headBranch: need(run, "head_branch") ?? "",
   headSha: need(run, "head_sha"),
-  name: need(run, "name"),
+  name: need(run, "name") ?? "",
   status: need(run, "status"),
   updatedAt: need(run, "updated_at"),
   url: need(run, "html_url"),
@@ -146,18 +190,11 @@ export async function listWorkflowRuns(
   let route = "GET /repos/{owner}/{repo}/actions/runs";
   let workflowId: number | string | undefined;
   if (workflow !== undefined) {
-    workflowId = /^\d+$|\.ya?ml$/iu.test(workflow) ? workflow : workflows.find((entry) => entry.name.toLowerCase() === workflow.toLowerCase())?.id;
-    if (workflowId === undefined) throw new Error(`Could not find any workflows named ${workflow}`);
+    workflowId = workflowRef(workflows, workflow);
     route = "GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs";
   }
-  const rows: any[] = [];
-  for (let page = 1; rows.length < limit; page += 1) {
-    const params = { owner, repo, workflow_id: workflowId, branch, head_sha: commit, per_page: 100, page };
-    const batch = need(await get(client, route, params), "workflow_runs");
-    rows.push(...batch);
-    if (batch.length < 100) break;
-  }
-  return rows.slice(0, limit).map((run) => runFields(run, workflows));
+  const rows = await allRows(client, route, { owner, repo, workflow_id: workflowId, branch, head_sha: commit }, "workflow_runs", limit);
+  return rows.map((run) => runFields(run, workflows));
 }
 
 const jobFields = (job: any) => ({
@@ -167,7 +204,8 @@ const jobFields = (job: any) => ({
   name: need(job, "name"),
   startedAt: need(job, "started_at") ?? NO_TIME,
   status: need(job, "status"),
-  steps: need(job, "steps").map((step: any) => ({
+  // `gh` prints a job without steps (null) as an empty list.
+  steps: (need(job, "steps") === null ? [] : needList(job, "steps")).map((step: any) => ({
     completedAt: step.completed_at ?? NO_TIME,
     conclusion: step.conclusion ?? "",
     name: step.name,
@@ -183,7 +221,7 @@ export async function getWorkflowRun(client: GitHubClient, { owner, repo, runId 
   const run = await get(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}", { owner, repo, run_id: runId });
   const [workflows, jobs] = await Promise.all([
     listWorkflows(client, { owner, repo }),
-    client.paginate("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", { owner, repo, run_id: runId, per_page: 100 }) as Promise<any[]>,
+    allRows(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", { owner, repo, run_id: runId }, "jobs"),
   ]);
   return { ...runFields(run, workflows), jobs: jobs.map(jobFields), startedAt: need(run, "run_started_at") };
 }

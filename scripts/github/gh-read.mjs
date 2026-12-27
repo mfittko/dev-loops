@@ -44,8 +44,8 @@ const dropTokens = (data) => JSON.parse(JSON.stringify(data, (key, value) => (ke
 const OPS = Object.freeze({
   "pr-list": { flags: { state: oneOf("open", "closed", "merged", "all"), search: text, head: ref, base: ref, json: fieldList },
     rows: (c, t, o, limit) => listPullRequests(c, { ...t, state: o.state, search: o.search, head: o.head, base: o.base, fields: (o.json ?? PR_FIELDS).split(","), limit }) },
-  // --name-only reads the file list, which has no size limit.
-  "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"],
+  // --name-only reads the file list, which GitHub ends at 3000 files; the full diff has lower limits.
+  "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"], cutAt: 3000,
     one: async (c, t, o) => (o["name-only"]
       ? (await allPages((page) => listPullRequestFiles(c, { ...t, ...page, pr: Number(o.pr) }))).map((file) => file.filename)
       : { diff: await getPullRequestDiff(c, { ...t, pr: Number(o.pr) }) }) },
@@ -77,7 +77,7 @@ GET-only generic GitHub reads. Writes go through their own wrappers.
 Ops:
   pr-list [--state <open|closed|merged|all>] [--search <q>] [--head <branch>] [--base <branch>] [--json <fields>]
                                           (the refusal of an unknown field lists the available fields)
-  pr-diff --pr <n> [--name-only]          (prefer --name-only for review scoping; a full diff can be large)
+  pr-diff --pr <n> [--name-only]          (prefer --name-only for review scoping; a full diff can be large; GitHub lists at most 3000 files, and truncated is then true)
   pr-commits --pr <n>                     (GitHub returns at most 250 commits; truncated false does not prove a longer list is complete)
   comments --issue <n>                    (issue or PR number; rows carry the numeric comment id)
   comment --comment-id <n>
@@ -85,7 +85,7 @@ Ops:
   runs [--branch <b>] [--workflow <name|file>] [--commit <sha>]  (pass the full 40-character SHA; an abbreviated SHA matches no run)
   run --run <id>
   run-jobs --run <id>
-  search-issues --query <q>               (scoped to --repo; a repo:/org:/user: qualifier widens the results; double quotes must be balanced; a colon inside a whole-quoted phrase is searched as a space)
+  search-issues --query <q>               (scoped to --repo, also with OR or a repo:/org:/user: qualifier; parentheses and double quotes must be balanced, also in pr-list --search;a colon inside a whole-quoted phrase is searched as a space)
   milestones [--state <open|closed|all>]
   labels
   release --tag <tag>
@@ -202,12 +202,15 @@ export async function ghRead(options, { env = process.env, fetch } = {}) {
   try {
     const client = await createGitHubClient({ env, fetch });
     const single = row.one?.(client, repoTarget, options);
-    if (single !== undefined) return envelope(await single);
+    if (single !== undefined) {
+      const result = await single;
+      return envelope(result, result?.length >= row.cutAt);
+    }
     if (row.rows) return cut(await row.rows(client, repoTarget, options, options.limit + 1));
     return cut(await allPages((page) => row.page(client, { ...repoTarget, ...page }, options), { key: row.key, limit: options.limit, op: options.op }));
   } catch (error) {
-    // An Octokit error holds the status beside the message.
-    if (error.status && !error.code) throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
+    // An Octokit error holds the status beside the message. Without an answer, the status is not GitHub's.
+    if (error.status && error.response && !error.code)throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
     throw error;
   }
 }

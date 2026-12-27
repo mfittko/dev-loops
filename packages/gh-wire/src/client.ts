@@ -31,6 +31,8 @@ export interface GitHubClientOptions {
 }
 
 const REQUEST_TIMEOUT_MS = 60_000;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
 
 // The retry plugin's default list and 429, which would repeat the call after the refusal.
 const DO_NOT_RETRY = [400, 401, 403, 404, 410, 422, 429, 451];
@@ -40,18 +42,35 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
   const root = baseUrl ?? apiRoot(host);
   if (!fetch) assertProxyUsable(new URL(root));
   const GitHubOctokit = await loadOctokit();
-  // Octokit returns a text or binary body that was cut off as empty. Reading it here makes the loss a
-  // failed fetch: status 500, so the retry plugin repeats a read.
+  const { origin, host: rootHost } = new URL(root);
+  const refusal = (message: string, recovery: string) => Object.assign(new Error(`${message} ${recovery}`), { code: "GH_API_ERROR", recovery });
+  // The token goes with every request, so the final URL and each redirect target must have the origin of the
+  // API root. Octokit returns a text or binary body that was cut off as empty. Reading it here makes the loss
+  // a failed fetch: status 500, so the retry plugin repeats a read.
   const send = async (url: string, options?: any) => {
-    const response = await (fetch ?? globalThis.fetch)(url, { ...options, signal: options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    await response.clone().arrayBuffer();
-    return response;
+    const signal = options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let target = new URL(url);
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+      if (target.origin !== origin) {
+        throw refusal(`A request to ${target.host} is refused: this client sends its token only to ${rootHost}.`, "Set GH_HOST to the host of the repository, then run the command again.");
+      }
+      const response = await (fetch ?? globalThis.fetch)(target.href, { ...options, redirect: "manual", signal });
+      const location = REDIRECTS.has(response.status) && response.headers.get("location");
+      if (!location) {
+        await response.clone().arrayBuffer();
+        return response;
+      }
+      // Only 307 and 308 keep a write as it is.
+      if (response.status < 307 && !["GET", "HEAD"].includes(options?.method)) break;
+      target = new URL(location, target);
+    }
+    throw refusal("GitHub answered with a redirect that is not followed.", "Run the command with the current name of the repository.");
   };
   return new GitHubOctokit({
     auth: await resolveToken(host, env),
     baseUrl: root,
     request: { fetch: send },
     retry: { doNotRetry: DO_NOT_RETRY, ...(retryBaseMs !== undefined && { retryAfterBaseValue: retryBaseMs }) },
-    pacing: { env, cwd, sleep, stubbed: Boolean(fetch), root },
+    pacing: { env, cwd, sleep, stubbed: Boolean(fetch) },
   });
 }

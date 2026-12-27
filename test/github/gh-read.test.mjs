@@ -32,7 +32,7 @@ const RUN_ROW = {
   attempt: 2, conclusion: "", createdAt: AT, databaseId: 5, displayTitle: "t", event: "push", headBranch: "b",
   headSha: "abc", name: "CI", status: "queued", updatedAt: LATER, url: "u", workflowName: "CI flow",
 };
-const WORKFLOWS = { total_count: 1, workflows: [{ id: 9, name: "CI flow" }] };
+const WORKFLOWS = { total_count: 1, workflows: [{ id: 9, name: "CI flow", path: ".github/workflows/ci.yml", state: "active" }] };
 const JOB = {
   id: 1, name: "j", status: "completed", conclusion: "success", started_at: AT, completed_at: null, html_url: "j",
   steps: [{ name: "s", status: "completed", conclusion: "success", number: 1, started_at: AT, completed_at: LATER }],
@@ -51,7 +51,7 @@ const OPS = {
   runs: [[], "GET /repos/o/n/actions/runs", { workflow_runs: [RUN] }, "?per_page=100&page=1"],
   run: [["--run", "5"], "GET /repos/o/n/actions/runs/5", RUN],
   "run-jobs": [["--run", "5"], "GET /repos/o/n/actions/runs/5/jobs", { jobs: [] }, "?per_page=100&page=1"],
-  "search-issues": [["--query", "-label:bug"], "GET /search/issues", { items: [] }, `?q=${encodeURIComponent("-label:bug repo:o/n type:issue")}&per_page=100&page=1`],
+  "search-issues": [["--query", "-label:bug"], "GET /search/issues", { items: [] }, `?q=${encodeURIComponent("( -label:bug ) repo:o/n type:issue")}&advanced_search=true&per_page=100&page=1`],
   milestones: [["--state", "all"], "GET /repos/o/n/milestones", [], "?per_page=100&page=1&state=all"],
   labels: [[], "GET /repos/o/n/labels", [], "?per_page=100&page=1"],
   release: [["--tag", "rel/v1"], "GET /repos/o/n/releases/tags/rel%2Fv1", {}],
@@ -109,6 +109,28 @@ test("runs and run map the REST answer to the field names of gh, and --workflow 
   assert.match(unknown.error().error, /workflows named nope/);
 });
 
+test("--workflow with a name of two active workflows is refused and names the files", async () => {
+  const workflow = (id, file, state = "active") => ({ id, name: "CI", path: `.github/workflows/${file}`, state });
+  const r = await cli(["runs", ...R, "--workflow", "ci"], {
+    "GET /repos/o/n/actions/workflows": { workflows: [workflow(1, "a.yml"), workflow(2, "b.yml"), workflow(3, "old.yml", "disabled_manually")] },
+  });
+  assert.match(r.error().error, /More than one workflow is named ci: a\.yml b\.yml\./);
+});
+
+test("null fields of a run read as gh prints them, and a null list is refused by its field name", async () => {
+  const run = await ok(["run", ...R, "--run", "5"], {
+    ...EXTRA,
+    "GET /repos/o/n/actions/runs/5": { ...RUN, name: null, head_branch: null },
+    "GET /repos/o/n/actions/runs/5/jobs": { jobs: [{ ...JOB, steps: null }] },
+  });
+  assert.deepEqual([run.body().result.name, run.body().result.headBranch, run.body().result.jobs[0].steps], ["", "", []]);
+  const listed = await cli(["runs", ...R], { ...EXTRA, "GET /repos/o/n/actions/runs": { workflow_runs: null } });
+  assert.match(listed.error().error, /field workflow_runs .* is not a list/);
+  const { event, ...partial } = RUN;
+  const missing = await cli(["runs", ...R], { ...EXTRA, "GET /repos/o/n/actions/runs": { workflow_runs: [partial] } });
+  assert.match(missing.error().error, /has no field event/);
+});
+
 test("pr-list filters and returns the named fields", async () => {
   const queries = [];
   const page = (key, nodes) => (url, sent) => {
@@ -122,7 +144,62 @@ test("pr-list filters and returns the named fields", async () => {
   await ok(["pr-list", ...R, "--state", "merged", "--search", "fix it"], { "POST /graphql": page("search", [PR]) });
   assert.deepEqual(queries[0].states, ["CLOSED", "MERGED"]);
   assert.deepEqual([queries[0].head, queries[0].base], ["a/b", "main"]);
-  assert.equal(queries[1].q, "repo:o/n is:pr is:merged fix it");
+  assert.equal(queries[1].q, "( fix it ) repo:o/n is:merged type:pr");
+});
+
+test("pr-list --search groups the terms and adds state:open only when they name no state", async () => {
+  let q;
+  const routes = { "POST /graphql": (url, sent) => { q = sent.variables.q; return { data: { search: { pageInfo: {}, nodes: [] } } }; } };
+  for (const [search, state] of [
+    ["a OR b", " state:open"], ["-is:merged", " state:open"], ['label:"is:closed"', " state:open"],
+    ["is:closed", ""], ["x is:merged", ""], ["is:open", ""], ["state:closed", ""],
+  ]) {
+    await ok(["pr-list", ...R, `--search=${search}`], routes);
+    assert.equal(q, `( ${search} ) repo:o/n${state} type:pr`);
+  }
+  for (const [op, flag] of [["pr-list", "--search"], ["search-issues", "--query"]]) {
+    const r = await cli([op, ...R, `${flag}=x) OR (is:issue`]);
+    assert.match(r.error().error, /has no partner/);
+    assert.deepEqual(r.requests, []);
+  }
+  assert.match((await cli(["pr-list", ...R, '--search=x "y'])).error().error, /has no partner/);
+});
+
+test("pr-list asks for the second page with the cursor and refuses a missing or repeated one", async () => {
+  const sent = [];
+  const pages = (cursors) => ({
+    "POST /graphql": (url, { variables }) => {
+      sent.push([variables.after, variables.first]);
+      const endCursor = cursors[sent.length - 1];
+      return { data: { repository: { pullRequests: { pageInfo: { hasNextPage: true, endCursor }, nodes: Array(variables.first).fill(PR) } } } };
+    },
+  });
+  const listed = await ok(["pr-list", ...R, "--limit", "150"], pages(["c1", "c2"]));
+  assert.deepEqual(sent, [[null, 100], ["c1", 51]]);
+  assert.equal(listed.body().result.length, 150);
+  for (const cursors of [[null], ["c1", "c1"]]) {
+    sent.length = 0;
+    const r = await cli(["pr-list", ...R, "--limit", "300"], pages(cursors));
+    assert.match(r.error().error, /without a new cursor/);
+  }
+});
+
+test("pr-list maps authors and owners as gh does", async () => {
+  const fields = ["--json", "author,headRepositoryOwner,mergedBy"];
+  const user = { id: "U", login: "u", name: null };
+  const listed = await ok(["pr-list", ...R, ...fields], {
+    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: {}, nodes: [
+      { author: null, headRepositoryOwner: null, mergedBy: null },
+      { author: { login: "org" }, headRepositoryOwner: { id: "O", login: "org" }, mergedBy: user },
+      { author: user, headRepositoryOwner: { id: "U", login: "u", name: "" }, mergedBy: null },
+    ] } } } },
+  });
+  const person = { id: "U", is_bot: false, login: "u", name: "" };
+  assert.deepEqual(listed.body().result, [
+    { author: { is_bot: true, login: "app/" }, headRepositoryOwner: { login: "" }, mergedBy: null },
+    { author: { is_bot: true, login: "app/org" }, headRepositoryOwner: { id: "O", login: "org" }, mergedBy: person },
+    { author: person, headRepositoryOwner: { id: "U", login: "u" }, mergedBy: null },
+  ]);
 });
 
 test("pr-list prints an empty text where GitHub has no name or description", async () => {
@@ -146,12 +223,13 @@ test("pr-list refuses an unknown field, an answer without a selected field and a
 
 const terms = async (query) => {
   const r = await ok(["search-issues", ...R, `--query=${query}`], { "GET /search/issues": { items: [] } });
-  return new URL(r.requests[0].split(" ")[1], "http://x").searchParams.get("q").replace(/ ?repo:o\/n type:issue$/u, "");
+  return new URL(r.requests[0].split(" ")[1], "http://x").searchParams.get("q").replace(/^\( (.*) \) repo:o\/n type:issue$/u, "$1");
 };
 
 test("search-issues sends each word and qualifier and quotes a phrase after its qualifier", async () => {
   assert.equal(await terms("  flaky  test is:open -label:bug "), "flaky test is:open -label:bug");
   assert.equal(await terms('label:"good first issue" "exact phrase" x'), 'label:"good first issue" "exact phrase" x');
+  assert.equal(await terms("c++ OR (a+b)"), "c++ OR (a+b)");
 });
 
 test("search-issues replaces colons in a whole-quoted phrase so it is not read as a qualifier", async () => {
@@ -171,6 +249,13 @@ test("search-issues keeps a value that looks like a flag and maps each row", asy
     closedAt: "0001-01-01T00:00:00Z", createdAt: AT, labels: [{ color: "f00", description: "", id: "L", name: "bug" }],
     number: 3, state: "open", title: "t", updatedAt: LATER, url: "u",
   }]);
+  const others = await ok(["search-issues", ...R, "--query", "x"], {
+    "GET /search/issues": { items: [{ ...item, user: { node_id: "B", login: "r[bot]", type: "Bot", html_url: "h" } }, { ...item, user: null }] },
+  });
+  assert.deepEqual(others.body().result.map((row) => row.author), [
+    { id: "B", is_bot: false, login: "r[bot]", type: "Bot", url: "h" },
+    { id: "", is_bot: true, login: "app/", type: "", url: "" },
+  ]);
 });
 
 test("a missing flag value does not consume the next flag", async () => {
@@ -197,9 +282,28 @@ test("pr-diff returns text, and --name-only returns the file names of every page
   });
   assert.equal(names.body().result.length, 101);
   assert.equal(names.body().result[100], "2-0");
+  assert.equal(names.body().truncated, false);
+  const capped = await ok(["pr-diff", ...R, "--pr", "7", "--name-only"], {
+    "GET /repos/o/n/pulls/7/files": (url) => Array.from({ length: Number(url.searchParams.get("page")) <= 30 ? 100 : 0 }, () => ({ filename: "f" })),
+  });
+  assert.deepEqual([capped.body().result.length, capped.body().truncated], [3000, true]);
 });
 
-test("a GitHub failure exits 1 with the status, and a read without a login names gh auth login", async () => {
+test("a read without a login names gh auth login", async () => {
+  const stderr = captureStream();
+  const code = await runCli(["repo", ...R], { env: { PATH: "/nonexistent" }, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.match(stderr.get(), /gh auth login/);
+});
+
+test("a lost connection reports no HTTP status", async () => {
+  const r = await cli(["repo", ...R], { "GET /repos/o/n": () => { throw new TypeError("fetch failed"); } });
+  assert.equal(r.code, 1);
+  assert.match(r.error().error, /fetch failed/);
+  assert.doesNotMatch(r.error().error, /HTTP/);
+});
+
+test("a GitHub failure exits 1 with the status", async () => {
   for (const argv of [["repo", ...R], ["pr-diff", ...R, "--pr", "7"]]) {
     const r = await cli([...argv, "--silent"], {
       "GET /repos/o/n": githubAnswer({ message: "boom" }, 403),
