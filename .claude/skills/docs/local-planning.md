@@ -189,7 +189,7 @@ dispatch order without mutating the board.
 
 - Estimated logic LOC: 90
 - Tier: default
-- Source files: packages/core/src/loop/queue-driver.mjs
+- Source files: scripts/loop/run-queue.mjs
 
 ## Coverage matrix
 

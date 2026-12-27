@@ -14,7 +14,7 @@ export function resolveScriptPath(relative, root = REPO_ROOT) {
 }
 
 const QUEUE_ROWS = {
-  run: ["scripts/loop/run-queue.mjs", "Run queue driver"],
+  run: ["scripts/loop/run-queue.mjs", "No effect: prints a no-op result"],
   list: ["scripts/projects/list-queue-items.mjs", "List queue board items"],
   add: ["scripts/projects/add-queue-item.mjs", "Add issue/PR to queue board"],
   move: ["scripts/projects/move-queue-item.mjs", "Move queue item between Status columns"],

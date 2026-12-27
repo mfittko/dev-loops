@@ -253,8 +253,8 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
 });
 
 test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pass rerun and approvals obligations", () => {
-  assert.match(runbook, /Retry the same unit on a transient 429 or 5xx after 30s, 60s and 120s \(`planDispatchRetry`\)/);
-  assert.match(runbook, /Never abort the round on a transient failure\. When `planDispatchRetry` returns `reduceConcurrency: true`, halve the concurrency through `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch\. On a hard 4xx \(for example 402\) retry nothing and escalate to the supervisor at once/);
+  assert.match(runbook, /Retry the same unit on a transient 429 or 5xx after 30s, 60s and 120s, and after 120s for each later repeat\./);
+  assert.match(runbook, /Never abort the round on a transient failure\. After three failed attempts on a unit, halve the concurrency through `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch\. On a hard 4xx \(for example 402\) retry nothing and escalate to the supervisor at once/);
   assert.doesNotMatch(runbook, /retry it once|fails after one retry|dispatch fails after/i);
   assert.match(runbook, /a dispatch fails with a hard 4xx/);
   assert.match(runbook, /On any other failure rerun steps 11 to 13 once at the same head[^.]*; stop on a second failure/);

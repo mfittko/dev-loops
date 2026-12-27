@@ -68,8 +68,7 @@ import { editPr } from "../github/edit-pr.mjs";
 // runtime.
 const IN_PROGRESS_COLUMN = "In Progress";
 const NEXT_UP_COLUMN = "Next Up";
-// Canonical fail-closed empty-queue message — matches queue-driver.mjs so
-// operators see one string regardless of which layer detects it.
+// Canonical fail-closed empty-queue message.
 const EMPTY_QUEUE_REASON = EMPTY_NEXT_UP_MESSAGE;
 
 const USAGE = `Usage: dev-loops queue resolve-active --repo <owner/name> [--project <number|id>] [--next-up]
