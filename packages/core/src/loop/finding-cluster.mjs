@@ -10,7 +10,7 @@
  * array/objects.
  */
 
-import { normalizeSeverity, resolveFindingFile } from "./gate-fanin.mjs";
+import { normalizeSeverity, resolveFindingFile } from "./finding.mts";
 import { isNonEmptyString } from "./normalize.mjs";
 
 // NUL separates the three key components so a value inside one component

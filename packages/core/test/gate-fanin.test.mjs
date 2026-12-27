@@ -1705,6 +1705,18 @@ describe("recorded reviewer-unit bound in fan-in (missing means 5)", () => {
   });
 });
 
+test("a ledger written before the words of a finding got their own module is read as before", () => {
+  // Output of write-gate-findings-log.mjs at commit d7d0922ea, fingerprints included.
+  const { findings, overallVerdict } = JSON.parse('{"overallVerdict":"findings_present","findings":[{"severity":"high","angle":"renderer-security-delta-at-d7d0922","summary":"unescaped title","recommendation":"escape it","files":["a.mjs"],"line":3,"disposition":"unjudged","judgeDisposition":"act","judgeRationale":"r","fingerprint":"29fc98a50ebfef70"},{"severity":"nit","angle":"dry","summary":"copy","disposition":"unjudged","judgeDisposition":"reject","judgeRationale":"r","fingerprint":"2082b1f26cdccb65"}]}');
+  assert.deepEqual(listOpenActItems(findings), [findings[0]]);
+  assert.equal(composeReviewVerdict(overallVerdict, findings), "findings_present");
+  assert.equal(resolveFindingFile(findings[0]), "a.mjs");
+  assert.deepEqual(tallySeverities(findings), { high: 1, question: 0, medium: 0, low: 0, nit: 1 });
+  assert.deepEqual(fanin.pastCapBlockers(findings, { round: 3, cap: 2 }), [
+    { kind: "round_cap_reached", reason: "new_act", item: "[high] unescaped title (new_act)" },
+  ]);
+});
+
 describe("angle matching and finding lines (issue 3471)", () => {
   test("consolidateFanin and toFindingsLogShape keep a finding line only when it is a positive integer", () => {
     const result = consolidateFanin({

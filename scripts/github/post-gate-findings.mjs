@@ -5,7 +5,7 @@ import { buildParseError, formatCliError, isDirectCliRun, sanitizeCopilotSummonT
 import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { loadDevLoopConfig, resolveGatePostFindingsComments } from "@dev-loops/core/config";
-// Severity vocabulary and its most-urgent-first ordering are owned by gate-fanin.
+// Severity vocabulary and its most-urgent-first ordering are owned by finding.mts (re-exported by gate-fanin).
 import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
