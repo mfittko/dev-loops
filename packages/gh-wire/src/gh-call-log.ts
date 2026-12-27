@@ -1,8 +1,11 @@
 /**
- * Append-only JSONL log of every `gh` call. One line per call,
- * shared by all dev-loops instances through the main checkout's `tmp/`.
- * Records the subcommand and its `--json` field list, never bodies or
- * responses. A logging failure never fails or alters the `gh` call.
+ * Append-only JSONL log of every `gh` call and every HTTP request of the Octokit
+ * client. One line per call, shared by all dev-loops instances through the main
+ * checkout's `tmp/`. A `gh` line records the subcommand and its `--json` field
+ * list, and `status` is the exit code (0 is success). A request line records
+ * method and route, and `status` is the HTTP status, or null when no answer
+ * arrived. No line holds bodies or responses. A logging failure never fails or
+ * alters the call.
  */
 import { execFile, execFileSync, spawn, type ChildProcess, type ExecFileOptions, type ExecFileSyncOptions, type SpawnOptions } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -122,7 +125,7 @@ function appendRecord(file: string | null, record: object) {
   appendFileSync(file, `${JSON.stringify(record)}\n`);
 }
 
-/** The line of one HTTP request: method and route stand in place of the gh arguments; origin and query are dropped. */
+/** The line of one HTTP request: method and route stand in place of the gh arguments; origin and query are dropped. `status` is the HTTP status, or null when no answer arrived. */
 export function recordGhRequest(
   { method, url, pr, durationMs, status, rateLimited }: { method: string; url: string; pr?: unknown; durationMs: number; status: number | null; rateLimited: boolean },
   { cwd, env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
@@ -130,7 +133,7 @@ export function recordGhRequest(
   try {
     const route = url.replace(/^https?:\/\/[^/]+/u, "").replace(/\?.*$/su, "");
     // A next page of a list is a full URL without parameters, so its number comes from the path.
-    const number = Number(pr ?? /\/(?:pulls|issues)\/(\d+)(?:\/|$)/u.exec(route)?.[1]);
+    const number = Number(pr ?? PR_PATH.exec(route)?.[1]);
     const script = process.argv[1];
     appendRecord(resolveGhCallLogPath(cwd, env), {
       timestamp: new Date().toISOString(),

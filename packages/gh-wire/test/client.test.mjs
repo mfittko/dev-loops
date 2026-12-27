@@ -52,11 +52,12 @@ async function serve(handler) {
       if (!answer) return req.socket.destroy();
       // `cut`: the headers and half a body, then the connection ends.
       if (answer.cut) {
-        res.writeHead(200, { "content-type": "application/json", "content-length": "40" });
+        res.writeHead(200, { "content-type": "application/json", "content-length": "40", ...answer.headers });
         return res.write('{"data":{"reply":', () => setTimeout(() => req.socket.destroy(), 20));
       }
       res.writeHead(answer.status ?? 200, { "content-type": "application/json", ...answer.headers });
-      res.end(JSON.stringify(answer.body ?? {}));
+      // `raw`: the body as it stands.
+      res.end(answer.raw ?? JSON.stringify(answer.body ?? {}));
     });
   });
   servers.push(server);
@@ -93,13 +94,16 @@ test("two processes of one checkout keep the interval, also after a process ende
   writeFileSync(lock, "999999999:ended");
   utimesSync(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
   const twice = script(baseUrl, 'await octokit.request("GET /a"); await octokit.request("GET /b");');
+  const started = Date.now();
   const results = await Promise.all([runNode(twice, env), runNode(twice, env)]);
   for (const result of results) assert.equal(result.status, 0, result.stderr);
   assert.ok(!existsSync(lock));
   const times = requests.map((request) => request.at).sort((a, b) => a - b);
   assert.equal(times.length, 4);
-  // The default interval is 500 ms; the margin covers the time between a slot and its arrival.
-  assert.ok(times[3] - times[0] >= 1300, String(times));
+  // Four slots 500 ms apart, measured from the reservations: a late first arrival cannot shorten them.
+  const next = Number(readFileSync(path.join(throttle, "next-slot"), "utf8"));
+  assert.ok(next >= started + 2000, `${next - started}`);
+  assert.ok(times[3] >= next - 500, `${times} ${next}`);
   assert.deepEqual(logLines().map((line) => line.subcommand).sort(), ["GET /a", "GET /a", "GET /b", "GET /b"]);
 }, 60_000);
 
@@ -136,6 +140,7 @@ test("a secondary rate limit waits 30 s once and repeats, for a read and for a w
 for (const [name, answer] of [
   ["403", SECONDARY],
   ["429 with retry-after", { status: 429, headers: { "retry-after": "60" }, body: { message: "slow down" } }],
+  ["403 with only retry-after", { status: 403, headers: { "retry-after": "60" }, body: { message: "slow down" } }],
   ["a GraphQL errors field", { body: { errors: [{ message: "You have exceeded a secondary rate limit." }] } }],
 ]) {
   test(`a second secondary rate limit ends with RATE_LIMITED (${name})`, async () => {
@@ -163,6 +168,59 @@ for (const [name, status, body] of [
     assert.equal(requests.length, 1);
   });
 }
+
+test("a read waits once also when a server error stands between two secondary limits", async () => {
+  const { requests, baseUrl } = await serve((_, count) => (count === 2 ? { status: 502 } : SECONDARY));
+  const sleeps = [];
+  const octokit = await client({ baseUrl, sleep: async (ms) => { sleeps.push(ms); } });
+  await assert.rejects(octokit.request(PULL, pull), { code: "RATE_LIMITED" });
+  assert.deepEqual(sleeps, [30_000]);
+  assert.equal(requests.length, 3);
+});
+
+test("a REST limit that only the message names ends with RATE_LIMITED", async () => {
+  const { requests, baseUrl } = await serve(() => ({ status: 403, body: { message: "API rate limit exceeded" } }));
+  const octokit = await client({ baseUrl, sleep: async () => assert.fail("no wait") });
+  await assert.rejects(sendWrite((request) => octokit.request("POST /x", { request })), { code: "RATE_LIMITED" });
+  assert.equal(requests.length, 1);
+});
+
+for (const [name, body] of [
+  ["a secondary limit below the mutation field", { data: { reply: null }, errors: [{ path: ["reply", "comment"], message: "You have exceeded a secondary rate limit." }] }],
+  ["a secondary limit beside a stored result", { data: { reply: { id: 1 } }, errors: [{ message: "You have exceeded a secondary rate limit." }] }],
+  ["a used-up limit beside a stored result", { data: { reply: { id: 1 } }, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] }],
+]) {
+  test(`a mutation that ran is not sent again: ${name}`, async () => {
+    const { requests, baseUrl } = await serve(() => ({ body }));
+    const octokit = await client({ baseUrl, sleep: async () => assert.fail("no wait") });
+    const written = await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }));
+    assert.equal(written.result, "unknown", written.error?.message);
+    assert.equal(requests.length, 1);
+  });
+}
+
+test("a 200 HTML page for a write is unknown, and the write is sent once", async () => {
+  const { requests, baseUrl } = await serve(() => ({ raw: "<html>log in</html>", headers: { "content-type": "text/html; charset=utf-8" } }));
+  const octokit = await client({ baseUrl });
+  assert.equal((await sendWrite((request) => octokit.graphql("mutation{ x }", { request }))).result, "unknown");
+  assert.equal((await sendWrite((request) => octokit.request("POST /x", { request }))).result, "unknown");
+  assert.equal(requests.length, 2);
+});
+
+test("a diff that is cut off is repeated", async () => {
+  const headers = { "content-type": "application/vnd.github.v3.diff; charset=utf-8" };
+  const { requests, baseUrl } = await serve((_, count) => (count === 1 ? { cut: true, headers } : { raw: "diff --git", headers }));
+  const octokit = await client({ baseUrl });
+  assert.equal((await octokit.request("GET /a", { headers: { accept: "application/vnd.github.v3.diff" } })).data, "diff --git");
+  assert.equal(requests.length, 2);
+});
+
+test("a complete raw+json body is returned as text after one request", async () => {
+  const { requests, baseUrl } = await serve(() => ({ raw: '{"a":1}', headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } }));
+  const octokit = await client({ baseUrl });
+  assert.equal((await octokit.request("GET /a")).data, '{"a":1}');
+  assert.equal(requests.length, 1);
+});
 
 test("one thread read with two pages repeats a failed read", async () => {
   const page = (after) => ({ body: { data: { repository: { pullRequest: { reviewThreads: { nodes: [after ?? "first"], pageInfo: { hasNextPage: !after, endCursor: "c1" } } } } } } });
@@ -244,6 +302,19 @@ test("a refused write returns rejected", async () => {
   assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, "rejected");
 });
 
+for (const [result, body] of [
+  ["rejected", { errors: [{ type: "INSUFFICIENT_SCOPES", message: "m" }] }],
+  ["rejected", { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply"], message: "gone" }] }],
+  ["unknown", { data: { reply: null }, errors: [{ type: "INTERNAL", path: ["reply"], message: "m" }] }],
+  ["unknown", { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] }],
+]) {
+  test(`a GraphQL ${body.errors[0].type} at path ${body.errors[0].path ?? "none"} returns ${result}`, async () => {
+    const { baseUrl } = await serve(() => ({ body }));
+    const octokit = await client({ baseUrl });
+    assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, result);
+  });
+}
+
 test("a write that was never sent throws", async () => {
   const octokit = await client({});
   await assert.rejects(sendWrite((request) => octokit.request("POST /x", { request })), { code: "GH_REQUEST_UNSTUBBED_IN_TEST" });
@@ -258,12 +329,13 @@ test("a gh call and an Octokit call of one checkout share the interval", async (
   chmodSync(path.join(bin, "gh"), 0o755);
   const { requests, baseUrl } = await serve(() => ({ body: {} }));
   const octokit = await client({ baseUrl });
+  const started = Date.now();
   await octokit.request("GET /a");
   await ghAsync(["api", "x"], { env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` }, cwd: repo });
   await octokit.request("GET /b");
   const times = [requests[0].at, Number(readFileSync(seen, "utf8")), requests[1].at];
-  // Lower bounds from the first request only: the stub's own start time delays what it records.
-  assert.ok(times[1] - times[0] >= 800 && times[2] - times[0] >= 1800, String(times));
+  // Lower bounds from before the first request: a late first arrival or a slow stub start cannot shorten them.
+  assert.ok(times[1] - started >= 800 && times[2] - started >= 1800, `${started} ${times}`);
 }, 30_000);
 
 test("a session with only the gh login asks gh once for each process", async () => {
@@ -277,6 +349,15 @@ test("a session with only the gh login asks gh once for each process", async () 
   for (let i = 0; i < 2; i++) await (await client({ baseUrl })).request("GET /a");
   assert.deepEqual(requests.map((request) => request.authorization), ["token from-gh", "token from-gh"]);
   assert.equal(readFileSync(path.join(bin, "args"), "utf8"), "auth token --hostname github.com\n");
+});
+
+test("a bad token from gh names gh auth login as the recovery", async () => {
+  const bin = path.join(tmp, "bad-token");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'two words'\n");
+  chmodSync(path.join(bin, "gh"), 0o755);
+  delete env.GH_TOKEN;
+  await assert.rejects(createGitHubClient({ env: { ...env, PATH: bin } }), { code: "GH_API_ERROR", recovery: "Run `gh auth login` again." });
 });
 
 test("a session with only a token variable needs no gh program", async () => {
@@ -334,9 +415,11 @@ test("GH_HOST sends REST and GraphQL to that host with its enterprise token", as
 test("a GH_HOST under ghe.com uses its api host", async () => {
   const urls = [];
   const local = async (url) => { urls.push(url); return new Response("{}", { headers: { "content-type": "application/json" } }); };
-  env = { ...env, GH_HOST: "tenant.ghe.com" };
-  await (await client({ fetch: local })).request("GET /a");
-  assert.deepEqual(urls, ["https://api.tenant.ghe.com/a"]);
+  for (const host of ["tenant.ghe.com", "api.tenant.ghe.com"]) {
+    env = { ...env, GH_HOST: host };
+    await (await client({ fetch: local })).request("GET /a");
+  }
+  assert.deepEqual(urls, ["https://api.tenant.ghe.com/a", "https://api.tenant.ghe.com/a"]);
 });
 
 test("a GH_HOST that is not a host name is refused before a token is read", async () => {
@@ -344,6 +427,14 @@ test("a GH_HOST that is not a host name is refused before a token is read", asyn
     await assert.rejects(createGitHubClient({ env: { ...env, GH_HOST: host } }), (error) => error.code === "GH_API_ERROR" && /GH_HOST/u.test(error.recovery));
   }
 });
+
+for (const [entry, accepted] of [["API.GitHub.com", true], ["api.github.com:443", true], ["api.github.com:8443", false]]) {
+  test(`NO_PROXY=${entry} ${accepted ? "excludes" : "does not exclude"} https://api.github.com`, async () => {
+    const result = await runNode(script(undefined, ""), { ...env, HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: entry });
+    assert.equal(result.status === 0, accepted, result.stderr);
+    if (!accepted) assert.match(result.stderr, /HTTPS_PROXY is set/u);
+  }, 60_000);
+}
 
 test("a session behind a proxy works with NODE_USE_ENV_PROXY and is refused without it", async () => {
   const target = await serve(() => ({ body: { via: "proxy" } }));

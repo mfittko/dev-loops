@@ -1,7 +1,7 @@
 /**
- * The own Octokit plugin: when a request may be sent. Each attempt takes the shared gh slot and gets a
- * call log line. A secondary rate limit waits and repeats once; a second one and a used-up limit end
- * with `RATE_LIMITED`.
+ * The own Octokit plugins: when a request may be sent. `pacing` gives each attempt the shared gh slot and
+ * a call log line. `rateLimitWait` waits out a secondary rate limit and repeats once; a second one and a
+ * used-up limit end with `RATE_LIMITED`.
  */
 
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +11,7 @@ import { recordGhRequest } from "./gh-call-log.ts";
 import { takeGhSlot } from "./gh-throttle.ts";
 import { SECONDARY_RATE_LIMIT_BACKOFF_MS, isRateLimitError, rateLimitedError } from "./gh.ts";
 import { assertGithubRequestStubbedInTestMode } from "./test-mode-write-guard.ts";
+import { holdsValue } from "./write-result.ts";
 
 export interface PacingOptions {
   env: NodeJS.ProcessEnv;
@@ -25,7 +26,7 @@ function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null
   const errors: any[] | undefined = status === 200 ? data?.errors : undefined;
   if (status === 200 ? !errors : status !== 403 && status !== 429) return null;
   if (/secondary rate limit/iu.test(messageOf(data))) return "secondary";
-  if (errors ? errors.some((error) => error.type === "RATE_LIMITED" || isRateLimitError(error.message)) : headers["x-ratelimit-remaining"] === "0") return "used-up";
+  if (errors ? errors.some((error) => error.type === "RATE_LIMITED" || isRateLimitError(error.message)) : headers["x-ratelimit-remaining"] === "0" || isRateLimitError(messageOf(data))) return "used-up";
   return status === 429 || (status === 403 && headers["retry-after"]) ? "secondary" : null;
 }
 
@@ -40,9 +41,9 @@ function usedUp(headers: Record<string, string>) {
 }
 
 export function pacing(octokit: Octokit, options: OctokitOptions): void {
-  const { env, cwd, sleep = delay, stubbed = false } = options.pacing as PacingOptions;
+  const { env, cwd, stubbed = false } = options.pacing as PacingOptions;
 
-  // Registration order is nesting order: the log is innermost, the rate-limit loop repeats slot and log.
+  // Registration order is nesting order: the log is innermost, inside the slot.
   octokit.hook.wrap("request", async (request, sent: any) => {
     const started = Date.now();
     const record = (answer: any) => recordGhRequest({
@@ -60,20 +61,27 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       record(error.response);
       throw error;
     }
-    // Octokit returns a JSON body that was cut off as a string. That is a lost connection: status 500
-    // lets the retry plugin repeat a read, and `request` alone keeps the token out of the error.
-    if (typeof response.data === "string" && /\bjson\b/iu.test(response.headers["content-type"] ?? "")) {
-      record(undefined);
-      throw Object.assign(new Error("The connection to GitHub ended before the whole answer arrived."), { status: 500, request: { request: sent.request } });
-    }
     record(response);
+    // A status 200 page of a proxy is no answer of GitHub. Status 500 lets the retry plugin repeat a
+    // read and leaves a write `unknown`; `request` alone keeps the token out of the error.
+    const { data } = response;
+    const unusable = sent.url.endsWith("/graphql")
+      ? typeof data !== "object" || data === null
+      : sent.request?.retries === 0 && typeof data === "string" && data !== "";
+    if (unusable) throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
     return response;
   });
   octokit.hook.before("request", async (sent) => {
     assertGithubRequestStubbedInTestMode(new URL(sent.url, sent.baseUrl), stubbed);
     await takeGhSlot({ env, cwd });
   });
-  octokit.hook.wrap("request", async (request, sent) => {
+}
+
+/** Registered after the retry plugin, so one loop covers all attempts of a request. */
+export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
+  const { sleep = delay } = options.pacing as PacingOptions;
+
+  octokit.hook.wrap("request", async (request, sent: any) => {
     for (let repeated = false; ; repeated = true) {
       let response: any;
       let failure: any;
@@ -84,7 +92,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       }
       const answer = response ?? failure.response;
       const limit = answer && limitOf(answer);
-      if (!limit) {
+      // A write (`retries: 0`) whose mutation ran is never sent again: `sendWrite` reports it `unknown`.
+      const ran = sent.request?.retries === 0 && answer?.status === 200
+        && (holdsValue(answer.data?.data) || answer.data?.errors?.some((entry: any) => entry.path?.length > 1));
+      if (!limit || ran) {
         if (failure) throw failure;
         return response;
       }

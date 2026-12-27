@@ -48,12 +48,14 @@ export function isLiveExecutor(run: unknown): boolean {
   return run == null || run === liveRunChild;
 }
 
+export const isLocalHost = (url: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+
 /**
  * The same guard for the Octokit client, which sends reads and writes on one path: under a test, only a
  * local server or a stubbed `fetch` may receive a request. A gh stub attests nothing about HTTP.
  */
 export function assertGithubRequestStubbedInTestMode(url: URL, stubbed: boolean): void {
-  if (process.env.NODE_ENV !== "test" ||stubbed || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
+  if (process.env.NODE_ENV !== "test" || stubbed || isLocalHost(url)) return;
   throw Object.assign(
     new Error(`A GitHub request to ${url.host} was made in test mode. Pass a local \`baseUrl\` or a stubbed \`fetch\` to createGitHubClient.`),
     { code: "GH_REQUEST_UNSTUBBED_IN_TEST" },

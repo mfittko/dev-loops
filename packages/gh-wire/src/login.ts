@@ -6,6 +6,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { isLocalHost } from "./test-mode-write-guard.ts";
+
 const GH_TIMEOUT_MS = 10_000;
 const tokens = new Map<string, Promise<string>>();
 
@@ -19,6 +21,7 @@ export function githubHost(env: NodeJS.ProcessEnv): string {
   if (!/^[a-z0-9.-]+(:\d+)?$/u.test(host) || !URL.canParse(`https://${host}`)) {
     throw refusal("GH_HOST is not a host name.", "Set GH_HOST to a name such as github.example.com, or unset it.");
   }
+  if (host.endsWith(".ghe.com")) return host.split(".").slice(-3).join(".");
   return host === "www.github.com" || host === "api.github.com" ? "github.com" : host;
 }
 
@@ -26,8 +29,8 @@ export const apiRoot = (host: string) =>
   host === "github.com" ? "https://api.github.com" : host.endsWith(".ghe.com") ? `https://api.${host}` : `https://${host}/api/v3`;
 
 // An HTTP header rejects other characters with a message that quotes the value.
-function assertHeaderSafe(token: string, source: string): string {
-  if (!/^[\x21-\x7e]+$/u.test(token)) throw refusal(`The token from ${source} has a space, a control character or a non-ASCII character.`, `Set ${source} to the token alone.`);
+function assertHeaderSafe(token: string, source: string, recovery = `Set ${source} to the token alone.`): string {
+  if (!/^[\x21-\x7e]+$/u.test(token)) throw refusal(`The token from ${source} has a space, a control character or a non-ASCII character.`, recovery);
   return token;
 }
 
@@ -43,7 +46,7 @@ export async function resolveToken(host: string, env: NodeJS.ProcessEnv): Promis
     token = promisify(execFile)("gh", ["auth", "token", "--hostname", host], { env, timeout: GH_TIMEOUT_MS }).then(
       ({ stdout }) => {
         if (!stdout.trim()) throw missing();
-        return assertHeaderSafe(stdout.trim(), "gh auth token");
+        return assertHeaderSafe(stdout.trim(), "gh auth token", `Run \`${login}\` again.`);
       },
       (error) => {
         if (error.code === "ENOENT") throw refusal("The gh program was not found.", `Install gh and run \`${login}\`, or set ${names[0]}.`);
@@ -62,12 +65,17 @@ export async function resolveToken(host: string, env: NodeJS.ProcessEnv): Promis
  * or `--use-env-proxy`; Bun always reads them. Refuse instead of going around a configured proxy.
  */
 export function assertProxyUsable(url: URL): void {
-  if (process.versions.bun || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
+  if (process.versions.bun || isLocalHost(url)) return;
   const lower = `${url.protocol.slice(0, -1)}_proxy`;
   const name = [lower, lower.toUpperCase()].find((candidate) => process.env[candidate]);
   if (!name) return;
   if (process.env.NODE_USE_ENV_PROXY === "1" || [...process.execArgv, process.env.NODE_OPTIONS ?? ""].join(" ").includes("--use-env-proxy")) return;
-  const excluded = String(process.env.no_proxy ?? process.env.NO_PROXY ?? "").split(",").map((entry) => entry.trim().replace(/^\*?\./u, "").replace(/:\d+$/u, "")).filter(Boolean);
-  if (excluded.some((entry) => entry === "*" || url.hostname === entry || url.hostname.endsWith(`.${entry}`))) return;
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  const excluded = String(process.env.no_proxy ?? process.env.NO_PROXY ?? "").split(",").map((entry) => entry.trim().toLowerCase().replace(/^\*?\./u, "")).filter(Boolean);
+  const matches = (entry: string) => {
+    const [, host, only] = /^(.*?)(?::(\d+))?$/u.exec(entry)!;
+    return (!only || only === port) && (host === "*" || url.hostname === host || url.hostname.endsWith(`.${host}`));
+  };
+  if (excluded.some(matches)) return;
   throw refusal(`${name} is set, but this Node process does not use it.`, "Set NODE_USE_ENV_PROXY=1 and run the command again.");
 }
