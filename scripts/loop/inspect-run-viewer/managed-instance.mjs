@@ -3,9 +3,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { normalizeCliRepoOption } from './cli.mjs';
-import { DEFAULT_HOST, DEFAULT_PORT } from './constants.mjs';
-import { formatInspectRunViewerUrl, isMissingLsofError, listListeningPidsForPort } from './server.mjs';
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  formatInspectRunViewerUrl,
+  isMissingLsofError,
+  listListeningPidsForPort,
+  normalizeCliRepoOption,
+} from './listener.mjs';
 
 export const INSPECT_RUN_VIEWER_SURFACE_ID = 'inspect-run-viewer';
 export const INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH = '.pi/ui-servers/inspect-run-viewer.json';

@@ -1,15 +1,7 @@
-import {
-  DEFAULT_HOST,
-  DEFAULT_PORT,
-  USAGE,
-} from "./constants.mjs";
+import { USAGE } from "./constants.mjs";
+import { DEFAULT_HOST, DEFAULT_PORT, normalizeCliRepoOption, parseInspectRunViewerCliError } from "./listener.mjs";
 import { parseArgs } from "node:util";
 import { requireTokenValue } from "../../_cli-primitives.mjs";
-import { normalizeInspectionTarget } from "../_inspect-run-viewer-adapter.mjs";
-
-export function parseInspectRunViewerCliError(message) {
-  return Object.assign(new Error(message), { usage: USAGE });
-}
 
 function parsePort(rawPort) {
   if (!/^\d+$/.test(rawPort)) {
@@ -37,14 +29,6 @@ function isLoopbackHost(host) {
   return host === "localhost"
     || host === "::1"
     || /^127(?:\.\d{1,3}){3}$/.test(host);
-}
-
-export function normalizeCliRepoOption(rawRepo) {
-  try {
-    return normalizeInspectionTarget({ repo: rawRepo, pr: 1 }).repo;
-  } catch (error) {
-    throw parseInspectRunViewerCliError(error instanceof Error ? error.message : String(error));
-  }
 }
 
 export function parseInspectRunViewerCliArgs(argv) {

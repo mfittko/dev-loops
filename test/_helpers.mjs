@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { resolveScriptPath } from "../cli/index.mjs";
+import { resolveScriptPath } from "../scripts/lib/command-routes.mjs";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
@@ -48,9 +48,19 @@ export function buildGhWireDist(dir) {
   const repo = path.resolve(import.meta.dirname, "..");
   const source = path.join(repo, "packages/gh-wire");
   for (const entry of ["package.json", "src"]) cacheFs.cpSync(path.join(source, entry), path.join(dir, entry), { recursive: true });
-  cacheFs.symlinkSync(path.join(repo, "node_modules"), path.join(dir, "node_modules"));
+  linkGhWireNodeModules(dir);
   execFileSync("node", [path.join(source, "build.mjs"), dir], { stdio: "pipe", timeout: 120_000 });
   return path.join(dir, "dist");
+}
+
+/** Gives a copy of packages/gh-wire outside the repository its node_modules: the root's types and the package's own dependencies, which bun may keep apart. */
+export function linkGhWireNodeModules(dir) {
+  const repo = path.resolve(import.meta.dirname, "..");
+  cacheFs.mkdirSync(path.join(dir, "node_modules"));
+  for (const from of [path.join(repo, "node_modules"), path.join(repo, "packages/gh-wire/node_modules")]) {
+    if (!cacheFs.existsSync(from)) continue;
+    for (const name of cacheFs.readdirSync(from)) cacheFs.symlinkSync(path.join(from, name), path.join(dir, "node_modules", name));
+  }
 }
 
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
