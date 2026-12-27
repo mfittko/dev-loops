@@ -295,7 +295,7 @@ This contract explicitly does **not** define:
 
 ## Relationship to queue mode
 
-Queue mode is retired (ADR 4619). `queue run` keeps its options and exit codes and has no
+Queue mode is retired (ADR 4654). `queue run` keeps its options and exit codes and has no
 effect: it reads no board and no queue file, and it writes no file. The queue-mode SPEC
 (`docs/specs/queue-mode/SPEC.md`) is a historical record.
 

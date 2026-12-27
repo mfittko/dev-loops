@@ -14,7 +14,7 @@ change ships.
 
 Amended by [0083](./0083-raise-claude-fanout-concurrency-cap-to-4.md): the Claude cap is raised from 2 to 4.
 
-Amended by [4619](./4619-queue-run-has-no-effect.md): `planDispatchRetry` is deleted and the repeat delays are contract prose.
+Amended by [4654](./4654-queue-run-has-no-effect.md): `planDispatchRetry` is deleted and the repeat delays are contract prose.
 
 ## Context
 

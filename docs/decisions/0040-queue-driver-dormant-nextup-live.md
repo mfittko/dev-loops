@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [4619](./4619-queue-run-has-no-effect.md), 2026-12-27 ([issue 4619](https://github.com/mfittko/dev-loops/issues/4619)).
+Superseded by [4654](./4654-queue-run-has-no-effect.md), 2026-12-27 ([issue 4619](https://github.com/mfittko/dev-loops/issues/4619)).
 
 ## Context
 
