@@ -626,6 +626,9 @@ test("restartExistingPortListener signals no process when one listener is not a 
     async () => ({ stdout: "python3 -m http.server 4999\n" }),
     async () => ({ stdout: "node /repo/test/loop/inspect-run-viewer-client.test.mjs\n" }),
     async () => ({ stdout: "\n" }),
+    async () => ({ stdout: "node server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "node /srv/server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "python3 /x/inspect-run-viewer.mjs\n" }),
     unreadable,
   ]) {
     const killed = [];
@@ -639,6 +642,39 @@ test("restartExistingPortListener signals no process when one listener is not a 
     );
     assert.deepEqual(killed, []);
   }
+});
+
+test("restartExistingPortListener accepts a viewer in a checkout path with a space", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "viewer restart "));
+  try {
+    const script = path.join(root, "inspect-run-viewer.mjs");
+    await writeFile(script, "");
+    let pollCount = 0;
+    const restarted = await restartExistingPortListener(4999, {
+      listListeningPidsImpl: async () => (++pollCount === 1 ? [111] : []),
+      execFileImpl: async () => ({ stdout: `/usr/local/bin/node --inspect ${script} --restart\n` }),
+      killProcessImpl: () => {},
+    });
+    assert.deepEqual(restarted, [111]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restartExistingPortListener never signals an unverified process that left the port", async () => {
+  const killed = [];
+  let pollCount = 0;
+  const restarted = await restartExistingPortListener(4999, {
+    listListeningPidsImpl: async () => [[111, 222], [111], []][pollCount++],
+    execFileImpl: async (command, args) => {
+      if (args.at(-1) === "222") throw new Error("no such process");
+      return viewerCommandLine();
+    },
+    killProcessImpl: (pid) => killed.push(pid),
+    sleepImpl: async () => {},
+  });
+  assert.deepEqual(restarted, [111]);
+  assert.deepEqual(killed, [111]);
 });
 
 test("restartExistingPortListener stops existing listeners on the chosen port", async () => {

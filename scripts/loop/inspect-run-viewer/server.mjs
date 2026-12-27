@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
@@ -294,13 +295,16 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
   return dedupeRepoSlugOptions(repos).sort((left, right) => left.localeCompare(right));
 }
 
-const VIEWER_COMMAND_LINE = /(^|[\s/])inspect-run-viewer\.m[jt]s(\s|$)/;
+// node or bun, its flags, then the script it runs.
+const VIEWER_COMMAND_LINE = /^(?:\S*\/)?(?:node|bun)(?:\s+-\S+)*\s+((?:.*?\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
 
 // A failed or empty read is no proof of a viewer.
 async function isViewerProcess(pid, execFileImpl) {
   try {
     const { stdout } = await execFileImpl("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
-    return VIEWER_COMMAND_LINE.test(stdout.trim());
+    const script = VIEWER_COMMAND_LINE.exec(stdout.trim())?.[1];
+    // ps joins arguments with spaces, so a script with a space counts only when that absolute file exists.
+    return script !== undefined && (!/\s/.test(script) || (script.startsWith("/") && existsSync(script)));
   } catch {
     return false;
   }
@@ -322,14 +326,17 @@ export async function restartExistingPortListener(
     return [];
   }
 
-  // Check every listener before the first signal.
+  // Check every listener before the first signal. A process that left the port gets none.
+  const viewers = [];
   for (const pid of pids) {
-    if (!(await isViewerProcess(pid, execFileImpl))) {
+    if (await isViewerProcess(pid, execFileImpl)) {
+      viewers.push(pid);
+    } else if ((await listListeningPidsImpl(port)).includes(pid)) {
       throw new Error(`--restart stopped nothing: process ${pid} on port ${port} is not an inspect-run viewer, or its command line cannot be read. Stop that program or choose another --port.`);
     }
   }
 
-  for (const pid of pids) {
+  for (const pid of viewers) {
     try {
       killProcessImpl(pid, "SIGTERM");
     } catch (error) {
@@ -343,7 +350,7 @@ export async function restartExistingPortListener(
   while (Date.now() < deadline) {
     const remainingListeners = (await listListeningPidsImpl(port)).filter((pid) => pid !== process.pid);
     if (remainingListeners.length === 0) {
-      return pids;
+      return viewers;
     }
     await sleepImpl(pollIntervalMs);
   }
