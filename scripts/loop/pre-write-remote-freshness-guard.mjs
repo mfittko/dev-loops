@@ -4,6 +4,7 @@ import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs"
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref).\n\n${JQ_OUTPUT_USAGE}`;
@@ -24,8 +25,7 @@ async function runGit(command, args, env, cwd) {
  */
 export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false, fetch = true }) {
   // Scrub the git-dir overrides so every spawn targets cwd, never an inherited repository.
-  const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
+  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
   const git = async (args) => lines(await runGit(gitCommand, args, gitEnv, cwd));
   // `trusted`: the caller passes GitHub's baseRefName, which is always an origin branch, so skip the user-input remote-name probe.
   const base = trusted ? rawBase : normalizeBaseBranch(rawBase);
@@ -93,8 +93,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
  */
 export async function staleBaseReason({ base, head, cwd, env = process.env, check = checkBaseFreshness }) {
   if (!base) {
-    const gitEnv = { ...env };
-    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
+    const gitEnv = gitEnvNoDirOverrides(env);
     // No --short: it returns remotes/origin/<b> when a local branch named origin/<b> exists.
     const prefix = "refs/remotes/origin/";
     base = await runGit("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], gitEnv, cwd)
@@ -148,8 +147,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (!p.ok) process.exitCode = process.exitCode || 1;
     return p;
   }
-  await runGit(gitCommand, ["fetch", "origin", options.branch], env, cwd);
-  const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], env, cwd);
+  const gitEnv = gitEnvNoDirOverrides(env);
+  await runGit(gitCommand, ["fetch", "origin", options.branch], gitEnv, cwd);
+  const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], gitEnv, cwd);
   const newCommits = logOutput.split(/\r?\n/u).map(l => l.trim()).filter(l => l.length > 0);
   if (newCommits.length === 0) {
     const p = { ok: true, status: "up_to_date" };

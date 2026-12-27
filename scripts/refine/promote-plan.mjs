@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { validatePlanFile } from "./validate-plan-file.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mjs";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
@@ -142,8 +143,10 @@ function parsePrNumberFromGhOutput(text) {
 export async function runCli(argv = process.argv.slice(2), {
   stdout = process.stdout,
   runChildFn = runChild,
-  env = process.env,
+  env: callerEnv = process.env,
 } = {}) {
+  // Every git and create-pr child acts on the checkout of cwd, never on an inherited repository.
+  const env = gitEnvNoDirOverrides(callerEnv);
   const options = parsePromotePlanCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
@@ -197,7 +200,7 @@ export async function runCli(argv = process.argv.slice(2), {
   let effectiveBase = options.base;
   if (effectiveBase === undefined) {
     const { config } = await loadDevLoopConfig({ repoRoot });
-    effectiveBase = resolveBaseBranch(config, { cwd: repoRoot });
+    effectiveBase = resolveBaseBranch(config, { cwd: repoRoot, env });
   }
   // Normalize both sides through realpath so a /var -> /private/var (or similar)
   // symlink between the resolved plan path and git's toplevel does not yield a

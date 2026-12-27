@@ -105,9 +105,10 @@ test("resolveLedgerCheckouts returns [dir] when git is unavailable (exec failure
   }
 });
 
-test("gitEnvNoDirOverrides unsets GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR and keeps the rest of the supplied env", () => {
-  const env = gitEnvNoDirOverrides({ GIT_DIR: "/x", GIT_WORK_TREE: "/y", GIT_COMMON_DIR: "/z", KEEP: "1" });
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) assert.equal(env[key], undefined, key);
+test("gitEnvNoDirOverrides unsets the repository, index and object store variables and keeps the rest of the supplied env", () => {
+  const keys = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"];
+  const env = gitEnvNoDirOverrides({ ...Object.fromEntries(keys.map((key) => [key, "/x"])), KEEP: "1" });
+  for (const key of keys) assert.equal(env[key], undefined, key);
   assert.equal(env.KEEP, "1");
 });
 

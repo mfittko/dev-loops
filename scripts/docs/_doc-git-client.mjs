@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 
 /**
  * Injectable git client shared by the two base-ref-dependent documentation
@@ -10,7 +11,7 @@ import { promisify } from "node:util";
  * logSubjects.
  */
 export function createGitClient(root, exec = promisify(execFile)) {
-  const run = (args) => exec("git", args, { cwd: root });
+  const run = (args) => exec("git", args, { cwd: root, env: gitEnvNoDirOverrides() });
   return {
     async symbolicRef(ref) {
       const { stdout } = await run(["symbolic-ref", ref]);

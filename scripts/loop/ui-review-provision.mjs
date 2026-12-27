@@ -113,7 +113,7 @@ export function parseUiReviewProvisionCliArgs(argv) {
 
 /** Run a shell command in `cwd`, capturing stdout. Throws on non-zero exit. */
 function runShell(command, cwd) {
-  return execFileSync("sh", ["-c", command], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("sh", ["-c", command], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Read a file's text, or null when absent/unreadable. */
@@ -274,7 +274,7 @@ export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
   const fd = openSync(logFile, "w");
   let child;
   try {
-    child = spawn(recipe.command, { cwd: runCwd, shell: true, detached: true, stdio: ["ignore", fd, fd] });
+    child = spawn(recipe.command, { cwd: runCwd, env: gitEnvNoDirOverrides(), shell: true, detached: true, stdio: ["ignore", fd, fd] });
   } finally {
     closeSync(fd);
   }
@@ -317,7 +317,7 @@ export function probe(url) {
 export function assertNotPrimary({ worktreePath, repoRoot }) {
   let listOutput = "";
   try {
-    listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (err) {
     return { ok: false, message: `git worktree list failed${failureDetail(err)}` };
   }
