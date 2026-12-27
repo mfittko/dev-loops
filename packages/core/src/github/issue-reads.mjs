@@ -2,7 +2,7 @@
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
 import { parseRepoSlug } from "./repo-slug.mjs";
-import { createGitHubClient, getIssue, listIssues } from "./rest-reads.mjs";
+import { createGitHubClient, getIssue, listIssues } from "./ci-issue-transport.mjs";
 
 export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
 
@@ -24,12 +24,22 @@ export function buildIssueParentGhArgs({ repo, number }) {
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
+/** @typedef {{ env?: Record<string, string | undefined>, client?: any, signal?: AbortSignal }} Runtime */
+
+/**
+ * @param {string} repo
+ * @param {Runtime} runtime
+ */
 const open = async (repo, { env = process.env, client, signal }) => {
   const { owner, name } = parseRepoSlug(repo);
   return { client: client ?? await createGitHubClient({ env, signal }), target: { owner, repo: name } };
 };
 
-/** `signal` is a deadline for the whole read. */
+/**
+ * `signal` is a deadline for the whole read.
+ *
+ * @returns {Promise<{ ok: true, issue: any }>}
+ */
 export async function viewIssue(options, runtime = {}) {
   const fields = (options.fields ?? VIEW_ISSUE_DEFAULT_FIELDS).split(",");
   const { client, target } = await open(options.repo, runtime);

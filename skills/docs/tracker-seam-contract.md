@@ -29,7 +29,7 @@ Implementation: `packages/core/src/tracker/`
 - `adapter.mjs` — `createTrackerAdapter(impl)` validates `getIssue` and freezes
   the result.
 - `github-adapter.mjs` — `createGithubTrackerAdapter()`, the v1 built-in
-  reference implementation (a facade over `gh issue view`, through
+  reference implementation (a facade over the issue view read, through
   `packages/core/src/github/issue-ops.mjs`).
 - `index.mjs` — `resolveTrackerAdapter(config, deps?)`, the provider registry.
 

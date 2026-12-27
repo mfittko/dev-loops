@@ -6,7 +6,7 @@ import { viewIssue } from "../github/issue-ops.mjs";
  * issue view read in `../github/issue-reads.mjs`. Registered as the default
  * provider by `./index.mjs`.
  */
-export function createGithubTrackerAdapter({ env = process.env, client } = {}) {
+export function createGithubTrackerAdapter(/** @type {{ env?: Record<string, string | undefined>, client?: any }} */ { env = process.env, client } = {}) {
   const deps = { env, client };
 
   async function getIssue({ repo, id }) {

@@ -4,12 +4,16 @@
 import {
   createGitHubClient, getPullRequestCheckRollup, getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
   listCommitStatuses, listCommitWorkflowRuns,
-} from "./rest-reads.mjs";
+} from "./ci-issue-transport.mjs";
 import { isRateLimitError } from "./gh.mjs";
 import { parseRepoSlug } from "./repo-slug.mjs";
 
 /** @typedef {{ env?: Record<string, string | undefined>, client?: any }} Runtime */
 
+/**
+ * @param {string} repo
+ * @param {Runtime} runtime
+ */
 const open = async (repo, { env = process.env, client }) => {
   const { owner, name } = parseRepoSlug(repo);
   return { client: client ?? await createGitHubClient({ env }), target: { owner, repo: name } };

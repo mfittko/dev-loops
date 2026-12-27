@@ -39,6 +39,7 @@ export const githubAnswer = (body, status = 200, type = "application/json") =>
 
 // The gh-wire client sends every request to a marked `globalThis.fetch`: no login and no pacing.
 const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
+const REAL_FETCH = globalThis.fetch;
 
 // An issue in the shape of `gh issue view --json`, with a value for every field.
 const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => ({
@@ -145,7 +146,6 @@ function ghCommandOf(url, { query = "", variables = {} }) {
  * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
  */
 export function installGhBridge(runChild) {
-  const real = globalThis.fetch;
   const fetch = async (address, { method, body, signal } = {}) => {
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
     const url = new URL(address);
@@ -160,7 +160,8 @@ export function installGhBridge(runChild) {
   };
   fetch[FAKE_FETCH] = true;
   globalThis.fetch = fetch;
-  return { restore: () => { globalThis.fetch = real; } };
+  // Restores the real `fetch`, not the one before: Bun runs `onTestFinished` after `afterEach`.
+  return { restore: () => { globalThis.fetch = REAL_FETCH; } };
 }
 
 // --- state -----------------------------------------------------------------
