@@ -98,7 +98,7 @@ denyOnThrow();
 
 const input = readHookInput();
 const rawCommand = input?.tool_input?.command;
-// Every name rule reads `x.mts` as `x.mjs`; shell write targets and the merge-owner grant keep the command as written.
+// Every name rule reads `x.mts` as `x.mjs`; shell write targets, the merge-owner grant and `decideBashGate` get the command as written.
 const command = readScriptNames(rawCommand);
 // Claude exposes `agent_type` only inside a subagent; null in the main agent. Scopes the
 // external-write guard (raw `gh issue comment` etc. is blocked only from a subagent).
@@ -362,7 +362,7 @@ const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$
   : [];
 
 const bashGateFacts = {
-  command,
+  command: rawCommand,
   shellWrites,
   repoSlug,
   managedRepoSlug,

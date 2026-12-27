@@ -224,6 +224,7 @@ export function decideBashGate({
   enforceCoordinator = false,
   shellWrites = [],
 }) {
+  const written = command;
   command = readScriptNames(command);
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
     return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
@@ -272,7 +273,7 @@ export function decideBashGate({
   // copying the bodies. The judge and fixer checks above stay here: they key on Claude role
   // machinery with no equivalent outside this seam.
   const deny = decideBashGateDeny({
-    command,
+    command: written,
     role: agentType,
     repoSlug,
     managedRepoSlug,

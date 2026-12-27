@@ -1435,6 +1435,7 @@ const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-
 /**
  * COMMAND with each `.mts` script extension read as `.mjs`, so the Bash guard decides both names alike and its patterns name only `.mjs`. A non-string passes through.
  * The guard reads shell write targets from the raw command, because those name real files.
+ * The one exception: the decision recorder is canonical only as written with `.mjs`, the spelling its `permissions.ask` rule matches.
  * Quotes (also `$"` and `$'`), backslashes and line continuations after the dot do not hide the extension (`x.m"ts"`, `x.\mts`); they stay in the result.
  * ponytail: ceiling: a letter written as an escape code (`x.m$'\x74's`) or assembled at run time is not rewritten.
  * @param {string} command @returns {string}
