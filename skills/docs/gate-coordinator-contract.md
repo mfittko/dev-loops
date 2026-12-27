@@ -291,12 +291,10 @@ passes.
 `GATE-EXEC-EXECUTION-RECORD`: a compact per-execution-unit telemetry record
 (`@dev-loops/core/loop/execution-record` `buildExecutionUnitRecord`, covering
 `coordinator_phase`/`reviewer_unit`/`judge_round`/`fixer_pass`/`watch_cycle`)
-MUST be validated via `validateExecutionUnitRecord` and FAILS CLOSED —
-`enforceExecutionUnitRecord` throws — when the record is missing/malformed,
-when a provider-token dimension (input/output/cache-read tokens) is claimed
-`available:true` for a harness whose telemetry-capability profile marks it
-unavailable, or when the record's own `hasUnavailableProviderMetric`
-convenience flag contradicts the re-derived per-dimension availability. This is progressive/optional telemetry, not yet a mandatory fan-in input: a cycle/round that records no artifact is not
+MUST be built via `buildExecutionUnitRecord`, which FAILS CLOSED (throws) when
+a required input is missing or an input is malformed, or when a provider-token dimension
+(input/output/cache-read tokens) is reported for a harness whose
+telemetry-capability profile marks it unavailable. This is progressive/optional telemetry, not yet a mandatory fan-in input: a cycle/round that records no artifact is not
 newly blocked.
 
 <!-- rule: GATE-EXEC-EMIT-PLAN-KEY -->
