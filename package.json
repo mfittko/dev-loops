@@ -46,7 +46,6 @@
     "test:playwright:simulator-article": "PW_UI_SLICE=simulator-article playwright test --project=simulator-article",
     "test:playwright:simulator-overview-article": "PW_UI_SLICE=simulator-overview-article playwright test --project=simulator-overview-article",
     "smoke:headless": "node scripts/claude/headless-info-smoke.mjs",
-    "prose:inventory": "node scripts/docs/prose-inventory.mjs",
     "test:docs": "bun scripts/docs/docs-validators.mjs",
     "test:workflows": "bun scripts/github/lint-workflows.mjs",
     "test:pack": "bun scripts/run-bun-test.mjs test/packaged-install-smoke.test.mjs",
