@@ -31,9 +31,8 @@ import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-dispos
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess,withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
@@ -82,23 +81,8 @@ const pull = async (unit, cwd, over = {}) => {
   }
   return result;
 };
-// The spawned emitter's result shape without a child process; `env` replaces process.env for the call.
-const fixerCli = async (argv, { cwd, env = runIdFreeEnv() }) => {
-  const previous = { ...process.env };
-  const useEnv = (next) => {
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
-  };
-  const previousCwd = process.cwd();
-  // The CLI wrapper maps a throw to exit 2.
-  try {
-    process.chdir(cwd);
-    useEnv(env);
-    return await runMain(fixerMain, argv, { cwd });
-  }
-  catch (error) { return { status: 2, stdout: "", stderr: `${formatCliError(error)}\n` }; }
-  finally { useEnv(previous); process.chdir(previousCwd); }
-};
+// The spawned emitter's result shape without a child process.
+const fixerCli = (argv, { cwd, env = runIdFreeEnv() }) => runInProcess(() => fixerMain(argv, { cwd }), { cwd, env });
 // The same pull script `main` without the Bash-gate grant, for cases that need a pulled
 // receipt or a pull outcome but do not prove the grant. The result has the shape of `pull`.
 const pullLocal = async (unit, cwd) => {

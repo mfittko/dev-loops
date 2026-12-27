@@ -25,10 +25,9 @@ import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
@@ -37,40 +36,24 @@ const spawnRun = (script, args, cwd) => {
   ensureTrustConfigCheckout(cwd, script);
   return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
 };
-// The exported entry of each command. The entry block of a `main` script writes a throw and exits 2.
-const exitTwoOnThrow = (main) => async (argv) => {
-  try { return await main(argv); } catch (error) { process.stderr.write(`${formatCliError(error)}\n`); return 2; }
+// The exported entry of each command. The entry block of a `main` script writes a throw and exits 2 (the runInProcess default).
+// A `runCli` entry block has no catch, so node exits 1 on a throw.
+const exitOneOnThrow = (runCli) => async (argv) => {
+  try { return await runCli(argv); } catch (error) { process.stderr.write(`${error.stack}\n`); return 1; }
 };
 const ENTRIES = new Map(Object.entries({
-  "github/pull-work-order": exitTwoOnThrow(pullMain),
-  "github/emit-fanout-dispatch": exitTwoOnThrow(emitFanout),
-  "loop/emit-coordinator-work-order": (argv) => emitCoordinator(argv),
-  "loop/emit-gate-coordinator-work-order": (argv) => emitGateCoordinator(argv),
-  "loop/emit-worker-work-order": (argv) => emitWorker(argv),
-  "loop/validate-coordinator-handback": (argv) => validateHandback({ argv }),
+  "github/pull-work-order": (argv) => pullMain(argv),
+  "github/emit-fanout-dispatch": (argv) => emitFanout(argv),
+  "loop/emit-coordinator-work-order": exitOneOnThrow((argv) => emitCoordinator(argv)),
+  "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
+  "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
+  "loop/validate-coordinator-handback": exitOneOnThrow((argv) => validateHandback({ argv })),
 }).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mjs`), entry]));
-// The spawned result shape without a child process, for a case that reads only the exit code, output and files.
 const run = async (script, args, cwd) => {
   const entry = ENTRIES.get(script);
   assert.ok(entry, script); // a case that needs a process calls spawnRun itself
   ensureTrustConfigCheckout(cwd, script);
-  const previousCwd = process.cwd();
-  const { write: stdoutWrite } = process.stdout;
-  const { write: stderrWrite } = process.stderr;
-  let stdout = "", stderr = "";
-  try {
-    process.chdir(cwd);
-    process.stdout.write = (chunk) => ((stdout += chunk), true);
-    process.stderr.write = (chunk) => ((stderr += chunk), true);
-    let status;
-    // A `runCli` entry block has no catch, so node exits 1 on a throw.
-    try { status = await entry(args); } catch (error) { stderr += `${error.stack}\n`; status = 1; }
-    return { status, stdout, stderr };
-  } finally {
-    process.stdout.write = stdoutWrite;
-    process.stderr.write = stderrWrite;
-    process.chdir(previousCwd);
-  }
+  return runInProcess(() => entry(args), { cwd });
 };
 const withRoot = async (fn) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "dev-loops-role-template-")));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { initGitFixture, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { initGitFixture, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -23,7 +23,6 @@ import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-d
 import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-review-context.mjs";
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
 import { createHash } from "node:crypto";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
@@ -55,34 +54,6 @@ function spawnEmitCli(args, opts = {}) {
 }
 const main = (argv, ...rest) => emitMain(withGreenCi(argv), ...rest);
 
-// The spawned result shape without a child process, for a case that reads only the exit code, output and files.
-// `env` replaces process.env for the call; a throw maps to exit 2 as in the CLI wrapper.
-async function runInProcess(entry, { cwd = process.cwd(), env } = {}) {
-  const previousCwd = process.cwd();
-  const previousEnv = { ...process.env };
-  const useEnv = (next) => {
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, next);
-  };
-  const stdoutWrite = process.stdout.write;
-  const stderrWrite = process.stderr.write;
-  let stdout = "";
-  let stderr = "";
-  try {
-    process.chdir(cwd);
-    if (env) useEnv(env);
-    process.stdout.write = (chunk) => ((stdout += chunk), true);
-    process.stderr.write = (chunk) => ((stderr += chunk), true);
-    let status;
-    try { status = await entry(); } catch (error) { stderr += `${formatCliError(error)}\n`; status = 2; }
-    return { status, stdout, stderr };
-  } finally {
-    process.stdout.write = stdoutWrite;
-    process.stderr.write = stderrWrite;
-    if (env) useEnv(previousEnv);
-    process.chdir(previousCwd);
-  }
-}
 const runEmitInProcess = (args = [], { noGreenCi = false, ...opts } = {}) => runInProcess(() => (noGreenCi ? emitMain : main)(args), opts);
 
 // The reviewer's first step (#2416): pull its work order with the compact reference.
@@ -4035,12 +4006,7 @@ test("fan-in accepts the resumed units and the retried unit of a --pending --ret
     // The records-floor needs one reviewer sentinel that records the briefing prefix hash.
     const prefixHash = createHash("sha256").update(await readFile(contextPath.replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
     await writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-srp-${HEAD_SHA}.json`), JSON.stringify({ scope: "draft-gate-srp", prefixHash }), "utf8");
-    let payload;
-    const fanin = await runInProcess(async () => {
-      payload = await consolidateGateFanin(parseConsolidateFaninCliArgs(["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot]));
-      return 0;
-    }, { cwd: repoRoot });
-    assert.equal(fanin.status, 0, fanin.stderr);
+    const payload = await consolidateGateFanin({ ...parseConsolidateFaninCliArgs(["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot]), repoRoot });
     assert.equal(payload.ok, true);
     assert.equal(payload.overallVerdict, "clean");
   });
