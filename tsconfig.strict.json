@@ -6,16 +6,17 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "target": "es2023",
+    "target": "es2024",
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "allowImportingTsExtensions": true,
     // Node starts a checkout `.mts` file by stripping types, so only erasable syntax may pass.
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
+    "noUncheckedSideEffectImports": true,
     "types": ["node"]
   },
   // A `**` pattern skips dot folders, so they are named.
   "include": ["**/*.mts", ".*/**/*.mts"],
-  "exclude": ["**/node_modules", "tmp", "worktrees", ".claude/worktrees"]
+  "exclude": ["**/node_modules", "tmp", "worktrees", ".claude/worktrees", ".tmp", ".pi-subagents", "**/dist"]
 }

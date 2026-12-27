@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import ts from "typescript";
 import { ensureWritableNpmCacheEnv, runGitFixture } from "./_helpers.mjs";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -11,7 +12,8 @@ const BASELINE = "docs/type-check-baseline.json";
 const TSC = "node_modules/typescript/bin/tsc";
 const NO_FILE = "<no file>";
 const INSTALL_RECOVERY = "run `bun install --frozen-lockfile`";
-const RERUN = `bun ${TSC} -p packages/core/tsconfig.json --pretty false`;
+const rerunCommand = (project) => `bun ${TSC} -p ${project} --pretty false`;
+const RERUN = rerunCommand("packages/core/tsconfig.json");
 const json = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8"));
 const sorted = (counts) => Object.fromEntries(Object.keys(counts).sort().map((key) => [key, counts[key]]));
 
@@ -24,14 +26,21 @@ function countedLines(output) {
   });
 }
 
-function countErrors(output) {
-  const counts = {};
-  for (const { file } of countedLines(output)) counts[file] = (counts[file] ?? 0) + 1;
-  return sorted(counts);
-}
-
 // A syntax error or a located config error makes tsc skip the semantic check, so no TS2xxx line is located.
 const hidesTypeErrors = (output) => /error TS\d+:/u.test(output) && !/^\S.*\(\d+,\d+\): error TS2\d{3}:/mu.test(output);
+
+// A core `.mjs` import pulls a `.mts` file into the core check; the strict check owns its errors.
+// A hidden check keeps the line, which names the cause.
+function coreLines(output) {
+  const hidden = hidesTypeErrors(output);
+  return countedLines(output).filter(({ file }) => hidden || !file.endsWith(".mts"));
+}
+
+function countErrors(output) {
+  const counts = {};
+  for (const { file } of coreLines(output)) counts[file] = (counts[file] ?? 0) + 1;
+  return sorted(counts);
+}
 
 function compareCounts(current, baseline, hidden = false) {
   const changed = Object.keys({ ...baseline, ...current }).sort().filter((file) => current[file] !== baseline[file]);
@@ -55,7 +64,7 @@ function failureMessage(output, baseline) {
   const hidden = hidesTypeErrors(output);
   const message = compareCounts(current, baseline, hidden);
   if (!message) return "";
-  const shown = countedLines(output).filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0));
+  const shown = coreLines(output).filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0));
   return [message, `Rerun: ${RERUN}`, ...shown.map(({ line }) => line)].join("\n");
 }
 
@@ -78,7 +87,7 @@ function runTsc({ tsc = TSC, timeout = 90_000, project = "packages/core/tsconfig
   if (result.error || result.status === null || (result.status !== 0 && !/error TS\d+:/u.test(output))) {
     const cause = result.error?.message ?? (result.status === null ? `signal ${result.signal}` : `exit ${result.status}`);
     const recovery = result.error?.code === "ETIMEDOUT"
-      ? `rerun the test; if it times out again, run the tsc command directly: ${RERUN}`
+      ? `rerun the test; if it times out again, run the tsc command directly: ${rerunCommand(project)}`
       : INSTALL_RECOVERY;
     throw new Error(`tsc failed (${cause}): ${recovery}\n${output}`);
   }
@@ -87,15 +96,36 @@ function runTsc({ tsc = TSC, timeout = 90_000, project = "packages/core/tsconfig
 
 const STRICT = "tsconfig.strict.json";
 // TS7016 is the import of an untyped JavaScript file, which is `any` until that file is `.mts`.
-// TS18003 says that no .mts file exists.
-const STRICT_ALLOWED = /error TS7016: .*\.mjs' implicitly has an 'any' type\.$|^error TS18003: /u;
+const UNTYPED_IMPORT = /error TS7016: .*\.mjs' implicitly has an 'any' type\.$/u;
+// TS18003 says that the config matches no file, which is right only while git tracks no .mts file.
+const NO_INPUTS = /^error TS18003: /u;
+
+function tracksMts(cwd) {
+  // Git hooks set these, and they override cwd.
+  const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined };
+  return execFileSync("git", ["ls-files", "--", "*.mts"], { cwd, env, encoding: "utf8", timeout: 30_000 }) !== "";
+}
+
+// tsc resolves "./x.mjs" to x.mts, but Node does not when it starts a checkout file.
+function mjsSpecifiersOfMts(cwd) {
+  const { config } = ts.readConfigFile(path.join(cwd, STRICT), ts.sys.readFile);
+  return ts.parseJsonConfigFileContent(config, ts.sys, cwd).fileNames.sort().flatMap((file) =>
+    ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles.flatMap(({ fileName }) => {
+      if (!fileName.startsWith(".") || !fileName.endsWith(".mjs")) return [];
+      const target = path.resolve(path.dirname(file), fileName);
+      if (existsSync(target) || !existsSync(target.replace(/mjs$/u, "mts"))) return [];
+      return [`${path.relative(cwd, file)}: Node cannot start "${fileName}" from the checkout: import "${fileName.replace(/mjs$/u, "mts")}".`];
+    }));
+}
 
 function strictFailure(cwd = root) {
-  const lines = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line).filter((line) => !STRICT_ALLOWED.test(line));
+  const lines = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line)
+    .filter((line) => !UNTYPED_IMPORT.test(line) && !(NO_INPUTS.test(line) && !tracksMts(cwd)))
+    .concat(mjsSpecifiersOfMts(cwd));
   if (lines.length === 0) return "";
   return [
-    `${lines.length} type errors in the strict check of .mts files: fix the type annotation that each error names.`,
-    `Rerun: bun ${TSC} -p ${STRICT} --pretty false (its TS7016 lines for .mjs imports are allowed)`,
+    `${lines.length} errors in the strict check of .mts files: fix the type annotation that each error names.`,
+    `Rerun: ${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`,
     ...lines,
   ].join("\n");
 }
@@ -116,6 +146,7 @@ function strictFixture(run) {
   try {
     write(STRICT, readFileSync(path.join(root, STRICT), "utf8"));
     symlinkSync(path.join(root, "node_modules"), path.join(repo, "node_modules"));
+    runGitFixture(repo, ["init", "--quiet"]);
     run({ tmp, repo, write });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -124,18 +155,56 @@ function strictFixture(run) {
 
 test("a .mts file with a type error fails the strict check, and the message names the type annotation", () => {
   strictFixture(({ repo, write }) => {
-    assert.equal(strictFailure(repo), "", "no .mts file");
+    for (const dir of [".tmp", ".pi-subagents", "dist", "packages/core/dist"]) write(`${dir}/x.mts`, 'export const n: number = "text";\n');
+    assert.equal(strictFailure(repo), "", "no .mts file outside the excluded folders");
+    runGitFixture(repo, ["add", "dist/x.mts"]);
+    assert.match(strictFailure(repo), /error TS18003: /u, "a tracked .mts file that the config does not check");
     const files = ["scripts/a.mts", "packages/core/src/b.mts", ".claude/c.mts"];
     for (const file of files) write(file, 'export const n: number = "text";\n');
-    write("scripts/gone.mts", 'import "./gone.mjs";\nimport { x } from "./gone2.mjs";\nx;\n');
+    write("scripts/gone.mts", 'import "./gone1.mjs";\nimport { x } from "./gone2.mjs";\nx;\n');
     write("scripts/implicit.mts", "export const f = (value) => value;\n");
     write("scripts/enum.mts", "export enum E { a }\n");
     const message = strictFailure(repo);
     assert.match(message, /fix the type annotation that each error names/u);
     for (const file of files) assert.ok(message.includes(`${file}(1,14): error TS2322`), message);
+    assert.match(message, /gone\.mts\(1,8\): error TS2307/u);
     assert.match(message, /gone\.mts\(2,19\): error TS2307/u);
     assert.match(message, /implicit\.mts\(1,19\): error TS7006/u);
     assert.match(message, /enum\.mts\(1,13\): error TS1294/u);
+  });
+}, 120_000);
+
+test("a .mjs specifier that only a .mts file answers fails the strict check, and the message names the .mts specifier", () => {
+  strictFixture(({ repo, write }) => {
+    write("scripts/lib/moved.mts", "export const y: number = 1;\n");
+    write("scripts/kept.mjs", "export const z = 1;\n");
+    write("scripts/caller.mts", [
+      'import "./lib/moved.mjs";',
+      'export { y } from "./lib/moved.mjs";',
+      'export const later = () => import("./lib/moved.mjs");',
+      'export { z } from "./kept.mjs";',
+      'export { y as ok } from "./lib/moved.mts";',
+      "",
+    ].join("\n"));
+    const lines = strictFailure(repo).split("\n").filter((line) => line.startsWith("scripts/"));
+    const fix = 'scripts/caller.mts: Node cannot start "./lib/moved.mjs" from the checkout: import "./lib/moved.mts".';
+    assert.deepEqual(lines, [fix, fix, fix]);
+  });
+}, 120_000);
+
+test("the core count drops the .mts lines that a core .mjs import pulls in", () => {
+  strictFixture(({ repo, write }) => {
+    const config = "packages/core/tsconfig.json";
+    write(config, readFileSync(path.join(root, config), "utf8"));
+    write("packages/core/src/typed.mts", 'export const n: number = "text";\n');
+    write("packages/core/src/a.mjs", 'export { n } from "./typed.mts";\n');
+    const output = runTsc({ cwd: repo });
+    assert.match(output, /^packages\/core\/src\/typed\.mts\(1,14\): error TS2322/mu);
+    assert.equal(failureMessage(output, {}), "");
+    write("packages/core/src/a.mjs", 'export { n } from "./typed.mts";\n/** @type {number} */\nexport const m = "text";\n');
+    const message = failureMessage(runTsc({ cwd: repo }), {});
+    assert.match(message, /a\.mjs: 1 errors, /u);
+    assert.doesNotMatch(message, /typed\.mts/u);
   });
 }, 120_000);
 
@@ -145,7 +214,7 @@ test("a new .mts module that imports JavaScript passes the check and starts from
     write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"] }\n');
     write("scripts/untyped.mjs", "export function untyped({ a, b = null, list = [] }) { return [a, b, ...list].join(); }\n");
     write("scripts/jsdoc.mjs", "/** @param {number} n */\nexport const jsdoc = (n) => n + 1;\n");
-    // Each call would need a cast if the check inferred types from the JavaScript.
+    // The `untyped` call would need a cast if the check inferred types from the JavaScript.
     write("scripts/new.mts", [
       'import { jsdoc } from "./jsdoc.mjs";',
       'import { untyped } from "./untyped.mjs";',
@@ -158,7 +227,6 @@ test("a new .mts module that imports JavaScript passes the check and starts from
     const run = (bin, args, cwd) => execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 60_000, stdio: "pipe" });
     const expected = ",b,c 2\n";
     assert.equal(run("node", ["scripts/new.mts"], repo), expected);
-    runGitFixture(repo, ["init", "--quiet"]);
     runGitFixture(repo, ["add", "package.json", "packages", "scripts"]);
     const out = path.join(tmp, "out");
     run("node", [path.join(root, "scripts/release/build-packages.mjs"), out, repo], tmp);
@@ -245,6 +313,7 @@ test("tsc that cannot start fails with the install recovery", () => {
 
 test("tsc that times out fails with the rerun recovery", () => {
   assert.throws(() => runTsc({ timeout: 1 }), /tsc failed .*rerun the test; if it times out again, run the tsc command directly/u);
+  assert.throws(() => runTsc({ timeout: 1, project: STRICT }), /run the tsc command directly: .* -p tsconfig\.strict\.json /u);
 });
 
 test("tsc that a signal kills fails and names the signal", () => {
