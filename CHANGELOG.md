@@ -2,6 +2,81 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.2
+
+### Added
+
+- The Claude coordinator dispatch description names the PR. The Claude fixer dispatch description names the PR and short SHA (#2890)
+- In every session that loads the plugin, Claude Code agent rows show the model, context use and token trend, and the PR when the dispatch description names it (#2890)
+- `/loop-board` in the Claude Code plugin shows a live pane of loop units and pending operator actions, with a toast per new action; `/loop-board off` stops it (#2890)
+- `loop usability-provision` boots an isolated app per usability tester for a PR or branch head, and a shared browser driver captures its states (#3131)
+- `loop ui-review-provision` stops each git call that pins a PR head after 300 s and ignores an inherited `GIT_DIR` (#3131)
+- A usability study rule catalog and its `.devloops` key `usabilityRules`: the key loads and validates, and the study route follows (#3131)
+- A fourth shipped persona, `first-time-user`, so a full-track grill UX study runs 4 agents (#3131)
+- A usability flow study ends in one judge that verifies, ranks and routes the findings, with cost, time and skipped axe runs in the run summary (#3131)
+- A redesign finding of a usability study seeds a spike, and `loop startup --issue` waits until the `Design spike:` line leaves the issue (#3131)
+- `/loop-usability <pr|branch> --flow <name>` runs persona testers on one flow from goals only and writes a schema-valid report per tester (#3131)
+- A PR labeled `gate:adversarial` gets one second-model review in its `draft_gate`, which then runs a full fan-out; `pr create --issue` copies the label from the issue (#4177)
+- A public image `ghcr.io/mfittko/dev-loops-pod` runs dev-loops with Claude Code Remote Control on one long-running pod; see `docker/pod/README.md` (#4416)
+- `merge.requireCi: false` lets `merge-pr.mjs` accept a passing local validation artifact for the head instead of green CI; a failed check still refuses (#4501)
+
+### Changed
+
+- On Pi a raw `gh pr merge` or `gh api` merge call by an agent is denied in a managed checkout; merge through the merge wrapper (#3033)
+- Every second usability tester now runs the baseline build first, to reduce learning bias in the comparison (#3131)
+- The operator approves the final hook diff of a PR once, before the merge; lanes commit hook files with their change (#4086)
+- `dev-loops loop hook-commit-proposal` is removed; `merge-pr` prints the hook diff question instead (#4086)
+- `@dev-loops/core` drops the `./github/ask-hook-commit` subpath export (#4086)
+- On slow CI a fixer now leaves a pending handoff, and the coordinator waits up to 30 minutes for CI before it hands back (#4326)
+- The conductor monitor and conductor routing build each repeated block once, with the same output (#4489)
+- A draft gate round with only low and nit findings goes to the pre-approval gate after the fix, without another draft round (#4532)
+- `merge-pr` detects a stable release PR itself: a consumer PR that bumps its root version to a stable one now needs a fresh operator approval (#4534)
+- `merge-pr --check` reports a PR that is only behind its base as `base_not_integrated` alone (#4534)
+- npm publish requires a successful CI run of the tagged commit and no longer repeats the verification; push a release tag only after CI passed (#4534)
+- The release approval check reads the repository comments since the release commit instead of using GitHub search (#4534)
+- The release runbook adds the release check, the merge hold and the npm version check (#4534)
+- Worktree dependency installs that dev-loops starts no longer get secret-named variables; name a private registry variable in `DEV_LOOPS_INSTALL_ENV` (#4566)
+- npm publishes of `dev-loops` and `@dev-loops/core` run in the GitHub environment `npm`, which allows only `v*` tags (#4570)
+- The orchestrator raises the size forecast once per PR when the growth has named reasons and the size budget passes; other growth stops still ask the operator (#4579)
+- The orchestrator decides questions that a rule or fact settles and records them; each operator question now carries a recommended answer (#4580)
+
+### Fixed
+
+- The Bash hook denies `killall` and `pkill` by name or pattern; `pkill -P <pid>` and `kill <pid>` stay allowed (#2631)
+- The Bash hook allows a `grep`, `rg` or `git grep` call that quotes a guarded command only in a plain command whose output stays text; with `${...}` it stays denied (#2631)
+- `loop startup --claim` in the main checkout says to reuse a worktree that has the lane's branch before it creates one (#2815)
+- `dev-loops loop board` lists only open PRs, so claims left on merged or closed PRs no longer slow it down (#2890)
+- The Bash hook allows a large brace expansion in a segment without `gh`, and reports a comment write beside a word or nested shell string past the size limits under the comment rule (#3257)
+- The PR body templates ask for exact validation commands and no longer ask for unfinished CI results (#3400)
+- `--help` of `wait-pr-checks`, `queue run`, spike scaffolding, the gate verdict writer and `milestone` names the missing flags and inputs (#3401)
+- The raw-merge denial on Claude Code and Pi also covers the GraphQL mergeBranch mutation through gh api graphql (#3947)
+- The `gh issue edit` and main agent push denials name the current compliant forms (#3947)
+- An inline gate round records the `clean` verdict and a fingerprint per finding, so the operator focus file can defer one of its findings (#4270)
+- Worker instructions and the launcher refusal now say to run another repository's script through its package script or test runner; `dev-loops-run` is for dev-loops scripts only (#4349)
+- `loop ensure-worktree` installs a pnpm repository's dependencies in the lane worktree, frozen and without running code of the PR head (#4379)
+- Gate coordinator commands redirect to literal paths, so the Bash gate no longer refuses them (#4531)
+- Work orders say to run the template pull alone, with no redirect or pipe (#4531)
+- On Claude Code the coordinator joins a developer or quality worker in the same turn through a hand-back file (#4531)
+- The refiner checks the problem claim before the matrix, and the grill writes one matrix table (#4531)
+- The orchestrator sends a coordinator no message between a pointer dispatch and its report, except an operator decision (#4531)
+- `refresh-pr-base.mjs` and `reconcile-draft-gate.mjs` no longer write when they cannot confirm the PR state or read the reviews (#4535)
+- A pending operator decision reaches the operator when every other act item is closed (#4535)
+- Gate comments keep code spans intact next to Copilot summon tokens (#4535)
+- Some refusals now name their next action (#4535)
+- Issue startup from an `issue-<n>-<slice>` worktree binds that worktree (#4535)
+- `verify-worker-handback.mjs` accepts a finished worker hand-back after a merge changed the work-order renderer text (#4577)
+- `dev-loops queue ensure` sets the four standard columns on a new board (#4589)
+- `dev-loops queue ensure` column repairs no longer fail on encoding and keep each item's Status (#4589)
+- A later gate round runs `threat-model` when the carry-forward plan requires a rerun, although its config entry is disabled (#4591)
+- `dev-loops loop gate-coordination` now names the recovery step when the Codex sandbox blocks the fetch of the base branch (#4598)
+- The gate coordinator emitter refuses a `pre_approval_gate` round at a stale base, and the stale-base refusals name the recovery command (#4601)
+- The PR CI watcher no longer reports a check-less head as green while a GitHub Actions workflow run of it is unfinished (#4602)
+- On a Pi install from npm, `dev-loops-run` is on PATH and runs the installed package, so gate rounds can finish (#4612)
+- The README names the Codex setup that puts `dev-loops-run` of the installed version on PATH (#4612)
+- Contributors: a Pi that loads the extension from a checkout or git clone now runs that tree's launcher first (#4612)
+- The merge check for operator-owned paths matches them with Unicode case folding (#4086)
+- The pinned merge diff sets `core.precomposeunicode` to false, so a path diffs the same on each platform (#4086)
+
 ## 1.4.0-pre.1
 
 ### Added

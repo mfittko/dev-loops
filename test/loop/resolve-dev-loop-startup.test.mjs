@@ -5566,6 +5566,7 @@ test("withClaimRunContext refuses outside a linked worktree except on native Cod
     const refused = withClaimRunContext(ok, { claim: true, env: {}, cwd: root, repoRoot: root, pr: 9 });
     assert.equal(refused.bundleKind, "needs_reconcile");
     assert.match(refused.nextAction, /loop ensure-worktree --repo-root \S+ --pr 9/);
+    assert.match(refused.nextAction, /If `git worktree list` already shows .+ from that worktree\. Otherwise run `[^`]+ loop ensure-worktree /);
     assert.deepEqual(withClaimRunContext(ok, { claim: true, env: { CODEX_THREAD_ID: "thread-1" }, cwd: root, pr: 9 }), ok);
     // Pi and env-id lanes proceed from the main checkout with the resolved id and no file.
     for (const [env, runId] of [[{ PI_SUBAGENT_RUN_ID: "pi-run" }, "pi-run"], [{ DEVLOOPS_RUN_ID: "env-run" }, "env-run"]]) {

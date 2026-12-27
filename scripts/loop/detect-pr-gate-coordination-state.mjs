@@ -161,6 +161,7 @@ Output (stdout, JSON):
     "reason": "...",
     "fixerDispositionWarning"?: { "warning": "...", "incomplete": [{ "threadId": "...", "failedStep": "..." }] },
     "capBrakesWarning"?: "GATE-EXEC-CAP-BRAKES (advisory): ...",
+    "baseFreshness"?: { "status": "...", "base": "main", "newerCommits"?: ["..."], "recovery"?: "..." },
     "blockedOn"?: "operator_decision",
     "agentRemedy"?: { "command": "...", "summary": "..." },
     "recovery"?: "...",
@@ -1686,7 +1687,7 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
     try {
       // The growth diff is `origin/<base>...head`: a stale local ref counts every base commit a merge brought as PR logic, so the ref is fetched first (a stale head is fine, a failed fetch is not).
       const refreshed = await refreshBase(context.prData?.baseRefName, head);
-      if (!refreshed.ok && ["base_fetch_failed", "base_not_origin_branch"].includes(refreshed.error)) throw new Error(`${refreshed.error}: ${refreshed.message ?? "origin/<base> was not refreshed"}`);
+      if (!refreshed.ok && ["base_fetch_failed", "base_not_origin_branch"].includes(refreshed.error)) throw new Error(`${refreshed.error}: ${refreshed.message ?? "origin/<base> was not refreshed"}${refreshed.recovery ? `; recovery: ${refreshed.recovery}` : ""}`);
       growth = { wholeLogicLoc: (await evaluateSize({ base: `origin/${context.prData?.baseRefName}`, head, repoRoot })).wholeLogicLoc };
     } catch (error) { growthReadError = error?.message ?? String(error); }
   }

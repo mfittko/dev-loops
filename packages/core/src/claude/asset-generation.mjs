@@ -125,8 +125,9 @@ export function rewriteGeneratedRepoDocLinks(body) {
  * Name of the resolver launcher committed at `.claude/bin/dev-loops-run`. It self-locates a
  * source checkout by walking up from `process.cwd()` (the first candidate the main-worktree trust
  * rule of ADR 3920 honors), else by walking up from the launcher's own real binary location, else
- * falls back to the plugin's auto-installed `dev-loops` package, and hard-stops (never falls back
- * to raw `gh`) when none resolve.
+ * falls back to the installed `dev-loops` package (the npm package that holds the launcher, which
+ * skips the binary-location step, else the plugin's auto-installed one; ADR 4612), and hard-stops
+ * (never falls back to raw `gh`) when none resolve.
  */
 export const WRAPPER_LAUNCHER = "dev-loops-run";
 
