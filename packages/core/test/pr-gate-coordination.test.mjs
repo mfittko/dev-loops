@@ -2717,9 +2717,6 @@ for (const [name, expected, overrides] of [
   });
 }
 
-// #842: a merge-blocking marker in the PR title must re-block the
-// final-approval boundary, mirroring the mark-ready transition guard.
-
 // A WIP/DO NOT MERGE/🚧 title blocks every final-approval site and, on a ready PR, the
 // pre-approval gate entry (#842). Each site has a clean-title control.
 {
@@ -2749,6 +2746,7 @@ for (const [name, expected, overrides] of [
       assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       assert.match(result.reason, /merge-blocking marker/i);
       assert.match(result.reason, marker);
+      assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
     });
   }
 
