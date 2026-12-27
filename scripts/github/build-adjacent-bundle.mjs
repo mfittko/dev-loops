@@ -246,6 +246,7 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
  * @returns {{ ok: true, abs: string } | { ok: false }}
  */
 export function resolveSafeRepoPath(repoRoot, relPath) {
+  // shortcut: a backslash is a path separator here; keep it literal when a repo holds such a name.
   const posix = String(relPath).replace(/\\/g, "/");
   if (posix.length === 0) return { ok: false };
   if (path.posix.isAbsolute(posix) || path.win32.isAbsolute(posix)) return { ok: false };
@@ -361,7 +362,8 @@ function changedLinesByFile(diffText) {
     if (inHunk && file) flush(line.startsWith("@@") || line.startsWith("diff --git ") ? "" : line);
     if (line.startsWith("diff --git ")) { inHunk = false; file = null; continue; }
     if (!inHunk && line.startsWith("+++ ")) {
-      file = line.includes("/dev/null") ? null : decodeGitDiffPathToken(line.slice(4)).replace(/^.\//, "");
+      const target = decodeGitDiffPathToken(line.slice(4));
+      file = target === "/dev/null" ? null : target.replace(/^.\//, "");
       if (file) out.set(file, { lines: new Set(), removed: [] });
       continue;
     }
@@ -586,7 +588,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  * caps) → identical bundle.
  *
  * @param {object} input
- * @param {string[]} input.changedFiles — literal repo-relative paths from the diff; a C-quoted path is decoded
+ * @param {string[]} input.changedFiles — literal repo-relative paths, already decoded from git output
  * @param {string} [input.repoRoot]
  * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion` and `references`
  * @param {{ maxFiles?: number, maxBytes?: number }} [input.expansion] — per-round caps (gates.contextExpansion)
@@ -597,7 +599,7 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
   // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
-    new Set((Array.isArray(changedFiles) ? changedFiles : []).map((f) => decodeGitDiffPathToken(String(f))).filter((f) => f.length > 0)),
+    new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).filter((f) => f.length > 0)),
   ).sort();
 
   // No changed files → empty bundle. Return early so the empty case is O(1) and

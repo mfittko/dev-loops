@@ -132,7 +132,7 @@ function normalizeSep(filePath) {
 }
 
 // ---------------------------------------------------------------------------
-// Git path text: the one decoder every reader of a git diff or file list uses
+// Git path text: the decoder that the readers of the gate diff use
 // ---------------------------------------------------------------------------
 
 const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
@@ -140,15 +140,16 @@ const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\":
 /**
  * Decode a path token from git output. Git quotes a path (`"..."`) that holds a
  * `"`, a `\`, a control character or, under `core.quotePath`, a non-ASCII byte,
- * and C-escapes the content. An unquoted token passes through trimmed.
+ * and C-escapes the content. Whitespace is part of a name: only the one TAB that
+ * git appends to a `---`/`+++` path is removed.
  * @param {string} raw
  * @returns {string}
  */
 export function decodeGitDiffPathToken(raw) {
-  const trimmed = typeof raw === "string" ? raw.trim() : "";
-  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
+  const token = typeof raw === "string" ? raw.replace(/\t$/, "") : "";
+  if (token.length < 2 || !token.startsWith('"') || !token.endsWith('"')) return token;
   const parts = [];
-  for (const [text, octal, escape] of trimmed.slice(1, -1).matchAll(/\\([0-7]{3})|\\([abtnvfr"\\])|[^\\]+|\\/g)) {
+  for (const [text, octal, escape] of token.slice(1, -1).matchAll(/\\([0-7]{3})|\\([abtnvfr"\\])|[^\\]+|\\/g)) {
     if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
     else if (escape) parts.push(Buffer.from([C_ESCAPES[escape]]));
     else parts.push(Buffer.from(text, "utf8"));
@@ -172,7 +173,7 @@ export function diffBlockPaths(blockLines) {
   const same = /^diff --git a\/(.*) b\/\1$/s.exec(header);
   const tokens = same
     ? [`a/${same[1]}`, `b/${same[1]}`]
-    : (/^diff --git (".*"|\S+) (".*"|\S+)$/s.exec(header) ?? /^diff --git (a\/.*) (b\/.*)$/s.exec(header))?.slice(1);
+    : (/^diff --git ("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/s.exec(header)?? /^diff --git (a\/.*) (b\/.*)$/s.exec(header))?.slice(1);
   let [oldPath, newPath] = tokens ? tokens.map(headerTokenPath) : [null, null];
   for (const line of blockLines.slice(1)) {
     if (line.startsWith("@@")) break;
@@ -221,7 +222,7 @@ function globToRegExp(pattern) {
       re += escapeGlobLiteral(ch);
     }
   }
-  const compiled = new RegExp(`^${re}$`);
+  const compiled = new RegExp(`^${re}$`, "s"); // a line break is part of a name
   globPatternCache.set(normalizedPattern, compiled);
   return compiled;
 }
@@ -275,7 +276,8 @@ export function compileClassifyRules(classifyConfig) {
 }
 
 export function analyzeT0(nameStatusOutput, rules) {
-  const lines = nameStatusOutput.trim().split("\n").filter(Boolean);
+  // No trim of the output: the last row's name can end in whitespace.
+  const lines = nameStatusOutput.split("\n").map((line) => line.replace(/\r$/, "")).filter(Boolean);
   const files = [];
   let renameCount = 0;
   // Prose arming is scoped to content-carrying rows: a pure deletion (`D`) has

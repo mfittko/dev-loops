@@ -454,13 +454,13 @@ test("references: an identifier re-added in a code file is dropped, a prose or J
   });
 });
 
-test("references: a C-quoted changed path is searched and is not listed as a reference to itself", async () => {
+test("references: a changed path under a C-quoted diff header is searched and is not listed as a reference to itself", async () => {
   const wide = "app/models/größe.rb";
   const escaped = "app/models/gr\\303\\266\\303\\237e.rb";
   await withGitRepo({ [wide]: "size_of\n", "v.erb": "full_name\n" }, async (root) => {
     const wideDiff = diffOf(wide, { removed: ["def full_name"] }).replaceAll(`a/${wide}`, `"a/${escaped}"`).replaceAll(`b/${wide}`, `"b/${escaped}"`);
     const diffText = wideDiff + diffOf(USER, { removed: ["def size_of"] });
-    const bundle = await buildAdjacentBundle({ changedFiles: [`"${escaped}"`, USER], repoRoot: root, diffText });
+    const bundle = await buildAdjacentBundle({ changedFiles: [wide, USER], repoRoot: root, diffText });
     assert.deepEqual(refs(bundle), [["v.erb", [wide]]]);
   });
 });
