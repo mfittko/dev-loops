@@ -4,7 +4,7 @@
  * call fails. `installFakeGh` puts both behind a `gh` executable on PATH, with
  * the state in a JSON file so that separate command processes share it.
  */
-import { appendFileSync, readFileSync, renameSync,writeFileSync, chmodSync, mkdirSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 // --- state -----------------------------------------------------------------
@@ -45,7 +45,9 @@ export function answerGh(state, args, stdin) {
   const inPr = (body) => ({ data: { repository: { pullRequest: body } } });
   if (group === "api" && verb === "graphql") {
     const query = args.find((arg) => arg.startsWith("query=")) ?? stdin;
-    if (query.includes("reviewThreads(") && !query.includes("mutation")) return inPr({ reviewThreads: page(state.threads) });
+    const [owner, name] = state.repo.split("/");
+    const target = [`owner=${owner}`, `name=${name}`, `pr=${state.pr.number}`].every((field) => args.includes(field));
+    if (target && query.includes("reviewThreads(") && !query.includes("mutation")) return inPr({ reviewThreads: page(state.threads) });
   }
   if (group === "api" && args.join(" ") === `api -X POST repos/${state.repo}/pulls/${state.pr.number}/reviews --input -`) {
     const { commit_id, body, event, comments } = JSON.parse(stdin);

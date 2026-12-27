@@ -7,7 +7,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
-import { createGitHubState, installFakeGh } from "../_github-fake.mjs";
+import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
 import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, NO_APPROVAL_KEY_ENV, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
 const TOOL_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -100,6 +100,16 @@ function reviewRound(name, findings = {}) {
 
 /** The draft gate state that the merge checks read back from GitHub. Exit 1: no pre_approval_gate verdict yet. */
 const draftGateState = ({ json }) => json("scripts/github/detect-checkpoint-evidence.mjs", ["--repo", REPO, "--pr", String(PR)], 1);
+
+test("the fake answers a review thread query only for its own repository and pull request", () => {
+  const state = createGitHubState({ repo: REPO, pr: { number: PR }, checks: [] });
+  const ask = (owner, name, pr) => answerGh(state, ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`,
+    "--field", `pr=${pr}`, "--field", "query=query { reviewThreads(first: 1) }"]);
+  assert.deepEqual(ask("o", "r", PR).data.repository.pullRequest.reviewThreads.nodes, []);
+  for (const wrong of [["other", "r", PR], ["o", "other", PR], ["o", "r", undefined]]) {
+    assert.throws(() => ask(...wrong), /unknown call/);
+  }
+});
 
 describe("gate round through the real commands", () => {
   test("a clean draft round posts a clean verdict", () => {
