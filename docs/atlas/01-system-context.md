@@ -206,8 +206,6 @@ flowchart LR
   projects -->|3| github
   projects -->|2| cli
   tracker -->|1| github
-  tracker -->|1| loop
-  tracker -->|1| projects
   classDef hub fill:#fde68a,stroke:#b45309
   class loop hub
 ```
@@ -225,7 +223,7 @@ xychart-beta
   title "Core modules per directory"
   x-axis [loop, github, debt, harness, tracker, projects, claude, analysis, cli, config, security]
   y-axis "Modules" 0 --> 90
-  bar [84, 18, 6, 5, 4, 4, 3, 2, 2, 2, 1]
+  bar [84, 18, 6, 5, 3, 4, 3, 2, 2, 2, 1]
 ```
 
 <a id="d8"></a>
@@ -383,7 +381,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract splits a required Issues group from an optional Board group, so a tracker without a board stays valid. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only: Jira appears only in a doc comment. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`, `createNoopTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mjs`, `packages/core/src/harness/index.mjs`, `packages/core/src/tracker/adapter.mjs` and `packages/core/src/tracker/index.mjs`.
+The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mjs`, `packages/core/src/harness/index.mjs`, `packages/core/src/tracker/adapter.mjs` and `packages/core/src/tracker/index.mjs`.
 
 ```mermaid
 classDiagram
@@ -395,41 +393,22 @@ classDiagram
     +isInsidePi()
     +getRepoRoot()
   }
-  class TrackerIssues {
+  class TrackerAdapter {
     <<interface>>
-    +parseRef()
     +getIssue()
-    +createIssue()
-    +editIssue()
-    +commentIssue()
-    +listIssues()
-    +detectLinkedPr()
-  }
-  class TrackerBoard {
-    <<optional>>
-    +ensureBoard()
-    +listQueueItems()
-    +addQueueItem()
-    +setItemStatus()
-    +reorderItem()
-    +archiveItems()
   }
   class PiAdapter
   class ExtensionHarnessAdapter
   class NoopAdapter
   class GithubTrackerAdapter
-  class NoopTrackerAdapter
   class JiraAdapter {
     spec-only
   }
   HarnessAdapter <|.. PiAdapter
   HarnessAdapter <|.. ExtensionHarnessAdapter
   HarnessAdapter <|.. NoopAdapter
-  TrackerIssues <|.. GithubTrackerAdapter
-  TrackerBoard <|.. GithubTrackerAdapter
-  TrackerIssues <|.. NoopTrackerAdapter
-  TrackerBoard <|.. NoopTrackerAdapter
-  TrackerIssues <|.. JiraAdapter
+  TrackerAdapter <|.. GithubTrackerAdapter
+  TrackerAdapter <|.. JiraAdapter
 ```
 
 <a id="d14"></a>

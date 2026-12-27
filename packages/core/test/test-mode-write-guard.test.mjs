@@ -75,7 +75,7 @@ test("guard passes with a process-boundary gh-stub attestation", () => {
 
 // ── fail-open regression (issue 2216) ────────────────────────────────────
 // A caller-supplied write-target `env` must NEVER be able to disable the
-// guard by simply omitting NODE_ENV. Simulate `createGithubTrackerAdapter`
+// guard by simply omitting NODE_ENV. Simulate a caller
 // passing a sparse env (GH_TOKEN, no NODE_ENV) to the live default `run` —
 // the real process IS under test (ambient bun NODE_ENV=test), so the guard
 // must still fire even though `env` says nothing about test mode.

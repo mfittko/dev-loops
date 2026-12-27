@@ -320,52 +320,20 @@ pie showData
 
 Type: `classDiagram`
 
-The diagram shows the tracker seam over the core `gh issue` operations. The Issues capability is required; the Board capability is optional and copied through only when present. The built-in GitHub provider wires two board methods, `listQueueItems` and `setItemStatus`, through `packages/core/src/projects`. The other board operations exist as `scripts/projects/*.mjs` CLI tools (`ensure-queue-board`, `add-queue-item`, `reorder-queue-item`, `archive-done-items`). The noop adapter stubs every method for tests. An unknown `tracker.provider` fails closed in `resolveTrackerAdapter`. Derived from `packages/core/src/tracker/adapter.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `packages/core/src/tracker/noop-adapter.mjs`, `packages/core/src/tracker/index.mjs` and `packages/core/src/github/issue-ops.mjs`.
+The diagram shows the tracker seam over the core `gh issue view` read. `getIssue` is the one method of the seam. Issue writes and board operations call the core `gh` modules and `scripts/projects/*.mjs` directly. An unknown `tracker.provider` fails closed in `resolveTrackerAdapter`. Derived from `packages/core/src/tracker/adapter.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `packages/core/src/tracker/index.mjs` and `packages/core/src/github/issue-ops.mjs`.
 
 ```mermaid
 classDiagram
   class TrackerAdapter {
     <<interface>>
-    +parseRef(ref)
     +getIssue(ref)
-    +createIssue(input)
-    +editIssue(ref, patch)
-    +commentIssue(ref, body)
-    +listIssues(filter)
-    +detectLinkedPr(ref)
   }
-  class BoardCapability {
-    <<optional>>
-    +ensureBoard()
-    +listQueueItems()
-    +addQueueItem()
-    +setItemStatus()
-    +reorderItem()
-    +archiveItems()
-  }
-  class GithubTrackerAdapter {
-    +listQueueItems()
-    +setItemStatus()
-  }
-  class NoopTrackerAdapter
+  class GithubTrackerAdapter
   class IssueOps {
     +viewIssue()
-    +createIssue()
-    +editIssue()
-    +commentIssue()
-    +listIssues()
-    +detectLinkedIssuePr()
-  }
-  class ProjectsCore {
-    +move-queue-item main()
-    +list-queue-items main()
   }
   TrackerAdapter <|.. GithubTrackerAdapter
-  TrackerAdapter <|.. NoopTrackerAdapter
-  BoardCapability <|.. GithubTrackerAdapter : partial
-  BoardCapability <|.. NoopTrackerAdapter : stubs
-  GithubTrackerAdapter --> IssueOps : gh issue
-  GithubTrackerAdapter --> ProjectsCore : board
+  GithubTrackerAdapter --> IssueOps : gh issue view
 ```
 
 <a id="d82"></a>
