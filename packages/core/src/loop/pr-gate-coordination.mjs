@@ -74,6 +74,8 @@ export const PR_CHECKPOINT_ACTION = Object.freeze({
   REPORT_DONE: "report_done",
   RUN_UI_E2E_SUITE: "run_ui_e2e_suite",
   RECORD_DESIGNER_REVIEW: "record_designer_review",
+  // The hand-back route for red CI; the evaluator never returns it.
+  FIX_CI_FAILURE: "fix_ci_failure",
   // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the action name the pure evaluator
   // and verify-fixer-disposition.mjs report. Gate coordination no longer routes
   // on it (advisory, ADR 0155). Value is the shared literal fixer-disposition.mjs's
@@ -675,6 +677,44 @@ export function shouldGuardCopilotReviewRequest({
   return true;
 }
 
+/** Rewrites an evaluator result to request_copilot_review when shouldGuardCopilotReviewRequest holds. */
+export function applyFormalRequestGuard(result, guardFacts) {
+  if (!shouldGuardCopilotReviewRequest({ ...guardFacts, gateBoundary: result.gateBoundary })) return result;
+  return {
+    ...result,
+    gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
+    nextAction: PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
+    reason: "No formal Copilot review request found — run request-copilot-review.mjs first.",
+    allowedNextActions: [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW],
+    forbiddenActions: [
+      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
+      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
+      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
+      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
+      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
+    ],
+  };
+}
+
+/**
+ * Records the base-freshness read in `baseFreshness` and, for a stale base, routes to conflict
+ * resolution (GATE-EXEC-BASE-REFRESH). The caller reads freshness only for the gated actions.
+ */
+export function applyStaleBase(result, { freshness, base, currentHeadSha }) {
+  const baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base };
+  if (freshness.error !== "base_stale_integrate_first") return { ...result, baseFreshness };
+  return {
+    ...result,
+    baseFreshness: { ...baseFreshness, newerCommits: freshness.newerCommits },
+    gateBoundary: PR_CHECKPOINT.CONFLICT_RESOLUTION,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    nextAction: PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS,
+    reason: `base_stale_integrate_first: head ${currentHeadSha} does not contain origin/${base} (GATE-EXEC-BASE-REFRESH). ${freshness.remedy}`,
+    allowedNextActions: [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS],
+    forbiddenActions: [...new Set([...(result.forbiddenActions ?? []), ...CONFLICT_FORBIDDEN_ACTIONS])],
+  };
+}
+
 /**
  * Identifies the ROUND_CAP_REACHED branch's own defensive grant shape (see
  * that branch below): lifecycleState stays round_cap_reached (never
@@ -682,8 +722,7 @@ export function shouldGuardCopilotReviewRequest({
  * pre_approval_gate_window. Every caller that exempts the round-cap clean
  * fallback from the formal-request / unsettled-review guards
  * (applyUnsettledCopilotReviewEntryGuard below, and
- * detect-pr-gate-coordination-state.mjs's shouldGuardCopilotReviewRequest
- * wiring) must exempt this shape too, or the grant this evaluator just
+ * applyFormalRequestGuard) must exempt this shape too, or the grant this evaluator just
  * returned gets rewritten straight back to a Copilot-review wait.
  */
 export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {}) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runCli } from "../../scripts/loop/refresh-pr-base.mjs";
+import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mjs";
 import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mjs";
 
 const PRE = "a".repeat(40);
@@ -30,6 +30,7 @@ async function run({
   reset = ok(),
   child = ok(JSON.stringify({ currentHeadSha: merged, preApprovalGate: GATE, nextAction: "ignored" })),
   reconcile = async () => ({ action: "none" }),
+  target,
 } = {}) {
   const calls = [];
   const seen = { resolve: [], reconcile: [] };
@@ -46,7 +47,9 @@ async function run({
     if (args[0] === "reset") return reset;
     throw new Error(`unexpected ${command} ${args.join(" ")}`);
   };
-  const code = await runCli(argv, {
+  // With `target`, the exported operation runs on the same stubs instead of the command.
+  const invoke = target ? async (deps) => { stdout = JSON.stringify(await refreshPrBase(target, deps)); } : (deps) => runCli(argv, deps);
+  const code = await invoke({
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: () => {} },
     cwd: "/lane",
@@ -94,6 +97,19 @@ test("a carried verdict pushes the merge, runs gate coordination once and prints
     preApprovalGate: GATE, gateEvidence: { action: "none" },
   });
   assert.deepEqual(r.resolve, [{ base: "main", repoRoot: "/lane", verify: true, push: false }]);
+});
+
+test("the exported refreshPrBase gives the result of the command, refusals and bad arguments included", async () => {
+  const target = { repo: "o/r", pr: 7 };
+  for (const setup of [{}, { porcelain: " M a.mjs" }, { push: fail() }]) {
+    assert.deepEqual((await run({ ...setup, target })).out, (await run(setup)).out);
+  }
+  for (const bad of [{ repo: "nope", pr: 7 }, { repo: "o/r", pr: "0" }]) {
+    const r = await run({ target: bad });
+    assert.equal(r.out.ok, false);
+    assert.equal(r.out.recovery, "fix the arguments and run the script again");
+    assert.equal(r.calls.length, 0);
+  }
 });
 
 test("every spawned child, reconcile's included, has a timeout and the lane cwd", async () => {

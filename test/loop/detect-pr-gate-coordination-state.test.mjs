@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
@@ -14,7 +14,7 @@ import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
@@ -123,6 +123,9 @@ const runNode = async (args = [], options = {}) => {
 // In-process gh stub: stash entries under GH_MOCK_ENTRIES plus an empty default git
 // response so runNode replays them via makeGhMock. Replaces the former PATH gh+git
 // stub scripts — the CLI never shells out, so no real working tree is inspected.
+// The command entry: the claim release is part of `main`, not of the direct call.
+const runCommand = async ({ repo, pr }, runtime) => JSON.parse((await runMain(main, ["--repo", repo, "--pr", String(pr)], runtime)).stdout);
+
 function writeGhStub(_tempDir, entries) {
   return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: trustGhEntries(entries), [GIT_MOCK]: { stdout: "" } };
 }
@@ -2537,7 +2540,7 @@ test("detect-pr-gate-coordination-state auto-releases the runner-coordination lo
       return { ok: true, status: "released" };
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 10 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: releaseMock }),
     );
@@ -2579,7 +2582,7 @@ test("detect-pr-gate-coordination-state releases the lane's claim from the run-c
     ]);
     const target = { repo: "owner/repo", pr: 10 };
     await claimRunnerOwnership({ ...target, runId, cwd });
-    const result = await detectPrGateCoordinationState(target, buildMockRuntime(env));
+    const result = await runCommand(target, buildMockRuntime(env));
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
     assert.equal(result.runnerRelease, undefined, "the lane's claim was released, not skipped");
     const { state } = await loadRunnerCoordinationState({ ...target, cwd });
@@ -2613,7 +2616,7 @@ test("detect-pr-gate-coordination-state carries the skipped release at a termina
     ]);
     const skipped = { ok: true, status: "skipped_no_async_run_id", remedy: "run handoff" };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 10 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: async () => skipped }),
     );
@@ -2661,7 +2664,7 @@ test("detect-pr-gate-coordination-state does NOT release the runner-coordination
       return { ok: true, status: "released" };
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 11 },
       buildMockRuntime(cleanEnv, { releaseAsyncRunnerOwnershipImpl: releaseMock }),
     );
@@ -2747,7 +2750,7 @@ test("detect-pr-gate-coordination-state is non-fatal when the runner release thr
       throw new Error("simulated release failure (corrupt coordination file)");
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 12 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: throwingRelease }),
     );
@@ -3431,90 +3434,32 @@ test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that th
   assert.deepEqual(build(undefined), []);
 });
 
-// #1472: buildGateCoordinationEvaluatorInput is the exact function
-// detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
-// input — not a re-implementation. Mutation check: replacing
-// `context.snapshot?.unresolvedThreadCount ?? null` with a hardcoded `null`
-// in that function fails this assertion, unlike a test that reproduces the
-// object literal independently.
-test("buildGateCoordinationEvaluatorInput threads unresolvedThreadCount from context.snapshot (#1472)", () => {
-  const context = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-    mergeStateStatus: "CLEAN",
-    mergeable: "MERGEABLE",
-    conflictFiles: [],
-    interpretation: { state: "round_cap_reached", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-    disposition: { loopDisposition: "blocked" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 2, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
+test("buildSharedEvaluatorInput threads every shared context field and fails closed on an absent one", () => {
+  const gateEvidence = { draftGate: { verdict: "clean" }, draftGateMarker: { visible: true }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } };
+  const build = (context) => buildSharedEvaluatorInput({ context, maxCopilotRounds: 2, draftGateConfig: { requireCi: true }, preApprovalGateConfig: { requireCi: false } });
+  const absent = {
+    repo: "owner/repo", pr: 7, currentHeadSha: "abc1234", prData: {}, interpretation: { state: "s", sameHeadCleanConverged: false },
+    disposition: { loopDisposition: "blocked" }, gateEvidence, refinementArtifact: null,
   };
-  const input = buildGateCoordinationEvaluatorInput({
-    context,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
+  assert.deepEqual(build(absent), {
+    repo: "owner/repo", pr: 7, currentHeadSha: "abc1234", prDraft: false, prClosed: false, prMerged: false,
+    lifecycleState: "s", loopDisposition: "blocked", ciStatus: null, copilotReviewRoundCount: 0, maxCopilotRounds: 2,
+    unresolvedThreadCount: null, staleGateRoundThreadsOnly: false, sameHeadCleanConverged: false, copilotConvergenceOk: false,
+    copilotReviewOnCurrentHead: false, copilotRequestNotObservable: false, copilotPriorHeadBodyFeedbackUnresolved: null,
+    postConvergenceReviewSuppressed: false, copilotReviewRequestStatus: "none", draftGateRequireCi: true, preApprovalRequireCi: false,
+    ...gateEvidence, refinementArtifact: null,
   });
-  assert.equal(input.unresolvedThreadCount, 0);
-
-  const nonZeroContext = { ...context, snapshot: { ...context.snapshot, unresolvedThreadCount: 3 } };
-  const nonZeroInput = buildGateCoordinationEvaluatorInput({
-    context: nonZeroContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
+  const present = build({
+    ...absent,
+    prData: { isDraft: true, state: "closed" },
+    snapshot: { ciStatus: "success", copilotReviewRoundCount: 3, unresolvedThreadCount: 4, copilotReviewOnCurrentHead: true, copilotRequestNotObservable: true, copilotPriorHeadBodyFeedbackUnresolved: true, copilotReviewRequestStatus: "requested" },
+    staleGateRoundThreadsOnly: true, copilotBodyConvergence: { ok: true }, postConvergenceReviewSuppressed: true,
   });
-  assert.equal(nonZeroInput.unresolvedThreadCount, 3);
-});
-
-test("buildGateCoordinationEvaluatorInput threads postConvergenceReviewSuppressed from context (#1441)", () => {
-  const context = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-    mergeStateStatus: "CLEAN",
-    mergeable: "MERGEABLE",
-    conflictFiles: [],
-    interpretation: { state: "ready_to_rerequest_review", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-    disposition: { loopDisposition: "action_required" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-    postConvergenceReviewSuppressed: true,
-  };
-  const input = buildGateCoordinationEvaluatorInput({
-    context,
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(input.postConvergenceReviewSuppressed, true);
-
-  const unsuppressedInput = buildGateCoordinationEvaluatorInput({
-    context: { ...context, postConvergenceReviewSuppressed: false },
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(unsuppressedInput.postConvergenceReviewSuppressed, false);
+  assert.deepEqual(
+    [present.prDraft, present.prClosed, present.ciStatus, present.copilotReviewRoundCount, present.unresolvedThreadCount, present.copilotReviewOnCurrentHead, present.copilotRequestNotObservable, present.copilotPriorHeadBodyFeedbackUnresolved, present.copilotReviewRequestStatus, present.staleGateRoundThreadsOnly, present.copilotConvergenceOk, present.postConvergenceReviewSuppressed],
+    [true, true, "success", 3, 4, true, true, true, "requested", true, true, true],
+  );
+  assert.equal(build({ ...absent, prData: { state: "MERGED" } }).prMerged, true);
 });
 
 // #1441: resolvePostConvergenceReviewSuppressed is the real function
@@ -4711,7 +4656,7 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
 });
 
 // GATE-EXEC-BASE-REFRESH: a draft PR with no gate evidence sits at run_draft_gate; the injected check decides staleness.
-async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl }) {
+async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl, maxCopilotRounds = 0, copilotReviewedHead = false, invoke = (runtime) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-base-fresh-"));
   try {
     const headSha = "abc1234567";
@@ -4723,7 +4668,7 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
           number: 10, state: "OPEN", isDraft, baseRefName: "main", headRefOid: headSha, mergeStateStatus: "CLEAN",
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
           closingIssuesReferences: [],
-          reviews: capReached ? ["1", "2", "3", "4", "5"].map((n, i) => ({ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: n.repeat(40) }, submittedAt: `2026-05-31T20:${String(i * 5).padStart(2, "0")}:00Z` })) : [],
+          reviews: copilotReviewedHead ? [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: headSha }, submittedAt: "2026-05-31T20:01:00Z" }] : capReached ? ["1", "2", "3", "4", "5"].map((n, i) => ({ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: n.repeat(40) }, submittedAt: `2026-05-31T20:${String(i * 5).padStart(2, "0")}:00Z` })) : [],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
       },
@@ -4735,9 +4680,9 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
       { stdout: "\n" },
     ]);
     // Issue 3341: pin the Copilot round cap to 0 so the routing here does not depend on the ambient .devloops cap.
-    await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
+    await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, `maxCopilotRounds: ${maxCopilotRounds}`), "utf8");
     if (staleClaim) await claimRunnerOwnership({ repo: "owner/repo", pr: 10, runId: "run-stale", cwd: tempDir, now: "2000-01-01T00:00:00.000Z" });
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime({ ...env, ...writeGitStub(tempDir, { stdout: gitStatus }) }, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly, releaseAsyncRunnerOwnershipImpl }));
+    return await invoke(buildMockRuntime({ ...env, ...writeGitStub(tempDir, { stdout: gitStatus }) }, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly, releaseAsyncRunnerOwnershipImpl }), tempDir);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -5476,6 +5421,60 @@ test("3105 AC15: a nit-only act list in draft round 2 keeps the earlier routing"
 const PRE_APPROVAL_FIXTURE = { isDraft: false, withCleanDraftGate: true, capReached: true };
 
 describe("GATE-EXEC-BASE-REFRESH coordination", () => {
+  const TERMINAL_FIXTURE = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) };
+  const TARGET = { repo: "owner/repo", pr: 10 };
+  const claimAsLane = async (runtime, cwd) => {
+    await claimRunnerOwnership({ ...TARGET, runId: "run-lane", cwd });
+    runtime.env = { ...runtime.env, DEVLOOPS_RUN_ID: "run-lane" };
+  };
+  const claimHolder = async (cwd) => (await loadRunnerCoordinationState({ ...TARGET, cwd })).state.activeRun?.runId ?? null;
+
+  it("a direct call returns the final action and leaves the claim unchanged; the command releases it", async () => {
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      const result = await detectPrGateCoordinationState(TARGET, runtime);
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+      assert.equal(await claimHolder(cwd), "run-lane");
+    } });
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      await runCommand(TARGET, runtime);
+      assert.equal(await claimHolder(cwd), null);
+    } });
+  });
+
+  it("a read-only call changes no file, no GitHub state and no claim", async () => {
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      const tree = async () => Promise.all((await readdir(cwd, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+        .map((entry) => path.join(entry.parentPath, entry.name)).sort().map(async (file) => [file, await readFile(file, "utf8")]));
+      const ghCalls = [];
+      const inner = runtime.runChild;
+      runtime.runChild = (cmd, args = [], ...rest) => { if (cmd === "gh") ghCalls.push(args.join(" ")); return inner(cmd, args, ...rest); };
+      const before = await tree();
+      const result = await detectPrGateCoordinationState({ ...TARGET, readOnly: true }, runtime);
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+      assert.deepEqual(await tree(), before);
+      assert.ok(ghCalls.length > 0);
+      assert.deepEqual(ghCalls.filter((call) => /(^| )(-X|--method|-f|-F|--field|--input)( |=)|mutation|^pr (edit|comment|ready|merge)/.test(call) && !call.startsWith("api graphql")), []);
+      assert.equal(await claimHolder(cwd), "run-lane");
+    } });
+  });
+
+  it("applies the three rewrites in order: Copilot request guard, missing pre-approval marker, stale base", async () => {
+    let fetches = 0;
+    const checkBaseFreshness = async () => { fetches += 1; return STALE; };
+    const guarded = await runBaseFreshnessFixture({ isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, maxCopilotRounds: 2, copilotReviewedHead: true, checkBaseFreshness });
+    assert.equal(guarded.nextAction, PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, guarded.reason);
+    assert.match(guarded.reason, /No formal Copilot review request found/);
+    assert.equal(guarded.baseFreshness, undefined, "the guard runs before the stale-base check");
+    assert.equal(fetches, 0);
+    const entered = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness });
+    assert.equal(entered.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS, entered.reason);
+    assert.deepEqual(entered.allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS]);
+    assert.equal(fetches, 1);
+  });
+
   it("stale head at run_draft_gate keeps the action and never calls the check", async () => {
     let calls = 0;
     const result = await runBaseFreshnessFixture({ checkBaseFreshness: async () => { calls += 1; return STALE; } });
@@ -5512,7 +5511,7 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
 
   it("a terminal next action releases no runner claim under a readOnly runtime", async () => {
     const releaseCalls = [];
-    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }), releaseAsyncRunnerOwnershipImpl: async (args) => { releaseCalls.push(args); return { ok: true, status: "released" }; } };
+    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }), releaseAsyncRunnerOwnershipImpl: async (args) => { releaseCalls.push(args); return { ok: true, status: "released" }; }, invoke: (runtime) => runCommand({ repo: "owner/repo", pr: 10 }, runtime) };
     const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
     assert.equal(releaseCalls.length, 0);
@@ -5729,36 +5728,6 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
     }
   });
 }
-
-test("buildGateCoordinationEvaluatorInput passes copilotRequestNotObservable through from the snapshot", () => {
-  const build = (copilotRequestNotObservable) => buildGateCoordinationEvaluatorInput({
-    context: {
-      repo: "owner/repo",
-      pr: 1460,
-      currentHeadSha: "29aa40b7deadbeef",
-      prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-      mergeStateStatus: "CLEAN",
-      mergeable: "MERGEABLE",
-      conflictFiles: [],
-      interpretation: { state: "ready_to_rerequest_review", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-      disposition: { loopDisposition: "action_required" },
-      snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none", copilotRequestNotObservable },
-      gateEvidence: {
-        draftGate: { visible: false },
-        draftGateMarker: { visible: false },
-        preApprovalGate: { visible: false },
-        preApprovalGateMarker: { visible: false },
-      },
-      refinementArtifact: null,
-    },
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(build(true).copilotRequestNotObservable, true);
-  assert.equal(build(false).copilotRequestNotObservable, false);
-});
 
 test("loadPrGateCoordinationContext reads the unobservable-request record into the snapshot and reports copilot_unavailable", async () => {
   const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-gate-unobservable-"));
