@@ -11,6 +11,36 @@ import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mj
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
+import { formatCliError } from "../scripts/_core-helpers.mjs";
+
+// The spawned result shape without a child process, for a case that reads only the exit code, output and files.
+// `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
+export async function runInProcess(entry, { cwd = process.cwd(), env } = {}) {
+  const previousCwd = process.cwd();
+  const previousEnv = { ...process.env };
+  const useEnv = (next) => {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
+  };
+  const stdoutWrite = process.stdout.write;
+  const stderrWrite = process.stderr.write;
+  let stdout = "";
+  let stderr = "";
+  try {
+    process.chdir(cwd);
+    if (env) useEnv(env);
+    process.stdout.write = (chunk) => ((stdout += chunk), true);
+    process.stderr.write = (chunk) => ((stderr += chunk), true);
+    let status;
+    try { status = await entry(); } catch (error) { stderr += `${formatCliError(error)}\n`; status = 2; }
+    return { status, stdout, stderr };
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    if (env) useEnv(previousEnv);
+    process.chdir(previousCwd);
+  }
+}
 
 /** Builds a copy of packages/gh-wire in `dir` and returns its publishable `dist`; the checkout's own dist stays untouched. */
 export function buildGhWireDist(dir) {
