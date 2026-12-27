@@ -1,4 +1,4 @@
-import { DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
+import { classifyMergeability, DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "./review-round-cap.mjs";
 import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mjs";
@@ -286,8 +286,6 @@ function pushUnique(values, additions) {
   }
 }
 
-const BLOCKED_MERGE_STATE_STATUSES = new Set(["DIRTY", "CONFLICTING", "BEHIND"]);
-
 function normalizeMergeStateStatus(value) {
   if (typeof value !== "string" || value.trim().length === 0) {
     return null;
@@ -326,10 +324,6 @@ function normalizeConflictFiles(value) {
   }
 
   return normalized;
-}
-
-function hasBlockedMergeStatus(mergeStateStatus) {
-  return mergeStateStatus !== null && BLOCKED_MERGE_STATE_STATUSES.has(mergeStateStatus);
 }
 
 function formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable = null) {
@@ -1377,7 +1371,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // to a recheck — never a pass. The detect layer already re-polls a bounded
   // number of times; if it still reads UNKNOWN here, hold gate progression and
   // recheck rather than guess.
-  if (mergeable === "UNKNOWN") {
+  // A mergeable value that was not read (null) does not hold.
+  if (mergeable !== null && classifyMergeability({ mergeable }) === "unknown") {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
     pushUnique(forbiddenActions, [
       PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -1408,9 +1403,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
     return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i) => String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
   };
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
-  const actListWinsOverBehind = mergeStateStatus === "BEHIND" && mergeable !== "CONFLICTING" && conflictFiles.length === 0
+  const mergeability = classifyMergeability({ mergeable, mergeStateStatus });
+  const actListWinsOverBehind = mergeability === "behind" && conflictFiles.length === 0
     && headActList && !bodyOnlyList && actBlockers.length === 0 && (prDraft || effectiveLifecycleState === STATE.PR_DRAFT);
-  if (!actListWinsOverBehind && (hasBlockedMergeStatus(mergeStateStatus) || mergeable === "CONFLICTING" || conflictFiles.length > 0)) {
+  // "CONFLICTING" as a mergeStateStatus is this caller's own blocked value.
+  const mergeBlocked = mergeability === "conflict" || mergeability === "behind" || mergeStateStatus === "CONFLICTING";
+  if (!actListWinsOverBehind && (mergeBlocked || conflictFiles.length > 0)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS]);
     pushUnique(forbiddenActions, CONFLICT_FORBIDDEN_ACTIONS);
     return result({

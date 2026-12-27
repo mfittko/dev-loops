@@ -24,6 +24,7 @@
  */
 
 import routingChart from "./conductor-routing-statechart.json" with { type: "json" };
+import { copilotStateRow } from "./copilot-loop-state.mjs";
 
 // ---------------------------------------------------------------------------
 // Exported constants
@@ -112,24 +113,6 @@ export const STOP_REASON = Object.freeze({
 // Internal: state classification sets
 // ---------------------------------------------------------------------------
 
-// Copilot strong active states: win over reviewer wait states
-const COPILOT_STRONG_ACTIVE = new Set([
-  "unresolved_feedback_present",
-  "already_fixed_needs_reply_resolve",
-]);
-
-// Copilot weak active states: yield to reviewer wait states
-const COPILOT_WEAK_ACTIVE = new Set([
-  "pr_ready_no_feedback",
-  "ready_to_rerequest_review",
-]);
-
-// Copilot wait states owned by the orchestrator
-const COPILOT_WAIT = new Set([
-  "waiting_for_copilot_review",
-  "waiting_for_ci",
-]);
-
 // Reviewer active states requiring handoff or isolation check
 const REVIEWER_ACTIVE = new Set([
   "review_requested",
@@ -205,10 +188,12 @@ function resolveConfidence(sourceMode) {
 
 const isBlank = (value) => typeof value !== "string" || value.trim().length === 0;
 const isLiveOwner = (c) => c.ownershipState === OWNERSHIP_LIVE_OWNER;
-const isCopilotDraft = (c) => c.copilotState === "pr_draft";
+const copilotClass = (c) => copilotStateRow(c.copilotState)?.routerClass;
+const isCopilotDraft = (c) => copilotClass(c) === "draft";
 const isReviewerActive = (c) => REVIEWER_ACTIVE.has(c.reviewerState);
-const isCopilotStrongActive = (c) => COPILOT_STRONG_ACTIVE.has(c.copilotState);
-const isCopilotWeakActive = (c) => COPILOT_WEAK_ACTIVE.has(c.copilotState);
+// Strong active states win over reviewer wait states; weak active states yield to them.
+const isCopilotStrongActive = (c) => copilotClass(c) === "strong_active";
+const isCopilotWeakActive = (c) => copilotClass(c) === "weak_active";
 
 // Guard predicates named by the chart's `guard` keys.
 export const ROUTING_GUARDS = Object.freeze({
@@ -216,19 +201,19 @@ export const ROUTING_GUARDS = Object.freeze({
   missingCopilotState: (c) => isBlank(c.copilotState),
   missingReviewerState: (c) => isBlank(c.reviewerState),
   duplicateOwners: (c) => c.ownershipState === OWNERSHIP_DUPLICATE_LOCAL_OWNERS,
-  copilotDone: (c) => c.copilotState === "done",
-  copilotNoPr: (c) => c.copilotState === "no_pr",
-  reviewUnavailable: (c) => c.copilotState === "review_request_unavailable",
-  copilotBlocked: (c) => c.copilotState === "blocked_needs_user_decision",
+  copilotDone: (c) => copilotClass(c) === "done",
+  copilotNoPr: (c) => copilotClass(c) === "no_pr",
+  reviewUnavailable: (c) => copilotClass(c) === "review_unavailable",
+  copilotBlocked: (c) => copilotClass(c) === "blocked",
   reviewerBlocked: (c) => c.reviewerState === "blocked_needs_user_decision",
   copilotDraft: isCopilotDraft,
   copilotDraftAndLiveOwner: (c) => isCopilotDraft(c) && isLiveOwner(c),
-  waitingForCopilotReview: (c) => c.copilotState === "waiting_for_copilot_review",
+  waitingForCopilotReview: (c) => copilotClass(c) === "review_wait",
   reviewerActive: isReviewerActive,
   reviewerActiveAndLiveOwner: (c) => isReviewerActive(c) && isLiveOwner(c),
   copilotStrongActive: isCopilotStrongActive,
   copilotStrongActiveAndLiveOwner: (c) => isCopilotStrongActive(c) && isLiveOwner(c),
-  anyWait: (c) => COPILOT_WAIT.has(c.copilotState) || REVIEWER_WAIT.has(c.reviewerState),
+  anyWait: (c) => ["review_wait", "wait"].includes(copilotClass(c)) || REVIEWER_WAIT.has(c.reviewerState),
   copilotWeakActive: isCopilotWeakActive,
   copilotWeakActiveAndLiveOwner: (c) => isCopilotWeakActive(c) && isLiveOwner(c),
 });
@@ -346,6 +331,54 @@ export function evaluateConductorRouting({
       requiredArgs: arrow.meta.preCheck ? {} : { ...normalizedTarget },
       requiresLocalIsolation,
       confidence,
+    },
+  };
+}
+
+
+/**
+ * Compare the local checkout with the PR head before PR-local follow-up.
+ * `branchMatches`/`headMatches` are null when the PR fact was not read, and no
+ * mismatch follows from it. A local fact that was not read counts as a mismatch.
+ */
+export function evaluatePrLocalIdentity({ localBranch, localHeadSha, prBranch, prHeadSha }) {
+  const branchMatches = typeof prBranch === "string" && prBranch.length > 0
+    ? localBranch === prBranch
+    : null;
+  const headMatches = typeof prHeadSha === "string" && prHeadSha.length > 0
+    ? localHeadSha === prHeadSha
+    : null;
+  const mismatchReason = branchMatches === false
+    ? "unsafe_local_branch_mismatch_requires_reconcile"
+    : (headMatches === false ? "unsafe_local_head_mismatch_requires_reconcile" : null);
+  return {
+    localBranch,
+    localHeadSha,
+    prBranch,
+    prHeadSha,
+    branchMatches,
+    headMatches,
+    mismatchReason,
+  };
+}
+
+/** The stop routing that replaces the router result on a local identity mismatch. */
+export function buildPrLocalIdentityStopRouting({ repo, pr, branchIdentity }) {
+  const reason = branchIdentity.mismatchReason === "unsafe_local_branch_mismatch_requires_reconcile"
+    ? `Local branch '${branchIdentity.localBranch ?? "(unknown)"}' does not match PR head branch '${branchIdentity.prBranch ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`
+    : `Local HEAD '${branchIdentity.localHeadSha ?? "(unknown)"}' does not match PR head '${branchIdentity.prHeadSha ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`;
+  return {
+    routingOutcome: ROUTING_OUTCOME.STOP_NEEDS_HUMAN,
+    outerAction: "stop",
+    stopReason: branchIdentity.mismatchReason,
+    handoffEnvelope: {
+      targetIdentity: { repo, pr },
+      loopFamily: LOOP_FAMILY.NONE,
+      entrypoint: ENTRYPOINT.NONE,
+      reason,
+      requiredArgs: { repo, pr },
+      requiresLocalIsolation: false,
+      confidence: SOURCE_MODE.LOCAL,
     },
   };
 }

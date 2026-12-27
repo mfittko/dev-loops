@@ -8,7 +8,7 @@
  */
 
 import { normalizeRepoSlug } from "../github/repo-slug.mjs";
-import { STATE, interpretLoopState } from "./copilot-loop-state.mjs";
+import { STATE, copilotStateRow, interpretLoopState } from "./copilot-loop-state.mjs";
 import { trimmedOrNull } from "./normalize.mjs";
 
 // ---------------------------------------------------------------------------
@@ -70,28 +70,7 @@ const VALID_APPLY_MODES = new Set(["immediate", "next_safe_point"]);
  * @returns {"immediate"|"next_point"|"terminal"}
  */
 export function classifySafePoint(loopState) {
-  switch (loopState) {
-    // Idle / waiting on external state.
-    case STATE.PR_READY_NO_FEEDBACK:
-    case STATE.READY_TO_REREQUEST_REVIEW:
-    case STATE.WAITING_FOR_COPILOT_REVIEW:
-    case STATE.WAITING_FOR_CI:
-      return SAFE_POINT_CATEGORY.IMMEDIATE;
-
-    // Actively computing / non-interruptible mutation.
-    case STATE.PR_DRAFT:
-    case STATE.UNRESOLVED_FEEDBACK_PRESENT:
-    case STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE:
-      return SAFE_POINT_CATEGORY.NEXT_POINT;
-
-    // Terminal: run done, errored, or no active run.
-    case STATE.NO_PR:
-    case STATE.DONE:
-    case STATE.REVIEW_REQUEST_UNAVAILABLE:
-    case STATE.BLOCKED_NEEDS_USER_DECISION:
-    default:
-      return SAFE_POINT_CATEGORY.TERMINAL;
-  }
+  return copilotStateRow(loopState)?.safePoint ?? SAFE_POINT_CATEGORY.TERMINAL;
 }
 
 // ---------------------------------------------------------------------------

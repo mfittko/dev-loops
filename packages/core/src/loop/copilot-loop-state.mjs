@@ -112,25 +112,62 @@ export const TRANSITIONS = Object.freeze({
   [STATE.COPILOT_UNAVAILABLE]: [],
 });
 
-/** Recommended next action for each state. */
-export const NEXT_ACTIONS = Object.freeze({
-  [STATE.NO_PR]: "Create a PR or hand work to Copilot",
-  [STATE.PR_DRAFT]: "Move the PR from draft to ready-for-review",
-  [STATE.PR_READY_NO_FEEDBACK]: "Request Copilot review via scripts/github/request-copilot-review.mjs",
-  [STATE.WAITING_FOR_COPILOT_REVIEW]: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
-  [STATE.UNRESOLVED_FEEDBACK_PRESENT]: "Address unresolved review feedback, then reply to and resolve each thread on GitHub",
-  [STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]: "Reply to and resolve addressed threads on GitHub via scripts/github/reply-resolve-review-thread.mjs before re-requesting review",
-  [STATE.READY_TO_REREQUEST_REVIEW]: "Re-request Copilot review via scripts/github/request-copilot-review.mjs only after smallest honest local validation is green and no known fixable CI-red state remains, or confirm the PR is done",
-  [STATE.REVIEW_REQUEST_UNAVAILABLE]: "Report that Copilot review is unavailable and stop; do not sleep or watch as if review were requested",
-  [STATE.WAITING_FOR_CI]: "Wait for CI checks to complete or become available",
-  [STATE.BLOCKED_NEEDS_USER_DECISION]: "Report the blocked state to the user and stop; do not proceed without explicit authorization",
-  [STATE.LOW_SIGNAL_CONVERGED]: "Low-signal heuristic stopped re-request loop: round count exceeded threshold with only minimal actionable feedback; treat as converged",
-  [STATE.ROUND_CAP_REACHED]: "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review",
-  [STATE.ROUND_CAP_CLEAN_FALLBACK]: "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review",
-  [STATE.INTERNAL_TOOLING_DIRECT_GATE]: "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly",
-  [STATE.DONE]: "Loop is complete; confirm merge-readiness or close",
-  [STATE.COPILOT_UNAVAILABLE]: "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review",
+const row = (routerClass, safePoint, lifecyclePhase, nextAction) =>
+  Object.freeze({ nextAction, routerClass, safePoint, lifecyclePhase });
+
+/**
+ * One row per state. Readers take one column:
+ * - nextAction: NEXT_ACTIONS below
+ * - routerClass: conductor-routing.mjs guards ("unrouted" matches no copilot guard)
+ * - safePoint: steering.mjs classifySafePoint
+ * - lifecyclePhase: lifecycle-state.mjs
+ */
+export const STATE_TABLE = Object.freeze({
+  [STATE.NO_PR]: row("no_pr", "terminal", "implementation", "Create a PR or hand work to Copilot"),
+  [STATE.PR_DRAFT]: row("draft", "next_point", "implementation", "Move the PR from draft to ready-for-review"),
+  [STATE.PR_READY_NO_FEEDBACK]: row("weak_active", "immediate", "draft_gate", "Request Copilot review via scripts/github/request-copilot-review.mjs"),
+  [STATE.WAITING_FOR_COPILOT_REVIEW]: row("review_wait", "immediate", "feedback_resolution", "Wait for Copilot review via scripts/github/probe-copilot-review.mjs"),
+  [STATE.UNRESOLVED_FEEDBACK_PRESENT]: row("strong_active", "next_point", "feedback_resolution", "Address unresolved review feedback, then reply to and resolve each thread on GitHub"),
+  [STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]: row("strong_active", "next_point", "feedback_resolution", "Reply to and resolve addressed threads on GitHub via scripts/github/reply-resolve-review-thread.mjs before re-requesting review"),
+  [STATE.READY_TO_REREQUEST_REVIEW]: row("weak_active", "immediate", "feedback_resolution", "Re-request Copilot review via scripts/github/request-copilot-review.mjs only after smallest honest local validation is green and no known fixable CI-red state remains, or confirm the PR is done"),
+  [STATE.LOW_SIGNAL_CONVERGED]: row("unrouted", "terminal", "pre_approval_gate", "Low-signal heuristic stopped re-request loop: round count exceeded threshold with only minimal actionable feedback; treat as converged"),
+  [STATE.REVIEW_REQUEST_UNAVAILABLE]: row("review_unavailable", "terminal", "feedback_resolution", "Report that Copilot review is unavailable and stop; do not sleep or watch as if review were requested"),
+  [STATE.WAITING_FOR_CI]: row("wait", "immediate", "feedback_resolution", "Wait for CI checks to complete or become available"),
+  [STATE.BLOCKED_NEEDS_USER_DECISION]: row("blocked", "terminal", "feedback_resolution", "Report the blocked state to the user and stop; do not proceed without explicit authorization"),
+  [STATE.DONE]: row("done", "terminal", "merge", "Loop is complete; confirm merge-readiness or close"),
+  [STATE.ROUND_CAP_REACHED]: row("unrouted", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
+  [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("unrouted", "terminal", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
+  [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("unrouted", "terminal", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
+  [STATE.COPILOT_UNAVAILABLE]: row("unrouted", "terminal", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),
 });
+
+/** The table row of a state, or null for a string that is no state. */
+export function copilotStateRow(state) {
+  return Object.hasOwn(STATE_TABLE, state) ? STATE_TABLE[state] : null;
+}
+
+/** Recommended next action for each state. */
+export const NEXT_ACTIONS = Object.freeze(
+  Object.fromEntries(Object.entries(STATE_TABLE).map(([state, { nextAction }]) => [state, nextAction])),
+);
+
+const CLEAN_MERGE_STATE_STATUSES = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE", "DRAFT"]);
+
+/**
+ * Classify GitHub's mergeability facts. The values are matched as given, so each
+ * caller keeps its own normalization and its own policy on the result. A value
+ * that was not read or not recognized is "unknown".
+ *
+ * @param {{ mergeable?: string|null, mergeStateStatus?: string|null }} [facts]
+ * @returns {"conflict"|"behind"|"blocked"|"unknown"|"clean"}
+ */
+export function classifyMergeability({ mergeable = null, mergeStateStatus = null } = {}) {
+  if (mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY") return "conflict";
+  if (mergeStateStatus === "BEHIND") return "behind";
+  if (mergeStateStatus === "BLOCKED") return "blocked";
+  if (mergeable === "UNKNOWN" || mergeStateStatus === "UNKNOWN") return "unknown";
+  return mergeable === "MERGEABLE" || CLEAN_MERGE_STATE_STATUSES.has(mergeStateStatus) ? "clean" : "unknown";
+}
 
 const SAME_HEAD_CLEAN_CONVERGED_NEXT_ACTION = "Current head already has a clean submitted Copilot review; suppress automatic same-head re-request unless a meaningful remediation event occurs, or explicitly request another Copilot pass";
 

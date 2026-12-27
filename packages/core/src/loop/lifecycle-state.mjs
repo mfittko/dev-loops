@@ -16,6 +16,8 @@
  * portion (inner states are sub-phase detail).
  */
 
+import { STATE_TABLE, copilotStateRow } from "./copilot-loop-state.mjs";
+
 // ---------------------------------------------------------------------------
 // Exported constants
 // ---------------------------------------------------------------------------
@@ -306,36 +308,12 @@ export function isKnownLifecycleState(value) {
  * The inner machine is the authority for Copilot review/fix loop states;
  * this mapping is advisory for routing and status reporting.
  */
-export const COPILOT_INNER_STATE_MAP = Object.freeze({
-  [LIFECYCLE_STATE.ISSUE_INTAKE]: Object.freeze([]),
-  [LIFECYCLE_STATE.REFINEMENT]: Object.freeze([]),
-  [LIFECYCLE_STATE.IMPLEMENTATION]: Object.freeze([
-    "no_pr",
-    "pr_draft",
+export const COPILOT_INNER_STATE_MAP = Object.freeze(Object.fromEntries(
+  LIFECYCLE_STATE_VALUES.map((phase) => [
+    phase,
+    Object.freeze(Object.keys(STATE_TABLE).filter((state) => STATE_TABLE[state].lifecyclePhase === phase)),
   ]),
-  [LIFECYCLE_STATE.DRAFT_GATE]: Object.freeze([
-    "pr_ready_no_feedback",
-  ]),
-  [LIFECYCLE_STATE.FEEDBACK_RESOLUTION]: Object.freeze([
-    "waiting_for_copilot_review",
-    "unresolved_feedback_present",
-    "already_fixed_needs_reply_resolve",
-    "ready_to_rerequest_review",
-    "waiting_for_ci",
-    "review_request_unavailable",
-    "blocked_needs_user_decision",
-    "round_cap_reached",
-  ]),
-  [LIFECYCLE_STATE.PRE_APPROVAL_GATE]: Object.freeze([
-    "low_signal_converged",
-    "round_cap_clean_fallback",
-    "internal_tooling_direct_gate",
-    "copilot_unavailable",
-  ]),
-  [LIFECYCLE_STATE.MERGE]: Object.freeze([
-    "done",
-  ]),
-});
+));
 
 /**
  * Resolve the lifecycle phase implied by a given copilot-loop-state.mjs inner state.
@@ -344,14 +322,7 @@ export const COPILOT_INNER_STATE_MAP = Object.freeze({
  * or null if the inner state maps to no lifecycle phase.
  */
 export function lifecyclePhaseForCopilotState(copilotState) {
-  if (typeof copilotState !== "string") return null;
-
-  for (const [phase, innerStates] of Object.entries(COPILOT_INNER_STATE_MAP)) {
-    if (innerStates.includes(copilotState)) {
-      return phase;
-    }
-  }
-  return null;
+  return copilotStateRow(copilotState)?.lifecyclePhase ?? null;
 }
 
 // ---------------------------------------------------------------------------
