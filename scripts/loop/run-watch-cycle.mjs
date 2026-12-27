@@ -61,6 +61,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   runtime failures:
     { "ok": false, "error": "..." }
+  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 Concise mode:
   --concise, --summary      Human-readable summary: loop state, copilot rounds,
                             unresolved/actionable thread counts, round-cap-clean

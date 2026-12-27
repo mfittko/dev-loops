@@ -215,12 +215,6 @@ export function parseDescriptor(raw, { readFileSync, base } = {}) {
  * failure, unreachable step, screenshot write) degrades to { ok: false } with a
  * stated reason — the grill's fail-closed contract.
  */
-// The named-state directory a capture bundle lives in (or null).
-function captureDir(capture) {
-  const anchor = capture?.screenshotPath ?? capture?.statePath;
-  return anchor ? path.dirname(anchor) : null;
-}
-
 // Remove a step's on-disk capture bundle (the whole named-state dir the screenshot
 // lives in). Fail-safe: a missing dir is fine — the goal is only that no off-origin
 // bundle persists.
@@ -304,12 +298,8 @@ export async function captureDescriptorScreen(
       last = await runStep({ appUrl, flow, step: descriptor.steps[index], index });
       // Only the FINAL screen is loop-grill context; delete the superseded prior
       // bundle so a sensitive intermediate state (e.g. a screen after a credential
-      // `fill`) never lingers on disk. Skip the prune when prior and last resolve to
-      // the SAME named-state dir (two consecutive steps with the same name/viewport),
-      // else pruning the predecessor would delete the surviving final bundle.
-      if (captureDir(prior) && captureDir(prior) !== captureDir(last)) {
-        await removeCaptureArtifact(prior);
-      }
+      // `fill`) never lingers on disk.
+      await removeCaptureArtifact(prior);
       // Runtime confinement: a server-side redirect or a click-navigation can leave
       // the app origin after the pre-launch check. If it did, fail closed — never
       // return a screenshot of an off-origin page. Delete this step's bundle first.
