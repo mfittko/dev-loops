@@ -101,7 +101,8 @@ before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-upsert-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
   // symbolic-ref answers the default-branch lookup of the trust-config load; ls-tree prints nothing, so the built-in trust defaults apply.
-  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
+  // The all-zero base oid of the gh mocks resolves as a commit that holds no config file.
+  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && case \"$3\" in *0000000000000000000000000000000000000000'^{commit}') exit 0;; *) exit 1;; esac\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
   await chmod(gitStubPath, 0o755);
   originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
