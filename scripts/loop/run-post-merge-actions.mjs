@@ -135,6 +135,8 @@ function exec(command, { cwd, timeoutMs }) {
       killed = true;
       child.kill("SIGKILL");
     }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d) => { stdout += d; });
     child.stderr?.on("data", (d) => { stderr += d; });
     child.on("close", (code) => {
