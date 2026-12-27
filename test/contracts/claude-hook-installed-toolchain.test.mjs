@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterAll, test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -35,6 +35,8 @@ function builtPackages() {
   return built;
 }
 afterAll(() => builtRoot && fs.rmSync(builtRoot, { recursive: true, force: true }));
+// Both builds run here so that no test pays for them inside its own time limit.
+beforeAll(() => { builtPackages(); ghWireDist(); }, 300_000);
 
 async function installedFixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hook-installed-")));
