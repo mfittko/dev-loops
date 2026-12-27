@@ -246,7 +246,7 @@ export function diagnoseFailures({ failures = [], captures = [], diffOutput = ""
   // One screenshot per captured named state, so a clean run can still be reviewed visually.
   const states = captures
     .filter((c) => typeof c?.screenshotPath === "string" && c.screenshotPath.length > 0)
-    .map((c) => ({ flow: c.flow ?? null, step: c.step ?? null, screenshotPath: c.screenshotPath }));
+    .map((c) => ({ flow: c.flow ?? null, step: c.step ?? null, screenshotPath: c.screenshotPath, ...(c.snapshotSkipReason && { snapshotSkipReason: c.snapshotSkipReason }) }));
   return {
     ok: findings.length === 0,
     findings,

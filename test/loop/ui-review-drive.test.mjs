@@ -663,6 +663,29 @@ test("driveUiReview + real makeRunStep: a step-scoped 500 is attributed to that 
   assert.deepEqual(consoleJson.failedRequests, [{ kind: "error-response", url: "http://app/save", status: 500 }]);
 });
 
+test("driveUiReview + real makeRunStep: a missing snapshot reaches its capture entry, leaves a good state without the field and keeps ok", async () => {
+  const page = fakeDrivePage();
+  let calls = 0;
+  page.locator = () => ({
+    ariaSnapshot: async () => {
+      if (calls++ === 0) return "- heading \"Decks\"";
+      throw new Error("no body");
+    },
+  });
+  const runStep = makeRunStep({ page, outputDir: tempDir() });
+
+  const r = await driveUiReview(
+    { appUrl: "http://app", login: {}, flows: [{ name: "a11y", steps: [{ name: "good", action: "goto" }, { name: "bad", action: "goto" }] }] },
+    { authenticate: async () => ({ ok: true, detail: "ok" }), runStep, getCapturedEvents: () => ({}) },
+  );
+
+  assert.equal(r.ok, true);
+  assert.equal(Object.hasOwn(r.captures[0], "snapshotSkipReason"), false);
+  assert.equal(r.captures[1].snapshotSkipReason, "snapshot: no body");
+  const state = JSON.parse(readFileSync(r.captures[1].statePath, "utf8"));
+  for (const name of ["axe", "console", "snapshot"]) readFileSync(state.artifacts[name].path);
+});
+
 test("makeRunStep: threads consolePath into the runStep result and points state.json at it", async () => {
   const outputDir = tempDir();
   const page = fakeDrivePage();

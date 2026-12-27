@@ -100,7 +100,14 @@ The current reusable harness emits `state.json` with this minimum reviewer-facin
 
 ### `snapshot.json` contract
 
-`snapshot.json` is the semantic counterpart to `screenshot.png`. Its body is the raw accessibility-tree JSON for the named state. The body is JSON `null` when the page exposes no accessibility tree or the accessibility API is unavailable.
+`snapshot.json` is the semantic counterpart to `screenshot.png`. It holds the accessibility tree of `body` for the named state, from Playwright `ariaSnapshot({ boxes: true })`. Boxes need Playwright 1.60.0 or later. The body takes one of two forms:
+
+- A JSON array with one string per line of the snapshot, in tree order: `["- heading \"Decks\" [level=1] [box=8,21,1264,37]"]`. An empty tree (an empty page, or `aria-hidden` on `body`) is `[]`. That is a valid snapshot.
+- `{ "skipped": true, "reason": "snapshot: ..." }` when no snapshot is possible, for example an SVG document without a body (the call times out after 5 seconds). The capture continues and the report lists the gap once.
+
+`[box=x,y,width,height]` is in CSS pixels, relative to the viewport. The drive takes viewport screenshots, so the boxes match the pixels. Plain text lines have no box.
+
+The snapshot holds typed input values in plain text, passwords included. The recipe uses synthetic credentials only.
 
 ### `axe.json` contract
 
