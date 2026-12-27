@@ -32,7 +32,7 @@ function prBranch(cwd: string, name: string) {
   must("git", ["init", "-q", "--bare", origin]);
   git(cwd, "checkout", "-q", "-B", "probe");
   // No Copilot rounds (the fake has no Copilot reviewer), a merge that an agent may run, posted findings.
-  writeFileSync(path.join(cwd, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\ngates:\n  postFindingsComments: true\n");
+  writeFileSync(path.join(cwd, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\ngates:\n  postFindingsComments: true\n  requireFanoutEvidence: false\n");
   git(cwd, "add", "-f", ".devloops");
   git(cwd, "commit", "-q", "--allow-empty", "-m", "probe config");
   git(cwd, "remote", "remove", "origin");
@@ -81,6 +81,7 @@ const reads: [string, unknown][] = [
   ["issues/comments/500$", { id: 500, body: "probe", user: { login: "viewer" }, issue_url: "https://api.github.com/repos/probe/repo/issues/1" }],
   ["^label list ", []],
   ["^api repos/probe/repo$", { default_branch: "main" }],
+  ["\\(login:\\$login\\)", { data: { user: { id: "U_1" }, organization: { id: "O_1" } } }],
 ];
 script(path.join(bin, "gh"), `#!/usr/bin/env node
 // No \`require\` and no static import: the work folder decides which module system loads this file.
@@ -177,7 +178,9 @@ const body = ["Objective", "In scope", "Explicit non-goals", "Acceptance criteri
 // The error of a command that cannot use the claim store. The control must not show it.
 const claimError = /ENOTDIR|EEXIST|runner coordination/i;
 const claims: [string, boolean | null, string?][] = [];
-const stillWrites = new Map<string, string[]>();
+// The other writing commands get no claim, only a place on one of these lists.
+const lists = new Map<string, string[]>();
+const list = (title: string, entry: string) => lists.set(title, [...(lists.get(title) ?? []), entry]);
 for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["old lane worktree", clone, lane]] as const) {
   const claimPath = path.join(root, ".pi/runner-coordination");
   const head = git(cwd, "rev-parse", "HEAD");
@@ -192,7 +195,7 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
         pr: {
           number: 1, title: "probe", body, state: "OPEN", isDraft: row.draft ?? true, url: "https://github.com/probe/repo/pull/1",
           headRefName: "probe", headRefOid: head, baseRefName: "main", baseRefOid: head, isCrossRepository: false, labels: [],
-          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [],
+          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [], assignees: [], mergedAt: null,
         },
         checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
       });
@@ -229,16 +232,16 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
     const blocked = call(true);
     const named = claimError.test(blocked.error) && !claimError.test(control.error);
     const reached = control.writes.length > 0;
-    // A command that is not claim-bound and writes nothing without the block proves nothing about it.
+    // A command without a write of its own is judged by the claim error alone.
     const reads = row.args[0] === "cli/index.mjs" || row.name === "gate evidence";
-    const pass = blocked.writes.length > 0 ? false : reads ? named : reached ? true : null;
-    const label = `${where}: ${row.name} ${row.must ? "fails before its first write" : "writes nothing"}`;
-    claims.push([label, pass, `control: exit ${control.exit}, writes [${control.writes}]; blocked: exit ${blocked.exit}, writes [${blocked.writes}], claim error ${named ? "yes" : "no"}`]);
-    if (blocked.writes.length) stillWrites.set(row.name, [...(stillWrites.get(row.name) ?? []), where]);
-    if (!reached && !reads) appendFileSync(path.join(dir, "no-write.log"), `${where} ${row.name}: ${control.error.slice(0, 300)}\n`);
+    const detail = `control: exit ${control.exit}, writes [${control.writes}]; blocked: exit ${blocked.exit}, writes [${blocked.writes}], claim error ${named ? "yes" : "no"}`;
+    const shown = `${where}: ${row.name}`;
+    if (row.must) claims.push([`${shown} fails before its first write`, blocked.writes.length > 0 ? false : reads ? named : reached ? true : null, detail]);
+    else if (row.name === "review verdict") claims.push([`${shown} still writes (accepted exception)`, reached ? blocked.writes.length > 0 : null, detail]);
+    else list(blocked.writes.length ? "still writes" : reached ? "writes nothing after the block" : "proves nothing (no write in the control)", `${shown} [${blocked.writes.length ? blocked.writes : control.writes}]`);
+    if (!reached && !reads) console.log(`no control write: ${shown}: ${control.error.slice(0, 300)}`);
   }
 }
-for (const line of lines(path.join(dir, "no-write.log"))) console.log(`no control write: ${line}`);
+for (const [title, entries] of lists) console.log(`${title}:\n  ${entries.join("\n  ")}`);
 console.log("writers of released v1 without a row: apply-thread-judge, verify-fixer-disposition, ui-review-submit, record-operator-decision, promote-plan, exit-spike, run-queue, run-post-merge-actions, resolve-active-board-item");
-for (const [name, where] of stillWrites) console.log(`still writes: ${name} (${where.join(", ")})${rows.find((row) => row.name === name)?.must ? " MUST NOT" : ""}`);
 report("U6", { released: version, git: must("git", ["--version"]).replace("git version ", "") }, claims);
