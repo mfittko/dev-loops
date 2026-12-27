@@ -43,7 +43,7 @@ const MODAL_RE = /\b(MUST NOT|SHALL NOT|SHOULD NOT|MAY NOT|MUST|SHALL|SHOULD|MAY
 // classification, so a rule can never quietly escape the enforcement ratchet.
 const ENFORCEMENT_VALUES = new Set(["doc", "runtime", "agent"]);
 const RUNTIME_ROOTS = ["scripts", "packages", "test"];
-const RUNTIME_FILE_RE = /\.(mjs|cjs|js|ts|sh|json)$/;
+const RUNTIME_FILE_RE = /\.(mjs|mts|cjs|js|ts|sh|json)$/;
 // Registry-ID shape used to spot enforcement citations in runtime source.
 // First segment is 3+ uppercase chars so 3-letter prefixes (OPS-, ADR-) are
 // detectable, consistent with the canonical MARKER_RE grammar below.

@@ -37,7 +37,7 @@ import { runGitCommand } from "../lib/git-delta.mjs";
 const BINARY_SNIFF_BYTES = 8 * 1024;
 
 /** Source extensions we resolve import edges for (JS family, this repo). */
-const SOURCE_EXTENSIONS = [".mjs", ".js", ".cjs"];
+const SOURCE_EXTENSIONS = [".mjs", ".mts", ".js", ".cjs"];
 
 /** Directory prefixes treated as generated / vendored and skipped. */
 const GENERATED_DIR_PREFIXES = [

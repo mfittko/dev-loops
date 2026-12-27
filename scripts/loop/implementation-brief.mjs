@@ -19,7 +19,7 @@ const INVENTORY_CHAR_LIMIT = 2000;
 const IMPORTERS_LIMIT = 50;
 
 
-const SOURCE_FILE_RE = /\.(?:mjs|cjs|js|ts)$/u;
+const SOURCE_FILE_RE = /\.(?:mjs|mts|cjs|js|ts)$/u;
 const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
 const EXPORT_DECL_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|var|class|interface|type|enum|abstract\s+class)\s+([A-Za-z_$][\w$]*)/gmu;
 const EXPORT_LIST_RE = /^export\s*(?:type\s*)?\{([^}]*)\}/gmu;

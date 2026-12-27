@@ -81,6 +81,8 @@ const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
 
 const REGENERATE_TIMEOUT_MS = 300_000;
 const PARSE_CHECK_TIMEOUT_MS = 30_000;
+// `node --check` does not strip types: strip them, then parse the file as a module without running it.
+const MTS_PARSE_ARGS = ["--experimental-vm-modules", "--no-warnings", "-e", 'const { SourceTextModule } = require("node:vm"); new SourceTextModule(require("node:module").stripTypeScriptTypes(require("node:fs").readFileSync(process.argv[1], "utf8")));', "--"];
 
 async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
   return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
@@ -522,8 +524,8 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
     try {
       const changed = await run("git", ["diff", "--name-only", "-z", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
       if (changed.code !== 0) await failVerify(`git diff ${preMergeHead} HEAD failed: ${changed.stderr.trim() || `exit ${changed.code}`}`);
-      for (const file of changed.stdout.split("\0").filter((name) => name.endsWith(".mjs"))) {
-        const parse = await run("node", ["--check", "--", file], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+      for (const file of changed.stdout.split("\0").filter((name) => /\.m[jt]s$/.test(name))) {
+        const parse = await run("node", file.endsWith(".mts") ? [...MTS_PARSE_ARGS, file] : ["--check", "--", file], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
         if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
       }
       if (result.resolvedFiles.length > 0) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync, readFileSync, statSync, constants as fsConstants } from "node:fs";
+import { existsSync, lstatSync, realpathSync, readFileSync, statSync, constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import https from "node:https";
 import { homedir } from "node:os";
@@ -678,7 +678,14 @@ export function createCliRuntime({
 // ── Subcommand routing dispatch ────────────────────────────────────
 
 const SPAWN_MAX_BUFFER = 64 * 1024 * 1024;
-const INHERIT_STDIO_SCRIPTS = new Set([path.resolve(REPO_ROOT, "scripts/loop/claude-launch.mjs")]);
+// A command keeps its `.mjs` name; a source tree may hold the file as `.mts` only.
+export function resolveScriptPath(relative, root = REPO_ROOT) {
+  const named = path.resolve(root, relative);
+  const source = named.replace(/\.mjs$/, ".mts");
+  return !existsSync(named) && existsSync(source) ? source : named;
+}
+
+const INHERIT_STDIO_SCRIPTS = new Set([resolveScriptPath("scripts/loop/claude-launch.mjs")]);
 
 function resolveSubcommandRoute(args) {
   if (args.length === 0) return null;
@@ -701,7 +708,7 @@ function resolveSubcommandRoute(args) {
   }
 
   return {
-    scriptPath: path.resolve(REPO_ROOT, scriptPath),
+    scriptPath: resolveScriptPath(scriptPath),
     forwardedArgs: category === "gate" && subcommand === "verify-pre-approval-acts"
       ? ["--verify-pre-approval", ...args.slice(2)]
       : args.slice(2),
@@ -760,7 +767,7 @@ function parseTopLevelCommand(argv) {
       if (!scriptPath) return { kind: "category_help", category: cmd };
       return {
         kind: "subcommand_help",
-        scriptPath: path.resolve(REPO_ROOT, scriptPath),
+        scriptPath: resolveScriptPath(scriptPath),
         // Surface the deprecation notice on the --help fast-path too, so a
         // deprecated alias signals migration in help mode (not only on dispatch).
         ...(alias ? { deprecationNotice: alias.notice } : {}),
@@ -995,7 +1002,7 @@ export async function runCli({
           writeLines(stderr, [`subcommand_spawn_failed: ${result.error.code ?? result.error.message}`]);
           return 1;
         }
-        const hint = fromTop.scriptPath.endsWith("audit-pi-session.mjs")
+        const hint = /audit-pi-session\.m[jt]s$/.test(fromTop.scriptPath)
           ? " Audit one transcript at a time (pass a single transcript file) or narrow the output with --jq/--fields."
           : "";
         writeLines(stderr, [`child_output_too_large: the subcommand output exceeded the ${spawnMaxBuffer}-byte wrapper buffer.${hint}`]);

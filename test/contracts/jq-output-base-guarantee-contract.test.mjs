@@ -32,7 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { runNode, withTempDir } from "../_helpers.mjs";
+import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const scriptsRoot = path.join(repoRoot, "scripts");
@@ -144,15 +144,15 @@ async function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await walk(full)));
-    } else if (entry.name.endsWith(".mjs")) {
+    } else if (isSourceModule(entry.name)) {
       files.push(full);
     }
   }
   return files;
 }
 
-async function discoverJsonEmittingCliScripts() {
-  const files = await walk(scriptsRoot);
+async function discoverJsonEmittingCliScripts(root = scriptsRoot) {
+  const files = await walk(root);
   const candidates = [];
   for (const absPath of files) {
     const source = await readFile(absPath, "utf8");
@@ -160,11 +160,16 @@ async function discoverJsonEmittingCliScripts() {
       DIRECT_RUN_GUARD_RE.test(source) &&
       (JSON_STRINGIFY_RE.test(source) || RUN_READ_COMMAND_SHELL_RE.test(source))
     ) {
-      candidates.push({ absPath, relPath: path.relative(scriptsRoot, absPath), source });
+      candidates.push({ absPath, relPath: commandName(path.relative(root, absPath)), source });
     }
   }
   return candidates.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
+
+test("discovery reports a JSON-emitting .mts script under its .mjs name", () =>
+  withFiles({ "loop/x.mts": "if (isDirectCliRun(import.meta.url)) console.log(JSON.stringify({}));\n" }, async (root) => {
+    assert.deepEqual((await discoverJsonEmittingCliScripts(root)).map(({ relPath }) => relPath), ["loop/x.mjs"]);
+  }));
 
 function routesThroughSharedEmitPath(source) {
   return JQ_OUTPUT_REFERENCE_RE.test(source) || REFINE_HELPERS_REFERENCE_RE.test(source);

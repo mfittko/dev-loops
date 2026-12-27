@@ -65,9 +65,9 @@ epic and `status:ready`. Inspect milestone, labels and acceptance criteria; chec
 an existing PR before proposing execution.
 
 Useful checks:
-- `node scripts/github/list-issues.mjs --repo <owner/name> --state open`
-- `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number>`
-- `node scripts/github/gh-read.mjs pr-list --repo <owner/name> --state open`
+- `node <dev-loops-package-root>/scripts/github/list-issues.mjs --repo <owner/name> --state open`
+- `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <owner/name> --issue <number>`
+- `node <dev-loops-package-root>/scripts/github/gh-read.mjs pr-list --repo <owner/name> --state open`
 
 For a status/progress/readiness/merge-state/next-step question (including “what is next”), follow `FACADE-STATUS-AUTHORITATIVE-FAIL-CLOSED` and the status reporting contract in [Public Dev Loop Contract](./public-dev-loop-contract.md), and include the resolved artifact identity in the answer. For issue targets, resolve issue↔PR linkage via the startup resolver (`node <dev-loops-package-root>/cli/index.mjs loop startup --issue <number>`, run inside the `dev-loop` async subagent) rather than running `detect-linked-issue-pr.mjs` manually.
 

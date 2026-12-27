@@ -79,7 +79,7 @@ For the `local_implementation` strategy, before any planning or implementation m
 node <dev-loops-package-root>/cli/index.mjs loop pre-flight-gate --expected-branch <working-branch> --check-subagents
 ```
 
-(source-repo fallback: `node scripts/loop/pre-flight-gate.mjs --expected-branch <working-branch> --check-subagents`)
+(source-repo fallback: `node <dev-loops-package-root>/scripts/loop/pre-flight-gate.mjs --expected-branch <working-branch> --check-subagents`)
 
 Before creating or reusing a worktree for local implementation, use the canonical lifecycle entrypoint (`WORKTREE-CREATE-PROVISION`, see [Worktree usage guidance](../docs/worktree-guidance.md#create-or-reuse--provision-ensure-worktreemjs)):
 
@@ -87,7 +87,7 @@ Before creating or reusing a worktree for local implementation, use the canonica
 node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n> [--base origin/<branch>]
 ```
 
-(source-repo fallback: `node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
+(source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
 
 Pass the `--base` that startup printed, or `origin/<branch>` for the branch of the issue's `Base branch:` line.
 
@@ -136,7 +136,7 @@ Apply [Structural Quality](../docs/structural-quality.md) from the `deep` review
 
 Use `scripts/loop/detect-change-scope.mjs` to determine scope:
 ```sh
-node scripts/loop/detect-change-scope.mjs
+node <dev-loops-package-root>/scripts/loop/detect-change-scope.mjs
 ```
 
 ## Deterministic logging structure
@@ -278,7 +278,7 @@ Before variant fan-out, optionally run one bounded audit when the active phase w
 When used:
 - run one bounded audit before variant fan-out
 - write the audit artifact to `tmp/phases/phase-x/audit/refinement-audit-summary.json`
-- use `node scripts/loop/run-refinement-audit.mjs --paths ... --output tmp/phases/phase-x/audit/refinement-audit-summary.json`
+- use `node <dev-loops-package-root>/scripts/loop/run-refinement-audit.mjs --paths ... --output tmp/phases/phase-x/audit/refinement-audit-summary.json`
 - include a concise audit summary in each refiner input plan
 - keep the audit opt-in; do not turn it into a mandatory precondition
 - preserve prioritized findings, the highest-value follow-up candidates, and an explicit statement of what this phase will not rewrite or broaden in the merged plan and review artifacts

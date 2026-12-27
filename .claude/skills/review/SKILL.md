@@ -111,11 +111,13 @@ Every command of this route runs with the round's checkout as the launcher root 
       `#N`, which is in the PR repository.
    2. Resolve the spec in this order, with `--head-sha <sha>`, `--content-file
       <reviewed-content-path>`, `--spec-out <spec-path>` and `--identity-out
-      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1): `dev-loops-run scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
+      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1):
+      `dev-loops-run scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
       with the closing issue's own repository (`specSource: "issue"`); when that call exits 1 because the issue body has
       no formal spec, or when the PR has zero or several closing issues, go on to
       (b). The no-formal-spec signal is a stderr JSON with no `code` field and an
-      `error` starting `spec body has no`; several closing issues are never merged. (b) `dev-loops-run scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
+      `error` starting `spec body has no`; several closing issues are never merged. (b)
+      `dev-loops-run scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
       returns `specSource: "pr_body"`, `"pr_scope"` or `"none"`. Every other
       `spec-context.mjs` failure in (a) or (b) (a `code: "RATE_LIMITED"` envelope, a
       fetch error, an unreadable `--content-file`) never falls through: post the
@@ -150,7 +152,8 @@ Every command of this route runs with the round's checkout as the launcher root 
    `--findings-file <ledger-out-path> --execution-mode fanout_fanin`, plus
    `--judge-verdict <path> --spec-authority <identity-path>` on a judged round.
    The writer takes provenance from the keyed
-   fan-in ledger only. Then `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
+   fan-in ledger only. Then
+   `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
    --gate review --head-sha <sha> --findings-ledger <path> [--judge-spec-source <source> [--judge-unavailable-reason <reason>]] --submit <mode> [--auto]
    [...]` posts the SINGLE visible PR review surface
    (`GATE-COMMENT-SINGLE-SURFACE`) straight from that ledger — no CI wait, no

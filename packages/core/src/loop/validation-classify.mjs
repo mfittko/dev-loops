@@ -12,12 +12,12 @@ const EXACT_TEST_FILE = /^(?:run\s+)?[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?(?:\s|
 
 /** Classify a shell command's validation reach, including compound commands. */
 export function classifyValidationCommand(command) {
-  if (/(?:^|[;&|\n])\s*\.\/scripts\/verify\.mjs(?:\s|$)/.test(command)) return "full-repository";
+  if (/(?:^|[;&|\n])\s*\.\/scripts\/verify\.m[jt]s(?:\s|$)/.test(command)) return "full-repository";
   const suites = new Set();
   let targeted = false;
   for (const segment of verificationCommandSegments(command)) {
-    const scriptPath = segment.match(/^(?:(?:bun|node)\s+)?((?:\.\/)?scripts\/[\w./-]+\.mjs)(?:\s|$)/)?.[1];
-    if (scriptPath && posix.normalize(scriptPath) === "scripts/verify.mjs") return "full-repository";
+    const scriptPath = segment.match(/^(?:(?:bun|node)\s+)?((?:\.\/)?scripts\/[\w./-]+\.m[jt]s)(?:\s|$)/)?.[1];
+    if (scriptPath && /^scripts\/verify\.m[jt]s$/.test(posix.normalize(scriptPath))) return "full-repository";
     const bunTest = segment.match(/^bun\s+test(?:\s+(.*))?$/i);
     if (bunTest) {
       if (!EXACT_TEST_FILE.test(bunTest[1] ?? "")) return "full-repository";
@@ -32,7 +32,7 @@ export function classifyValidationCommand(command) {
       targeted = true;
       continue;
     }
-    const runner = segment.match(/^(?:bun|node)\s+scripts\/run-bun-test\.mjs(?:\s+(.*))?$/);
+    const runner = segment.match(/^(?:bun|node)\s+scripts\/run-bun-test\.m[jt]s(?:\s+(.*))?$/);
     if (runner) {
       if (/(?:^|\s)--all(?:\s|$)/.test(runner[1] ?? "") || !EXACT_TEST_FILE.test(runner[1] ?? "")) suites.add("test:all");
       targeted = true;

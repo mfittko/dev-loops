@@ -14,14 +14,13 @@ import {
 } from "../src/loop/pr-gate-coordination.mjs";
 import { renderCliText } from "../src/loop/cli-command.mjs";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+import { REGISTERED_ARTIFACT_PATHS } from"../src/loop/ui-e2e-scoping.mjs";
 
 // The UI-scoping registry is a frozen module constant (no repo file is read), and
 // the evaluator takes no registry parameter, so the tests take their artifact
 // paths from the exported registry instead of hard-coding a real deck name.
 const REGISTERED_DECK = REGISTERED_ARTIFACT_PATHS.find((p) => p.startsWith("docs/presentations/") && p.endsWith(".html"));
 assert.ok(REGISTERED_DECK, "the registry must list a docs/presentations deck");
-assert.ok(VIEWER_SOURCE_PATHS[0], "the registry must list a viewer source path");
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return {
@@ -3722,7 +3721,7 @@ test("UI e2e fail-closed: registered artifact without passing coverage blocks", 
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [VIEWER_SOURCE_PATHS[0]],
+    changedFiles: ["scripts/loop/inspect-run-viewer.mjs"],
     uiE2ePassed: false,
     mergeable: "MERGEABLE",
   });

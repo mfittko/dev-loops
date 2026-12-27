@@ -56,7 +56,7 @@ different branch at the path is reported as a conflict, never clobbered), then
 provisions it (below) in the same step:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
+node <dev-loops-package-root>/scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
   [--branch <name>] [--base <ref, default the repo's auto-detected default branch>]
 ```
 
@@ -142,7 +142,7 @@ worktree:
 Run manually with:
 
 ```sh
-node scripts/loop/provision-worktree.mjs --worktree-path <p> --repo-root <p>
+node <dev-loops-package-root>/scripts/loop/provision-worktree.mjs --worktree-path <p> --repo-root <p>
 ```
 
 ### Default-branch guard
@@ -259,7 +259,7 @@ The `--issue`, `--pr` and `--path` selectors run `git worktree remove --force`. 
 locked worktree and the cleanup reports a skip:
 
 ```sh
-node scripts/loop/cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name> [--head-sha <sha>])
+node <dev-loops-package-root>/scripts/loop/cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name> [--head-sha <sha>])
 ```
 
 Git errors are logged but never fatal, so cleanup can't break a
@@ -331,6 +331,8 @@ directory option of its package manager in the `=` form, for example
 script if your order covers `package.json`. Otherwise name the missing entry in
 your report and continue.
 
+A command keeps its `.mjs` name. A source tree may hold the file of a script as `.mts`, and `cli/index.mjs` then runs that file.
+
 ## Create or reuse flow
 
 **Default:** run `ensure-worktree.mjs` (`WORKTREE-CREATE-PROVISION`, above),
@@ -338,7 +340,7 @@ then do the local editing, validation, commit, and PR follow-up work from that
 worktree:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> --issue <n>
+node <dev-loops-package-root>/scripts/loop/ensure-worktree.mjs --repo-root <p> --issue <n>
 ```
 
 **Underlying mechanism** (use directly only when the entrypoint is

@@ -147,7 +147,7 @@ review artifact/verdict.
 
 ## Detector CLI Contract
 
-`node scripts/loop/detect-reviewer-loop-state.mjs` supports:
+`node <dev-loops-package-root>/scripts/loop/detect-reviewer-loop-state.mjs` supports:
 
 - `--input <path>` (snapshot interpretation only)
 - `--repo <owner/name> --pr <number>` (auto-detect)

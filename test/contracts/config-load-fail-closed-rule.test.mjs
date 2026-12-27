@@ -3,20 +3,29 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 // An invocation, or a default-injection reference (`= loadDevLoopConfig`, `?? loadDevLoopConfig`); comment lines and imports do not count.
 const CALLER = /^(?!\s*(?:\/\/|\*)).*(?:\bloadDevLoopConfig(?:Strict)?\s*\(|(?:=|\?\?)\s*loadDevLoopConfig(?:Strict)?\b)/m;
 
-function walk(dir) {
+function walk(dir, root = repoRoot) {
   const out = [];
-  for (const entry of readdirSync(path.join(repoRoot, dir), { withFileTypes: true })) {
+  for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
     const rel = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(rel));
-    else if (entry.name.endsWith(".mjs")) out.push(rel);
+    if (entry.isDirectory()) out.push(...walk(rel, root));
+    else if (isSourceModule(entry.name)) out.push(rel);
   }
   return out;
 }
+
+const callersIn = (dirs, root = repoRoot) => dirs.flatMap((dir) => walk(dir, root))
+  .filter((f) => CALLER.test(readFileSync(path.join(root, f), "utf8"))).map(commandName);
+
+test("a .mts caller is reported under its .mjs row name", () =>
+  withFiles({ "scripts/x.mts": "loadDevLoopConfig(root);\n" }, (root) => {
+    assert.deepEqual(callersIn(["scripts"], root), ["scripts/x.mjs"]);
+  }));
 
 function ruleRows() {
   const doc = readFileSync(path.join(repoRoot, "skills/docs/artifact-authority-contract.md"), "utf8");
@@ -43,7 +52,7 @@ test("CONFIG-LOAD-FAIL-CLOSED is registered in required-rules.json", () => {
 
 test("every loadDevLoopConfig caller under scripts/ and cli/ has exactly one decision row", () => {
   const rows = ruleRows();
-  const callers = [...walk("scripts"), ...walk("cli")].filter((f) => CALLER.test(readFileSync(path.join(repoRoot, f), "utf8")));
+  const callers = callersIn(["scripts", "cli"]);
   assert.ok(callers.length > 0);
   const missing = callers.filter((f) => !rows.has(f));
   assert.deepEqual(missing, [], `callers without a CONFIG-LOAD-FAIL-CLOSED row: ${missing.join(", ")}`);

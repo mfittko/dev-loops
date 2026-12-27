@@ -299,7 +299,7 @@ validation:
     - { match: "packages/core/**", surface: core, commands: ["bun run assets:check", "bun run test:core"] }
     - { match: "packages/gh-wire/**", surface: gh-wire, commands: ["bun run test:core", "bun run test:gh-wire"] }
     - { match: ["test/loop/*.test.mjs", "test/github/*.test.mjs", "test/docs/*.test.mjs", "test/projects/*.test.mjs", "test/pages/*.test.mjs", "test/security/*.test.mjs"], surface: scripts, commands: ["bun scripts/run-bun-test.mjs {path}"], gateSuites: [test:scripts] }
-    - { match: "scripts/claude/generate-claude-assets.mjs", surface: generated, commands: ["bun run assets:check", "bun run test:doc-guard"] }
+    - { match: "scripts/claude/generate-claude-assets.m*s", surface: generated, commands: ["bun run assets:check", "bun run test:doc-guard"] }
     - { match: ["docs/presentations/introducing-dev-loops.html", "test/playwright/intro-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:intro-deck"] }
     - { match: ["docs/presentations/dev-loops-deep-dive.html", "test/playwright/deep-dive-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:deep-dive"] }
     - { match: ["docs/presentations/how-dev-loops-decided-itself.html", "test/playwright/how-decided-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:how-decided-deck"] }
@@ -311,7 +311,7 @@ validation:
     - { match: ["docs/articles/simulator.html", "docs/articles/assets/simulator-model.mjs", "test/playwright/simulator-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article"] }
     - { match: ["docs/articles/simulator-overview.html", "docs/articles/assets/simulator-overview-model.mjs", "test/playwright/simulator-overview-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-overview-article"] }
     - { match: ["docs/articles/assets/simulator-shared.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article", "bun run test:playwright:simulator-overview-article"] }
-    - { match: ["scripts/loop/inspect-run-viewer.mjs", "scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
+    - { match: ["scripts/loop/inspect-run-viewer.m*s","scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
     - { match: ["docs/presentations/*.html", "docs/articles/*.html", "test/playwright/*.spec.mjs"], surface: unregistered-ui, commands: [] }
     - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun run test:scripts"] }
     - { match: ["docs/**", "AGENTS.md", "README.md"], surface: docs, commands: ["bun run test:docs", "bun run test:doc-guard"] }

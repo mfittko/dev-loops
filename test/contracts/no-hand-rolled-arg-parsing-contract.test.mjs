@@ -11,6 +11,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const githubScriptsRoot = path.join(repoRoot, "scripts/github");
@@ -35,13 +36,18 @@ const EXCLUDED = new Map([
   // either banned shape, so it needs no exclusion.
 ]);
 
-async function discoverGithubScripts() {
-  const entries = await readdir(githubScriptsRoot, { withFileTypes: true });
+async function discoverGithubScripts(root = githubScriptsRoot) {
+  const entries = await readdir(root, { withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".mjs"))
+    .filter((entry) => entry.isFile() && isSourceModule(entry.name))
     .map((entry) => entry.name)
     .sort();
 }
+
+test("the hand-rolled parsing scan reads .mts scripts", () =>
+  withFiles({ "x.mts": "" }, async (root) => {
+    assert.deepEqual(await discoverGithubScripts(root), ["x.mts"]);
+  }));
 
 test("no scripts/github/*.mjs script hand-rolls a while/shift argv-parsing loop", async () => {
   const files = await discoverGithubScripts();

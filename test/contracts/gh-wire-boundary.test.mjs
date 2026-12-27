@@ -26,7 +26,7 @@ import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-ch
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
 import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
-import { runGitFixture } from "../_helpers.mjs";
+import { runGitFixture, withFiles } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE = path.join(ROOT, "packages", "core");
@@ -99,8 +99,14 @@ test("an outside target is reported in each form", () => {
   assert.deepEqual(outsideTargets(file, 'import "node:fs"; import "./repo-slug.mjs"; // import("../x.mjs")'), []);
 });
 
-const sourceFiles = (dirs = ["scripts", "cli", "packages/core/src"], pattern = /\.mjs$/u) => dirs.flatMap((dir) =>
-  readdirSync(path.join(ROOT, dir), { recursive: true }).filter((name) => pattern.test(name)).map((name) => path.join(ROOT, dir, name)));
+const sourceFiles = (dirs = ["scripts", "cli", "packages/core/src"], pattern = /\.m[jt]s$/u, root = ROOT) => dirs.flatMap((dir) =>
+  readdirSync(path.join(root, dir), { recursive: true }).filter((name) => pattern.test(name)).map((name) => path.join(root, dir, name)));
+
+test("the importer scans read .mts files and report a direct package import in one", () =>
+  withFiles({ "scripts/github/x.mts": 'import { parseRepoSlug } from "@dev-loops/gh-wire";\n' }, (root) => {
+    const [file] = sourceFiles(["scripts"], undefined, root);
+    assert.equal(directImports(file, readFileSync(file, "utf8")).length, 1);
+  }));
 
 // A package import by name, or by a relative path into packages/gh-wire, outside a re-export file.
 const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : referencesOf(source, file)
@@ -109,7 +115,7 @@ const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : refere
   .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
 
 test("only the re-export files in core import @dev-loops/gh-wire", () => {
-  const files = sourceFiles(["scripts", "cli", "lib", "extension", "packages/core/src"], /\.(?:mjs|js|ts)$/u);
+  const files = sourceFiles(["scripts", "cli", "lib", "extension", "packages/core/src"], /\.(?:mjs|mts|js|ts)$/u);
   assert.ok(RE_EXPORTS.every((file) => files.includes(file)));
   assert.deepEqual(files.flatMap((file) => directImports(file, readFileSync(file, "utf8"))), []);
 });

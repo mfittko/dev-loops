@@ -861,6 +861,23 @@ export async function withLaneRunContext(fn) {
   }
 }
 
+/** A source module under either extension. */
+export const isSourceModule = (name) => /\.m[jt]s$/.test(name);
+
+/** The `.mjs` command name of a source path, as allowlists and doc rows name it. */
+export const commandName = (file) => file.replace(/\.mts$/, ".mjs");
+
+/** Runs `fn` on a temp tree that holds `files` (relative path to text). */
+export function withFiles(files, fn) {
+  return withTempDir(async (dir) => {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return fn(dir);
+  });
+}
+
 /** `spawnSync` for a fixture cwd: makes the cwd's default-branch trust-config read resolvable first. */
 export function spawnSyncTrusted(command, args = [], options = {}) {
   ensureTrustConfigCheckout(options.cwd ?? process.cwd(), args[0]);

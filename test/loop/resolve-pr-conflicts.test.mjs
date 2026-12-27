@@ -610,10 +610,10 @@ describe("resolvePrConflicts (real git)", () => {
       }
     });
 
-    test("a clean merge that duplicates an import binding is rolled back, names its recovery and skips with verify false", async () => {
-      const lines = (...extra) => ["// top", ...extra, "const a = 1;", "const b = 2;", "const c = 3;", "const d = 4;", ""].join("\n");
+    for (const [baseFile, type] of [["dup.mjs", ""], ["dup.mts", ": number"]]) test(`a clean merge of ${baseFile} that duplicates an import binding is rolled back, names its recovery and skips with verify false`, async () => {
+      const lines = (...extra) => ["// top", ...extra, `const a${type} = 1;`, "const b = 2;", "const c = 3;", "const d = 4;", ""].join("\n");
       const { tempDir, workDir } = await setupDivergedRepo({
-        baseFile: "dup.mjs",
+        baseFile,
         baseContent: lines(),
         oursContent: `${lines()}import os from "node:os";\n`,
         theirsContent: lines('import os from "node:os";'),
@@ -624,7 +624,7 @@ describe("resolvePrConflicts (real git)", () => {
         const { runVerification } = recorder();
         const run = (extra) => resolvePrConflicts(opts(workDir, extra), { env: GIT_ENV, runVerification, readBase: thrower });
         await assert.rejects(() => run({ push: true }), (error) => {
-          assert.match(error.message, /dup\.mjs/);
+          assert.ok(error.message.includes(baseFile), error.message);
           assert.match(error.message, /merge origin\/main by hand/);
           assert.match(error.message, /rolled back/);
           assert.match(error.message, /already been declared/);
@@ -632,7 +632,7 @@ describe("resolvePrConflicts (real git)", () => {
         });
         assert.equal(git(workDir, ["rev-parse", "HEAD"]).trim(), pre);
         assert.equal(git(workDir, ["rev-parse", "origin/feature"]).trim(), pre);
-        await assert.rejects(() => run({}), /dup\.mjs/);
+        await assert.rejects(() => run({}), (error) => error.message.includes(baseFile));
         assert.equal(git(workDir, ["rev-parse", "HEAD"]).trim(), pre);
         assert.equal((await run({ verify: false })).action, "clean_merge");
       } finally {
