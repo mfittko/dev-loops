@@ -136,3 +136,24 @@ test("a matrix nested under an empty Non-goals section does not count as Non-goa
     assert.equal(missingNonGoals(filled), false, table);
   }
 });
+
+test("a matrix table directly under the Non-goals heading does not count as Non-goals text", () => {
+  const body = `## Non-goals\n\n${MATRIX}\n`;
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, false);
+  assert.equal(missingNonGoals(body), true);
+  assert.equal(prBodyRefusesNonGoals(body), true);
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, []);
+});
+
+test("a bullet below a matrix table nested under Non-goals stays in the Non-goals text", () => {
+  const body = `## Non-goals\n### AC / DoD matrix\n${MATRIX}\n- no UI\n`;
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no UI"]);
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
+  assert.equal(missingNonGoals(body), false);
+});
+
+test("a table that is no matrix counts as Non-goals text", () => {
+  const body = "## Non-goals\n| Option | Reason |\n|---|---|\n| a new shell | another slice owns it |\n";
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
+  assert.equal(missingNonGoals(body), false);
+});

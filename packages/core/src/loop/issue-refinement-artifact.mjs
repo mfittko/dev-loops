@@ -1414,8 +1414,8 @@ export function hasNonGoalsContent(body) {
  * a selected `### Definition of done` nested under `## Acceptance criteria`
  * is never counted twice. Non-goals has two differences: with a valid matrix,
  * only a sub-section with an exact AC or DoD name leaves its text; and a
- * sub-section that holds a matrix table always leaves it, with its
- * descendants. A missing section is null. Pure.
+ * section or sub-section that holds a matrix table loses its table lines
+ * (lines with a pipe that are no list item). A missing section is null. Pure.
  *
  * @param {string} body
  * @returns {{ acceptanceCriteria: string|null, definitionOfDone: string|null, nonGoals: string|null }}
@@ -1431,13 +1431,16 @@ export function readSpecSectionBodies(body) {
   // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
   const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set(["acceptanceCriteria", "definitionOfDone"]
     .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
-  const holdsMatrix = (i) => detectAcDodMatrix(`## ${sections[i].name}\n${sections[i].bodyLines.join("\n")}`).found;
-  const read = (index, skip = (i) => selected.has(i)) =>
-    index === -1 ? null : flattenSectionDeep(sections, index, skip);
+  const withoutMatrix = sections.map((section) =>
+    detectAcDodMatrix(`## ${section.name}\n${section.bodyLines.join("\n")}`).found
+      ? { ...section, bodyLines: section.bodyLines.filter((line) => !line.includes("|") || /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/u.test(line)) }
+      : section);
+  const read = (index, list = sections, skip = (i) => selected.has(i)) =>
+    index === -1 ? null : flattenSectionDeep(list, index, skip);
   return {
     acceptanceCriteria: read(indices.acceptanceCriteria),
     definitionOfDone: read(indices.definitionOfDone),
-    nonGoals: read(indices.nonGoals, (i) => nonGoalsSkip.has(i) || holdsMatrix(i)),
+    nonGoals: read(indices.nonGoals, withoutMatrix, (i) => nonGoalsSkip.has(i)),
   };
 }
 
