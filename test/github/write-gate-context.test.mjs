@@ -9,7 +9,7 @@ import { test } from "bun:test";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
-import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
+import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
@@ -6805,10 +6805,8 @@ test("writeGateContext request-plan sharedPrefixHash equals the prefix hash actu
     const prefixBytes = await readFile(path.resolve(repoRoot, result.prefixPath));
     const actualPrefixHash = createHash("sha256").update(prefixBytes).digest("hex");
     assert.equal(result.prefixHash, actualPrefixHash, "the top-level, bare-hex prefixHash contract (#1537/verify-fresh-review-context) is unchanged");
-    // sharedPrefixHash is sha256:-prefixed — the same documented format as
-    // requestPrefixFingerprint (one format for both hash fields in this
-    // artifact) — even though it is derived from the same bare-hex digest as
-    // the top-level prefixHash above.
+    // sharedPrefixHash is sha256:-prefixed, although it is derived from the
+    // same bare-hex digest as the top-level prefixHash above.
     assert.equal(result.requestPlan.sharedPrefixHash, `sha256:${actualPrefixHash}`);
     assert.match(result.requestPlan.sharedPrefixHash, /^sha256:[0-9a-f]{64}$/, "pins the documented artifact format");
     assert.equal(result.requestPlan.sharedPrefixPath, result.prefixPath);
@@ -6898,7 +6896,6 @@ test("Codex gate plans inherit while Claude and Pi retain their configured model
       assert.equal(result.artifact.harness, harness);
       assert.equal(result.requestPlan.harness, harness);
       assert.equal(result.requestPlan.requestGroups[0].model, expectedModel, harness);
-      assert.equal(result.requestPlan.capabilities.usageTelemetry, harness === "claude" ? "available" : "unavailable", harness);
     }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -7216,7 +7213,7 @@ function resolveAngleAdditionalSeedPath(artifact, prefixPath, angle) {
   return prefixPath;
 }
 
-test("AC4 contract: two angle requests composed from the same plan are byte-equal through the declared cacheBoundary, diverging only after it", async () => {
+test("AC4 contract: two angle requests composed from the same plan are byte-equal through the shared prefix, diverging only after it", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-cacheboundary-"));
   try {
     const options = parseWriteGateContextCliArgs([
@@ -7229,7 +7226,6 @@ test("AC4 contract: two angle requests composed from the same plan are byte-equa
     const result = await writeGateContext(options, { repoRoot });
 
     const group = result.requestPlan.requestGroups.find((g) => g.model === "opus");
-    assert.equal(group.cacheBoundary, "after_shared_prefix");
     assert.deepEqual(group.angles, ["correctness", "security"]);
 
     // Resolve + independently READ each angle's leading briefing source
@@ -7275,12 +7271,11 @@ test("AC4 scoped-variant coverage: a docs-only-scope angle sharing a model group
 
     const group = result.requestPlan.requestGroups.find((g) => g.model === "opus");
     assert.deepEqual(group.angles, ["correctness", "docs"]);
-    // The group's cacheBoundary claim holds regardless of a member angle's
+    // The shared boundary holds regardless of a member angle's
     // scope: EVERY angle — scoped or not — is mandated (GATE-EXEC-BRIEFING-
     // PREFIX) to read the full shared prefix first; a non-"full" scope's
     // companion file is additional material layered AFTER that boundary,
     // never a replacement of the shared prefix bytes within it.
-    assert.equal(group.cacheBoundary, "after_shared_prefix");
 
     // The docs-only scoped variant is real, on-disk, ADDITIONAL material —
     // never a substitute for the shared prefix within the boundary.
@@ -7312,43 +7307,6 @@ test("AC4 scoped-variant coverage: a docs-only-scope angle sharing a model group
       "the docs-only angle's composed request still begins with the EXACT SAME leading prefix bytes as the full-scope angle — the scoped variant is appended, not substituted",
     );
     assert.notEqual(correctnessRequest, docsRequest, "divergence happens strictly after the shared leading segment (the appended scoped seed)");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext production call site: on-disk ttlIntent and blockBoundaries are not mutation-survivable", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mutation-survivable-"));
-  try {
-    const options = parseWriteGateContextCliArgs([
-      "--repo", "owner/repo", "--pr", "93", "--gate", "draft_gate",
-      "--head-sha", "abc1234567890",
-      "--angles", '["correctness"]',
-    ]);
-    const result = await writeGateContext(options, { repoRoot });
-    const group = result.requestPlan.requestGroups[0];
-
-    // The claude harness's default cacheTtlControl ("fixed") drives the
-    // written ttlIntent to "harness_managed" — deleting that wiring at the
-    // call site would flip this to the caller-controlled "5m" default and
-    // this assertion would catch it.
-    assert.equal(group.ttlIntent, "harness_managed");
-
-    // A recomputation with blockBoundaries omitted (buildAngleRequestGroups'
-    // own default, []) must produce a DIFFERENT fingerprint than the one
-    // actually written — proving the production call site's `blockBoundaries:
-    // REQUEST_PLAN_BLOCK_BOUNDARIES` argument is load-bearing, not deletable
-    // without changing the on-disk artifact.
-    const withoutBlockBoundaries = buildAngleRequestGroups({
-      angleModels: group.angles.map((angle) => ({ angle, model: group.model === INHERIT_MODEL_KEY ? null : group.model })),
-      sharedPrefixHash: result.requestPlan.sharedPrefixHash,
-      ttlIntent: group.ttlIntent,
-    });
-    assert.notEqual(
-      withoutBlockBoundaries[0].requestPrefixFingerprint,
-      group.requestPrefixFingerprint,
-      "the written fingerprint must differ from one built without blockBoundaries",
-    );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

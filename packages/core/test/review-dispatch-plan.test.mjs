@@ -2,13 +2,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
 import {
-  CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
   INHERIT_MODEL_KEY,
   buildAngleRequestGroups,
   buildReviewDispatchPlan,
-  cacheReuseVeracity,
-  fingerprintRequestPrefix,
-  normalizeHarnessCapabilities,
   sha256Hex,
   DISPATCH_PROMPT_LEADING_CAP_BYTES,
   composeReviewerPromptText,
@@ -21,251 +17,32 @@ import {
 } from "../src/loop/review-dispatch-plan.mjs";
 import { matchesGlob } from "../src/analysis/diff-analyzer.mjs";
 
-describe("normalizeHarnessCapabilities — explicit capability model (Section D)", () => {
-  test("claude default posture is explicit, fixed TTL, telemetry available", () => {
-    const caps = normalizeHarnessCapabilities({ harness: "claude" });
-    assert.equal(caps.breakpointControl, "automatic");
-    assert.equal(caps.barrierSignal, "completion_only");
-    assert.equal(caps.cacheTtlControl, "fixed");
-    assert.equal(caps.usageTelemetry, "available");
-    assert.ok(Object.isFrozen(caps));
-  });
-
-  test("pi default posture is conservative/opaque and telemetry unavailable (fail toward no over-claim)", () => {
-    const caps = normalizeHarnessCapabilities({ harness: "pi" });
-    assert.equal(caps.breakpointControl, "opaque");
-    assert.equal(caps.usageTelemetry, "unavailable");
-  });
-
-  test("codex default posture is conservative/opaque and telemetry unavailable", () => {
-    const caps = normalizeHarnessCapabilities({ harness: "codex" });
-    assert.equal(caps.breakpointControl, "opaque");
-    assert.equal(caps.barrierSignal, "completion_only");
-    assert.equal(caps.cacheTtlControl, "opaque");
-    assert.equal(caps.usageTelemetry, "unavailable");
-  });
-
-  test("unknown harness name fails closed", () => {
-    assert.throws(() => normalizeHarnessCapabilities({ harness: "no-such" }));
-  });
-
-  test("invalid dimension value fails closed", () => {
-    assert.throws(() =>
-      normalizeHarnessCapabilities({ capabilities: { usageTelemetry: "definitely" } }),
-    );
-  });
-
-  test("unknown dimension fails closed", () => {
-    assert.throws(() =>
-      normalizeHarnessCapabilities({ capabilities: { magic: "on" } }),
-    );
-  });
-
-  test("explicit capabilities override defaults and are validated", () => {
-    const caps = normalizeHarnessCapabilities({
-      harness: "pi",
-      capabilities: { barrierSignal: "first_output", cacheTtlControl: "5m_1h" },
-    });
-    assert.equal(caps.barrierSignal, "first_output");
-    assert.equal(caps.cacheTtlControl, "5m_1h");
-    assert.equal(caps.usageTelemetry, "unavailable");
-  });
-
-  test("missing dimension after overrides fails closed", () => {
-    // A bare non-object capability input is rejected outright.
-    assert.throws(() => normalizeHarnessCapabilities({ capabilities: "nope" }));
-  });
-});
-
-describe("cacheReuseVeracity — opaque harnesses never claim verified reuse (Section D/AC-9)", () => {
-  test("telemetry available -> verified", () => {
-    const caps = normalizeHarnessCapabilities({ harness: "claude" });
-    assert.equal(cacheReuseVeracity(caps).verified, true);
-  });
-
-  test("telemetry unavailable -> verified false with an explicit reason", () => {
-    const caps = normalizeHarnessCapabilities({ harness: "pi" });
-    const r = cacheReuseVeracity(caps);
-    assert.equal(r.verified, false);
-    assert.match(r.reason, /cannot be verified/);
-  });
-
-  test("missing capability record -> verified false", () => {
-    assert.equal(cacheReuseVeracity(null).verified, false);
-  });
-});
-
-describe("fingerprintRequestPrefix — complete observable prefix (Section A/AC-2)", () => {
-  const base = {
-    model: "anthropic/claude-opus",
-    tools: ["read", "bash", "edit"],
-    systemInstructions: ["You are a review agent."],
-    settings: { thinking: true },
-    contentBlocks: [{ type: "text", role: "briefing" }],
-    sharedArtifact: "tmp/gate-context/pre_approval_gate-abc.briefing-prefix.txt",
-  };
-
-  test("returns a canonical sha256:<hex> fingerprint", () => {
-    const { fingerprint } = fingerprintRequestPrefix(base);
-    assert.match(fingerprint, /^sha256:[0-9a-f]{64}$/);
-  });
-
-  test("does not depend on the key order of the input", () => {
-    const reordered = Object.fromEntries(Object.entries(base).reverse());
-    assert.equal(fingerprintRequestPrefix(reordered).fingerprint, fingerprintRequestPrefix(base).fingerprint);
-  });
-
-  test("model change changes the fingerprint (heterogeneous routing is not conflated)", () => {
-    const a = fingerprintRequestPrefix(base).fingerprint;
-    const c = fingerprintRequestPrefix({ ...base, model: "anthropic/claude-haiku" }).fingerprint;
-    assert.notEqual(a, c);
-  });
-
-  test("ttl intent and boundary are folded in", () => {
-    const a = fingerprintRequestPrefix(base).fingerprint;
-    const b = fingerprintRequestPrefix({ ...base, ttlIntent: "1h", cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX }).fingerprint;
-    assert.notEqual(a, b);
-  });
-
-  test("requires a non-empty concrete model", () => {
-    assert.throws(() => fingerprintRequestPrefix({ model: "" }));
-  });
-
-  test("angleSuffix is folded into the fingerprint only when provided (invasive marker)", () => {
-    const base = { model: "m", tools: ["read"] };
-    const plain = fingerprintRequestPrefix(base).fingerprint;
-    const withSuffix = fingerprintRequestPrefix({ ...base, angleSuffix: ["correctness"] }).fingerprint;
-    assert.notEqual(plain, withSuffix);
-    // absent angleSuffix stays byte-identical (no spurious fingerprint churn).
-    assert.equal(plain, fingerprintRequestPrefix({ ...base }).fingerprint);
-  });
-
-  test("non-array tools / contentBlocks fail closed instead of silently dropping the field", () => {
-    const base = { model: "m" };
-    assert.throws(() => fingerprintRequestPrefix({ ...base, tools: "read" }));
-    assert.throws(() => fingerprintRequestPrefix({ ...base, contentBlocks: "x" }));
-  });
-
-  test("invalid cacheBoundary / ttlIntent fail closed instead of folding an un-reproducible value", () => {
-    const base = { model: "m", tools: ["read"] };
-    assert.throws(() => fingerprintRequestPrefix({ ...base, cacheBoundary: "5min" }));
-    assert.throws(() => fingerprintRequestPrefix({ ...base, ttlIntent: "5min" }));
-    // Valid enum values fold in cleanly.
-    assert.match(
-      fingerprintRequestPrefix({ ...base, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "1h" }).fingerprint,
-      /^sha256:[0-9a-f]{64}$/,
-    );
-  });
-
-  test("throws on a non-finite number in settings, rather than collapsing it to JSON null", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { temperature: NaN } }),
-      /non-finite number/,
-    );
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { temperature: Infinity } }),
-      /non-finite number/,
-    );
-  });
-
-  test("throws on a non-plain object in settings (Date/Map/Set are keyless and would collide with {})", () => {
-    assert.throws(() => fingerprintRequestPrefix({ model: "m", settings: { at: new Date() } }), /not a plain object/);
-    assert.throws(() => fingerprintRequestPrefix({ model: "m", settings: { m: new Map() } }), /not a plain object/);
-    assert.throws(() => fingerprintRequestPrefix({ model: "m", settings: { s: new Set() } }), /not a plain object/);
-  });
-
-  test("an own __proto__ key in settings is preserved (not silently dropped by a plain-object accumulator)", () => {
-    const settingsWithProto = JSON.parse('{"__proto__":{"a":1}}');
-    const a = fingerprintRequestPrefix({ model: "m", settings: settingsWithProto }).fingerprint;
-    const b = fingerprintRequestPrefix({ model: "m", settings: JSON.parse('{"__proto__":{"a":2}}') }).fingerprint;
-    assert.notEqual(a, b, "two settings objects differing only under __proto__ must not hash identically");
-  });
-
-  test("throws on an undefined value in settings, rather than silently dropping it (would otherwise collide { thinking: undefined } with {})", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { thinking: undefined } }),
-      /is a undefined/,
-    );
-  });
-
-  test("throws on a function value in settings, rather than silently dropping it", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { onDone: () => {} } }),
-      /is a function/,
-    );
-  });
-
-  test("throws on a symbol value in settings, rather than silently dropping it", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { tag: Symbol("x") } }),
-      /is a symbol/,
-    );
-  });
-
-  test("throws on a bigint value in settings with the module's own keyPath-annotated message, not a raw JSON.stringify TypeError", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", settings: { budget: 10n } }),
-      /sha256Hex: fingerprint input at \$\.settings\.budget is a bigint/,
-    );
-  });
-
-  test("tools: two object-shaped tool defs differing only in key order produce the same fingerprint", () => {
-    const a = fingerprintRequestPrefix({ model: "m", tools: [{ name: "Read", schema: { path: "string", limit: "number" } }] }).fingerprint;
-    const b = fingerprintRequestPrefix({ model: "m", tools: [{ schema: { limit: "number", path: "string" }, name: "Read" }] }).fingerprint;
-    assert.equal(a, b, "object-shaped tool definitions canonicalize key order the same as any other object input");
-  });
-
-  test("tools: a non-finite number nested inside an entry throws with the array-index keyPath", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", tools: [{ name: "Read", schema: { temperature: NaN } }] }),
-      /fingerprint input at \$\.tools\[0\]\.schema\.temperature is a non-finite number/,
-    );
-  });
-
-  test("tools: a non-plain object nested inside an entry throws with the array-index keyPath", () => {
-    assert.throws(
-      () => fingerprintRequestPrefix({ model: "m", tools: [{ name: "Read", at: new Date() }] }),
-      /fingerprint input at \$\.tools\[0\]\.at is not a plain object/,
-    );
-  });
-});
-
 describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact", () => {
   const fp = "sha256:" + "a".repeat(64);
   const plan = buildReviewDispatchPlan({
     gate: "pre_approval_gate",
     headSha: "abcdef1234567890",
+    harness: "claude",
     sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
     sharedPrefixHash: fp,
     requestGroups: [
-      { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-      { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
+      { model: "anthropic/claude-opus", angles: ["correctness", "security"] },
+      { model: "anthropic/claude-haiku", angles: ["docs"] },
     ],
-    capabilities: { harness: "claude" },
   });
 
-  test("records the gate, head, shared prefix path, request groups and a plan hash", () => {
-    assert.equal(plan.gate, "pre_approval_gate");
-    assert.equal(plan.headSha, "abcdef1234567890");
-    assert.ok(plan.sharedPrefixPath.endsWith("briefing-prefix.txt"));
-    assert.equal(plan.requestGroups.length, 2);
-    assert.deepEqual(plan.requestGroups[0].angles, ["correctness", "security"]);
-    assert.match(plan.planHash, /^sha256:[0-9a-f]{64}$/);
-  });
-
-  test("planHash does not depend on the key order of the input", () => {
-    const b = buildReviewDispatchPlan({
-      capabilities: { harness: "claude" },
-      requestGroups: [
-        { angles: ["correctness", "security"], ttlIntent: "5m", cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, requestPrefixFingerprint: fp, model: "anthropic/claude-opus" },
-        { angles: ["docs"], ttlIntent: "1h", requestPrefixFingerprint: fp, model: "anthropic/claude-haiku" },
-      ],
-      sharedPrefixHash: fp,
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      headSha: "abcdef1234567890",
+  test("records exactly the gate, head, harness, shared prefix and request groups", () => {
+    assert.deepEqual(plan, {
       gate: "pre_approval_gate",
+      headSha: "abcdef1234567890",
+      harness: "claude",
+      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
+      sharedPrefixHash: fp,
+      requestGroups: [
+        { model: "anthropic/claude-opus", angles: ["correctness", "security"] },
+        { model: "anthropic/claude-haiku", angles: ["docs"] },
+      ],
     });
-    assert.equal(b.planHash, plan.planHash);
   });
 
   test("sharedPrefixHash is normalized to canonical sha256:<hex> regardless of caller format", () => {
@@ -275,61 +52,6 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     const withPrefixed = buildReviewDispatchPlan({ gate: "g", headSha: "abc1234", sharedPrefixHash: prefixed, requestGroups: [] });
     assert.equal(withRaw.sharedPrefixHash, prefixed);
     assert.equal(withPrefixed.sharedPrefixHash, prefixed);
-    // Identical underlying bytes produce an identical plan (no mixed-format drift).
-    assert.equal(withRaw.planHash, withPrefixed.planHash);
-  });
-
-  test("requestPrefixFingerprint is normalized to canonical sha256:<hex>", () => {
-    const rawHex = "f".repeat(64);
-    const plan = buildReviewDispatchPlan({
-      gate: "g",
-      headSha: "abc1234",
-      requestGroups: [{ model: "m", requestPrefixFingerprint: rawHex, angles: ["a"] }],
-    });
-    assert.equal(plan.requestGroups[0].requestPrefixFingerprint, `sha256:${rawHex}`);
-  });
-
-  test("extra shadowing a plan key cannot mask a real pinned-field change", () => {
-    const base = {
-      gate: "pre_approval_gate",
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      sharedPrefixHash: fp,
-      requestGroups: [
-        { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-        { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
-      ],
-      capabilities: { harness: "claude" },
-    };
-    // Two plans that differ in their REAL headSha but carry the SAME opacity
-    // shadowing extra. Under the old {...plan, ...extra} fold, the extra's
-    // shadowed headSha would mask the real difference and both would hash
-    // identically; the fingerprint must pin the plan's actual values instead.
-    const a = buildReviewDispatchPlan({ ...base, headSha: "aaaa1111111111111111111111111111111111", extra: { headSha: "bbbb2222222222222222222222222222222222", gate: "draft_gate" } });
-    const b = buildReviewDispatchPlan({ ...base, headSha: "bbbb2222222222222222222222222222222222", extra: { headSha: "bbbb2222222222222222222222222222222222", gate: "draft_gate" } });
-    assert.notEqual(a.planHash, b.planHash, "extra shadowing must not mask a real headSha change");
-    // The returned plan still carries the REAL values, not the extra's.
-    assert.equal(a.headSha, "aaaa1111111111111111111111111111111111");
-    assert.equal(b.headSha, "bbbb2222222222222222222222222222222222");
-    assert.equal(a.gate, "pre_approval_gate");
-    assert.equal(b.gate, "pre_approval_gate");
-  });
-
-  test("distinct opaque extra still diverges the fingerprint", () => {
-    const base = {
-      gate: "pre_approval_gate",
-      headSha: "abcdef1234567890",
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      sharedPrefixHash: fp,
-      requestGroups: [
-        { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-        { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
-      ],
-      capabilities: { harness: "claude" },
-    };
-    const a = buildReviewDispatchPlan({ ...base, extra: { reportParseCue: "alpha" } });
-    const b = buildReviewDispatchPlan({ ...base, extra: { reportParseCue: "beta" } });
-    assert.notEqual(a.planHash, b.planHash);
-    assert.notEqual(a.planHash, plan.planHash);
   });
 
   test("usages fail closed on bad input", () => {
@@ -351,27 +73,6 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     assert.throws(() =>
       buildReviewDispatchPlan({ gate: "g", headSha: "abc", requestGroups: [{ model: "", angles: ["a"] }] }),
     );
-    assert.throws(() =>
-      buildReviewDispatchPlan({
-        gate: "g",
-        headSha: "abc",
-        requestGroups: [{ model: "m", requestPrefixFingerprint: "not-hex", angles: ["a"] }],
-      }),
-    );
-    assert.throws(() =>
-      buildReviewDispatchPlan({
-        gate: "g",
-        headSha: "abc",
-        requestGroups: [{ model: "m", cacheBoundary: "never", angles: ["a"] }],
-      }),
-    );
-    assert.throws(() =>
-      buildReviewDispatchPlan({
-        gate: "g",
-        headSha: "abc",
-        requestGroups: [{ model: "m", ttlIntent: "forever", angles: ["a"] }],
-      }),
-    );
   });
 });
 
@@ -383,11 +84,6 @@ describe("buildAngleRequestGroups — angle -> model bucketing into requestGroup
         { angle: "security", model: "opus" },
         { angle: "docs", model: null },
       ],
-      sharedPrefixHash: "sha256:" + "a".repeat(64),
-      toolDefinitions: ["Read", "Grep", "Bash"],
-      instructions: "system+agent instructions",
-      settings: { thinking: "extended", toolChoice: "auto" },
-      blockBoundaries: ["shared_prefix", "cache_boundary", "volatile_tail"],
       ...overrides,
     };
   }
@@ -418,10 +114,9 @@ describe("buildAngleRequestGroups — angle -> model bucketing into requestGroup
     assert.deepEqual(groups[0].angles, ["alpha", "zeta"]);
   });
 
-  test("each group carries cacheBoundary and requestPrefixFingerprint fields", () => {
+  test("each group carries only model and angles", () => {
     for (const group of buildAngleRequestGroups(baseInput())) {
-      assert.equal(group.cacheBoundary, CACHE_BOUNDARY_AFTER_SHARED_PREFIX);
-      assert.match(group.requestPrefixFingerprint, /^sha256:[0-9a-f]{64}$/);
+      assert.deepEqual(Object.keys(group), ["model", "angles"]);
     }
   });
 
@@ -509,29 +204,6 @@ describe("buildAngleRequestGroups — angle -> model bucketing into requestGroup
     });
     assert.equal(JSON.stringify(buildAngleRequestGroups(ordered)), JSON.stringify(buildAngleRequestGroups(permuted)));
   });
-
-  test("does NOT change the fingerprint when only the angle suffix (angle set within a group) changes", () => {
-    const a = buildAngleRequestGroups(baseInput()).find((g) => g.model === "opus").requestPrefixFingerprint;
-    const b = buildAngleRequestGroups(baseInput({
-      angleModels: [
-        { angle: "correctness", model: "opus" },
-        { angle: "security", model: "opus" },
-        { angle: "docs", model: null },
-        { angle: "threat-model", model: "opus" },
-      ],
-    })).find((g) => g.model === "opus").requestPrefixFingerprint;
-    assert.equal(a, b, "the angle list is the volatile suffix — never a fingerprint input");
-  });
-
-  test("changes when the tool set/order, instructions, settings, or blockBoundaries change", () => {
-    const base = buildAngleRequestGroups(baseInput()).find((g) => g.model === "opus").requestPrefixFingerprint;
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ toolDefinitions: ["Bash", "Grep", "Read"] })).find((g) => g.model === "opus").requestPrefixFingerprint);
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ instructions: "different instructions" })).find((g) => g.model === "opus").requestPrefixFingerprint);
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ settings: { thinking: "off", toolChoice: "auto" } })).find((g) => g.model === "opus").requestPrefixFingerprint);
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ blockBoundaries: ["shared_prefix", "volatile_tail"] })).find((g) => g.model === "opus").requestPrefixFingerprint);
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ sharedPrefixHash: "sha256:" + "0".repeat(64) })).find((g) => g.model === "opus").requestPrefixFingerprint);
-    assert.notEqual(base, buildAngleRequestGroups(baseInput({ ttlIntent: "1h" })).find((g) => g.model === "opus").requestPrefixFingerprint);
-  });
 });
 
 describe("sha256Hex — deterministic hashing", () => {
@@ -551,6 +223,16 @@ describe("sha256Hex — deterministic hashing", () => {
     assert.equal(a, sha256Hex({ bytes: Buffer.from("hello"), label: "x" }));
     // A Buffer and an identical hex string must NOT collide (prefix disambiguates).
     assert.notEqual(a, sha256Hex({ bytes: "hello", label: "x" }));
+  });
+
+  test("refuses values that would collapse onto one hash, naming the key path", () => {
+    assert.throws(() => sha256Hex({ n: NaN }), /non-finite number/);
+    assert.throws(() => sha256Hex({ at: new Date() }), /not a plain object/);
+    assert.throws(() => sha256Hex({ v: undefined }), /is a undefined/);
+    assert.throws(() => sha256Hex({ v: () => {} }), /is a function/);
+    assert.throws(() => sha256Hex({ v: Symbol("x") }), /is a symbol/);
+    assert.throws(() => sha256Hex({ tools: [{ budget: 10n }] }), /hash input at \$\.tools\[0\]\.budget is a bigint/);
+    assert.notEqual(sha256Hex(JSON.parse('{"__proto__":{"a":1}}')), sha256Hex(JSON.parse('{"__proto__":{"a":2}}')));
   });
 });
 
