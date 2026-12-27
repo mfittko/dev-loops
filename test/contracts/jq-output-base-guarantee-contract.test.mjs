@@ -32,7 +32,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { runNode, withTempDir } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../cli/index.mjs";
+import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const scriptsRoot = path.join(repoRoot, "scripts");
@@ -71,8 +72,8 @@ const RUN_READ_COMMAND_SHELL_RE = /runReadCommandCli/;
 // jq-output.mjs (emitResult), or the refine checkers' shared
 // _refine-helpers.mjs wrapper (which itself imports jq-output.mjs — verified
 // below as its own assertion so that indirection can't silently rot).
-const JQ_OUTPUT_REFERENCE_RE = /jq-output\.mjs/;
-const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.mjs/;
+const JQ_OUTPUT_REFERENCE_RE = /jq-output\.m[jt]s/;
+const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.m[jt]s/;
 
 // Reasoned exclusions: JSON-emitting direct-CLI scripts that are
 // intentionally NOT wired to the shared --jq/--silent contract. Every entry
@@ -144,15 +145,15 @@ async function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await walk(full)));
-    } else if (entry.name.endsWith(".mjs")) {
+    } else if (isSourceModule(entry.name)) {
       files.push(full);
     }
   }
   return files;
 }
 
-async function discoverJsonEmittingCliScripts() {
-  const files = await walk(scriptsRoot);
+async function discoverJsonEmittingCliScripts(root = scriptsRoot) {
+  const files = await walk(root);
   const candidates = [];
   for (const absPath of files) {
     const source = await readFile(absPath, "utf8");
@@ -160,11 +161,16 @@ async function discoverJsonEmittingCliScripts() {
       DIRECT_RUN_GUARD_RE.test(source) &&
       (JSON_STRINGIFY_RE.test(source) || RUN_READ_COMMAND_SHELL_RE.test(source))
     ) {
-      candidates.push({ absPath, relPath: path.relative(scriptsRoot, absPath), source });
+      candidates.push({ absPath, relPath: commandName(path.relative(root, absPath)), source });
     }
   }
   return candidates.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
+
+test("discovery reports a JSON-emitting .mts script under its .mjs name", () =>
+  withFiles({ "loop/x.mts": "if (isDirectCliRun(import.meta.url)) console.log(JSON.stringify({}));\n" }, async (root) => {
+    assert.deepEqual((await discoverJsonEmittingCliScripts(root)).map(({ relPath }) => relPath), ["loop/x.mjs"]);
+  }));
 
 function routesThroughSharedEmitPath(source) {
   return JQ_OUTPUT_REFERENCE_RE.test(source) || REFINE_HELPERS_REFERENCE_RE.test(source);
@@ -182,9 +188,13 @@ test("discovery recognizes UNCONDITIONAL entrypoint idioms, not just guarded one
   assert.doesNotMatch("export function main(argv) { return 0; }\n", DIRECT_RUN_GUARD_RE);
 });
 
+test("an import of a .mts output module counts as the shared emit path", () => {
+  for (const source of ['import "../lib/jq-output.mts";', 'import "./_refine-helpers.mts";']) assert.ok(routesThroughSharedEmitPath(source), source);
+});
+
 test("_refine-helpers.mjs (the refine checkers' shared output wrapper) itself routes through jq-output.mjs", async () => {
   const helperSource = await readFile(
-    path.join(scriptsRoot, "refine/_refine-helpers.mjs"),
+    resolveScriptPath("refine/_refine-helpers.mjs", scriptsRoot),
     "utf8",
   );
   assert.match(

@@ -109,7 +109,7 @@ Preflight verdicts:
 ### From a GitHub issue number or URL
 
 - if the input is a full GitHub issue URL, parse `<owner/name>` and `<number>`
-- fetch with `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,state,labels,assignees,milestone`
+- fetch with `dev-loops-run scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,state,labels,assignees,milestone`
 - If the issue is closed, stop for a user decision before proceeding
 - detect an existing linked PR with the deterministic linked-PR helper:
   `dev-loops-run scripts/github/detect-linked-issue-pr.mjs --repo <resolved-repo> --issue <number>`
@@ -144,7 +144,7 @@ Preflight verdicts:
 - if the plan-doc reference explicitly points at another GitHub repository, resolve `<resolved-repo>` first
 - search existing issues with:
   ```sh
-  node scripts/github/gh-read.mjs search-issues --repo <resolved-repo> --query "<title keywords>"
+  dev-loops-run scripts/github/gh-read.mjs search-issues --repo <resolved-repo> --query "<title keywords>"
   ```
 - If a matching issue exists:
   - if the matching issue is closed, stop for a user decision before proceeding
@@ -196,10 +196,10 @@ Before updating the GitHub issue body, show the diff and get explicit confirmati
 dev-loops-run cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --body-file <updated-body-file>
 dev-loops-run cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --add-assignee copilot-swe-agent
 ```
-(source-repo fallback: `node scripts/github/edit-issue.mjs ...`)
+(source-repo fallback: `dev-loops-run scripts/github/edit-issue.mjs ...`)
 Verify assignment with:
 ```sh
-node scripts/github/view-issue.mjs --repo <resolved-repo> --issue <number> --json assignees
+dev-loops-run scripts/github/view-issue.mjs --repo <resolved-repo> --issue <number> --json assignees
 ```
 
 When the linked PR becomes substantive, keep the shared loop scoped to the resolved repo, for example:
@@ -218,7 +218,7 @@ interactive-confirmation boundary. Gate verdicts remain COMMENT reviews.
 
 The merge is gated by [Merge Preconditions](./merge-preconditions.md) through the sanctioned wrapper `scripts/github/merge-pr.mjs`; a raw `gh pr merge` is forbidden (`RAW-GH-PR-MERGE-BYPASS`). The coordinator reports merge-ready evidence to the orchestrator. With `autonomy.humanMergeOnly: true`, the operator uses the manual path defined in Merge Preconditions. Otherwise the orchestrator runs the sanctioned wrapper with explicit authorization, including recorded standing authorization for an eligible drain (`--standing-authorization`):
 ```sh
-node scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login> [--operator-focus-file <path>]
+dev-loops-run scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login> [--operator-focus-file <path>]
 ```
 
 Pass the operator focus file of the PR's gate rounds, when one exists, to both the `--check` run and the merge. The deferral follow-up then skips each finding the operator rejected (ADR 4242).

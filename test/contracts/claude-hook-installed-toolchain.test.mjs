@@ -30,7 +30,7 @@ async function installedFixture() {
   fs.mkdirSync(consumer); fs.mkdirSync(bin);
   fs.cpSync(path.join(source, ".claude/hooks"), path.join(plugin, "hooks"), { recursive: true });
   fs.cpSync(path.join(source, ".claude/bin"), path.join(plugin, "bin"), { recursive: true });
-  for (const rel of ["scripts", "lib", "package.json", "packages/core/src", "packages/core/package.json"]) {
+  for (const rel of ["cli", "scripts", "lib", "package.json", "packages/core/src", "packages/core/package.json"]) {
     fs.mkdirSync(path.dirname(path.join(pkg, rel)), { recursive: true });
     fs.cpSync(path.join(source, rel), path.join(pkg, rel), { recursive: true });
   }

@@ -83,7 +83,7 @@ Canonical wrapper around `gh pr create`. Every PR opened through this tool is AL
 
 Usage:
 - `node scripts/github/create-pr.mjs [gh pr create args...]`
-- `node <resolved-skill-scripts>/github/create-pr.mjs [gh pr create args...]`
+- `node <dev-loops-package-root>/scripts/github/create-pr.mjs [gh pr create args...]`
 
 Contract:
 - injects exactly one `--draft` when the caller did not already supply it (draft is the only mode)

@@ -28,13 +28,6 @@ test("rewriteCliInvocation maps an agent source link to the generated agent file
   assert.equal(out, "See [agent](../../agents/dev-loop.md#subagent-delegation), [refiner](../../agents/refiner.md) and `agents/review.agent.md`.");
 });
 
-test("rewriteCliInvocation renders node <resolved-skill-scripts>/ as the dev-loops-run scripts/ launcher form", () => {
-  const out = rewriteCliInvocation("Run `node <resolved-skill-scripts>/github/manage-sub-issues.mjs add --repo r` then `node <resolved-skill-scripts>/loop/x.mjs`.");
-  assert.equal(out.includes("<resolved-skill-scripts>"), false);
-  assert.ok(out.includes("dev-loops-run scripts/github/manage-sub-issues.mjs add --repo r"));
-  assert.ok(out.includes("dev-loops-run scripts/loop/x.mjs"));
-});
-
 test("rewriteCliInvocation renders node <dev-loops-package-root>/scripts/ as the dev-loops-run scripts/ launcher form", () => {
   const out = rewriteCliInvocation("Run `node <dev-loops-package-root>/scripts/loop/emit-coordinator-work-order.mjs --entry fresh`.");
   assert.equal(out, "Run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh`.");
@@ -43,11 +36,6 @@ test("rewriteCliInvocation renders node <dev-loops-package-root>/scripts/ as the
 test("rewriteCliInvocation renders node <dev-loops-package-root>/skills/ as the launcher form with the path unchanged", () => {
   const out = rewriteCliInvocation("Run `node <dev-loops-package-root>/skills/dev-loop/scripts/init-phase.mjs --phase <phase>`.");
   assert.equal(out, "Run `dev-loops-run skills/dev-loop/scripts/init-phase.mjs --phase <phase>`.");
-});
-
-test("rewriteCliInvocation keeps a top-level skill-local <resolved-skill-scripts>/ script unrewritten", () => {
-  const body = "Run `node <resolved-skill-scripts>/post-gate-verdict-fallback.mjs --pr 1`.";
-  assert.equal(rewriteCliInvocation(body), body);
 });
 
 test("transformAgent and transformSkill rewrite the package-local CLI form to the launcher form", () => {

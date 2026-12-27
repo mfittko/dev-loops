@@ -32,8 +32,10 @@ and, with --push, pushes the branch. The selected commands run deduplicated and 
 (as resolveTargetedValidation returns them), not in config order. A failed command or an unreadable base config resets
 the branch to its pre-merge head and fails closed. After every merge commit (clean or
 resolved) and before those commands, it runs \`node --check\` on each \`.mjs\` file the
-merge changed; a parse error (such as a duplicate import binding) rolls the merge back
-the same way. A clean merge runs no other command. --no-verify skips the parse check.
+merge changed and parses each changed \`.mts\` file after it strips the types; a parse
+error (such as a duplicate import binding) rolls the merge back the same way. A \`.mts\`
+file with syntax that type stripping cannot remove (\`enum\`, a runtime \`namespace\`,
+parameter properties) is not checked. A clean merge runs no other command. --no-verify skips the parse check.
 
 Options:
   --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
@@ -81,6 +83,9 @@ const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
 
 const REGENERATE_TIMEOUT_MS = 300_000;
 const PARSE_CHECK_TIMEOUT_MS = 30_000;
+// `node --check` does not strip types: strip them, then parse the file as a module without running it.
+// Syntax that needs a transformation (`enum`, runtime `namespace`, parameter properties) is valid and stays unchecked.
+const MTS_PARSE_ARGS = ["--experimental-vm-modules", "--no-warnings", "-e", 'const { SourceTextModule } = require("node:vm"); let code; try { code = require("node:module").stripTypeScriptTypes(require("node:fs").readFileSync(process.argv[1], "utf8")); } catch (error) { if (error.code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") process.exit(0); throw error; } new SourceTextModule(code);', "--"];
 
 async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
   return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
@@ -522,8 +527,8 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
     try {
       const changed = await run("git", ["diff", "--name-only", "-z", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
       if (changed.code !== 0) await failVerify(`git diff ${preMergeHead} HEAD failed: ${changed.stderr.trim() || `exit ${changed.code}`}`);
-      for (const file of changed.stdout.split("\0").filter((name) => name.endsWith(".mjs"))) {
-        const parse = await run("node", ["--check", "--", file], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+      for (const file of changed.stdout.split("\0").filter((name) => /\.m[jt]s$/.test(name))) {
+        const parse = await run("node", file.endsWith(".mts") ? [...MTS_PARSE_ARGS, file] : ["--check", "--", file], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
         if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
       }
       if (result.resolvedFiles.length > 0) {

@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
+import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
+
 // ── Orphan-verifier ratchet (issue #1620) ────────────────────────────────────
 //
 // The dominant defect shape in the enforcement audit is the *orphan verifier*: a
@@ -58,7 +61,6 @@ import { test } from "bun:test";
 // the set from growing and to force each seeded decision.
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const SCRIPTS_DIR = path.join(REPO_ROOT, "scripts");
 const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp", "test", "worktrees"]);
 
 // Explicit current orphan inventory (scripts/): *path* -> one-line disposition.
@@ -89,6 +91,9 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
   ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
+  ["scripts/loop/detect-tracker-first-loop-state.mjs", "standalone — directly invoked detector, documented in skills/docs/tracker-first-loop-state.md and skills/docs/entrypoint-strategies.md"],
+  ["scripts/loop/resolve-gate-dispatch.mjs", "standalone — gate coordinator dispatch step of the role template; copilot-pr-handoff.mjs also spawns it by a relative path this scan does not read"],
+  ["scripts/rename-to-ts.mjs", "standalone — temporary rename of the v2 TypeScript move, run by the rename slice's author and deleted at the v2 cutover"],
   ["scripts/release/bump-version.mjs", "standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
 ]);
 
@@ -119,7 +124,7 @@ const PREDICATE_ORPHANS = new Map([
 
 // ── Filesystem helpers ──────────────────────────────────────────────────────
 
-async function walkMjs(dir, out = [], ext = [".mjs"]) {
+async function walkMjs(dir, out = [], ext = [".mjs", ".mts"]) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -164,13 +169,14 @@ function resolveRelativeImportTargets(code, fromFile) {
   for (const { spec } of importFromStatements(code)) {
     if (!spec.startsWith(".")) continue;
     const abs = path.resolve(path.dirname(fromFile), spec);
-    if (abs.endsWith(".mjs")) targets.push(abs);
+    if (isSourceModule(abs)) targets.push(abs);
   }
   return targets;
 }
 
 function hasSpawnOrPathRef(code, rel, base) {
-  if (code.includes(rel)) return true;
+  // A dynamic import names a moved script by its source name.
+  if (code.includes(rel) || code.includes(rel.replace(/\.mjs$/, ".mts"))) return true;
   return new RegExp(`node\\s+["']?\\S*${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(code);
 }
 
@@ -184,25 +190,34 @@ async function hasNonTestCaller(scriptAbs, scriptRel, base, sources, workflowTex
     }
     if (hasSpawnOrPathRef(code, scriptRel, base)) return true;
   }
-  if (pkgText.includes(base) || pkgText.includes(scriptRel)) return true;
-  for (const wf of workflowTexts) if (wf.includes(base) || wf.includes(scriptRel)) return true;
+  // A command file calls a moved script by its source name.
+  const names = [base, scriptRel, base.replace(/\.mjs$/, ".mts")];
+  if ([pkgText, ...workflowTexts].some((text) => names.some((name) => text.includes(name)))) return true;
   return false;
 }
 
 // ── Surface ──────────────────────────────────────────────────────────────────
 
 // "scripts/<...>/file.mjs" for every CLI entry point (uses isDirectCliRun).
-async function cliEntryPoints() {
-  const scripts = await walkMjs(SCRIPTS_DIR);
+async function cliEntryPoints(repoRoot = REPO_ROOT) {
+  const scripts = await walkMjs(path.join(repoRoot, "scripts"));
   const entry = [];
   for (const f of scripts) {
     const code = await read(f);
     if (/isDirectCliRun/.test(code)) {
-      entry.push({ abs: f, rel: path.relative(REPO_ROOT, f).split(path.sep).join("/"), base: path.basename(f) });
+      entry.push({ abs: f, rel: commandName(path.relative(repoRoot, f).split(path.sep).join("/")), base: commandName(path.basename(f)) });
     }
   }
   return entry;
 }
+
+test("a .mts entry point is listed under its .mjs name and needs a caller", () =>
+  withFiles({ "scripts/x.mts": "isDirectCliRun(import.meta.url);\n", "scripts/runner.mts": 'import "./x.mts";\nexport { a } from "./x.mts";\n' }, async (root) => {
+    const [entry] = await cliEntryPoints(root);
+    assert.equal(entry.rel, "scripts/x.mjs");
+    assert.equal(await hasNonTestCaller(entry.abs, entry.rel, entry.base, [], [], ""), false);
+    assert.equal(await hasNonTestCaller(entry.abs, entry.rel, entry.base, await nonTestSources(root), [], ""), true);
+  }));
 
 async function workflowTexts() {
   const workflowRoot = path.join(REPO_ROOT, ".github");
@@ -279,7 +294,7 @@ test("seeded predicate orphans still exist and still have no non-test code impor
 
   for (const [rel, { export: exportName, disposition }] of PREDICATE_ORPHANS) {
     assert.ok(disposition && disposition.trim().length > 0, `predicate entry ${rel} needs a one-line disposition`);
-    const script = path.join(REPO_ROOT, rel);
+    const script = resolveScriptPath(rel, REPO_ROOT);
     const code = await read(script);
     const exportStillExists = new RegExp(`export\\s+(?:async\\s+)?function\\s+${exportName}\\b`).test(code);
     const namedImportRe = new RegExp(`import\\s*\\{[^}]*\\b${exportName}\\b[^}]*}`);

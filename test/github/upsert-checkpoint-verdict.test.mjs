@@ -1289,7 +1289,10 @@ test("upsert-checkpoint-verdict posts the size outcome that the ready flip compu
     // Over the default softLoc (400), so both callers must report escalate.
     const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(450) }] });
     const baseSha = runGitFixture(tempDir, ["rev-parse", `${baseBranch}~1`]);
-    await writeFile(path.join(tempDir, ".devloops"), await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"), "utf8");
+    // Pin the shipped size limits so the outcome does not follow this repo's own policy.
+    const devloops = (await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"))
+      .replace(/softLoc: *\d+/, "softLoc: 400").replace(/waiverLoc: *\d+/, "waiverLoc: 1500");
+    await writeFile(path.join(tempDir, ".devloops"), devloops, "utf8");
     // The suite stubs git on PATH; the real evaluator needs the real git.
     const withRealGit = async (fn) => {
       const stubbed = process.env.PATH;

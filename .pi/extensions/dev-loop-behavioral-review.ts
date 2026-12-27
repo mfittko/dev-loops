@@ -68,12 +68,12 @@ After the fresh-context pass completes, record the outcome via
 checkpoint-contract.mjs, carrying the cycle identity (repo + PR number + merge
 commit) and the fresh-context provenance (record source) so a later reader can
 tell WHICH cycle it discharged and that it audited the actual record:
-  node <resolved-skill-scripts>/loop/checkpoint-contract.mjs --state complete \\
+  node <dev-loops-package-root>/scripts/loop/checkpoint-contract.mjs --state complete \\
     --notes "<one-line summary>" --retro-context fresh \\
     --record-source <path to the seeded tool-call record> \\
     --repo <owner/name> --pr <n> --merge-commit <sha>
 or, to explicitly skip:
-  node <resolved-skill-scripts>/loop/checkpoint-contract.mjs --state skipped \\
+  node <dev-loops-package-root>/scripts/loop/checkpoint-contract.mjs --state skipped \\
     --reason "<reason>" --repo <owner/name> --pr <n> --merge-commit <sha>
 
 Until that file is written with state "complete" or "skipped" carrying the

@@ -1,7 +1,11 @@
-import { readdir } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
+import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const RULE = "GATE-REVIEW-COMMENT-TRUST";
@@ -61,20 +65,27 @@ test("ADR 0290 cites ADR 0238, 0240 and 0273, and the narrative record names the
   assert.equal(narrative.includes("no configuration surface"), false);
 });
 
+async function scriptSources(root) {
+  const files = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const full = path.join(root, entry.name);
+    if (!entry.isDirectory()) { if (isSourceModule(entry.name)) files.push(full); } else if (entry.name !== "vendor" && entry.name !== "node_modules") files.push(...(await scriptSources(full)));
+  }
+  return files;
+}
+
+test("the trust scans read .mts files", () =>
+  withFiles({ "loop/x.mts": 'import { readReviewThreads } from "../github/x.mts"; readReviewThreads({});' }, async (root) => {
+    const [file] = await scriptSources(root);
+    assert.equal(path.basename(file), "x.mts");
+    assert.equal(rawReadViolations("scripts/loop/x.mts", readFileSync(file, "utf8")).length, 1);
+  }));
+
 // Entry scripts (non-underscore under scripts/) that read comment, review or thread text through the trust
 // predicate or the review-thread fetchers, directly or through a `_`-prefixed helper chain, load the trust config; an entry that makes no such read does not load it (ADR 0290).
 test("every entry script that reads trust-filtered text loads the trust config", async () => {
-  const { readdir, readFile } = await import("node:fs/promises");
-  const path = await import("node:path");
-  const root = new URL("../../scripts/", import.meta.url).pathname;
-  const files = [];
-  const walk = async (dir) => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) { if (entry.name !== "vendor" && entry.name !== "node_modules") await walk(full); } else if (entry.name.endsWith(".mjs")) files.push(full);
-    }
-  };
-  await walk(root);
+  const root = fileURLToPath(new URL("../../scripts/", import.meta.url));
+  const files = await scriptSources(root);
   const sources = new Map(await Promise.all(files.map(async (f) => [f, await readFile(f, "utf8")])));
   const readsDirect = (src) => /\b(isTrustedCommentAuthor|isTrustedGraphqlComment|isTrustedRestComment|parseReviewThreads|fetchAllReviewThreads(?:WithSkips)?|parseUnresolvedThreadBodies)\b/.test(src.replace(/^export \{[\s\S]*?\} from .*$/gm, ""));
   const isHelper = (f) => path.basename(f).startsWith("_");
@@ -85,9 +96,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
     seen.add(f);
     const src = sources.get(f);
     if (readsDirect(src)) return true;
-    for (const [, names, spec] of src.matchAll(/import\s*\{([^}]*)\}\s*from "(\.{1,2}\/[^"]*\.mjs)"/g)) {
+    for (const [, names, spec] of src.matchAll(/import\s*\{([^}]*)\}\s*from "(\.{1,2}\/[^"]*\.m[jt]s)"/g)) {
       const target = path.resolve(path.dirname(f), spec);
-      if (path.basename(target) === "_core-helpers.mjs" || !sources.has(target)) continue;
+      if (commandName(path.basename(target)) === "_core-helpers.mjs" || !sources.has(target)) continue;
       if (isHelper(target) ? reads(target, seen) : readsDirect(sources.get(target)) && names.split(",").map((n) => n.trim().split(/\s+as\s+/)[0]).filter(Boolean).some((n) => !NON_READING_ENTRY_BINDINGS.has(n))) return true;
     }
     return false;
@@ -110,11 +121,11 @@ const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUE
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
 function rawReadViolations(file, source) {
-  if (file === "packages/core/src/github/pr-reads.mjs") return [];
+  if (commandName(file) === commandName("packages/core/src/github/pr-reads.mjs")) return [];
   const used = new Set();
   let importsPrReads = false;
   const visit = (node) => {
-    if (ts.isStringLiteralLike(node) && /\/pr-reads(\.mjs)?$/.test(node.text)) importsPrReads = true;
+    if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -126,7 +137,7 @@ function rawReadViolations(file, source) {
   };
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   return [
-    ...(importsPrReads && !PR_READS_IMPORTERS.includes(file) ? [`${file}: imports github/pr-reads`] : []),
+    ...(importsPrReads && !PR_READS_IMPORTERS.includes(commandName(file)) ? [`${file}: imports github/pr-reads`] : []),
     ...(RAW_THREAD_NAMES.some((name) => used.has(name)) && !THREAD_FILTERS.some((name) => used.has(name)) ? [`${file}: takes raw threads without a trust filter`] : []),
   ];
 }
@@ -135,7 +146,7 @@ test("only the listed files import pr-reads, and each taker of raw threads filte
   const violations = [];
   for (const dir of ["scripts", "cli", "packages/core/src"]) {
     for (const name of await readdir(new URL(`../../${dir}`, import.meta.url), { recursive: true })) {
-      if (name.endsWith(".mjs")) violations.push(...rawReadViolations(`${dir}/${name}`, await readRepo(`${dir}/${name}`)));
+      if (isSourceModule(name)) violations.push(...rawReadViolations(`${dir}/${name}`, await readRepo(`${dir}/${name}`)));
     }
   }
   assert.deepEqual(violations, []);

@@ -144,7 +144,7 @@ issue. Any supplied `--head-sha` must equal the full live PR head SHA. Both sour
 use the same formal-spec parser, digests, complete criteria and identity stamp.
 
 ```sh
-content_digest=$(node scripts/loop/spec-context.mjs --repo <owner/name> --issue <linked_issue_number> \
+content_digest=$(node <dev-loops-package-root>/scripts/loop/spec-context.mjs --repo <owner/name> --issue <linked_issue_number> \
   --content-file <reviewed-content-path> --head-sha <current_head_sha> \
   --spec-out <spec-path> --identity-out <identity-path> --jq '.contentDigest')
 ```
@@ -152,7 +152,7 @@ content_digest=$(node scripts/loop/spec-context.mjs --repo <owner/name> --issue 
 For the existing PR-body authority, use the same command with `--pr` instead:
 
 ```sh
-content_digest=$(node scripts/loop/spec-context.mjs --repo <owner/name> --pr <pr_number> \
+content_digest=$(node <dev-loops-package-root>/scripts/loop/spec-context.mjs --repo <owner/name> --pr <pr_number> \
   --content-file <reviewed-content-path> --head-sha <current_full_head_sha> \
   --spec-out <spec-path> --identity-out <identity-path> --jq '.contentDigest')
 ```
@@ -161,7 +161,7 @@ On a fixer-push re-entry round (a prior clean round's `--approvals-out` record e
 derives the AC7 affected-criteria producer's input:
 
 ```sh
-node scripts/loop/spec-context.mjs changed-paths --base <prior_approved_head_sha> --head <current_head_sha> \
+node <dev-loops-package-root>/scripts/loop/spec-context.mjs changed-paths --base <prior_approved_head_sha> --head <current_head_sha> \
   --jq '.changedFiles' > <changed-paths-path>
 ```
 

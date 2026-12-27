@@ -133,6 +133,11 @@ test("package script reach follows aliases and refuses recursion or unknown shel
   assert.throws(() => classifyPackageSuites(["test:quick"], { "test:quick": "bun scripts/run-full.mjs" }), /Cannot classify package script/);
 });
 
+test("package script reach reads a moved .mts script like its .mjs name", () => {
+  const reach = (ext) => classifyPackageSuites(["assets:check"], { "assets:check": `bun scripts/claude/generate-claude-assets.${ext} --check` });
+  assert.equal(reach("mts"), reach("mjs"));
+});
+
 test("legacy gate refuses an unknown script entrypoint before execution", async () => {
   const { repoRoot, headSha } = await makeFixtureRepo({ "test:quick": "bun scripts/run-full.mjs" });
   const marker = path.join(repoRoot, "run-full.marker");

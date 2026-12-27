@@ -182,7 +182,7 @@ test("PRE-PR-BEFORE-FIRST-PUSH is route-neutral and names the GitHub-first place
 test("OPS-DRAFT-FIRST-PR references the pre-PR review before the create-pr.mjs MUST-use line", () => {
   const ops = readRepo(OPS);
   const start = ops.indexOf("<!-- rule: OPS-DRAFT-FIRST-PR -->");
-  const createIdx = ops.indexOf("MUST use `node <resolved-skill-scripts>/github/create-pr.mjs --repo", start);
+  const createIdx = ops.indexOf("MUST use `node <dev-loops-package-root>/scripts/github/create-pr.mjs --repo", start);
   assert.ok(start !== -1 && createIdx !== -1, "OPS-DRAFT-FIRST-PR block and its create-pr.mjs line must exist");
   const block = ops.slice(start, createIdx);
   assert.ok(block.includes("PRE-PR-BEFORE-FIRST-PUSH"), "block must cite PRE-PR-BEFORE-FIRST-PUSH before create-pr.mjs");

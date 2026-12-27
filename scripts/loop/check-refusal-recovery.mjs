@@ -26,7 +26,7 @@ function* walk(dir) {
     if (e.name === "node_modules" || e.name === "vendor") continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else if (e.name.endsWith(".mjs") && !e.name.includes(".test.")) yield p;
+    else if (/\.m[jt]s$/.test(e.name) && !e.name.includes(".test.")) yield p;
   }
 }
 
@@ -161,7 +161,8 @@ export function scanRefusals(rootDir = root) {
       const src = stripLiterals(readFileSync(file, "utf8"));
       for (const m of src.matchAll(/\bok:\s*false\b/g)) {
         sites.push({
-          file: relative(rootDir, file),
+          // The baseline keys a moved file by its `.mjs` name.
+          file: relative(rootDir, file).replace(/\.mts$/, ".mjs"),
           line: src.slice(0, m.index).split("\n").length,
           recovery: hasRecoveryKey(enclosingObject(src, m.index)),
         });

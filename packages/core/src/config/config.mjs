@@ -2645,16 +2645,17 @@ export const GATE_FULL_LABEL = "gate:full";
 export const RISK_PATH_DENYLIST_DEFAULT = Object.freeze([
   // gate / review — the proportionality mechanism's own implementation, plus
   // any path named gate/review anywhere under scripts/ or packages/core/src/loop.
-  "packages/core/src/config/config.mjs",
+  // `x.m*s` names a source file under both extensions.
+  "packages/core/src/config/config.m*s",
   "packages/core/src/config/extension-defaults.yaml",
-  "scripts/loop/check-size-budget.mjs",
-  "scripts/loop/check-adr-tripwire.mjs",
-  "scripts/loop/resolve-gate-dispatch.mjs",
-  "scripts/loop/detect-change-scope.mjs",
-  "scripts/github/detect-checkpoint-evidence.mjs",
-  "scripts/github/upsert-checkpoint-verdict.mjs",
-  "scripts/github/emit-fanout-dispatch.mjs",
-  "scripts/loop/consolidate-fanin.mjs",
+  "scripts/loop/check-size-budget.m*s",
+  "scripts/loop/check-adr-tripwire.m*s",
+  "scripts/loop/resolve-gate-dispatch.m*s",
+  "scripts/loop/detect-change-scope.m*s",
+  "scripts/github/detect-checkpoint-evidence.m*s",
+  "scripts/github/upsert-checkpoint-verdict.m*s",
+  "scripts/github/emit-fanout-dispatch.m*s",
+  "scripts/loop/consolidate-fanin.m*s",
   "scripts/**/*gate*",
   "scripts/**/*review*",
   "packages/core/src/loop/*gate*",

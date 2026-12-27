@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { resolveScriptPath } from "../../cli/index.mjs";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
@@ -139,7 +140,7 @@ export function pullDelegationTarget(execution, tmpRoots, { toolchainRoot = TOOL
   const mainRoot = resolveMainWorktreeRoot(toolchainRoot);
   // A main-anchored fixer entry delegates by the digest-pinned order's authority branch (ADR 0124).
   if (checkout && execution[0] === "f" && !isOtherDevLoopsCheckout(checkout, mainRoot)) checkout = fixerAuthorityWorktree(tmpRoot, execution, mainRoot);
-  if (!checkout || !existsSync(path.join(checkout, PULL_SCRIPT)) || !isOtherDevLoopsCheckout(checkout, toolchainRoot)) return null;
+  if (!checkout || !existsSync(resolveScriptPath(PULL_SCRIPT, checkout)) || !isOtherDevLoopsCheckout(checkout, toolchainRoot)) return null;
   if (!isOtherDevLoopsCheckout(checkout, mainRoot)) return null;
   // Only a linked worktree of this same repository may serve the pull, never an unrelated checkout.
   if (realpathSync(resolveMainWorktreeRoot(checkout)) !== realpathSync(mainRoot)) return null;
@@ -178,7 +179,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     // skew refusal triggers one local retry below. The child runs under cwd `target`, so a
     // --tmp-root goes over as the absolute path this process resolved.
     const childArgs = [...(values.role === undefined ? [] : ["--role", values.role]), execution, ...(values["tmp-root"] ? ["--tmp-root", tmpRoots[0]] : [])];
-    const r = spawnSync(process.execPath, [path.join(target, PULL_SCRIPT), ...childArgs], { cwd: target, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [PULL_DELEGATED_ENV]: "1" } });
+    const r = spawnSync(process.execPath, [resolveScriptPath(PULL_SCRIPT, target), ...childArgs], { cwd: target, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [PULL_DELEGATED_ENV]: "1" } });
     if (r.error) process.stderr.write(`pull-work-order: delegated pull failed to start: ${r.error.message}\n`);
     // An order emitted from the main checkout can differ from the worktree's renderer: pull locally once.
     if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "")) {
