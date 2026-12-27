@@ -57,7 +57,7 @@ const EMPTY_THREADS = JSON.stringify({
   },
 });
 
-function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns = [] } = {}) {
+function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns = [], headLimited = false } = {}) {
   let reviewRequested = requested;
   return useGhBridge(async (_command, args) => {
     const has = (value) => args.includes(value);
@@ -80,7 +80,9 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
       return success({ check_runs: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     }
     if (contains("/commits/newsha/status")) return success({ statuses: [] });
+    if (headLimited && args.some((arg) => arg.endsWith("/pulls/17"))) return success({ head: { sha: "newsha" } });
     if (args[0] === "pr" && args[1] === "view") {
+      if (headLimited) return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
       if (args.some((arg) => arg.includes("headRefName"))) {
         return success({ headRefName: "copilot/session-branch" });
       }
@@ -376,14 +378,17 @@ test("runWatchCycle preserves unresolved_feedback loopDisposition for fix states
 });
 
 test("execution-record telemetry: toolCalls counts the reads of the real CI watch", async () => {
-  makeWatchCycleGhRunner();
-  const result = await runWatchCycle(
-    { repo: "owner/repo", pr: 17 },
-    { env: SINGLE_RUNNER_ENV, runHandoffImpl: ciWaitHandoff({ currentHeadSha: "b".repeat(40) }) },
-  );
-  assert.equal(result.watchStatus, "success");
-  // The baseline head, the head of the one poll, its check runs and its statuses.
-  assert.equal(result.executionRecord.metrics.toolCalls, 4);
+  // The baseline head, the head of the one poll, its check runs and its statuses. A rate-limited
+  // GraphQL head read adds its REST request to each of the two head reads.
+  for (const [headLimited, toolCalls] of [[false, 4], [true, 6]]) {
+    makeWatchCycleGhRunner({ headLimited });
+    const result = await runWatchCycle(
+      { repo: "owner/repo", pr: 17 },
+      { env: SINGLE_RUNNER_ENV, runHandoffImpl: ciWaitHandoff({ currentHeadSha: "b".repeat(40) }) },
+    );
+    assert.equal(result.watchStatus, "success");
+    assert.equal(result.executionRecord.metrics.toolCalls, toolCalls);
+  }
 });
 
 test("runWatchCycle routes a waiting_for_ci boundary to the provider-agnostic CI watcher", async () => {

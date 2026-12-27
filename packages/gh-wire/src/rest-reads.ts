@@ -69,7 +69,7 @@ const STATE_TERM = /(?:^|\s)"?(?:is:(?:closed|open|merged)|state:)/u;
  * The terms of a caller in one group, as `gh` sends them, so an `OR` stays inside the repository and the
  * type. A parenthesis or a quote without its partner would leave the group, so it is refused.
  */
-export function grouped(terms: string): string {
+function grouped(terms: string): string {
   const bare = terms.replace(/\\./gu, "").replace(/"[^"]*"/gu, "");
   let depth = 0;
   for (const char of bare) {

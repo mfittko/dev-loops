@@ -32,6 +32,8 @@ test("parseListIssuesCliArgs: rejects invalid state", () => {
 test("parseListIssuesCliArgs: collects repeated --label", () => {
   const out = parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug", "--label", "p1"]);
   assert.deepEqual(out.labels, ["bug", "p1"]);
+  assert.deepEqual(parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug, p1"]).labels, ["bug", "p1"]);
+  assert.throws(() => parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug,"]), /--label must be a non-empty string/);
 });
 
 test("parseListIssuesCliArgs: rejects non-positive --limit", () => {

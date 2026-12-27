@@ -17,7 +17,8 @@ Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
 Optional:
   --state <open|closed|all>     Issue state filter (default open)
-  --label <l>                   Filter by label (repeatable; AND-combined)
+  --label <l>                   Filter by label (repeatable; a value can hold several labels
+                                separated by commas; AND-combined)
   --limit <n>                   Return at most <n> issues (default 30)
 Output (stdout, JSON):
   { "ok": true, "issues": [{ "number": 17, "title": "...", "state": "open", "labels": ["bug"] }, ...] }
@@ -79,11 +80,12 @@ export function parseListIssuesCliArgs(argv) {
       continue;
     }
     if (token.name === "label") {
-      const label = requireTokenValue(token, parseError).trim();
-      if (label.length === 0) {
+      // `gh issue list --label` takes a comma-separated list.
+      const labels = requireTokenValue(token, parseError).split(",").map((label) => label.trim());
+      if (labels.includes("")) {
         throw parseError("--label must be a non-empty string");
       }
-      options.labels.push(label);
+      options.labels.push(...labels);
       continue;
     }
     if (token.name === "limit") {

@@ -364,8 +364,13 @@ test("the signal of a client ends a request that does not answer and a rate-limi
   const stuck = await client({ fetch: hang, signal: AbortSignal.timeout(100) });
   await assert.rejects(stuck.request("GET /a"), /timed out|aborted/u);
   assert.equal(sent, 1);
-  const { baseUrl } = await serve(() => SECONDARY);
-  const limited = await client({ baseUrl, signal: AbortSignal.timeout(500) });
+  // The stub ignores the signal and the abort follows the answer, so the speed of the machine does not matter.
+  const abort = new AbortController();
+  const answer = async () => {
+    setTimeout(() => abort.abort(), 20);
+    return new Response(JSON.stringify(SECONDARY.body), { status: 403, headers: { "content-type": "application/json" } });
+  };
+  const limited = await client({ fetch: answer, signal: abort.signal });
   await assert.rejects(limited.request("GET /a"), { name: "AbortError" });
 });
 

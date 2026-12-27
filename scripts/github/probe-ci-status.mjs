@@ -80,7 +80,8 @@ No-checks rule (grace, race-safe):
   unusable read is never treated as empty — it forces pending so the watch keeps
   polling, and a persistent error settles as "timeout", never fabricated green.
   A rate limit on a check, status or check-suite read is no such failure: the
-  command ends with the RATE_LIMITED error (a secondary limit after one wait).
+  command ends with an error: \`GitHub rate limit exceeded\` with the reset time for
+  a used-up limit, and the text of GitHub for a secondary limit after one wait.
   Exception: when the GraphQL head read is rate limited, the head is read over
   REST, expected checks are unknown, and a check-less head stays pending (no
   grace settle and no --timeout 0 settle).
@@ -216,6 +217,8 @@ function extractPrVisibleCheckNames(statusCheckRollup) {
 async function fetchPrHeadSha({ repo, pr }, { env, runChild }) {
   runChild?.countCalls?.(1);
   const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env });
+  // A null rollup means the REST fallback sent a second request.
+  if (statusCheckRollup === null) runChild?.countCalls?.(1);
   return { headSha, prVisibleCheckNames: statusCheckRollup === null ? null : extractPrVisibleCheckNames(statusCheckRollup) };
 }
 
