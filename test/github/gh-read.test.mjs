@@ -125,6 +125,14 @@ test("pr-list filters and returns the named fields", async () => {
   assert.equal(queries[1].q, "repo:o/n is:pr is:merged fix it");
 });
 
+test("pr-list prints an empty text where GitHub has no name or description", async () => {
+  const node = { assignees: { nodes: [{ login: "a", name: null }] }, labels: { nodes: [{ name: "l", description: null }] }, milestone: { number: 1, description: null, dueOn: null } };
+  const listed = await ok(["pr-list", ...R, "--json", "assignees,labels,milestone"], {
+    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: {}, nodes: [node] } } } },
+  });
+  assert.deepEqual(listed.body().result, [{ assignees: [{ login: "a", name: "" }], labels: [{ name: "l", description: "" }], milestone: { number: 1, description: "", dueOn: null } }]);
+});
+
 test("pr-list refuses an unknown field, an answer without a selected field and a refused permission", async () => {
   const unknown = await cli(["pr-list", ...R, "--json", "number,comments"]);
   assert.match(unknown.error().error, /Unknown pull request field: comments\. Available fields: .*number/);

@@ -23,6 +23,9 @@ const actor = (value: any) => {
 
 const connection = (value: any): any[] => need(value, "nodes");
 
+// `gh` prints an empty text where GraphQL answers null.
+const withText = (key: string) => (row: any) => ({ ...row, [key]: row[key] ?? "" });
+
 interface PrField {
   select?: string;
   map?: (value: any) => unknown;
@@ -39,8 +42,8 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
   reviewDecision: { map: (value) => value ?? "" },
   author: { select: `author${ACTOR}`, map: actor },
   mergedBy: { select: `mergedBy${ACTOR}`, map: actor },
-  assignees: { select: "assignees(first:100){nodes{id login name databaseId}}", map: connection },
-  labels: { select: "labels(first:100){nodes{id name description color}}", map: connection },
+  assignees: { select: "assignees(first:100){nodes{id login name databaseId}}", map: (value) => connection(value).map(withText("name")) },
+  labels: { select: "labels(first:100){nodes{id name description color}}", map: (value) => connection(value).map(withText("description")) },
   closingIssuesReferences: {
     select: "closingIssuesReferences(first:100){nodes{id number url repository{id name owner{id login}}}}",
     map: connection,
@@ -49,7 +52,7 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
   headRepositoryOwner: { select: "headRepositoryOwner{login ... on User{id name} ... on Organization{id name}}" },
   mergeCommit: { select: "mergeCommit{oid}" },
   potentialMergeCommit: { select: "potentialMergeCommit{oid}" },
-  milestone: { select: "milestone{number title description dueOn}" },
+  milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },
 };
 
 export const PR_FIELD_NAMES: readonly string[] = Object.keys(PR_FIELD_TABLE).sort();
