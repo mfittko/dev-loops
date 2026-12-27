@@ -748,6 +748,14 @@ describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patter
     assert.equal(classifyDiffFileExclusion("lib/x.js", { excludeGlobs: ["lib/**"] }), "configured");
   });
 
+  test("classifyDiffFileExclusion: a literal backslash in a name is no separator", () => {
+    const excludeGlobs = [".claude/skills/**"];
+    assert.equal(classifyDiffFileExclusion(".claude/skills/run.mjs", { excludeGlobs }), "configured");
+    assert.equal(classifyDiffFileExclusion("dist/run.sh", { excludeGlobs }), "default");
+    assert.equal(classifyDiffFileExclusion(".claude\\skills\\run.mjs", { excludeGlobs }), null);
+    assert.equal(classifyDiffFileExclusion("dist\\run.sh", { excludeGlobs }), null);
+  });
+
   test("DEFAULT_DIFF_EXCLUDE_GLOBS is frozen and non-empty", () => {
     assert.ok(Object.isFrozen(DEFAULT_DIFF_EXCLUDE_GLOBS));
     assert.ok(DEFAULT_DIFF_EXCLUDE_GLOBS.length > 0);
