@@ -485,7 +485,10 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
     const raw = extractRepoFlagFromSubcmdSegment(segment, subcmd, verb);
     return isCleanRepoSlug(raw) ? null : raw;
   }
-  const words = segments[0].words.filter((w) => !w.op).map((w) => w.value);
+  const call = segments[0].words;
+  // gh never receives here-string text, a heredoc delimiter or the words of a process substitution (`<(`, `>(`, zsh `=(`).
+  if (call.some((w) => unquotedText(w.raw).replaceAll("$(", "").includes("("))) return null;
+  const words = call.filter((w, i) => !w.op && !["<<", "<<<"].includes(call[i - 1]?.op)).map((w) => w.value);
   let flag = null;
   for (let i = 0; i < words.length; i++) {
     const word = words[i];

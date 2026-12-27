@@ -772,6 +772,12 @@ const REPO_READING_ROWS = [
   [`gh pr comment 5 --repo other/tool "see --repo acme/widgets now"`, "developer", false],
   ["gh issue comment https://github.com/acme/widgets/issues/5 --repo other/tool --delete-last --yes", "developer", true],
   ["gh issue comment https://github.com/other/tool/issues/5 --delete-last --yes", "developer", false],
+  // gh never receives here-string or process substitution text as an argument.
+  [`gh pr merge 5 --squash -F - <<< "https://github.com/other/tool/pull/7"`, undefined, true],
+  ["gh pr merge 5 --squash -F <(echo https://github.com/other/tool/pull/7)", undefined, true],
+  ["gh pr merge 5 --squash --body-file=<(echo https://github.com/other/tool/pull/7)", undefined, true],
+  [`gh pr merge 5 --repo other/tool -F - <<< "note"`, undefined, false],
+  [`gh pr merge 5 --repo other/tool --body "see <(x)"`, undefined, false],
 ];
 test("the hook reads the repository of a gh pr command from its flags and URL argument", async () => {
   await withRepo(async (root) => {
