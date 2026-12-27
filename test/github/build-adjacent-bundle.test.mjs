@@ -87,6 +87,8 @@ test("resolveRelativeImport resolves extensions and index files, ignores bare sp
   assert.equal(resolveRelativeImport("src/main.mjs", "./util", existing), "src/util/index.mjs");
   assert.equal(resolveRelativeImport("src/main.mjs", "react", existing), null);
   assert.equal(resolveRelativeImport("src/main.mjs", "../../../etc/passwd", existing), null);
+  // A backslash is part of the importing file's name, not a separator.
+  assert.equal(resolveRelativeImport("src/a\\b.mjs", "./c.mjs", new Set(["src/c.mjs"])), "src/c.mjs");
 });
 
 // ---------------------------------------------------------------------------

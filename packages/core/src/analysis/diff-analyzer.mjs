@@ -330,12 +330,13 @@ export function analyzeT0(nameStatusOutput, rules) {
  * @param {string} filePath
  * @param {ClassifyRules|null} [rules] — repository rules: first matching `paths`
  *   entry, then `extensions`, then the built-in tables. `.github/` paths and
- *   dev-loop config sources ignore the rules.
+ *   dev-loop config sources ignore the rules. A backslash is part of the name,
+ *   and no `paths` entry matches such a name.
  * @returns {FileCategory}
  */
 export function classifyFile(filePath, rules) {
   // Whitespace at the end of a name does not change its file kind.
-  const fp = normalizeSep(filePath).trimEnd();
+  const fp = filePath.trimEnd();
   const base = fp.split("/").pop();
   // Extension excludes a leading-dot dotfile (`.nvmrc` → "", not ".nvmrc"), so
   // runtime-version dotfiles never match an extension table and fall through to
@@ -348,7 +349,8 @@ export function classifyFile(filePath, rules) {
   }
   if (rules) {
     if (isDevLoopConfigSourcePath(fp)) return "config";
-    for (const rule of rules.paths) {
+    // matchesGlob reads a backslash as a separator, so it must not see one here.
+    for (const rule of fp.includes("\\") ? [] : rules.paths) {
       if (matchesGlob(fp, rule.pattern)) return rule.kind;
     }
     const ruleKind = rules.extensions.get(ext);

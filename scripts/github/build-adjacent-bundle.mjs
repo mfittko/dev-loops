@@ -150,7 +150,7 @@ export function extractImportSpecifiers(source) {
  */
 export function resolveRelativeImport(fromRelPath, specifier, existing) {
   if (typeof specifier !== "string" || !specifier.startsWith(".")) return null;
-  const fromDir = path.posix.dirname(String(fromRelPath).replace(/\\/g, "/"));
+  const fromDir = path.posix.dirname(String(fromRelPath));
   const base = path.posix.normalize(path.posix.join(fromDir, specifier));
   if (base.startsWith("..")) return null; // escaped the repo root
   const candidates = [base];
