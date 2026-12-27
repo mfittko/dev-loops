@@ -448,7 +448,7 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     // never-closing stdin (e.g. an in-process test runner) would hang any child
     // that waits for stdin to end.
     const child = spawnRecorded(ghCommand, ghArgs, {
-      env,
+      env: gitEnvNoDirOverrides(env),
       stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let stdout = "";

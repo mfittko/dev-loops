@@ -31,7 +31,7 @@ export function resolveGhCallLogPath(cwd = process.cwd(), env = process.env) {
   let mainCheckout = mainCheckoutByCwd.get(cwd);
   if (mainCheckout === undefined) {
     try {
-      const listing = execFileSync("git", ["worktree", "list"], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8",stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
+      const listing = execFileSync("git", ["worktree", "list"], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
       mainCheckout = parseMainWorktreePath(listing) ?? null;
     } catch { mainCheckout = null; /* not a git checkout */ }
     mainCheckoutByCwd.set(cwd, mainCheckout);

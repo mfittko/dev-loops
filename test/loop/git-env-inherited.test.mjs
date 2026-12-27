@@ -1,22 +1,23 @@
 // A command acts on the checkout that the caller names, even with an inherited GIT_DIR of another repository.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { spawnCreatePr } from "../../scripts/github/create-pr.mjs";
 
 const scriptPath = (name) => fileURLToPath(new URL(`../../scripts/loop/${name}.mjs`, import.meta.url));
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-function initRepo(dir) {
+function initRepo(dir, message = "initial") {
   git(path.dirname(dir), "init", "-q", "-b", "main", dir);
   git(dir, "config", "user.email", "test@example.com");
   git(dir, "config", "user.name", "Test");
   git(dir, "config", "commit.gpgsign", "false");
-  git(dir, "commit", "-q", "--allow-empty", "-m", "initial");
+  git(dir, "commit", "-q", "--allow-empty", "-m", message);
   return dir;
 }
 
@@ -30,7 +31,8 @@ function withRepos(body) {
     git(target, "config", "user.email", "test@example.com");
     git(target, "config", "commit.gpgsign", "false");
     git(origin, "commit", "-q", "--allow-empty", "-m", "ahead");
-    const other = initRepo(path.join(tmp, "other"));
+    // A different message: equal timestamps would otherwise give both repositories the same initial SHA.
+    const other = initRepo(path.join(tmp, "other"), "other initial");
     const run = (name, args) => spawnSync("node", [scriptPath(name), ...args], {
       cwd: target, env: { ...cleanEnv, GIT_DIR: path.join(other, ".git") }, encoding: "utf8", timeout: 60_000,
     });
@@ -51,7 +53,8 @@ test("resolve-pr-conflicts merges into the named checkout under an inherited GIT
 });
 
 test("run-post-merge-actions runs the actions of the named checkout under an inherited GIT_DIR", () => {
-  withRepos(({ tmp, target, run }) => {
+  withRepos(({ tmp, target, other, run }) => {
+    assert.notEqual(git(target, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD"));
     const marker = path.join(tmp, "toplevel.txt");
     writeFileSync(path.join(target, ".devloops"), [
       "version: 1", "postMerge:", "  actions:", "    - name: toplevel", `      run: git rev-parse HEAD > '${marker}'`, "",
@@ -60,4 +63,47 @@ test("run-post-merge-actions runs the actions of the named checkout under an inh
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(marker, "utf8").trim(), git(target, "rev-parse", "HEAD"));
   });
+});
+
+test("pre-commit-branch-guard reads the branch of the cwd checkout under an inherited GIT_DIR", () => {
+  withRepos(({ other, run }) => {
+    git(other, "checkout", "-q", "-b", "elsewhere");
+    const result = run("pre-commit-branch-guard", ["--expected-branch", "main"]);
+    assert.equal(result.status, 0, result.stderr);
+  });
+});
+
+// The stub prints GIT_DIR only, never the rest of the environment.
+function writeStub(dir, name) {
+  const stub = path.join(dir, name);
+  writeFileSync(stub, "#!/bin/sh\necho \"gitdir=${GIT_DIR-unset}\"\n");
+  chmodSync(stub, 0o755);
+  return stub;
+}
+
+test("spawnCreatePr starts gh without an inherited GIT_DIR", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));
+  try {
+    const env = { ...process.env, GIT_DIR: path.join(tmp, "elsewhere"), DEV_LOOPS_GH_STUB: "1" };
+    const result = await spawnCreatePr([], { ghCommand: writeStub(tmp, "gh-stub"), env }, { captureStdout: true });
+    assert.equal(result.stdout.trim(), "gitdir=unset");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repo-wiki starts npx without an inherited GIT_DIR", () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));
+  try {
+    writeStub(tmp, "npx");
+    const script = fileURLToPath(new URL("../../scripts/repo-wiki.mjs", import.meta.url));
+    const result = spawnSync("node", [script, "--help"], {
+      env: { ...cleanEnv, GIT_DIR: path.join(tmp, "elsewhere"), REPO_WIKI_SOURCE: "npm", PATH: `${tmp}${path.delimiter}${cleanEnv.PATH}` },
+      encoding: "utf8", timeout: 60_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "gitdir=unset");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

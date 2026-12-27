@@ -134,14 +134,14 @@ export function parseReconcileCliArgs(argv) {
  * "not satisfied" (which would still fail-closed to `action: none`, but hide
  * the real error).
  */
-async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process.execPath }) {
+async function defaultDetectEvidence({ repo, pr }, { runChild, env = process.env, nodeBin = process.execPath }) {
   // The detector derives a patch-id approval match only when it knows the base branch; an unreadable base leaves head-only matching.
   const baseRun = await runChild("gh", ["api", `repos/${repo}/pulls/${pr}`, "--jq", ".base.ref"]);
   let baseRefName = baseRun.code === 0 ? String(baseRun.stdout ?? "").trim() : "";
   // Refresh origin/<base> so the patch-id is not computed against a stale ref, and fetch the PR head: with a base ref name the
   // detector fails on a head commit that is not local. A failed fetch leaves head-only matching.
   if (baseRefName) {
-    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], gitEnvNoDirOverrides(), undefined, { timeoutMs: 120_000 });
+    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], gitEnvNoDirOverrides(env), undefined, { timeoutMs: 120_000 });
     if (fetched.code !== 0) baseRefName = "";
   }
   const res = await runChild(nodeBin, [
@@ -205,9 +205,10 @@ async function readGateEvidenceStatus({ repo, headSha }, { runChild }) {
 export async function reconcileGateEvidenceStatus(options, {
   runChild = defaultRunChild,
   detectEvidence = defaultDetectEvidence,
+  env = process.env,
 } = {}) {
   const { repo, pr, dryRun } = options;
-  const { evidenceState, currentHeadSha } = await detectEvidence({ repo, pr }, { runChild });
+  const { evidenceState, currentHeadSha } = await detectEvidence({ repo, pr }, { runChild, env });
   const evidenceSatisfied = evidenceState === "satisfied";
   const headSha = currentHeadSha;
   if (!headSha) {

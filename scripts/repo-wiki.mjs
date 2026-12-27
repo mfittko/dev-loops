@@ -59,7 +59,7 @@ export function buildNpxInvocation({
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? PROJECT_ROOT,
-    env: { ...gitEnvNoDirOverrides(), ...(options.env ?? {}) },
+    env: gitEnvNoDirOverrides({ ...process.env, ...options.env }),
     stdio: options.stdio ?? "inherit",
     encoding: options.encoding ?? "utf8",
   });
@@ -203,7 +203,7 @@ async function _runRepoWikiLocal(passthroughArgs, projectRoot) {
   const { cliPath } = await ensureRepoWikiPrepared(projectRoot);
   const result = spawnSync(process.execPath, [cliPath, ...passthroughArgs], {
     cwd: projectRoot,
-    env: process.env,
+    env: gitEnvNoDirOverrides(),
     stdio: "inherit",
   });
   if (result.error) {
