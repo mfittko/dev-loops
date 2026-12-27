@@ -15,13 +15,12 @@ import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotR
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { buildSnapshotFromPrFacts, DISPOSITION, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
+import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { forecastWlocs } from "./spec-lint.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
-import { CONFLICT_FORBIDDEN_ACTIONS, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
-import { shouldGuardCopilotReviewRequest } from "@dev-loops/core/loop/pr-gate-coordination";
+import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
@@ -70,7 +69,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 // a merge-ready PR that is NOT in a Copilot-loop terminal state would
 // otherwise hold a stale claim until the 30-min TTL. This set is the
 // gate-coordination counterpart: it fires at every run-completion/stop
-// boundary the agent reaches via this detector. `releaseAsyncRunnerOwnership`
+// boundary the agent reaches via this command (`main`). `releaseAsyncRunnerOwnership`
 // is env-aware (no-op without DEVLOOPS_RUN_ID) and best-effort/non-fatal, so
 // it is safe for the conductor (polls all PRs with no run id). It only ever
 // clears a claim THIS run owns. A readOnly reader releases nothing.
@@ -1441,11 +1440,9 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
 /** A snapshot older than this is refetched; one gate round finishes well inside it. */
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
-// An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
 const coordinationSnapshotPath = (options, runtime) => {
-  const root = runtime.coordinationSnapshotRoot
-    ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
-  return root && path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
+  const root = runtime.coordinationSnapshotRoot ?? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd()));
+  return path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
 };
 
 const deletionStampPath = (file) => `${file}.deleted`;
@@ -1456,7 +1453,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
   if (runtime.readOnly) return;
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // A delete at or after the fetch time means the loaded data predates a draft flip or a verdict post: do not resurrect it.
     if (Number(await readFile(deletionStampPath(file), "utf8").catch(() => 0)) >= nowMs) return;
@@ -1470,7 +1466,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
 export async function deletePrGateCoordinationSnapshot(options, runtime = {}) {
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // Stamp first: a writer that checks the stamp after this point skips, and one that wrote earlier sees the stamp on its re-read.
     await writeFile(deletionStampPath(file), String(Date.now()));
@@ -1485,7 +1480,7 @@ export async function loadPrGateCoordinationContextReusingSnapshot(options, runt
   if (typeof expectedHeadSha === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(expectedHeadSha)) {
     try {
       // A seal mismatch (out-of-band edit) throws and falls to the fresh load.
-      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime) ?? ""));
+      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime)));
       if (snap.repo === options.repo && snap.pr === options.pr && (!matchLightweight || snap.lightweight === (options.lightweight === true))
         && typeof snap.headSha === "string" && snap.headSha.toLowerCase() === expectedHeadSha.toLowerCase()
         && Number.isFinite(snap.fetchedAtMs) && nowMs >= snap.fetchedAtMs && nowMs - snap.fetchedAtMs < PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS && snap.context) {
@@ -1669,7 +1664,7 @@ export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
-export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase = null }) {
+export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1690,7 +1685,7 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
   if (forecastWloc > 0) {
     try {
       // The growth diff is `origin/<base>...head`: a stale local ref counts every base commit a merge brought as PR logic, so the ref is fetched first (a stale head is fine, a failed fetch is not).
-      const refreshed = refreshBase ? await refreshBase(context.prData?.baseRefName, head) : { ok: true };
+      const refreshed = await refreshBase(context.prData?.baseRefName, head);
       if (!refreshed.ok && ["base_fetch_failed", "base_not_origin_branch"].includes(refreshed.error)) throw new Error(`${refreshed.error}: ${refreshed.message ?? "origin/<base> was not refreshed"}`);
       growth = { wholeLogicLoc: (await evaluateSize({ base: `origin/${context.prData?.baseRefName}`, head, repoRoot })).wholeLogicLoc };
     } catch (error) { growthReadError = error?.message ?? String(error); }
@@ -1716,11 +1711,55 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
   return lastHead === head ? facts : null;
 }
 
+// The evaluator input fields that the detector and the checkpoint poster share; each adds its own after it.
+export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }) {
+  return {
+    repo: context.repo,
+    pr: context.pr,
+    currentHeadSha: context.currentHeadSha,
+    prDraft: Boolean(context.prData?.isDraft),
+    prClosed: String(context.prData?.state || "").toUpperCase() === "CLOSED",
+    prMerged: String(context.prData?.state || "").toUpperCase() === "MERGED",
+    lifecycleState: context.interpretation.state,
+    loopDisposition: context.disposition.loopDisposition,
+    ciStatus: context.snapshot?.ciStatus ?? null,
+    copilotReviewRoundCount: context.snapshot?.copilotReviewRoundCount ?? 0,
+    maxCopilotRounds,
+    // Lets the evaluator's ROUND_CAP_REACHED handling independently confirm
+    // "zero unresolved threads" (the exhaustion note's own promise) rather
+    // than trusting a stale/compound lifecycleState label alone.
+    unresolvedThreadCount: context.snapshot?.unresolvedThreadCount ?? null,
+    staleGateRoundThreadsOnly: context.staleGateRoundThreadsOnly === true,
+    sameHeadCleanConverged: context.interpretation.sameHeadCleanConverged,
+    copilotConvergenceOk: context.copilotBodyConvergence?.ok === true,
+    // Current-head Copilot review evidence, fed alongside sameHeadCleanConverged so
+    // the absent/never-driven entry guard keys on a round driven for THIS head
+    // (never a raw across-PR copilotReviewRoundCount, which counts prior-head rounds).
+    copilotReviewOnCurrentHead: context.snapshot?.copilotReviewOnCurrentHead === true,
+    // Without it the evaluator refuses gate entry for an unavailable Copilot that the lifecycle state already reports.
+    copilotRequestNotObservable: context.snapshot?.copilotRequestNotObservable === true,
+    // Blocks the evaluator's absent-review round-cap grant.
+    copilotPriorHeadBodyFeedbackUnresolved: context.snapshot?.copilotPriorHeadBodyFeedbackUnresolved ?? null,
+    // Operator-marker suppression OR carried convergence: see
+    // loadPrGateCoordinationContext and _copilot-convergence-carry.mjs.
+    postConvergenceReviewSuppressed: context.postConvergenceReviewSuppressed === true,
+    // Independent gate-ENTRY re-check: fed alongside (not derived from)
+    // sameHeadCleanConverged, so an outstanding request on the current head refuses
+    // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
+    copilotReviewRequestStatus: context.snapshot?.copilotReviewRequestStatus ?? "none",
+    draftGateRequireCi: draftGateConfig.requireCi,
+    preApprovalRequireCi: preApprovalGateConfig.requireCi,
+    draftGate: context.gateEvidence.draftGate,
+    draftGateMarker: context.gateEvidence.draftGateMarker,
+    preApprovalGate: context.gateEvidence.preApprovalGate,
+    preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
+    refinementArtifact: context.refinementArtifact,
+  };
+}
+
 // Builds the exact input object passed to evaluatePrGateCoordination.
 // Exported (and used by detectPrGateCoordinationState below, not duplicated)
-// so a test can assert the real production wiring — e.g. that
-// unresolvedThreadCount is threaded from context.snapshot rather than a test
-// re-implementing this object literal.
+// so a test can assert the real production wiring.
 export function buildGateCoordinationEvaluatorInput({
   context,
   maxCopilotRounds,
@@ -1742,12 +1781,7 @@ export function buildGateCoordinationEvaluatorInput({
   capBrakes = null,
 }) {
   return {
-    repo: context.repo,
-    pr: context.pr,
-    currentHeadSha: context.currentHeadSha,
-    prDraft: Boolean(context.prData?.isDraft),
-    prClosed: String(context.prData?.state || "").toUpperCase() === "CLOSED",
-    prMerged: String(context.prData?.state || "").toUpperCase() === "MERGED",
+    ...buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
     prTitle: context.prData?.title,
     mergeStateStatus: context.mergeStateStatus,
     mergeable: context.mergeable,
@@ -1761,15 +1795,6 @@ export function buildGateCoordinationEvaluatorInput({
     // seam (AC1's reachable pass branch); absent it, fails closed (null).
     designerReviewEvidence: designerReviewEvidence ?? null,
     designerReviewExempt,
-    lifecycleState: context.interpretation.state,
-    loopDisposition: context.disposition.loopDisposition,
-    ciStatus: context.snapshot?.ciStatus ?? null,
-    copilotReviewRoundCount: context.snapshot?.copilotReviewRoundCount ?? 0,
-    maxCopilotRounds,
-    // Lets the evaluator's ROUND_CAP_REACHED handling independently confirm
-    // "zero unresolved threads" (the exhaustion note's own promise) rather
-    // than trusting a stale/compound lifecycleState label alone.
-    unresolvedThreadCount: context.snapshot?.unresolvedThreadCount ?? null,
     // Gate-authored unresolved thread count (ADR 0088) — distinct from the
     // generic unresolvedThreadCount above (every open PR review thread): this
     // is the SAME count close-gate-findings.mjs/ready-for-review.mjs's own
@@ -1779,35 +1804,11 @@ export function buildGateCoordinationEvaluatorInput({
     // evidence.mjs's own unresolved-thread report for the same PR state.
     unresolvedGateThreadCount: context.unresolvedGateThreadCount ?? null,
     unresolvedUndeferredGateThreadCount: context.unresolvedUndeferredGateThreadCount ?? null,
-    staleGateRoundThreadsOnly: context.staleGateRoundThreadsOnly === true,
     hasPriorPreApprovalCodeActThreads: context.hasPriorPreApprovalCodeActThreads === true,
-    sameHeadCleanConverged: context.interpretation.sameHeadCleanConverged,
-    copilotConvergenceOk: context.copilotBodyConvergence?.ok === true,
-    // Current-head Copilot review evidence, fed alongside sameHeadCleanConverged so
-    // the absent/never-driven entry guard keys on a round driven for THIS head
-    // (never a raw across-PR copilotReviewRoundCount, which counts prior-head rounds).
-    copilotReviewOnCurrentHead: context.snapshot?.copilotReviewOnCurrentHead === true,
-    copilotRequestNotObservable: context.snapshot?.copilotRequestNotObservable === true,
-    // Blocks the evaluator's absent-review round-cap grant.
-    copilotPriorHeadBodyFeedbackUnresolved: context.snapshot?.copilotPriorHeadBodyFeedbackUnresolved ?? null,
-    // Operator-marker suppression OR carried convergence: see
-    // loadPrGateCoordinationContext and _copilot-convergence-carry.mjs.
-    postConvergenceReviewSuppressed: context.postConvergenceReviewSuppressed === true,
-    // Independent gate-ENTRY re-check: fed alongside (not derived from)
-    // sameHeadCleanConverged, so an outstanding request on the current head refuses
-    // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
-    copilotReviewRequestStatus: context.snapshot?.copilotReviewRequestStatus ?? "none",
-    draftGateRequireCi: draftGateConfig.requireCi,
-    preApprovalRequireCi: preApprovalGateConfig.requireCi,
-    draftGate: context.gateEvidence.draftGate,
-    draftGateMarker: context.gateEvidence.draftGateMarker,
-    preApprovalGate: context.gateEvidence.preApprovalGate,
-    preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
     // GATE-EXEC-LIGHT-ESCALATION: the inline verdicts that the merge check refuses for the gate:full label, from the same facts it reads.
     gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
       ? context.gateEvidence.fanoutEnforcement.gates.filter((gate) => gate.executionMode === "inline_single_agent").map((gate) => gate.name)
       : [],
-    refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
     draftRoundRefused,
     preApprovalRefusal,
@@ -1886,12 +1887,10 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     ? { ...context, interpretation: reopenedInterpretation, disposition: summarizeLoopInterpretation(reopenedInterpretation) }
     : context;
   // ADR-TRIPWIRE-EARLY-SURFACE: draft PRs only; a payload without baseRefName yields unknown.
-  // An injected runChild (hermetic runtime) must never reach real git: it defaults to unknown.
-  const unknownEarlySurface = async () => ({ adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) });
   const prBaseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   const earlySurface = context.prData?.isDraft !== true ? null : prBaseRefName.length === 0
     ? { adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) }
-    : await (runtime.evaluateEarlySurface ?? (runtime.runChild ? unknownEarlySurface : evaluateEarlySurface))({
+    : await (runtime.evaluateEarlySurface ?? evaluateEarlySurface)({
         baseRefName: prBaseRefName,
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
@@ -1920,15 +1919,15 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
     return [];
   }) : [];
-  const baseRefresher = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-  const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
+  const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
+  const refreshBase = (base, head) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
-  const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
+  let result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
     draftGateConfig,
@@ -1990,7 +1989,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
         runtime,
       )
     : false;
-  if (shouldGuardCopilotReviewRequest({
+  result = applyFormalRequestGuard(result, {
     copilotReviewRequestStatus,
     copilotReviewRoundCount: context.snapshot?.copilotReviewRoundCount ?? 0,
     copilotReviewEverFormallyRequested,
@@ -2000,20 +1999,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     postConvergenceSignificantChange,
     postConvergenceReviewSuppressed: context.postConvergenceReviewSuppressed === true,
     copilotUnavailable: context.interpretation?.state === STATE.COPILOT_UNAVAILABLE,
-    gateBoundary: result.gateBoundary,
-  })) {
-    result.gateBoundary = PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW;
-    result.nextAction = PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW;
-    result.reason = "No formal Copilot review request found — run request-copilot-review.mjs first.";
-    result.allowedNextActions = [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW];
-    result.forbiddenActions = [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ];
-  }
+  });
 
   const preApprovalNeverEntered = !(result.preApprovalGate?.contractComplete === true);
   if (preApprovalNeverEntered && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
@@ -2025,20 +2011,10 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   // GATE-EXEC-BASE-REFRESH: a stale head must integrate the base before run_pre_approval_gate or await_final_human_approval only (ADR 0326). A fetch failure or unresolved head keeps the action (write-gate-context still refuses a pre_approval_gate dispatch, and a draft_gate dispatch on those two errors).
   // ADR 0299: the same check guards the routes a clean verdict posted with the stale-base line would otherwise reach.
   if ([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL].includes(result.nextAction)) {
-    const checkFreshness = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-    if (checkFreshness && prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
+    if (prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
       const freshness = await checkFreshness({ base: prBaseRefName, head: context.currentHeadSha, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true })
         .catch(() => ({ ok: false, error: "base_fetch_failed" }));
-      result.baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base: prBaseRefName };
-      if (freshness.error === "base_stale_integrate_first") {
-        result.baseFreshness.newerCommits = freshness.newerCommits;
-        result.gateBoundary = PR_CHECKPOINT.CONFLICT_RESOLUTION;
-        result.loopDisposition = DISPOSITION.ACTION_REQUIRED;
-        result.nextAction = PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS;
-        result.reason = `base_stale_integrate_first: head ${context.currentHeadSha} does not contain origin/${prBaseRefName} (GATE-EXEC-BASE-REFRESH). ${freshness.remedy}`;
-        result.allowedNextActions = [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS];
-        result.forbiddenActions = [...new Set([...(result.forbiddenActions ?? []), ...CONFLICT_FORBIDDEN_ACTIONS])];
-      }
+      result = applyStaleBase(result, { freshness, base: prBaseRefName, currentHeadSha: context.currentHeadSha });
     }
   }
   // Expose effective round count in output for testability
@@ -2065,25 +2041,6 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   result.copilotBodyJudgeFile = context.copilotBodyJudgeFile ?? null;
   result.copilotBodyJudgeFileError = context.copilotBodyJudgeFileError ?? null;
   result.toolchain = { root: toolchain.root, headSha: toolchain.headSha, selfHosting: toolchain.selfHosting };
-  // Auto-release the runner-coordination lock at gate-coordination terminal stop
-  // boundaries — see TERMINAL_RUNNER_RELEASE_ACTIONS above for the rationale
-  // (success-or-stop release vs 30-min TTL; env-aware, best-effort,
-  // fail-closed competitor preserved).
-  if (!runtime.readOnly && TERMINAL_RUNNER_RELEASE_ACTIONS.has(result.nextAction)) {
-    const releaseImpl = runtime.releaseAsyncRunnerOwnershipImpl ?? releaseAsyncRunnerOwnership;
-    try {
-      const released = await releaseImpl({
-        repo: options.repo,
-        pr: options.pr,
-        env: runtime.env ?? process.env,
-        cwd: repoRoot,
-      });
-      // RUNNER-HANDOFF-TEARDOWN: with no env run id the claim stays; surface the explicit-handoff remedy.
-      if (released?.status === "skipped_no_async_run_id") result.runnerRelease = released;
-    } catch {
-      // Best-effort: a release failure must never block gate-coordination detection.
-    }
-  }
   // The evaluator names CLI calls in the package-root form; render them for the active harness.
   const renderEnv = runtime.env ?? process.env;
   for (const holder of [result, result.agentRemedy]) {
@@ -2094,24 +2051,41 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   }
   return result;
 }
-async function main() {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime } = {}) {
   let options;
   try {
-    options = parseDetectPrGateCoordinationCliArgs(process.argv.slice(2));
+    options = parseDetectPrGateCoordinationCliArgs(argv);
   } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
+    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
     return;
   }
   if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
+    stdout.write(`${USAGE}\n`);
     return;
   }
   try {
-    const result = await detectPrGateCoordinationState(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+    const result = await detectPrGateCoordinationState(options, runtime);
+    // Auto-release the runner claim at gate-coordination terminal stop boundaries — see
+    // TERMINAL_RUNNER_RELEASE_ACTIONS. Only the command releases; a direct call keeps the claim.
+    if (!(options.readOnly || runtime.readOnly) && TERMINAL_RUNNER_RELEASE_ACTIONS.has(result.nextAction)) {
+      const releaseImpl = runtime.releaseAsyncRunnerOwnershipImpl ?? releaseAsyncRunnerOwnership;
+      try {
+        const released = await releaseImpl({
+          repo: options.repo,
+          pr: options.pr,
+          env: runtime.env ?? process.env,
+          cwd: runtime.repoRoot ?? resolveRepoRoot(process.cwd()),
+        });
+        // RUNNER-HANDOFF-TEARDOWN: with no env run id the claim stays; surface the explicit-handoff remedy.
+        if (released?.status === "skipped_no_async_run_id") result.runnerRelease = released;
+      } catch {
+        // Best-effort: a release failure must never block gate-coordination detection.
+      }
+    }
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

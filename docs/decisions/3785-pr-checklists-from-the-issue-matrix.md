@@ -14,6 +14,8 @@ Amended by [ADR 4022](./4022-combined-release-retrospective.md) for this reposit
 
 Amended by [ADR 4126](./4126-edit-pr-body-renders-checklists.md) for the writers of the projection.
 
+Amended by [ADR 4639](./4639-slice-cell-names-several-slices.md) for the `Slice` cell of decision 2.
+
 ## Context
 
 ADR 0059 defines the PR checklists as a projection of the issue matrix (`derivePrChecklistsFromIssueMatrix`), but no writer applied it. Lanes hand-wrote the Acceptance criteria and Definition of done sections, and `pr create` only validated them. The pre-PR scan of ADR 0159 then required the hand-written sections to equal the matrix evidence column verbatim, and it had no slice input. The result was one finding per round on most tracker-backed PRs, 14 to 58 skip entries on a slice PR of a multi-slice issue, a closing PR that omitted a whole-issue row, and merge-condition rows that no reviewer could verify inside a gate round.

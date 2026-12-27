@@ -656,7 +656,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
   ];
   const posted = [];
   try {
-    const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env, ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted, { isDraft: false, head, issueComments: [{ ...visibleCleanDraft, body: visibleCleanDraft.body.replace(HEAD, head) }], threads }), evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) });
+    const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env, ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted, { isDraft: false, head, issueComments: [{ ...visibleCleanDraft, body: visibleCleanDraft.body.replace(HEAD, head) }], threads }), checkBaseFreshness: async () => ({ ok: true, status: "base_current" }), evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) });
     return { result, body: posted.join("\n") };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error), recovery: error?.recovery };

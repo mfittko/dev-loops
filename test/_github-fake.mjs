@@ -4,6 +4,7 @@
  * call fails. `installFakeGh` puts both behind a `gh` executable on PATH, with
  * the state in a JSON file so that separate command processes share it.
  */
+import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, renameSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -26,6 +27,33 @@ function pickFields(record, args) {
   return Object.fromEntries(fields.map((field) => [field, record[field]]));
 }
 
+/** The selection tree of one GraphQL field, without arguments. shortcut: no aliases or fragments; parse them when a query uses one. */
+function selectionOf(query, field) {
+  const tokens = query.slice(query.indexOf(`${field}(`)).replace(/\([^)]*\)/g, "").match(/\w+|[{}]/g);
+  if (tokens[1] !== "{") throw new Error(`fake gh: ${field} has no selection: ${query}`);
+  let at = 1;
+  const block = () => {
+    const tree = {};
+    let last;
+    for (at += 1; at < tokens.length && tokens[at] !== "}"; at += 1) {
+      if (tokens[at] === "{") tree[last] = block();
+      else tree[(last = tokens[at])] = null;
+    }
+    return tree;
+  };
+  return block();
+}
+
+/** Only the selected fields, as GitHub answers: a command that reads an unselected field finds nothing. */
+function project(value, tree) {
+  if (tree === null || value === null) return value;
+  if (Array.isArray(value)) return value.map((entry) => project(entry, tree));
+  return Object.fromEntries(Object.entries(tree).map(([key, sub]) => {
+    if (!(key in value)) throw new Error(`fake gh: unknown selected field: ${key}`);
+    return [key, project(value[key], sub)];
+  }));
+}
+
 export function answerGh(state, args, stdin) {
   const [group, verb] = args;
   // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: a repeated flag or another filter stays unknown.
@@ -41,13 +69,60 @@ export function answerGh(state, args, stdin) {
       __typename: "CheckRun", name: check.name, status: check.status.toUpperCase(), conclusion: check.conclusion.toUpperCase(),
     })) }, args);
   }
+  if (args.join(" ") === `pr checks ${state.pr.number} --repo ${state.repo} --json bucket,state,name,workflow`) {
+    return state.checks.map((check) => ({ bucket: check.conclusion === "success" ? "pass" : "fail", state: check.conclusion.toUpperCase(), name: check.name, workflow: "ci" }));
+  }
+  // No Gate evidence workflow runs on this repository.
+  if (args.join(" ") === `run list --repo ${state.repo} --workflow gate-evidence.yml --commit ${state.pr.headRefOid} --limit 100 --json databaseId,status,conclusion`) return [];
   const page = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
   const inPr = (body) => ({ data: { repository: { pullRequest: body } } });
   if (group === "api" && verb === "graphql") {
     const query = args.find((arg) => arg.startsWith("query=")) ?? stdin;
     const [owner, name] = state.repo.split("/");
     const target = [`owner=${owner}`, `name=${name}`, `pr=${state.pr.number}`].every((field) => args.includes(field));
-    if (target && query.includes("reviewThreads(") && !query.includes("mutation")) return inPr({ reviewThreads: page(state.threads) });
+    const byId = (list, id) => {
+      const found = list.find((entry) => args.includes(`${id}=${entry.node_id ?? entry.id}`));
+      if (!found) throw new Error(`fake gh: mutation of an unknown node: gh ${args.join(" ")}`);
+      return found;
+    };
+    if (query.includes("minimizeComment(")) {
+      const review = byId(state.reviews, "id");
+      review.minimized = true;
+      state.writes.push({ type: "minimize", review: review.node_id });
+      return { data: { minimizeComment: { minimizedComment: { isMinimized: true } } } };
+    }
+    if (query.includes("resolveReviewThread(") && !query.includes("unresolveReviewThread(")) {
+      const thread = byId(state.threads, "threadId");
+      thread.isResolved = true;
+      state.writes.push({ type: "resolve", thread: thread.id });
+      return { data: { resolveReviewThread: { thread: { id: thread.id, isResolved: true } } } };
+    }
+    if (target && query.includes("reviewThreads(") && !query.includes("mutation")) return inPr({ reviewThreads: project(page(state.threads), selectionOf(query, "reviewThreads")) });
+    if (target && query.includes("reviews(first:100){nodes{id isMinimized viewerDidAuthor body}}")) {
+      return inPr({ reviews: page(state.reviews.map((review) => ({
+        id: review.node_id, isMinimized: review.minimized === true, viewerDidAuthor: review.user.login === VIEWER.login, body: review.body,
+      }))) });
+    }
+    if (args.includes(`number=${state.pr.number}`) && /^query=query\(\$owner:String!, \$name:String!, \$number:Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$number\)\s*\{\s*id,?\s+isDraft\b/.test(query)) {
+      const { isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body, closingIssuesReferences } = state.pr;
+      return inPr({ id: "PR_1", isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body,
+        closingIssuesReferences: page(closingIssuesReferences) });
+    }
+    if (query.includes("convertPullRequestToDraft(") && args.includes("pullRequestId=PR_1")) {
+      state.pr.isDraft = true;
+      state.writes.push({ type: "draft" });
+      return { data: { convertPullRequestToDraft: { pullRequest: { id: "PR_1", isDraft: true } } } };
+    }
+  }
+  const reply = args.join(" ").match(`^api -X POST repos/${state.repo}/pulls/${state.pr.number}/comments/(\\d+)/replies --input -$`);
+  if (group === "api" && reply) {
+    const thread = state.threads.find((entry) => entry.comments.nodes[0].databaseId === Number(reply[1]));
+    if (!thread) throw new Error(`fake gh: reply to an unknown comment: ${reply[1]}`);
+    const n = 100 + state.writes.length;
+    const comment = { ...thread.comments.nodes[0], id: `PRRC_${n}`, databaseId: n, body: JSON.parse(stdin).body };
+    thread.comments.nodes.push(comment);
+    state.writes.push({ type: "reply", thread: thread.id, body: comment.body });
+    return { id: n, node_id: comment.id, html_url: `${state.pr.url}#discussion_r${n}`, body: comment.body, in_reply_to_id: Number(reply[1]), user: VIEWER };
   }
   if (group === "api" && args.join(" ") === `api -X POST repos/${state.repo}/pulls/${state.pr.number}/reviews --input -`) {
     const { commit_id, body, event, comments } = JSON.parse(stdin);
@@ -72,12 +147,44 @@ export function answerGh(state, args, stdin) {
     state.writes.push({ type: "review", commit_id, body, comments });
     return review;
   }
+  if (group === "api" && args.length === 6 && args.slice(1, 5).join(" ") === `-X POST repos/${state.repo}/issues/${state.pr.number}/comments -f` && args[5].startsWith("body=")) {
+    const id = 500 + state.comments.length;
+    const comment = {
+      id, node_id: `IC_${id}`, body: args[5].slice("body=".length), user: VIEWER, author_association: "OWNER",
+      created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", html_url: `${state.pr.url}#issuecomment-${id}`,
+    };
+    state.comments.push(comment);
+    state.writes.push({ type: "comment", body: comment.body });
+    return comment;
+  }
+  if (args.join(" ") === `pr merge ${state.pr.number} --repo ${state.repo} --squash --match-head-commit ${state.pr.headRefOid}`) {
+    if (state.pr.isDraft || state.pr.state !== "OPEN") throw new Error("fake gh: merge of a draft or non-open pull request");
+    state.pr.state = "MERGED";
+    state.pr.mergeCommit = { oid: state.pr.headRefOid };
+    state.writes.push({ type: "merge", headSha: state.pr.headRefOid });
+    return "";
+  }
+  if (args.length === 7 && args.join(" ").startsWith(`pr comment ${state.pr.number} --repo ${state.repo} --body `)) {
+    state.writes.push({ type: "comment", body: args[6] });
+    return `${state.pr.url}#issuecomment-${500 + state.writes.length}\n`;
+  }
+  if (args.join(" ") === `pr ready ${state.pr.number} --repo ${state.repo}`) {
+    state.pr.isDraft = false;
+    state.writes.push({ type: "ready" });
+    return "";
+  }
+  // No workflow artifacts.
+  if (args.join(" ") === `api repos/${state.repo}/actions/artifacts?name=head-declared-keys-${state.pr.headRefOid}&per_page=100`) return { total_count: 0, artifacts: [] };
   // REST reads: only paging flags, so no write can match.
   const paths = args.slice(1).filter((arg) => !["--paginate", "--slurp"].includes(arg));
   if (group === "api" && paths.length === 1) {
     const commit = `repos/${state.repo}/commits/${state.pr.headRefOid}`;
     const reads = {
       user: VIEWER,
+      [`repos/${state.repo}/pulls/${state.pr.number}`]: {
+        number: state.pr.number, state: state.pr.state.toLowerCase(), draft: state.pr.isDraft, title: state.pr.title, body: state.pr.body, user: state.pr.author,
+        head: { sha: state.pr.headRefOid, ref: state.pr.headRefName }, base: { sha: state.pr.baseRefOid, ref: state.pr.baseRefName },
+      },
       [`${commit}/status`]: { state: "success", statuses: [] },
       [`${commit}/check-runs`]: { total_count: state.checks.length, check_runs: state.checks },
       [`repos/${state.repo}/issues/${state.pr.number}/comments`]: state.comments,
@@ -109,6 +216,12 @@ export function installFakeGh(dir, state) {
       ...JSON.parse(readFileSync(statePath, "utf8")),
       unknown: readFileSync(unknownPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
     }),
+    // What happens on GitHub outside the commands under test, such as a push or a human review.
+    update: (change) => {
+      const next = JSON.parse(readFileSync(statePath, "utf8"));
+      change(next);
+      writeFileSync(statePath, JSON.stringify(next));
+    },
   };
 }
 
@@ -118,11 +231,17 @@ const unknownCallsPath = (statePath) => `${statePath}.unknown`;
 export function runFakeGh(statePath) {
   const args = process.argv.slice(2);
   const stdin = args.includes("-") ? readFileSync(0, "utf8") : "";
-  const before = readFileSync(statePath, "utf8");
-  const state = JSON.parse(before);
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  let before = JSON.stringify(state);
   let code = 0;
   let out = "";
   try {
+    // As on GitHub, a push moves the head of the pull request.
+    if (state.originGitDir) {
+      const refs = ["--git-dir", state.originGitDir, "rev-parse", state.pr.headRefName, state.pr.baseRefName];
+      [state.pr.headRefOid, state.pr.baseRefOid] = execFileSync("git", refs, { encoding: "utf8", timeout: 30_000 }).trim().split("\n");
+      before = JSON.stringify(state);
+    }
     out = answerGh(state, args, stdin);
   } catch (error) {
     appendFileSync(unknownCallsPath(statePath), `${JSON.stringify(args.join(" "))}\n`);

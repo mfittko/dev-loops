@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
+import { withFiles } from "./_helpers.mjs";
 
 const RUNTIME_ROOTS = ["scripts", "lib", "cli", "extension"];
 // The boundary is about module resolution: runtime surfaces must import via
@@ -44,23 +46,22 @@ test("deep-import pattern catches real import specifiers only", () => {
   assert.doesNotMatch(`const source = "packages/core/src/loop/run-context.mjs";`, deepImportPattern);
 });
 
-test("runtime surfaces use the @dev-loops/core boundary instead of deep packages/core/src imports", async () => {
+async function deepImporters(rootUrls) {
   const offenders = [];
-
-  for (const root of RUNTIME_ROOTS) {
-    const rootUrl = new URL(`../${root}/`, import.meta.url);
+  for (const rootUrl of rootUrls) {
     for await (const fileUrl of walk(rootUrl)) {
       const relativePath = path.relative(process.cwd(), fileUrl.pathname);
-      if (!/\.(mjs|js|ts)$/.test(relativePath)) {
-        continue;
-      }
-
-      const contents = await readFile(fileUrl, "utf8");
-      if (deepImportPattern.test(contents)) {
-        offenders.push(relativePath);
-      }
+      if (/\.(mjs|mts|js|ts)$/.test(relativePath) && deepImportPattern.test(await readFile(fileUrl, "utf8"))) offenders.push(relativePath);
     }
   }
+  return offenders;
+}
 
-  assert.deepEqual(offenders, []);
+test("a .mts file with a deep import is reported", () =>
+  withFiles({ "x.mts": 'import { x } from "../packages/core/src/y.mts";\n' }, async (root) => {
+    assert.equal((await deepImporters([pathToFileURL(`${root}/`)])).length, 1);
+  }));
+
+test("runtime surfaces use the @dev-loops/core boundary instead of deep packages/core/src imports", async () => {
+  assert.deepEqual(await deepImporters(RUNTIME_ROOTS.map((root) => new URL(`../${root}/`, import.meta.url))), []);
 });

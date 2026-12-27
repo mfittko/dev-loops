@@ -19,6 +19,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const projectsRoot = path.join(repoRoot, "scripts", "projects");
@@ -31,12 +32,17 @@ const EXCLUDED = new Set([
   "ensure-queue-board.mjs",
 ]);
 
-async function projectScripts() {
-  const names = (await readdir(projectsRoot)).filter((n) => n.endsWith(".mjs") && !EXCLUDED.has(n));
+async function projectScripts(dir = projectsRoot) {
+  const names = (await readdir(dir)).filter((n) => isSourceModule(n) && !EXCLUDED.has(commandName(n)));
   return Promise.all(
-    names.map(async (name) => ({ name, source: await readFile(path.join(projectsRoot, name), "utf8") })),
+    names.map(async (name) => ({ name, source: await readFile(path.join(dir, name), "utf8") })),
   );
 }
+
+test("the queue command scan reads .mts scripts and keeps the exclusions", () =>
+  withFiles({ "x.mts": "x", "ensure-queue-board.mts": "x" }, async (dir) => {
+    assert.deepEqual((await projectScripts(dir)).map(({ name }) => name), ["x.mts"]);
+  }));
 
 test("every queue command accepting --project resolves the board via applyDevloopsBoard", async () => {
   const missing = (await projectScripts())

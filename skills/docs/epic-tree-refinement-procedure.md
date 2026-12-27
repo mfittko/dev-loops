@@ -29,7 +29,7 @@ sub-issue tooling.
 Before starting, verify:
 
 1. The root issue and all intended children/grandchildren exist as GitHub issues in the repo.
-2. The sub-issue tree is attached (run `node <resolved-skill-scripts>/github/manage-sub-issues.mjs list --repo <repo> --issue <root>` to inspect it).
+2. The sub-issue tree is attached (run `node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs list --repo <repo> --issue <root>` to inspect it).
 3. You have the resolved repo slug (`owner/name`).
 
 Optional but recommended before and after edits:
@@ -52,7 +52,7 @@ If the sub-issue tree does not yet exist, use [Issue Intake Procedure](./issue-i
 Refine the root issue **first** before touching any child.
 
 For the root issue:
-1. Read the current body: `node scripts/github/view-issue.mjs --repo <repo> --issue <root> --json number,title,body`
+1. Read the current body: `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <repo> --issue <root> --json number,title,body`
 2. Confirm the problem statement is clear and scoped
 3. Confirm a **phase scope table** exists — one row per immediate child naming what each child
    owns and what it excludes; add or update this table if missing
@@ -75,8 +75,8 @@ parent's updated body, not each other's output.
 
 **For each issue at this level:**
 
-1. Read the parent's updated body: `node scripts/github/view-issue.mjs --repo <repo> --issue <parent> --json number,title,body`
-2. Read the current child body: `node scripts/github/view-issue.mjs --repo <repo> --issue <child> --json number,title,body`
+1. Read the parent's updated body: `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <repo> --issue <parent> --json number,title,body`
+2. Read the current child body: `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <repo> --issue <child> --json number,title,body`
 3. Verify the child's scope matches what the parent's phase table delegates to it
 4. Identify any overlap with sibling issues (read sibling titles/bodies if needed)
 5. Refine the child body with:
@@ -102,7 +102,7 @@ updated bodies, not sibling parents).
 
 **For each parent (bottom-up):**
 
-1. Re-read the parent body: `node scripts/github/view-issue.mjs --repo <repo> --issue <parent> --json number,title,body`
+1. Re-read the parent body: `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <repo> --issue <parent> --json number,title,body`
 2. Re-read all direct children bodies
 3. Verify:
    - The parent's phase scope table still matches what the children now claim to own
@@ -121,7 +121,7 @@ updated bodies, not sibling parents).
 
 After all immediate children of the root have been reconciled:
 
-1. Re-read the root body: `node scripts/github/view-issue.mjs --repo <repo> --issue <root> --json number,title,body`
+1. Re-read the root body: `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <repo> --issue <root> --json number,title,body`
 2. Re-read all immediate children bodies
 3. Verify:
    - Phase scope table matches actual child scope
@@ -133,7 +133,7 @@ After all immediate children of the root have been reconciled:
 7. Apply: `node <dev-loops-package-root>/cli/index.mjs issue edit --repo <repo> --issue <root> --body-file tmp/issues/<root>/refinement/root-final-body.md`
 8. Verify the sub-issue tree still reflects the correct execution order:
    ```sh
-   node <resolved-skill-scripts>/github/manage-sub-issues.mjs verify \
+   node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs verify \
      --repo <repo> --issue <root> --expected <n1,n2,...> --ordered
    ```
 
@@ -146,7 +146,7 @@ After all immediate children of the root have been reconciled:
 
 <!-- rule: EPIC-REFINEMENT-SCOPE-BOUNDARY -->
 This procedure MUST stay refinement-only: no implementation, no PRs, no Copilot assignment.
-Apply changes directly with `node <dev-loops-package-root>/cli/index.mjs issue edit` (raw `node scripts/github/edit-issue.mjs` remains a source-repo fallback) — never create new issues or PRs. Hierarchy MUST
+Apply changes directly with `node <dev-loops-package-root>/cli/index.mjs issue edit` (raw `node <dev-loops-package-root>/scripts/github/edit-issue.mjs` remains a source-repo fallback) — never create new issues or PRs. Hierarchy MUST
 stay in the GitHub sub-issues API, not prose parent/child links or a duplicated child-list
 checklist in parent bodies.
 

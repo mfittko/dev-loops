@@ -121,7 +121,7 @@ construction and the shared-prefix prompt-cache opportunity is destroyed byte on
 Each reviewer also reads a known-findings block that lists every currently open or resolved
 finding thread from a trusted author (`GATE-REVIEW-COMMENT-TRUST`), so the reviewer does not re-raise what a thread already
 covers. On the `review` gate the block lists only the threads the authenticated user opened and submitted (a thread of a pending draft review is left out) and the open findings and not-addressed items of the previous posted ledger that no such thread covers (ADR 2149, amended by ADR 4162). Under `--gate review` only the `pr-comments` angle answers the block, in `priorItems`, and every other angle ignores it. The block is delivered by reference: save
-`node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>` output
+`dev-loops-run scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>` output
 (the full-bodies read, not `list-review-threads.mjs`'s 200-char listing excerpt, never an
 ad-hoc GraphQL call) to a file and pass it as `--known-findings <path>` to every context
 build of the round. The builder writes the digest-keyed round-bound `<gate>-<headSha>.known-findings-<digest12>.json`
@@ -368,7 +368,7 @@ A log with any other open act item, an unchanged digest or no recorded digest ke
 A posted round with a stale spec digest does not refuse either (ADR 3843, which amends ADR 0314): when the builder `write-gate-context.mjs` rebuilds at the same head with a prefix-byte change (a whole-round call) and the sealed findings log records a `specAuthority.specDigest` that differs from the loaded spec digests, it retires the whole round automatically and every unit reruns, including the spec-reading angles. The ledger moves to the next free `<gate>-<head>.round-<n>.json` as a retained round. The match is exact digest inequality. An equal digest, a missing digest or a call that is not a whole-round call keeps the refusal and its operator recovery.
 
 ```sh
-node scripts/github/retire-gate-round.mjs --gate <gate> --head-sha <sha> --reason "<why>" \
+dev-loops-run scripts/github/retire-gate-round.mjs --gate <gate> --head-sha <sha> --reason "<why>" \
   [--findings-dir <round artifacts dir>] [--repo <owner/name> --pr <N> | --no-findings-artifacts] \
   [--round-id <id>]
 ```
@@ -418,7 +418,7 @@ in place. When a prior-head findings log fails the carry-forward integrity check
 finding has no angle), run the sanctioned exit:
 
 ```sh
-node scripts/github/quarantine-gate-findings-log.mjs --repo <owner/name> --pr <N> --gate <gate> --prev-head <full-sha>
+dev-loops-run scripts/github/quarantine-gate-findings-log.mjs --repo <owner/name> --pr <N> --gate <gate> --prev-head <full-sha>
 ```
 
 When the merge check refuses a log with `gate_artifact_out_of_band_write`, run the command from the main checkout without `--context-tmp-root`, so that the fan-in ledger of the lane worktree stays, and then write the log again.

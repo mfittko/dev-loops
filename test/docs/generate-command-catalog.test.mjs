@@ -112,6 +112,16 @@ test("a routed description escapes an angle-bracket placeholder", () => {
   assert.match(text, /requires --after &lt;file>\)/);
 });
 
+test("a routed script that exists as .mts only keeps its .mjs entry", () => {
+  const entries = (files) => {
+    const root = fixture(files);
+    assert.equal(generate(root).code, 0);
+    return readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  };
+  const { "scripts/loop/b.mjs": source, ...rest } = FILES;
+  assert.equal(entries({ ...rest, "scripts/loop/b.mts": source }), entries(FILES));
+});
+
 test("lists the library modules", () => {
   const root = fixture({ ...FILES, "scripts/loop/lib.mjs": "export const x = 1;\n" });
   generate(root, { libraries: ["scripts/loop/lib.mjs"] });

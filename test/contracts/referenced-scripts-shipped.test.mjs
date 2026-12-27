@@ -20,6 +20,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
+import { withFiles } from "../_helpers.mjs";
 import { ALWAYS_EXCLUDED_DIR_NAMES, flatDir, walkByExt } from "./_walk-helpers.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -80,7 +82,7 @@ function surfaceFiles(repoRoot) {
     // unshipped route is exactly the dangling-reference symptom this contract
     // guards against, and nothing else validates those route targets.
     path.join(repoRoot, "cli/index.mjs"),
-    ...walkByExt(path.join(repoRoot, "packages/core/src"), [".mjs"], []),
+    ...walkByExt(path.join(repoRoot, "packages/core/src"), [".mjs", ".mts"], []),
   ];
 }
 
@@ -102,13 +104,19 @@ function collectReferences(repoRoot) {
 // other), then relative to the citing file's directory. Returns null if neither
 // candidate exists on disk at all (a genuinely dangling reference).
 function resolveReference(repoRoot, ref, surfaceFile) {
-  const rootCandidate = ref;
-  if (fs.existsSync(path.join(repoRoot, rootCandidate))) return rootCandidate;
-  const localAbs = path.resolve(path.dirname(surfaceFile), ref);
-  const localCandidate = path.relative(repoRoot, localAbs).split(path.sep).join("/");
-  if (fs.existsSync(path.join(repoRoot, localCandidate))) return localCandidate;
+  // A source tree may hold a cited `.mjs` script as `.mts`; the packed file set then names that file.
+  for (const base of [repoRoot, path.dirname(surfaceFile)]) {
+    const found = resolveScriptPath(ref, base);
+    if (fs.existsSync(found)) return path.relative(repoRoot, found).split(path.sep).join("/");
+  }
   return null;
 }
+
+test("a cited .mjs script resolves to its .mts source, and the core walk lists .mts files", () =>
+  withFiles({ "scripts/x.mts": "", "packages/core/src/y.mts": "" }, (root) => {
+    assert.equal(resolveReference(root, "scripts/x.mjs", path.join(root, "skills/a.md")), "scripts/x.mts");
+    assert.ok(surfaceFiles(root).includes(path.join(root, "packages/core/src/y.mts")));
+  }));
 
 // Pure: given a repo root, a `{ ref, surfaceFile }` reference list, and a
 // packed-file Set, returns the human-readable failure strings for any
@@ -174,7 +182,7 @@ test("computeDanglingReferenceFailures flags a dangling reference and an unshipp
   assert.equal(danglingFailures.length, 1);
   assert.match(danglingFailures[0], /no such script exists on disk/);
 
-  const realScript = "scripts/loop/consolidate-fanin.mjs";
+  const realScript = resolveReference(REPO_ROOT, "scripts/loop/consolidate-fanin.mjs", surfaceFile);
   assert.ok(packedFiles.has(realScript), "fixture assumes this real script is normally packed");
   const packedFilesMissingOne = new Set(packedFiles);
   packedFilesMissingOne.delete(realScript);

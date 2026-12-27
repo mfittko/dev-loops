@@ -58,7 +58,7 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
 
 Every command of this route runs with the round's checkout as the launcher root (`WORKTREE-SCRIPT-LAUNCHER-CWD`), also in a session of another repository.
 
-1. **Phase 1 — context-builder.** `node scripts/github/write-gate-context.mjs
+1. **Phase 1 — context-builder.** `node <dev-loops-package-root>/scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
    [...]` — the SAME build-once neutral bundle (diff + adjacent code) draft/
    pre-approval get. On a first or full round, angle resolution for `review` is NOT dynamic/tiered: it is
@@ -89,7 +89,7 @@ Every command of this route runs with the round's checkout as the launcher root 
    evidence and names its angles (their prompts are keyed `angle:<name>`
    sections of the pinned review template) — unchanged from draft/
    pre-approval fan-out; no new reviewer angles, no bespoke review agent.
-4. **Phase 3 — fan-in + post.** `node scripts/loop/consolidate-fanin.mjs
+4. **Phase 3 — fan-in + post.** `node <dev-loops-package-root>/scripts/loop/consolidate-fanin.mjs
    --gate review [...] --emit-plan <emit-plan-path> --ledger-out <path>`
    synthesizes the per-angle findings into one disposition ledger and computed
    verdict (`<emit-plan-path>` is the keyed `review-<headSha>.emit-plan.json`
@@ -104,7 +104,7 @@ Every command of this route runs with the round's checkout as the launcher root 
    [Spec Authority Contract](../docs/spec-authority-contract.md). A ledger with zero
    findings skips this phase and posts with no `--judge-spec-source`.
    1. Read the PR description and its closing issues through
-      `node scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body,closingIssuesReferences`
+      `node <dev-loops-package-root>/scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body,closingIssuesReferences`
       (never raw `gh`). Write the body to `<body-path>` with `--jq '.pr.body'`.
       The closing issues are `closingIssuesReferences`; when that list is empty,
       they are the issues named by `Closes`/`Fixes`/`Resolves #N` keywords in the PR
@@ -114,13 +114,13 @@ Every command of this route runs with the round's checkout as the launcher root 
       `#N`, which is in the PR repository.
    2. Resolve the spec in this order, with `--head-sha <sha>`, `--content-file
       <reviewed-content-path>`, `--spec-out <spec-path>` and `--identity-out
-      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1): `node
-      scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
+      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1):
+      `node <dev-loops-package-root>/scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
       with the closing issue's own repository (`specSource: "issue"`); when that call exits 1 because the issue body has
       no formal spec, or when the PR has zero or several closing issues, go on to
       (b). The no-formal-spec signal is a stderr JSON with no `code` field and an
-      `error` starting `spec body has no`; several closing issues are never merged. (b) `node
-      scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
+      `error` starting `spec body has no`; several closing issues are never merged. (b)
+      `node <dev-loops-package-root>/scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
       returns `specSource: "pr_body"`, `"pr_scope"` or `"none"`. Every other
       `spec-context.mjs` failure in (a) or (b) (a `code: "RATE_LIMITED"` envelope, a
       fetch error, an unreadable `--content-file`) never falls through: post the
@@ -130,9 +130,9 @@ Every command of this route runs with the round's checkout as the launcher root 
    3. When `specSource` is `none` (no usable PR scope), do not run the judge. Post
       with `--judge-spec-source none`.
    4. Otherwise run the lifecycle judge path with `--gate review`:
-      `node scripts/loop/emit-judge-work-order.mjs --gate review --repo <owner/repo> --pr <n> --head-sha <sha>
+      `node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --gate review --repo <owner/repo> --pr <n> --head-sha <sha>
       --findings-file <ledger-out-path> --spec-file <spec-path> --identity-file <identity-path>`, dispatch the `judge` agent with
-      the printed `dispatchPrompt` (pull transport), then `node scripts/loop/judge-pass.mjs --gate
+      the printed `dispatchPrompt` (pull transport), then `node <dev-loops-package-root>/scripts/loop/judge-pass.mjs --gate
       review --repo <owner/repo> --pr <n> --judge-plan <plan> --findings-file <ledger-out-path> --judge-verdict <path>
       --spec-file <spec-path> --content-digest <digest> --spec-authority-verdict <path>
       --head-sha <sha> > <checkout>/tmp/gate-judge/<repo-slug>/pr-<n>/review-<sha>/judge-pass.json`. Pass no `--out` and no `--ledger-out`: the durable write in
@@ -151,12 +151,12 @@ Every command of this route runs with the round's checkout as the launcher root 
       blocks review completion; it shows only as the informational note on the judge-spec line.
 
    After Phase 3.5 and before posting,
-   write the durable ledger through `node scripts/github/write-gate-findings-log.mjs` with
+   write the durable ledger through `node <dev-loops-package-root>/scripts/github/write-gate-findings-log.mjs` with
    `--findings-file <ledger-out-path> --execution-mode fanout_fanin`, plus
    `--judge-verdict <path> --spec-authority <identity-path>` on a judged round.
    The writer takes provenance from the keyed
-   fan-in ledger only. Then `node
-   scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
+   fan-in ledger only. Then
+   `node <dev-loops-package-root>/scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
    --gate review --head-sha <sha> --findings-ledger <path> [--judge-spec-source <source> [--judge-unavailable-reason <reason>]] --submit <mode> [--auto]
    [...]` posts the SINGLE visible PR review surface
    (`GATE-COMMENT-SINGLE-SURFACE`) straight from that ledger — no CI wait, no

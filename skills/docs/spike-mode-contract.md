@@ -39,7 +39,7 @@ The first three (`SPIKE_FILE_EXPLORATION_SECTIONS`) are the exploration scaffold
 Write a findings artifact carrying `## Question`, `## Approach`, and `## Findings` with non-empty bodies. `## Recommendation` is left for the spike to fill in. Check the full set of base sections with the validator:
 
 ```
-node scripts/refine/validate-spike-file.mjs --input <spike.md> --json
+node <dev-loops-package-root>/scripts/refine/validate-spike-file.mjs --input <spike.md> --json
 ```
 
 The payload is `{ checker: "validate-spike-file", ok, errors }`, with a distinct `missing_*` code per absent or empty section (`missing_question`, `missing_approach`, `missing_findings`, `missing_recommendation`). An in-progress spike reports `missing_recommendation` here and is still startable, because startup gates on the exploration scaffold (`validateSpikeExplorationSections`), which omits the Recommendation.
@@ -49,7 +49,7 @@ The payload is `{ checker: "validate-spike-file", ok, errors }`, with a distinct
 Hand the artifact to startup with `--spike` (mutually exclusive with `--issue`, `--pr`, `--input`, `--plan-file`):
 
 ```
-node scripts/loop/resolve-dev-loop-startup.mjs --spike <spike.md>
+node <dev-loops-package-root>/scripts/loop/resolve-dev-loop-startup.mjs --spike <spike.md>
 ```
 
 `buildSpikeInput` (`scripts/loop/resolve-dev-loop-startup.mjs`) reads the file read-only — no tracker mutation, no GitHub call, no issue or PR number.
@@ -66,7 +66,7 @@ A spike runs under `gates.spike`, a lighter angle set than the production draft 
 When the exploration concludes, fill in `## Recommendation`. The intake state is now `spike_ready_for_exit`, and `exit-spike.mjs` can conclude the spike. It recomputes the intake facts (`validateSpikeExplorationSections` for the scaffold, `extractSection` for the Recommendation), runs `evaluateSpikeExit`, and routes to one of two dispositions.
 
 ```
-node scripts/refine/exit-spike.mjs --spike-file <spike.md> --disposition <discard|graduate> [--plan-file <path>] [--json]
+node <dev-loops-package-root>/scripts/refine/exit-spike.mjs --spike-file <spike.md> --disposition <discard|graduate> [--plan-file <path>] [--json]
 ```
 
 <!-- rule: SPIKE-EXIT-ELIGIBILITY -->
@@ -159,14 +159,14 @@ The trace replay shows p95 dropping from 240ms to 90ms with the cache, with a
 Validation reports the spike is still in progress — the Recommendation is not yet written, so the full-section validator flags it while the scaffold itself is complete:
 
 ```
-$ node scripts/refine/validate-spike-file.mjs --input spike-cache.md --json
+$ node <dev-loops-package-root>/scripts/refine/validate-spike-file.mjs --input spike-cache.md --json
 { "checker": "validate-spike-file", "ok": false, "errors": [ { "code": "missing_recommendation", "message": "..." } ] }
 ```
 
 Startup accepts it anyway, because the entry gate is the exploration scaffold:
 
 ```
-$ node scripts/loop/resolve-dev-loop-startup.mjs --spike spike-cache.md
+$ node <dev-loops-package-root>/scripts/loop/resolve-dev-loop-startup.mjs --spike spike-cache.md
 # ... startup output carries spikeIntakeState: "spike_in_progress"
 ```
 
@@ -188,7 +188,7 @@ The intake state is now `spike_ready_for_exit`, so the spike is exitable.
 Had the findings come out the other way — say the latency win was within noise — the recommendation would be "don't pursue", and the operator discards:
 
 ```
-$ node scripts/refine/exit-spike.mjs --spike-file spike-cache.md --disposition discard --json
+$ node <dev-loops-package-root>/scripts/refine/exit-spike.mjs --spike-file spike-cache.md --disposition discard --json
 { "ok": true, "action": "discard", "spikeFile": "/abs/spike-cache.md" }
 ```
 
@@ -199,7 +199,7 @@ No plan file, GitHub artifact or tracker entry is created (`SPIKE-DISCARD-ZERO-M
 With the "adopt it" recommendation above, the operator graduates the spike into a plan file:
 
 ```
-$ node scripts/refine/exit-spike.mjs --spike-file spike-cache.md --disposition graduate --plan-file docs/phases/phase-43.md --json
+$ node <dev-loops-package-root>/scripts/refine/exit-spike.mjs --spike-file spike-cache.md --disposition graduate --plan-file docs/phases/phase-43.md --json
 { "ok": true, "action": "graduate", "spikeFile": "/abs/spike-cache.md", "planFile": "/abs/docs/phases/phase-43.md" }
 ```
 

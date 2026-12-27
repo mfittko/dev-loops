@@ -70,7 +70,7 @@ Next-action sentence: "Fan-out refinement (unless light-mode), implement phase, 
 
 Helpers to run first:
 1. `dev-loops-run cli/index.mjs loop startup` — resolve routing
-2. `node scripts/loop/pre-commit-branch-guard.mjs --expected-branch <name> [--require-worktree] [--block-main-checkout]` — verify isolation (no CLI route; use script path)
+2. `dev-loops-run scripts/loop/pre-commit-branch-guard.mjs --expected-branch <name> [--require-worktree] [--block-main-checkout]` — verify isolation (no CLI route; use script path)
 
 Required reading:
 - [Public Dev Loop Contract](public-dev-loop-contract.md)

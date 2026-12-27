@@ -65,7 +65,7 @@ import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { isPayloadWord, scanInlineInterpreter, stripLeadingWrappers, tokenizeShellCommand } from "@dev-loops/core/loop/bash-command-classify";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
-const USAGE = `Usage: node scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json]
+const USAGE = `Usage: check-retro-tooling.mjs [--transcript <path>]... [--json]
 
 Reads a newline-delimited transcript of agent shell commands, or Claude Code
 session transcripts (JSONL), from each --transcript or stdin and reports agent-level raw gh/python/node -e calls (internal-tooling-only

@@ -26,7 +26,8 @@ export const RENDERED_ARTIFACT_GLOBS = Object.freeze([
 // so its trigger is the served-page source (matches the existing
 // inspect-run-viewer-ci-changes.mjs trigger seam).
 export const VIEWER_SOURCE_PATHS = Object.freeze([
-  "scripts/loop/inspect-run-viewer.mjs",
+  // `x.m*s` names a source file under both extensions.
+  "scripts/loop/inspect-run-viewer.m*s",
 ]);
 
 // Registered artifacts — keyed by FULL repo-relative path (not basename), so
@@ -76,7 +77,7 @@ export function classifyRenderedArtifactPath(filePath) {
   const normalized = normalizePath(filePath);
   if (normalized.length === 0) return null;
 
-  if (VIEWER_SOURCE_PATHS.includes(normalized)) {
+  if (VIEWER_SOURCE_PATHS.some((pattern) => matchesGlob(normalized, pattern))) {
     return { path: normalized, kind: "viewer", id: VIEWER_ARTIFACT_ID, registered: true };
   }
 

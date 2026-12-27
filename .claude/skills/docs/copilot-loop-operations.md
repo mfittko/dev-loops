@@ -11,9 +11,7 @@ At each PR-follow-up/watch decision, use `detect-copilot-loop-state.mjs` or revi
 and stop condition. Their mappings are owned by [Copilot Loop State Graph](./copilot-loop-state-graph.md)
 and [Reviewer Loop State Graph](./reviewer-loop-state-graph.md).
 
-Resolve helpers using the main skill's asset layout: `../../scripts/` relative to
-`skills/copilot-pr-followup/SKILL.md` in this source tree, or bundled `scripts/` inside
-normalized installed skills. For MVP `story -> PR -> tracker sync`, follow
+For MVP `story -> PR -> tracker sync`, follow
 [Tracker-First Story-to-PR Contract](./tracker-first-loop-state.md), including its
 inherited `#21` authority/link/reverse-sync rules and post-merge sync verification.
 
@@ -65,9 +63,9 @@ epic and `status:ready`. Inspect milestone, labels and acceptance criteria; chec
 an existing PR before proposing execution.
 
 Useful checks:
-- `node scripts/github/list-issues.mjs --repo <owner/name> --state open`
-- `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number>`
-- `node scripts/github/gh-read.mjs pr-list --repo <owner/name> --state open`
+- `dev-loops-run scripts/github/list-issues.mjs --repo <owner/name> --state open`
+- `dev-loops-run scripts/github/view-issue.mjs --repo <owner/name> --issue <number>`
+- `dev-loops-run scripts/github/gh-read.mjs pr-list --repo <owner/name> --state open`
 
 For a status/progress/readiness/merge-state/next-step question (including “what is next”), follow `FACADE-STATUS-AUTHORITATIVE-FAIL-CLOSED` and the status reporting contract in [Public Dev Loop Contract](./public-dev-loop-contract.md), and include the resolved artifact identity in the answer. For issue targets, resolve issue↔PR linkage via the startup resolver (`dev-loops-run cli/index.mjs loop startup --issue <number>`, run inside the `dev-loop` async subagent) rather than running `detect-linked-issue-pr.mjs` manually.
 
