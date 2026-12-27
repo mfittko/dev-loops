@@ -30,6 +30,8 @@ export interface GitHubClientOptions {
   retryBaseMs?: number;
 }
 
+const REQUEST_TIMEOUT_MS = 60_000;
+
 // The retry plugin's default list and 429, which would repeat the call after the refusal.
 const DO_NOT_RETRY = [400, 401, 403, 404, 410, 422, 429, 451];
 
@@ -41,7 +43,7 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
   // Octokit returns a text or binary body that was cut off as empty. Reading it here makes the loss a
   // failed fetch: status 500, so the retry plugin repeats a read.
   const send = async (url: string, options?: any) => {
-    const response = await (fetch ?? globalThis.fetch)(url, options);
+    const response = await (fetch ?? globalThis.fetch)(url, { ...options, signal: options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     await response.clone().arrayBuffer();
     return response;
   };

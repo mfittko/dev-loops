@@ -1,0 +1,71 @@
+/**
+ * Pull request fields under the names of `gh pr view --json`: the GraphQL selection of each field and
+ * the mapping of its answer. A field of the answer that was selected and is not there is an error.
+ */
+
+/** `answer[key]`, which may be null. A missing key is an error. */
+export function need(answer: any, key: string): any {
+  if (answer === null || typeof answer !== "object" || !(key in answer)) {
+    throw new Error(`The answer of GitHub has no field ${key}.`);
+  }
+  return answer[key];
+}
+
+const ACTOR = "{__typename login ... on User{id name}}";
+
+const actor = (value: any) => {
+  if (value === null) return null;
+  const login = need(value, "login");
+  return need(value, "__typename") === "Bot"
+    ? { is_bot: true, login: `app/${login}` }
+    : { id: value.id, is_bot: false, login, name: value.name ?? "" };
+};
+
+const connection = (value: any): any[] => need(value, "nodes");
+
+interface PrField {
+  select?: string;
+  map?: (value: any) => unknown;
+}
+
+const PR_FIELD_TABLE: Record<string, PrField> = {
+  ...Object.fromEntries(
+    [
+      "additions", "baseRefName", "baseRefOid", "body", "changedFiles", "closed", "closedAt", "createdAt", "deletions",
+      "headRefName", "headRefOid", "id", "isCrossRepository", "isDraft", "maintainerCanModify", "mergeStateStatus",
+      "mergeable", "mergedAt", "number", "state", "title", "updatedAt", "url",
+    ].map((name) => [name, {}]),
+  ),
+  reviewDecision: { map: (value) => value ?? "" },
+  author: { select: `author${ACTOR}`, map: actor },
+  mergedBy: { select: `mergedBy${ACTOR}`, map: actor },
+  assignees: { select: "assignees(first:100){nodes{id login name databaseId}}", map: connection },
+  labels: { select: "labels(first:100){nodes{id name description color}}", map: connection },
+  closingIssuesReferences: {
+    select: "closingIssuesReferences(first:100){nodes{id number url repository{id name owner{id login}}}}",
+    map: connection,
+  },
+  headRepository: { select: "headRepository{id name nameWithOwner}" },
+  headRepositoryOwner: { select: "headRepositoryOwner{login ... on User{id name} ... on Organization{id name}}" },
+  mergeCommit: { select: "mergeCommit{oid}" },
+  potentialMergeCommit: { select: "potentialMergeCommit{oid}" },
+  milestone: { select: "milestone{number title description dueOn}" },
+};
+
+export const PR_FIELD_NAMES: readonly string[] = Object.keys(PR_FIELD_TABLE).sort();
+
+export function prSelection(fields: readonly string[]): string {
+  const unknown = fields.filter((name) => !Object.hasOwn(PR_FIELD_TABLE, name));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown pull request field: ${unknown.join(", ")}. Available fields: ${PR_FIELD_NAMES.join(", ")}`);
+  }
+  return fields.map((name) => PR_FIELD_TABLE[name].select ?? name).join(" ");
+}
+
+export function mapPr(node: any, fields: readonly string[]): Record<string, unknown> {
+  // `gh` prints the fields in alphabetical order.
+  return Object.fromEntries([...fields].sort().map((name) => {
+    const value = need(node, name);
+    return [name, PR_FIELD_TABLE[name].map?.(value) ?? value];
+  }));
+}
