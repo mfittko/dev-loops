@@ -23,7 +23,7 @@ export interface PacingOptions {
 
 const SLOW_ATTEMPT_MS = 10_000;
 
-const errorsOf =(data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
+const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
 
 // A GraphQL answer carries its limit in `errors` with status 200.
 function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null {
@@ -64,6 +64,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       status: answer?.status ?? null,
       rateLimited: Boolean(answer && (limitOf(answer) || namesLimit(answer, sent.url.endsWith("/graphql")))),
     }, { cwd, env });
+    // A repeat of a slow or timed-out attempt would wait that long again, past the 120 s limit of a tool call.
+    const stopSlowRepeat = (timedOut = false) => {
+      if (timedOut || Date.now() - started > SLOW_ATTEMPT_MS) sent.request = { ...sent.request, retries: 0 };
+    };
     let response: any;
     try {
       response = await request(sent);
@@ -71,8 +75,7 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       record(error.response);
       // A refusal of the client's own fetch arrives wrapped.
       if (error.cause?.code === "GH_API_ERROR") throw error.cause;
-      // A repeat of a slow or timed-out attempt would wait that long again, past the 120 s limit of a tool call.
-      if (error.cause?.name === "TimeoutError" || Date.now() - started > SLOW_ATTEMPT_MS) sent.request = { ...sent.request, retries: 0 };
+      stopSlowRepeat(error.cause?.name === "TimeoutError");
       throw error;
     }
     record(response);
@@ -84,7 +87,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
     const unusable = sent.url.endsWith("/graphql")
       ? (data?.errors == null ? typeof data?.data !== "object" || data.data === null : !errorsOf(data)?.length || data.errors.includes(null))
       : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== "");
-    if (unusable) throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
+    if (unusable) {
+      stopSlowRepeat();
+      throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
+    }
     return response;
   });
   octokit.hook.before("request", async (sent) => {
@@ -102,6 +108,8 @@ export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
   octokit.hook.wrap("request", async (request, sent: any) => {
     // The retry plugin writes `retryCount` here, and the default object is shared by all requests.
     sent.request = { ...sent.request, retryCount: 0 };
+    // `pacing` sets `retries: 0` after a slow attempt, so the caller's value marks a write.
+    const { retries } = sent.request;
     for (let repeated = false; ; repeated = true) {
       let response: any;
       let failure: any;
@@ -113,7 +121,7 @@ export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
       const answer = response ?? failure.response;
       const limit = answer && limitOf(answer);
       // A write (`retries: 0`) whose mutation ran is never sent again: `sendWrite` reports it `unknown`.
-      const ran = sent.request?.retries === 0 && answer?.status === 200
+      const ran = retries === 0 && answer?.status === 200
         && (holdsValue(answer.data?.data) || errorsOf(answer.data)?.some((entry: any) => entry.path?.length > 1));
       if (!limit || ran) {
         if (failure) throw failure;
@@ -122,6 +130,7 @@ export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
       if (limit === "used-up") throw usedUp(answer.headers);
       if (repeated) throw rateLimitedError("GitHub request failed", messageOf(answer.data) || `status ${answer.status}`, failure);
       await sleep(SECONDARY_RATE_LIMIT_BACKOFF_MS);
+      sent.request = { ...sent.request, retries };
     }
   });
 }

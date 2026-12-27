@@ -66,7 +66,7 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
   milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },
 };
 
-export const PR_FIELD_NAMES: readonly string[] = Object.keys(PR_FIELD_TABLE).sort();
+const PR_FIELD_NAMES: readonly string[] = Object.keys(PR_FIELD_TABLE).sort();
 
 export function prSelection(fields: readonly string[]): string {
   const unknown = fields.filter((name) => !Object.hasOwn(PR_FIELD_TABLE, name));

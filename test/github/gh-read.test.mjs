@@ -230,6 +230,7 @@ test("search-issues sends each word and qualifier and quotes a phrase after its 
   assert.equal(await terms("  flaky  test is:open -label:bug "), "flaky test is:open -label:bug");
   assert.equal(await terms('label:"good first issue" "exact phrase" x'), 'label:"good first issue" "exact phrase" x');
   assert.equal(await terms("c++ OR (a+b)"), "c++ OR (a+b)");
+  for (const query of ['(label:"good first issue" OR label:bug)', '(a OR "b c")']) assert.equal(await terms(query), query);
 });
 
 test("search-issues replaces colons in a whole-quoted phrase so it is not read as a qualifier", async () => {

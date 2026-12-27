@@ -440,13 +440,24 @@ test("a read that timed out or failed slowly is not repeated", async () => {
   let skew = 0;
   const late = async () => { sent += 1; throw new DOMException("The operation timed out.", "TimeoutError"); };
   const slow = async () => { sent += 1; skew += 11_000; throw new TypeError("fetch failed"); };
+  const page = async () => { sent += 1; skew += 11_000; return new Response("<html>log in</html>", { headers: { "content-type": "text/html" } }); };
+  // The repeat after a slow secondary limit is a read again, so a text diff is a valid answer.
+  const limited = async () => {
+    sent += 1;
+    if (sent > 1) return new Response("diff --git", { headers: { "content-type": "text/plain" } });
+    skew += 11_000;
+    return new Response(JSON.stringify(SECONDARY.body), { status: 403, headers: { "content-type": "application/json" } });
+  };
   Date.now = () => now() + skew;
   try {
-    for (const [fetch, message] of [[late, /timed out/u], [slow, /fetch failed/u]]) {
+    for (const [fetch, message] of [[late, /timed out/u], [slow, /fetch failed/u], [page, /not an answer of GitHub/u]]) {
       sent = 0;
       await assert.rejects((await client({ fetch })).request(PULL, pull), message);
       assert.equal(sent, 1);
     }
+    sent = 0;
+    assert.equal((await (await client({ fetch: limited, sleep: async () => {} })).request(PULL, pull)).data, "diff --git");
+    assert.equal(sent, 2);
   } finally {
     Date.now = now;
   }

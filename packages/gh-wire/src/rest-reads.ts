@@ -125,9 +125,7 @@ const NO_TIME = "0001-01-01T00:00:00Z";
 
 /** The issues that match the terms, in the shape of `gh search issues --json`. */
 export async function searchIssues(client: GitHubClient, { owner, repo, terms, limit }: RepoTarget & { terms: string[]; limit: number }): Promise<object[]> {
-  // As `gh` does: a term with a space is quoted, after the colon of a qualifier.
-  const quoted = terms.map((term) => (/\s/u.test(term) ? term.replace(/^([\w.-]+:)?(.*)$/u, (_, key = "", value) => `${key}"${value}"`) : term));
-  const q = [grouped(quoted.join(" ")), `repo:${owner}/${repo}`, "type:issue"].join(" ");
+  const q = [grouped(terms.join(" ")), `repo:${owner}/${repo}`, "type:issue"].join(" ");
   // Octokit keeps a `+` of a `q` parameter as it is, and GitHub reads it as a space, so `q` goes in the route.
   const rows = await allRows(client, `GET /search/issues?q=${encodeURIComponent(q)}`, { advanced_search: true }, "items", limit);
   return rows.map((row) => {

@@ -63,7 +63,6 @@ export { assertGhSuccess, runChild, type ChildResult, type RunChild, type RunChi
 export { GH_STUB_ATTESTATION_ENV, assertGithubWriteStubbedInTestMode, isLiveExecutor } from "./test-mode-write-guard.ts";
 export { WRITE_RESULTS, sendWrite, type WriteOutcome, type WriteResult } from "./write-result.ts";
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
-export { PR_FIELD_NAMES } from "./pr-fields.ts";
 export {
   getBranchProtection,
   getIssueComment,

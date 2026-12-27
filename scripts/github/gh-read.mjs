@@ -26,10 +26,13 @@ const sha = (v) => /^[0-9a-f]{7,40}$/u.test(v);
 const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock")
   && !v.split("/").some((part) => part.startsWith("."));
 const text = (v) => v.trim() !== "" && !CONTROL.test(v);
-// gh quotes an argument that holds spaces, so each term is its own argument and the caller's quotes are stripped.
-// A whole-quoted phrase loses its colons: gh would read "key: value" as a qualifier.
+// Each term keeps the caller's quotes. A whole-quoted phrase loses its colons, so it is not read as a qualifier.
+const phrase = (w) => {
+  const inner = w.slice(1, -1).replaceAll(":", " ").trim();
+  return inner && `"${inner}"`;
+};
 const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
-  .map((w) => (/^"[^"]*"$/u.test(w) ? w.replaceAll(":", " ").replaceAll('"', "").trim() : w.replaceAll('"', ""))).filter(Boolean);
+  .map((w) => (/^"[^"]*"$/u.test(w) ? phrase(w) : w)).filter(Boolean);
 const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
 const oneOf = (...values) => (v) => values.includes(v);
 const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
@@ -85,7 +88,7 @@ Ops:
   runs [--branch <b>] [--workflow <name|file>] [--commit <sha>]  (pass the full 40-character SHA; an abbreviated SHA matches no run)
   run --run <id>
   run-jobs --run <id>
-  search-issues --query <q>               (scoped to --repo, also with OR or a repo:/org:/user: qualifier; parentheses and double quotes must be balanced, also in pr-list --search;a colon inside a whole-quoted phrase is searched as a space)
+  search-issues --query <q>               (scoped to --repo, also with OR or a repo:/org:/user: qualifier; parentheses and double quotes must be balanced, also in pr-list --search; a colon inside a whole-quoted phrase is searched as a space)
   milestones [--state <open|closed|all>]
   labels
   release --tag <tag>
@@ -210,7 +213,7 @@ export async function ghRead(options, { env = process.env, fetch, retryBaseMs } 
     return cut(await allPages((page) => row.page(client, { ...repoTarget, ...page }, options), { key: row.key, limit: options.limit, op: options.op }));
   } catch (error) {
     // An Octokit error holds the status beside the message. Without an answer, the status is not GitHub's.
-    if (error.status && error.response && !error.code)throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
+    if (error.status && error.response && !error.code) throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
     throw error;
   }
 }
