@@ -152,6 +152,26 @@ test("a bullet below a matrix table nested under Non-goals stays in the Non-goal
   assert.equal(missingNonGoals(body), false);
 });
 
+const assertHasNonGoals = (body) => {
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
+  assert.equal(missingNonGoals(body), false);
+  assert.equal(prBodyRefusesNonGoals(body), false);
+};
+
+test("prose with a pipe above a matrix table stays in the Non-goals text", () => {
+  assertHasNonGoals(`## Non-goals\nNo change to the \`foo | bar\` syntax.\n\n${MATRIX}\n`);
+});
+
+test("a second table that is no matrix stays in the Non-goals text beside a matrix", () => {
+  assertHasNonGoals(`## Non-goals\n${MATRIX}\n\n| Option | Reason |\n|---|---|\n| a new shell | another slice owns it |\n`);
+});
+
+test("a bullet with a pipe directly below a matrix table stays in the Non-goals items", () => {
+  const body = `## Non-goals\n### AC / DoD matrix\n${MATRIX}\n- no \`a | b\` syntax\n`;
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no `a | b` syntax"]);
+  assertHasNonGoals(body);
+});
+
 test("a table that is no matrix counts as Non-goals text", () => {
   const body = "## Non-goals\n| Option | Reason |\n|---|---|\n| a new shell | another slice owns it |\n";
   assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);

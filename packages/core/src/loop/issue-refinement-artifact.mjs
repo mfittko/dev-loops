@@ -453,8 +453,9 @@ function resolveMatrixColumns(headerCells, underHeading) {
 /**
  * Parse every GFM pipe table in a Markdown body (skipping fenced code spans via
  * the shared `stepFence`). Returns an array of
- * `{ heading, headerCells, rows }` where `rows` is the list of data rows (each
- * an array of trimmed cell strings). A table is a header line containing `|`,
+ * `{ heading, headerCells, rows, start, end }` where `rows` is the list of data
+ * rows (each an array of trimmed cell strings) and `start`/`end` are the table's
+ * line indexes (end exclusive). A table is a header line containing `|`,
  * a delimiter row (`|---|---|`), and >=0 data rows.
  */
 function parseMarkdownTables(body) {
@@ -491,13 +492,26 @@ function parseMarkdownTables(body) {
         rows.push(splitTableRow(lines[j]));
         j += 1;
       }
-      tables.push({ heading, headerCells, rows });
+      tables.push({ heading, headerCells, rows, start: i, end: j });
       i = j;
       continue;
     }
     i += 1;
   }
   return tables;
+}
+
+/** The tables of a body that qualify as an AC→DoD matrix, each with its mapped columns. */
+function findMatrixTables(body) {
+  const candidates = [];
+  for (const t of parseMarkdownTables(body)) {
+    if (!Array.isArray(t.headerCells) || t.headerCells.length < 2) continue;
+    const underHeading = typeof t.heading === "string" &&
+      MATRIX_SECTION_PATTERNS.some((p) => p.test(t.heading));
+    const cols = resolveMatrixColumns(t.headerCells, underHeading);
+    if (cols) candidates.push({ ...t, ...cols });
+  }
+  return candidates;
 }
 
 /**
@@ -519,15 +533,7 @@ function parseMarkdownTables(body) {
  * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number, slice?: string }[], reason: string }}
  */
 export function detectAcDodMatrix(body = "") {
-  const tables = parseMarkdownTables(body);
-  const candidates = [];
-  for (const t of tables) {
-    if (!Array.isArray(t.headerCells) || t.headerCells.length < 2) continue;
-    const underHeading = typeof t.heading === "string" &&
-      MATRIX_SECTION_PATTERNS.some((p) => p.test(t.heading));
-    const cols = resolveMatrixColumns(t.headerCells, underHeading);
-    if (cols) candidates.push({ ...t, ...cols });
-  }
+  const candidates = findMatrixTables(body);
   if (candidates.length === 0) {
     return { found: false, valid: false, rowCount: 0, rows: [], reason: "No AC→DoD mapping matrix table found." };
   }
@@ -1414,8 +1420,8 @@ export function hasNonGoalsContent(body) {
  * a selected `### Definition of done` nested under `## Acceptance criteria`
  * is never counted twice. Non-goals has two differences: with a valid matrix,
  * only a sub-section with an exact AC or DoD name leaves its text; and a
- * section or sub-section that holds a matrix table loses its table lines
- * (lines with a pipe that are no list item). A missing section is null. Pure.
+ * section or sub-section that holds a matrix table loses the lines of that
+ * table (list items stay). A missing section is null. Pure.
  *
  * @param {string} body
  * @returns {{ acceptanceCriteria: string|null, definitionOfDone: string|null, nonGoals: string|null }}
@@ -1431,10 +1437,13 @@ export function readSpecSectionBodies(body) {
   // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
   const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set(["acceptanceCriteria", "definitionOfDone"]
     .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
-  const withoutMatrix = sections.map((section) =>
-    detectAcDodMatrix(`## ${section.name}\n${section.bodyLines.join("\n")}`).found
-      ? { ...section, bodyLines: section.bodyLines.filter((line) => !line.includes("|") || /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/u.test(line)) }
-      : section);
+  const withoutMatrix = sections.map((section) => {
+    // The added heading is line 0, so body line i is table line i + 1.
+    const tables = findMatrixTables(`## ${section.name}\n${section.bodyLines.join("\n")}`);
+    const bodyLines = section.bodyLines.filter((line, i) =>
+      /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/u.test(line) || !tables.some((t) => i + 1 >= t.start && i + 1 < t.end));
+    return { ...section, bodyLines };
+  });
   const read = (index, list = sections, skip = (i) => selected.has(i)) =>
     index === -1 ? null : flattenSectionDeep(list, index, skip);
   return {
