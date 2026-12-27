@@ -12,6 +12,7 @@ import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { extractReviewCommitSha, parseJsonText } from "../_core-helpers.mjs";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mjs";
 import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { COMPARE_FILES_PAGE_CAP } from "./_copilot-convergence-carry.mjs";
 
 // The latest review comes from the canonical selector, so this probe compares
 // from the same review that carried convergence and the body resolver use.
@@ -171,7 +172,8 @@ export async function detectPostConvergenceSignificantChange(
       // Not JSON: unusable, handled below.
     }
   }
-  if (!Array.isArray(rawFiles) || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.length > 0)) {
+  if (!Array.isArray(rawFiles) || rawFiles.length >= COMPARE_FILES_PAGE_CAP
+    || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.trim().length > 0)) {
     stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command.\n`);
     return true;
   }

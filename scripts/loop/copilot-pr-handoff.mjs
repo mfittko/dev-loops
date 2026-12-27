@@ -126,6 +126,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   gh/runtime failures:
     { "ok": false, "error": "..." }
+  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

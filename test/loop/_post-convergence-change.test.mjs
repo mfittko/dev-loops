@@ -83,6 +83,14 @@ test("returns false when there is no submitted Copilot review to compare against
 
 const DOCS_ONLY = JSON.stringify({ files: [{ filename: "docs/guide.md", changes: 500 }] });
 
+function docFiles(count) {
+  return JSON.stringify({ files: Array.from({ length: count }, (_, i) => ({ filename: `docs/g${i}.md`, changes: 1 })) });
+}
+
+test("returns false for 299 documentation entries, one below the file list cap", async () => {
+  assert.equal(await runWithCompare({ stdout: docFiles(299) }), false);
+});
+
 for (const [name, answer] of [
   // Doc-only payload: only the exit code can make this answer open.
   ["a non-zero exit", { code: 1, stdout: DOCS_ONLY }],
@@ -93,6 +101,9 @@ for (const [name, answer] of [
   ["a file entry without a filename", { code: 0, stdout: JSON.stringify({ files: [{}] }) }],
   ["a null file entry", { code: 0, stdout: JSON.stringify({ files: [null] }) }],
   ["an empty filename beside a named one", { code: 0, stdout: JSON.stringify({ files: [{ filename: "docs/guide.md" }, { filename: "" }] }) }],
+  ["a filename of only spaces", { code: 0, stdout: JSON.stringify({ files: [{ filename: " ", changes: 670 }] }) }],
+  // The compare API returns at most 300 entries, so a full list can be cut off.
+  ["a file list at the 300-entry cap", { code: 0, stdout: docFiles(300) }],
 ]) {
   test(`an unusable compare answer (${name}) is an open change; a repeated call with a usable answer is normal`, async () => {
     const answers = [answer, { code: 0, stdout: DOCS_ONLY }];
