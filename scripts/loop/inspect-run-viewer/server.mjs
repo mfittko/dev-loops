@@ -295,8 +295,8 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
   return dedupeRepoSlugOptions(repos).sort((left, right) => left.localeCompare(right));
 }
 
-// node or bun, its flags, then the script it runs.
-const VIEWER_COMMAND_LINE = /^((?:.*?\/)?(?:node|bun))(?:\s+-\S+)*\s+((?:\/.*?\/|\S*\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
+// node or bun, debugger flags, then the script it runs. Other flags may take the script as their value.
+const VIEWER_COMMAND_LINE = /^((?:.*?\/)?(?:node|bun))(?:\s+--inspect(?:-brk|-wait)?(?:=\S+)?)*\s+((?:\/.*?\/|\S*\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
 
 // A failed or empty read is no proof of a viewer.
 async function isViewerProcess(pid, execFileImpl) {
