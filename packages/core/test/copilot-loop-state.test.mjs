@@ -353,13 +353,12 @@ for (const [name, input, config, loopDisposition, terminal] of [
   ["low-signal convergence", reviewed({ actionableThreadCount: 1 }), lowSignal(), DISPOSITION.DONE, true],
   ["round_cap_reached", interpretation(ROUND_CAP_REACHED, "Stop", false), undefined, DISPOSITION.BLOCKED, true],
   ["round_cap_clean_fallback", interpretation(ROUND_CAP_CLEAN_FALLBACK, "Continue to pre_approval_gate", true), undefined, DISPOSITION.DONE, true],
-  // Thunks: an interpretation is built inside its case, so a failure names the case.
-  ["copilot_unavailable", () => interpretLoopState(unobservable(), cap(3)), undefined, DISPOSITION.DONE, true],
-  ["body-only finding", () => interpretLoopState(bodyFinding()), undefined, DISPOSITION.UNRESOLVED_FEEDBACK, false],
-  ["converged without a body finding", () => interpretLoopState(bodyFinding({ copilotBodyFeedbackUnresolved: false })), undefined, DISPOSITION.CLEAN_CONVERGED, true],
+  ["copilot_unavailable", unobservable(), cap(3), DISPOSITION.DONE, true],
+  ["body-only finding", bodyFinding(), undefined, DISPOSITION.UNRESOLVED_FEEDBACK, false],
+  ["converged without a body finding", bodyFinding({ copilotBodyFeedbackUnresolved: false }), undefined, DISPOSITION.CLEAN_CONVERGED, true],
 ]) {
   test(`summarizeLoopInterpretation: ${name}`, () => {
-    assert.deepEqual(summarizeLoopInterpretation(typeof input === "function" ? input() : input, config), { loopDisposition, terminal });
+    assert.deepEqual(summarizeLoopInterpretation(input, config), { loopDisposition, terminal });
   });
 }
 

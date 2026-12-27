@@ -1672,9 +1672,6 @@ test("PR without explicit reviewMode uses standard Copilot review path (default)
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
 });
 
-// #832: maxCopilotRounds: 0 disables the external Copilot review gate entirely
-// (reusing the internal_only routing — skip Copilot, go to pre-approval).
-
 test("shouldGuardCopilotReviewRequest: never forces a request when maxCopilotRounds is 0", () => {
   // At a pre-approval boundary, status none, never requested, not converged —
   // normally this would force a request; with the gate disabled it must not.
