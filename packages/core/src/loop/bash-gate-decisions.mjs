@@ -54,6 +54,7 @@ import {
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
   commandKillsByPattern,
+  readScriptNames,
 } from "./bash-command-classify.mjs";
 
 /**
@@ -323,7 +324,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
 export function decideBashGateDeny(facts = {}) {
-  const deny = decideBashGateDenyUnmarked(facts) ?? decideShellWriteDeny(facts ?? {});
+  const named = typeof facts?.command === "string" ? { ...facts, command: readScriptNames(facts.command) } : facts;
+  const deny = decideBashGateDenyUnmarked(named) ?? decideShellWriteDeny(facts ?? {});
   if (!deny) return deny;
   const { form, ...decision } = deny;
   return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };

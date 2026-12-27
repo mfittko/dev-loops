@@ -1433,6 +1433,16 @@ const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-
 });
 
 /**
+ * COMMAND with each `.mts` script extension read as `.mjs`, so the Bash guard decides both names alike and its patterns name only `.mjs`. A non-string passes through.
+ * The guard reads shell write targets from the raw command, because those name real files.
+ * ponytail: ceiling: an extension split by quotes or escapes (`x.m"ts"`) is not rewritten.
+ * @param {string} command @returns {string}
+ */
+export function readScriptNames(command) {
+  return typeof command === "string" ? command.replace(/(?<=\.m)t(?=s(?![\w-]|\.\w))/gi, (t) => (t === "T" ? "J" : "j")) : command;
+}
+
+/**
  * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).
  * Each backslash-newline is deleted. Two views of that text are checked: the plain text, and the text with each `$'...'` span replaced with its body decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr`).
  * In each view every `\`, `'` and `"` and every `$` before a quote are removed, and `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).

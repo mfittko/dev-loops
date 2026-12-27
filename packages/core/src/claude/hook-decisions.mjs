@@ -10,7 +10,7 @@
  */
 
 import { statSync } from "node:fs";
-import { stripLeadingWrappers, tokenizeShellCommand } from "../loop/bash-command-classify.mjs";
+import { readScriptNames, stripLeadingWrappers, tokenizeShellCommand } from "../loop/bash-command-classify.mjs";
 import { resolveRunId } from "../loop/run-context.mjs";
 import { isUnderWorktreePath } from "../loop/worktree-guard.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "../loop/work-order-digest.mjs";
@@ -223,6 +223,7 @@ export function decideBashGate({
   enforceCoordinator = false,
   shellWrites = [],
 }) {
+  command = readScriptNames(command);
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
     return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
