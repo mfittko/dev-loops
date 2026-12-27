@@ -209,7 +209,7 @@ test("an aria snapshot that hits the 5000 ms limit writes the fallback text and 
   const { launch } = fakeBrowser();
   const tester = await open({ worktreePath: tempDir() }, { launch });
   const passed = [];
-  // Like Playwright on a page without a body: settles only when a timeout is set.
+  // Rejects only when a timeout is passed, so a missing timeout fails this test.
   tester.page.locator = () => ({
     ariaSnapshot: (options) => {
       passed.push(options);
