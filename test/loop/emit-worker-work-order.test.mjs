@@ -75,7 +75,8 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     }
     assert.equal(await readFile(specRead.path, "utf8"), body);
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
-      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true },
+      // As with `gh`, a comment without an author reads as an empty login.
+      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "" },
     ]);
     const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, test } from "bun:test";
-import { runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runIdFreeEnv, useGhBridge, withLaneRunContext,runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -59,7 +59,7 @@ const EMPTY_THREADS = JSON.stringify({
 
 function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns = [] } = {}) {
   let reviewRequested = requested;
-  return async (_command, args) => {
+  return useGhBridge(async (_command, args) => {
     const has = (value) => args.includes(value);
     const contains = (value) => args.some((arg) => arg.includes(value));
     const success = (payload = "") => ({
@@ -96,7 +96,7 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
     if (args[0] === "run" && args[1] === "list") return success(workflowRuns);
     if (args[0] === "run" && args[1] === "watch") return success();
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${args.join(" ")}\n` };
-  };
+  });
 }
 
 const WATCH_ARGS = { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 1_800_000 };
