@@ -2094,24 +2094,24 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   }
   return result;
 }
-async function main() {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime } = {}) {
   let options;
   try {
-    options = parseDetectPrGateCoordinationCliArgs(process.argv.slice(2));
+    options = parseDetectPrGateCoordinationCliArgs(argv);
   } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
+    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
     return;
   }
   if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
+    stdout.write(`${USAGE}\n`);
     return;
   }
   try {
-    const result = await detectPrGateCoordinationState(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+    const result = await detectPrGateCoordinationState(options, runtime);
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

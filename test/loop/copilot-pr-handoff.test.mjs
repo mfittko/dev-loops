@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
 import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -49,13 +49,10 @@ after(async () => {
 // so runNode replays them in-process (no gh/CLI subprocess) via makeGhMock.
 const GH_MOCK_ENTRIES = Symbol.for("dev-loops.ghMockEntries");
 
-// Run the CLI in-process when gh entries are stashed on the env, mirroring
-// runCli()'s output contract so the existing { code, stdout, stderr } assertions
-// keep working: stdout is the emitResult JSON line, exit code follows result.ok,
-// stderr carries anything the entry fn wrote. Falls back to a real CLI spawn when
-// no entries are stashed (parse-error / removed-flag smokes with no env and the
-// claims/log-mode boundary tests that build env via writeGhStubHelper). The git
-// stub is scoped around the runHandoff call only.
+// Run the real runCli() in-process when gh entries are stashed on the env. Falls back to a
+// real CLI spawn when no entries are stashed (parse-error / removed-flag smokes with no env
+// and the claims/log-mode boundary tests that build env via writeGhStubHelper). The git
+// stub is scoped around the runCli call only.
 const runNode = async (args = [], options = {}) => {
   const entries = options.env?.[GH_MOCK_ENTRIES];
   if (!entries) {
@@ -72,35 +69,14 @@ const runNode = async (args = [], options = {}) => {
     });
   }
   const { runChild, calls } = makeGhMock(entries);
-  let parsed;
-  try {
-    parsed = parseHandoffCliArgs(args);
-  } catch (error) {
-    return { code: 1, stdout: "", stderr: `${formatCliError(error)}\n` };
-  }
-  if (parsed.help) {
-    return { code: 0, stdout: "", stderr: "" };
-  }
   const env = runIdFreeEnv({ ...options.env, DEVLOOPS_RUN_ID: options.env?.DEVLOOPS_RUN_ID ?? "" });
   delete env[GH_MOCK_ENTRIES];
   const repoRoot = options.cwd ?? capFixtureRepoRoot;
-  const stderrChunks = [];
-  const originalWrite = process.stderr.write.bind(process.stderr);
-  process.stderr.write = (chunk, encoding, cb) => {
-    stderrChunks.push(String(chunk));
-    const done = typeof encoding === "function" ? encoding : cb;
-    if (typeof done === "function") done();
-    return true;
-  };
   const originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
   try {
-    const result = await runHandoff(parsed, { env, ghCommand: "gh", runChild, repoRoot });
-    return { code: result?.ok === false ? 1 : 0, stdout: `${JSON.stringify(result)}\n`, stderr: stderrChunks.join(""), calls };
-  } catch (error) {
-    return { code: 1, stdout: "", stderr: `${stderrChunks.join("")}${formatCliError(error)}\n` };
+    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot })), calls };
   } finally {
-    process.stderr.write = originalWrite;
     process.env.PATH = originalPath;
   }
 };
@@ -108,12 +84,12 @@ const runNode = async (args = [], options = {}) => {
 // In-process gh stub: stash entries on the returned env under GH_MOCK_ENTRIES so
 // runNode replays them via makeGhMock. No PATH gh-stub files are written — the
 // CLI logic runs in-process and every gh call is answered from `entries`.
-// GH_SEQUENCE_PATH is set to a sentinel (never read as a file in-process) so the
-// stub-mode guards the cascade keys off it (e.g. performCopilotReviewRequest's
-// `if (!env.GH_SEQUENCE_PATH)` skip of the real-world copilot-comment check) fire
-// exactly as they did under the former PATH gh-stub.
+// The internal-only detection read and the PR comment check of a review request.
+const NO_CHANGED_FILES = { assertArgs: ["--json", "files"], stdout: "" };
+const NO_PR_COMMENTS = { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" };
+
 function ghMockEnv(entries) {
-  return { DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "in-process-mock", [GH_MOCK_ENTRIES]: entries };
+  return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: entries };
 }
 
 const EMPTY_THREADS = JSON.stringify({
@@ -284,6 +260,8 @@ test("copilot-pr-handoff requests review and emits watch action for pr_ready_no_
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"reviews":[]}\n',
       },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       // request: add reviewer
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
@@ -381,6 +359,8 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
       { assertArgs: prView, stdout: withHead + "\n" },
       { assertArgs: ["api", `repos/owner/repo/compare/fed9876543fed9876543fed9876543fed9876543...${head}`], stdout: '{"status":"diverged"}\n' },
       { assertArgs: ["api", "graphql"], stdout: threads + "\n" },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       { assertArgs: [...requestedReviewers, "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: requestedReviewers, stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: prView, stdout: withHead + "\n" },
@@ -848,6 +828,7 @@ for (const { name, reviews } of [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
+      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
@@ -856,7 +837,7 @@ for (const { name, reviews } of [
       { assertArgs: requestedReviewers, stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
     ];
-    const env = { ...ghMockEnv(entries), GH_STUB_MODE: "claims" };
+    const env = ghMockEnv(entries);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
@@ -2099,8 +2080,10 @@ test("copilot-pr-handoff terminal stop with no env run id carries the skipped re
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+      NO_CHANGED_FILES,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: prView, stdout: '{"reviews":[]}\n' },
+      NO_PR_COMMENTS,
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
         stderr: "gh: Reviews may only be requested from collaborators.\n",
@@ -2377,7 +2360,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
     { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
   ]);
 
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...env, GH_STUB_MODE: "claims" } });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
   assert.equal(result.code, 0);
   assert.ok(filesClaimed, "internal-only detection must claim the `--json files` entry");
   const output = JSON.parse(result.stdout);
@@ -2386,32 +2369,6 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
   assert.equal(output.state, "waiting_for_copilot_review");
   assert.equal(output.internalOnlySkipCopilot, undefined, "should not set internal skip for consumer-facing PR");
   assert.equal(output.reviewRequestStatus, "requested");
-});
-
-test("copilot-pr-handoff skips internal detection when GH_SEQUENCE_PATH is set (stub mode)", async () => {
-  const env = ghMockEnv([
-    // detect: pr view (autoDetectSnapshot first call)
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json"], stdout: JSON.stringify({isDraft:false,state:"OPEN",number:17,headRefOid:"abc123",reviews:[],statusCheckRollup:[{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }]}) + "\n" },
-    // detect: requested_reviewers
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-    // detect: graphql threads
-    { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-    // request: normal flow continues because GH_SEQUENCE_PATH guard skips detection
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-  assert.equal(result.code, 0);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.ok, true);
-  // In stub mode, internal detection is skipped → normal Copilot request flow
-  assert.equal(output.action, "watch");
-  assert.equal(output.state, "waiting_for_copilot_review");
-  assert.equal(output.internalOnlySkipCopilot, undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -2715,6 +2672,10 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
       },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
+      // The request's body-feedback read has the same arguments as its comment check.
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
@@ -2723,8 +2684,8 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
-    assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
+    assert.equal(result.code, 0);
     const output = JSON.parse(result.stdout);
     assert.equal(output.action, "watch");
     assert.equal(output.state, "waiting_for_copilot_review");
@@ -2754,6 +2715,8 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       // request-copilot-review: before-state, then the converged-once predicate's thread read.
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
@@ -2815,6 +2778,7 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
     if (withDraftGate && watchStatus === undefined) {
       // The reset count is below the cap, so the requester runs: reviewer-state reads, the POST, and verification.
       entries.push(
+        NO_PR_COMMENTS,
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
         { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },

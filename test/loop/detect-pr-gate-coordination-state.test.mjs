@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
@@ -14,7 +14,7 @@ import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { main, detectPrGateCoordinationState,onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
@@ -26,8 +26,6 @@ import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordi
 import { main as writeGateContextMain, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { evaluateToolchainAuthority, TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { evaluateMergePreconditions } from "@dev-loops/core/loop/merge-approval";
-import { emitResult } from "../../scripts/lib/jq-output.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { loadDevLoopConfig, resolveGateConfig, resolveRefinementConfig } from "@dev-loops/core/config";
 import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } from "../../packages/core/src/loop/ui-designer-review-scoping.mjs";
@@ -101,11 +99,9 @@ function buildMockRuntime(rawEnv = {}, extra = {}) {
   return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, ...extra };
 }
 
-// Run the CLI in-process when gh entries are stashed on the env, mirroring main()'s
-// output contract so the existing { code, stdout, stderr } assertions keep working:
-// stdout/stderr come from the real emitResult, the exit code follows result.ok. Falls
-// back to a real CLI spawn when no entries are stashed (help/parse smokes, direct-
-// function tests that build env via writeGhStubHelper).
+// Run the real main() in-process when gh entries are stashed on the env. Falls back to a
+// real CLI spawn when no entries are stashed (help/parse smokes, direct-function tests
+// that build env via writeGhStubHelper).
 const runNode = async (args = [], options = {}) => {
   const entries = options.env?.[GH_MOCK_ENTRIES];
   const fallback = () => runNodeHelper(scriptPath, args, {
@@ -116,26 +112,7 @@ const runNode = async (args = [], options = {}) => {
     }),
   });
   if (!entries) return fallback();
-  let opts;
-  try {
-    opts = parseDetectPrGateCoordinationCliArgs(args);
-  } catch {
-    return fallback();
-  }
-  if (opts.help) return fallback();
-
-  const runtime = buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot });
-  let out = "";
-  let err = "";
-  const stdout = { write: (chunk) => { out += String(chunk); return true; } };
-  const stderr = { write: (chunk) => { err += String(chunk); return true; } };
-  try {
-    const result = await detectPrGateCoordinationState(opts, runtime);
-    const code = emitResult(result, { jq: opts.jq, silent: opts.silent, stdout, stderr });
-    return { code, stdout: out, stderr: err };
-  } catch (error) {
-    return { code: 1, stdout: out, stderr: `${err}${formatCliError(error)}\n` };
-  }
+  return runMain(main, args, buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot }));
 };
 
 // In-process gh stub: stash entries under GH_MOCK_ENTRIES plus an empty default git

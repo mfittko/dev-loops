@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries } from "../_helpers.mjs";
+import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -49,7 +49,7 @@ async function runNode(args = [], options = {}) {
       stdout,
       stderr,
       env,
-      runChild,
+      runChild: withReviewRequestDefaults(env[GH_ENTRIES] ?? [], runChild),
       delayImpl: unexpectedDelay,
       repoRoot: options.cwd ?? capFixtureRepoRoot,
       setExitCode: (value) => { code = value; },
@@ -107,10 +107,8 @@ const isCopilotRequestCall = (call) =>
 
 // In-process run: replay the same gh entries via makeGhMock and call the exported
 // entry fn directly, so the CLI logic runs without a node subprocess per gh call.
-// GH_SEQUENCE_PATH is set by default to preserve the production skip of the
-// copilot-comment check (the CLI treats it as the "under stub harness" signal);
-// pass `env: {}` to exercise that check end to end. Config is loaded from the
-// worktree cwd, matching the no-cwd spawn tests.
+// A fixture that does not declare the PR comment check gets "no comments". Config is loaded
+// from the worktree cwd, matching the no-cwd spawn tests.
 // Fail-fast default: every non-race test proves it never enters the
 // verification retry window (zero delays consumed). A test that needs the
 // retry window supplies its own recording delayImpl (see the six race tests
@@ -120,11 +118,11 @@ async function unexpectedDelay(ms) {
   throw new Error(`runInProcess: unexpected delay(${ms}ms) — this test path must not enter the verification retry loop`);
 }
 
-async function runInProcess(args, entries, { env = { GH_SEQUENCE_PATH: "1" }, delayImpl = unexpectedDelay, repoRoot = capFixtureRepoRoot, checkpointDir } = {}) {
+async function runInProcess(args, entries, { env = {}, delayImpl = unexpectedDelay, repoRoot = capFixtureRepoRoot, checkpointDir } = {}) {
   const { runChild, calls } = makeGhMock(entries, { repeatLastOnOverflow: true });
   const options = parseRequestCliArgs(args);
   try {
-    const result = await performCopilotReviewRequest(options, { env, ghCommand: "gh", runChild, delayImpl, repoRoot, checkpointDir });
+    const result = await performCopilotReviewRequest(options, { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), delayImpl, repoRoot, checkpointDir });
     return { result, calls };
   } catch (error) {
     // Attach the recorded gh calls to a rejection too, so a test asserting
@@ -135,10 +133,9 @@ async function runInProcess(args, entries, { env = { GH_SEQUENCE_PATH: "1" }, de
   }
 }
 
-// The env for runNode. request-copilot-review.mjs skips the copilot-comment check
-// while env.GH_SEQUENCE_PATH is set.
-function ghEnv(entries, { commentCheck = false } = {}) {
-  return { ...(commentCheck ? {} : { GH_SEQUENCE_PATH: "1" }), [GH_ENTRIES]: entries };
+// The env for runNode.
+function ghEnv(entries) {
+  return { [GH_ENTRIES]: entries };
 }
 
 test("request-copilot-review requests Copilot deterministically and verifies via requested_reviewers", async () => {
@@ -321,11 +318,17 @@ test("request-copilot-review does NOT suppress when Copilot's current-head body 
         stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"newsha"},"body":"### 🟡 Changes recommended\\n\\nCritical gaps remain."}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
       },
       {
+        // The PR comment check.
+        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
+        stdout: "\n",
+      },
+      {
         assertArgs: ["api", "graphql"],
         stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
       },
       {
         // The body-feedback read of the PR's issue comments.
+        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
         stdout: "\n",
       },
       {
@@ -1719,15 +1722,14 @@ const BLOCKED_REGRESSION_GH_ENTRIES = [
 ];
 
 test("request-copilot-review self-deadlock regression: blocked_by_copilot_comment reports ok:true but is not a placed request", async () => {
-  // env: {} (no GH_SEQUENCE_PATH) so the copilot-comment check runs end to end.
-  const { result: parsed } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], BLOCKED_REGRESSION_GH_ENTRIES, { env: {} });
+  const { result: parsed } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], BLOCKED_REGRESSION_GH_ENTRIES);
   assert.equal(parsed.status, "blocked_by_copilot_comment");
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.violationCommentIds, [5001]);
 });
 
 test("request-copilot-review self-deadlock regression: --silent exits non-zero for blocked_by_copilot_comment", async () => {
-  const env = ghEnv(BLOCKED_REGRESSION_GH_ENTRIES, { commentCheck: true });
+  const env = ghEnv(BLOCKED_REGRESSION_GH_ENTRIES);
 
   // Honest status: ok:true in the JSON body must NOT be read as a placed
   // request. --silent exits non-zero because status !== "requested" — this is
@@ -2166,7 +2168,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
       ], { repeatLastOnOverflow: true });
       const result = await performCopilotReviewRequest(
         { repo: "owner/repo", pr: 17, checkpointDir },
-        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+        { env: {}, ghCommand: "gh", runChild: withReviewRequestDefaults([], runChild), repoRoot: capFixtureRepoRoot },
       );
       assert.equal(result.status, "suppressed_post_convergence");
       assert.equal(calls.some(isCopilotRequestCall), false, "no fresh request should be placed");
@@ -2199,7 +2201,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
       ], { repeatLastOnOverflow: true });
       const result = await performCopilotReviewRequest(
         { repo: "owner/repo", pr: 17, checkpointDir },
-        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+        { env: {}, ghCommand: "gh", runChild: withReviewRequestDefaults([], runChild), repoRoot: capFixtureRepoRoot },
       );
       assert.equal(result.status, "suppressed_post_convergence");
       assert.equal(calls.some(isCopilotRequestCall), false, "no fresh request should be placed");
@@ -2231,7 +2233,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
       ], { repeatLastOnOverflow: true });
       const result = await performCopilotReviewRequest(
         { repo: "owner/repo", pr: 17, checkpointDir },
-        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+        { env: {}, ghCommand: "gh", runChild: withReviewRequestDefaults([], runChild), repoRoot: capFixtureRepoRoot },
       );
       assert.equal(result.status, "requested");
       assert.ok(calls.some(isCopilotRequestCall), "a real request must still be placed");
@@ -2276,7 +2278,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
       ], { repeatLastOnOverflow: true });
       const result = await performCopilotReviewRequest(
         { repo: "owner/repo", pr: 17, checkpointDir },
-        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+        { env: {}, ghCommand: "gh", runChild: withReviewRequestDefaults([], runChild), repoRoot: capFixtureRepoRoot },
       );
       assert.equal(result.status, "requested");
       assert.ok(calls.some(isCopilotRequestCall), "a real request must still be placed");

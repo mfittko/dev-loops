@@ -158,6 +158,8 @@ function strictRunChild(entries) {
 function requestEntries({ reviews, shared, gateComments }) {
   const prView = { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: line({ headRefOid: HEAD, isDraft: false, state: "OPEN", number: PR, reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }) };
   return [
+    // The PR comment check of a review request.
+    { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/issues/${PR}/comments`, "--paginate", "--jq", ".[]"], stdout: "" },
     gateEvidenceEntry(gateComments),
     REVIEWS_ENTRY,
     { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`, "-X", "POST"], stdout: line({ requested_reviewers: [{ login: COPILOT }] }) },
@@ -197,7 +199,7 @@ async function runRequestTool(fixture, { root = capRoot, markerDir = checkpointD
   const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
   const result = await performCopilotReviewRequest(
     { repo: REPO, pr: PR, checkpointDir: markerDir },
-    { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: root, delayImpl: async () => {} },
+    { env: {}, ghCommand: "gh", runChild, repoRoot: root, delayImpl: async () => {} },
   );
   assert.deepEqual(unmatched, [], "request tool made an undeclared gh call");
   return result;
@@ -913,13 +915,15 @@ function handoffEntries(fixture) {
     { matchByClaims: true, assertArgs: ["api", "graphql"], stdout: line({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }) },
     { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`], stdout: line({ check_runs: [ciRun] }) },
     { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/status?per_page=100`], stdout: line({ statuses: [] }) },
+    // Internal-only detection: no changed files.
+    { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files"], stdout: "" },
     ...requestEntries(fixture),
   ];
 }
 
 async function runHandoffTool(fixture, { root }) {
   const { runChild, unmatched } = strictRunChild(handoffEntries(fixture));
-  const result = await runHandoff({ repo: REPO, pr: PR }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "1" }), ghCommand: "gh", runChild, repoRoot: root });
+  const result = await runHandoff({ repo: REPO, pr: PR }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: root });
   assert.deepEqual(unmatched, [], "handoff made an undeclared gh call");
   return result;
 }
@@ -965,7 +969,7 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
     if (factsThrow && JSON.stringify(args) === JSON.stringify(factsArgs)) throw new Error("spawn gh ENOENT");
     return strict.runChild(cmd, args, ...rest);
   };
-  const result = await runHandoff({ repo: REPO, pr: PR, watchStatus: "idle" }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "1" }), ghCommand: "gh", runChild, repoRoot: root });
+  const result = await runHandoff({ repo: REPO, pr: PR, watchStatus: "idle" }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: root });
   assert.deepEqual(unmatched, [], "readback made an undeclared gh call");
   assert.ok(!calls.some((call) => JSON.stringify(call).includes("POST")), "readback must never call the requester");
   return result;
@@ -1173,7 +1177,7 @@ describe("#2437 item 5: the forced request and the detector agree below the cap 
     const { runChild: requestRunChild, unmatched: requestUnmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(requestUnmatched, []);
     assert.equal(forced.status, "requested");
@@ -1197,7 +1201,7 @@ describe("#2437 item 5 companion: --force-rerequest-review at the cap with no ne
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, []);
     assert.equal(forced.status, "no_changes_since_last_review");
@@ -1208,7 +1212,7 @@ describe("#2437 item 5 companion: --force-rerequest-review at the cap with no ne
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, []);
     assert.equal(forced.status, "no_changes_since_last_review");
@@ -1384,7 +1388,7 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture()));
     const request = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, forceRerequestReview: true, checkpointDir },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, [], "request tool made an undeclared gh call");
     assert.equal(request.status, "no_changes_since_last_review");

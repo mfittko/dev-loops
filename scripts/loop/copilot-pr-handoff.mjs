@@ -689,13 +689,10 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
     };
   }
-  // Skip internal detection in sequential stub/test mode to avoid consuming stub entries.
-  // Claims-mode stubs handle interleaved calls; detection runs normally.
   // Run again after a draft-gate reinterpretation below, which can newly reach a requestable state.
   const applyInternalOnlyDetection = async () => {
     if (
       !internalOnlySkipCopilot &&
-      (!env.GH_SEQUENCE_PATH || env.GH_STUB_MODE === "claims") &&
       options.watchStatus === undefined &&
       (interpretation.state === STATE.PR_READY_NO_FEEDBACK ||
         interpretation.state === STATE.READY_TO_REREQUEST_REVIEW)
@@ -1025,21 +1022,22 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
 }
 export async function runCli(
   argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
+  { stdout = process.stdout, stderr = process.stderr, ...runtime } = {},
 ) {
-  const options = parseHandoffCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
+  try {
+    const options = parseHandoffCliArgs(argv);
+    if (options.help) {
+      stdout.write(`${USAGE}\n`);
+      return;
+    }
+    const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+    if (outputError !== undefined) return outputError;
+    const result = await runHandoff(options, runtime);
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  } catch (error) {
+    stderr.write(`${formatCliError(error)}\n`);
+    return 1;
   }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
-  if (outputError !== undefined) return outputError;
-  const result = await runHandoff(options, { env, ghCommand });
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseHandoffCliArgs(process.argv.slice(2)).help);
@@ -1047,8 +1045,5 @@ if (isDirectCliRun(import.meta.url)) {
     if (typeof code === "number") {
       process.exitCode = code;
     }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
   });
 }
