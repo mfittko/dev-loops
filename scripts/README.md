@@ -1007,7 +1007,7 @@ Optional:
 - `--host <host>` (default: `127.0.0.1`; non-loopback binds require `--allow-non-localhost`)
 - `--port <port>` (default: `4311`)
 - `--allow-non-localhost` (explicit opt-in for non-loopback binds such as `0.0.0.0` or LAN IPs)
-- `--restart` (manual/debug convenience only; requires `lsof` / POSIX support and sends `SIGTERM` to every listener already bound to that port)
+- `--restart` (manual/debug convenience only; requires `lsof` / POSIX support and `ps`; sends `SIGTERM` only to an earlier inspect-run viewer on that port. When another program listens there, or a listener's command line cannot be read, it signals no process and fails; stop that program or choose another `--port`)
 - `--steering-state-file <path>` (pass-through to `inspect-run`)
 - `--copilot-input <path>` (pass-through to `inspect-run`)
 - `--reviewer-input <path>` (pass-through to `inspect-run`)
