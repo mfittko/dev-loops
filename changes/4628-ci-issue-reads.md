@@ -1,6 +1,6 @@
 ### Changed
 
-- PR head and rollup, commit check runs, statuses, suites and workflow runs, issue view and list: read via gh-wire; these reads start `gh` only for the login (#4628)
+- The shared CI and issue view and list reads of `@dev-loops/core` go through gh-wire and start `gh` only for the login; scripts with direct `gh` calls are unchanged (#4628)
 - A used-up REST limit on a CI check read ends wait-pr-checks with `RATE_LIMITED`; before: pending or a missing signal (#4628)
 - It ends probe-ci-status, the watch cycle and Copilot loop state with `GitHub rate limit exceeded` and the reset time (#4628)
 - On that limit, `rerun-failed-ci --check-state-mismatch` ends with the error `GitHub rate limit exceeded` and its reset time; before: `no_check_state_mismatch` (#4628)
