@@ -52,7 +52,7 @@ import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.m
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mjs";
 import { copilotBodyJudgePath, readReviewMarkerCommits, resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mjs";
-import { evaluateToolchainAuthority, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { evaluateToolchainAuthority, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
@@ -858,7 +858,7 @@ async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", 
     result = await runChild(
       gitCommand,
       ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--untracked-files=no"],
-      env,
+      gitEnvNoDirOverrides(env),
     );
   } catch {
     return [];

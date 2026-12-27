@@ -15,7 +15,7 @@ import {
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mjs";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
@@ -142,7 +142,7 @@ function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
   try {
     return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd,
-      env,
+      env: gitEnvNoDirOverrides(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim() || null;
@@ -156,11 +156,11 @@ function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
 // (2) the ref itself is absent (rev-parse exits 1). Both are probed
 // explicitly below; every other failure (missing git binary, an I/O error, a
 // malformed ref that exits non-1, an evaluator bug) is RETHROWN so the caller
-// fails closed instead of silently skipping. GIT_DIR/GIT_WORK_TREE are
+// fails closed instead of silently skipping. The git directory overrides are
 // stripped from the probe env, mirroring evaluateCommentDiscipline, so an
 // inherited override can never point the probe at the wrong repo.
 function isResolvableRef(ref, { cwd, env }) {
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   let isWorkTree;
   try {
     isWorkTree = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
@@ -448,7 +448,7 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     // never-closing stdin (e.g. an in-process test runner) would hang any child
     // that waits for stdin to end.
     const child = spawnRecorded(ghCommand, ghArgs, {
-      env,
+      env: gitEnvNoDirOverrides(env),
       stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let stdout = "";
@@ -687,10 +687,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
     const bareBase = baseForDiff.trim().replace(/^origin\//u, "");
     const diffCwd = runtime.cwd ?? process.cwd();
-    const diffEnv = { ...(runtime.env ?? process.env) };
-    delete diffEnv.GIT_DIR;
-    delete diffEnv.GIT_WORK_TREE;
-    delete diffEnv.GIT_COMMON_DIR;
+    const diffEnv = gitEnvNoDirOverrides(runtime.env ?? process.env);
     try {
       const branch = execFileSync("git", ["check-ref-format", "--branch", bareBase], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -858,7 +855,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     let cause = branch ? "" : "the head branch could not be derived";
     if (branch) {
       try {
-        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], runtime.env ?? process.env);
+        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], gitEnvNoDirOverrides(runtime.env ?? process.env));
         if (list.code !== 0) cause = "the open PR list could not be read";
         else {
           found = JSON.parse(list.stdout).filter((pr) => (!wantBase || pr.baseRefName === wantBase)

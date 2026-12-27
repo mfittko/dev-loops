@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
 import { parseCliTokens } from "../_cli-primitives.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { canonicalizeScope } from "./_gate-names.mjs";
 import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
@@ -182,6 +183,7 @@ function resolveHeadRound(cwd = process.cwd()) {
   try {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();

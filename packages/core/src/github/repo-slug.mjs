@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { gitEnvNoDirOverrides } from "../loop/git-env.mjs";
 
 export function isSafeRepoSegment(segment) {
   return typeof segment === "string"
@@ -117,8 +118,7 @@ export function detectRepoSlug(cwd) {
   try {
     const url = execFileSync("git", ["remote", "get-url", "origin"], {
       cwd,
-      // An ambient GIT_DIR/GIT_WORK_TREE would override cwd and inspect another checkout.
-      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined },
+      env: gitEnvNoDirOverrides(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();

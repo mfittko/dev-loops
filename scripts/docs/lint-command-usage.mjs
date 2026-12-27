@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
 // shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script
@@ -57,10 +58,8 @@ export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
 }
 
 function gitStatus(root) {
-  // An ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (set inside git hooks) would make git read another repository.
-  const env = { ...process.env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
-  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS, env });
+  // Ambient git variables (set inside git hooks) would make git read another repository.
+  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS, env: gitEnvNoDirOverrides() });
   if (result.status !== 0) throw new Error(`git status --porcelain failed in ${root}: ${result.error?.message ?? result.stderr.trim()}`);
   return result.stdout;
 }

@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { booleanFlagValue, requireTokenValue } from "../_cli-primitives.mjs";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -341,7 +342,9 @@ async function abortMerge({ cwd, env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
+export async function resolvePrConflicts(options, { env: callerEnv = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
+  // Every child of this merge acts on options.repoRoot, never on an inherited repository.
+  const env = gitEnvNoDirOverrides(callerEnv);
   // Root lockfile paths are root-relative, so every git and regenerate call runs at the toplevel.
   let cwd = options.repoRoot;
   try {

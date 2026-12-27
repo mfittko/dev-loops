@@ -14,6 +14,7 @@ import { isClaudeHarness } from "../loop/run-context.mjs";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mjs";
 import { trimmedOrNull } from "../loop/normalize.mjs";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mjs";
+import { gitEnvNoDirOverrides } from "../loop/git-env.mjs";
 
 // ============================================================================
 // Sub-schemas
@@ -3677,7 +3678,7 @@ export function resolveWorkflowConfig(config, key) {
 /** Missing refs are expected. A caller-imposed deadline stops the entire search. */
 function tryGit(args, { cwd, env, timeout }) {
   try {
-    return execFileSync("git", args, { cwd, env, timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(env), timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch (error) {
     if (timeout && error.code === "ETIMEDOUT") throw error;
     return null;

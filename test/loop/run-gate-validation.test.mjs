@@ -16,6 +16,7 @@ import {
   classifyPackageSuites,
 } from "../../scripts/loop/run-gate-validation.mjs";
 import { initGitFixture, runGitFixture, runNode } from "../_helpers.mjs";
+import { commandEnv } from "../../scripts/loop/_worktree-deps.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
@@ -752,7 +753,7 @@ test("buildValidationArtifact: stamps depState n-a when there is no package-lock
 async function runEnvEcho(readPrTitle, env) {
   const { repoRoot } = await makeFixtureRepo({ envecho: "bun scripts/envecho.mjs" });
   try {
-    await writeFile(path.join(repoRoot, "scripts", "envecho.mjs"), "console.log('TITLE=' + JSON.stringify(process.env.DEVLOOPS_PR_TITLE ?? null))");
+    await writeFile(path.join(repoRoot, "scripts", "envecho.mjs"), "console.log('TITLE=' + JSON.stringify(process.env.DEVLOOPS_PR_TITLE ?? null) + ' GIT_DIR=' + (process.env.GIT_DIR ?? 'unset'))");
     return await buildValidationArtifact(
       { repo: "o/r", pr: 1, gate: "draft_gate", headSha: "abc1234", suites: ["envecho"], tmpRoot: "tmp" },
       { repoRoot, readPrTitle, env },
@@ -774,6 +775,12 @@ test("buildValidationArtifact: a failed or empty PR title read leaves DEVLOOPS_P
     assert.equal(artifact.prTitle, null);
     assert.match(artifact.suites[0].outputTail, /TITLE=null/);
   }
+});
+
+test("buildValidationArtifact and commandEnv drop inherited git directory variables", async () => {
+  const artifact = await runEnvEcho(async () => null, { ...process.env, GIT_DIR: "/elsewhere/.git" });
+  assert.match(artifact.suites[0].outputTail, /GIT_DIR=unset/);
+  assert.deepEqual(commandEnv({ GIT_COMMON_DIR: "/elsewhere/.git", GIT_OBJECT_DIRECTORY: "/elsewhere/objects", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/elsewhere/alt", KEEP: "1" }), { KEEP: "1" });
 });
 
 test("defaultReadPrTitle: returns the title, and a never-settling read maps to null within the timeout", async () => {

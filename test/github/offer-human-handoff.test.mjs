@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mjs";
 
 import {
   parseOfferCliArgs,
@@ -118,4 +124,30 @@ test("main offer mode: a resolver error is a formatCliError envelope with exit 1
   const err = JSON.parse(errChunks.join(""));
   assert.equal(err.ok, false);
   assert.match(err.error, /resolver boom/);
+});
+
+test("offer mode reads recent committers from the named checkout despite an inherited GIT_DIR", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "handoff-git-env-"));
+  try {
+    const repo = (name) => {
+      const dir = path.join(root, name);
+      const git = (...args) => execFileSync("git", ["-C", dir, ...args], { env: gitEnvNoDirOverrides() });
+      execFileSync("git", ["init", "-q", dir], { env: gitEnvNoDirOverrides() });
+      writeFileSync(path.join(dir, "a.txt"), name);
+      git("add", "a.txt");
+      git("-c", `user.name=${name}`, "-c", `user.email=${name}@example.com`, "-c", "commit.gpgsign=false", "commit", "-qm", name, "--no-verify");
+      return dir;
+    };
+    const named = repo("named-author");
+    const other = repo("other-author");
+    writeFileSync(path.join(named, ".devloops"), "version: 1\napproval:\n  enabled: true\n  candidatesFrom: [recent-committers]\n");
+    const out = execFileSync(process.execPath, [
+      fileURLToPath(new URL("../../scripts/github/offer-human-handoff.mjs", import.meta.url)),
+      "--repo", "o/n", "--pr", "1", "--changed-files", "a.txt", "--pr-author", "someone",
+    ], { cwd: named, env: { ...gitEnvNoDirOverrides(), GIT_DIR: path.join(other, ".git") }, encoding: "utf8" });
+    assert.match(out, /named-author/);
+    assert.doesNotMatch(out, /other-author/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

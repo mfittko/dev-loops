@@ -27,7 +27,7 @@ function stubRunChild({ statusState, targetUrl = RUN_URL, rerunCalls }) {
       return { code: 0, stdout: `${JSON.stringify({ state: statusState, statuses })}\n`, stderr: "" };
     }
     if (args[0] === "run" && args[1] === "rerun") {
-      rerunCalls.push(args[2]);
+      rerunCalls.push(joined);
       return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`Unexpected gh invocation: ${joined}`);
@@ -51,7 +51,7 @@ test("reconcile: re-fires the stuck run when the verdict IS posted but the statu
   assert.equal(result.statusState, "failure");
   assert.equal(result.action, "refire");
   assert.equal(result.refired, true);
-  assert.deepEqual(rerunCalls, ["701"]);
+  assert.deepEqual(rerunCalls, ["run rerun 701 --repo mfittko/dev-loops"]);
 });
 
 test("reconcile: fail-closed — never re-fires when the verdict is genuinely missing (AC #3)", async () => {
@@ -142,7 +142,15 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
     throw new Error(`Unexpected invocation: ${command} ${args.join(" ")}`);
   };
 
-  const result = await reconcileGateEvidenceStatus({ repo: "mfittko/dev-loops", pr: 1934 }, { runChild });
+  const savedGitDir = process.env.GIT_DIR;
+  process.env.GIT_DIR = "/elsewhere/.git";
+  let result;
+  try {
+    result = await reconcileGateEvidenceStatus({ repo: "mfittko/dev-loops", pr: 1934 }, { runChild });
+  } finally {
+    if (savedGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = savedGitDir;
+  }
 
   // The base ref is refreshed before the detector derives a patch-id from it.
   assert.equal(fetchCalls.length, 1);
@@ -151,7 +159,7 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
   // The PR head is fetched too: the detector fails closed on a head commit that is not local.
   assert.equal(fetchArgs.at(-1), "refs/pull/1934/head");
   // runChild(command, args, env, stdinText, options): the timeout is the fifth argument.
-  assert.equal(env, undefined);
+  assert.ok(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].every((key) => env[key] === undefined), "the fetch drops the git directory overrides");
   assert.equal(stdinText, undefined);
   assert.deepEqual(options, { timeoutMs: 120_000 });
   assert.equal(result.evidenceState, "not_established");
