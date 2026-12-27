@@ -616,7 +616,7 @@ export const BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES = 200 * 1024;
 /**
  * Rendered in place of an individual linked issue's body when that issue's
  * body text is absent. Deliberately SOURCE-NEUTRAL, mirroring
- * PR_BODY_ABSENT_SENTINEL's rationale above. A resolved-but-empty body must
+ * PR_BODY_ABSENT_SENTINEL's rationale in _gate-context-reader.mts. A resolved-but-empty body must
  * read as a truthful, distinguishable statement rather than silently
  * collapsing the `## Linked issue` section (which would then read identically
  * to "the PR closes no issue" — the exact indistinguishability targets).

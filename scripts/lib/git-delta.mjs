@@ -445,7 +445,7 @@ export function reviewedWorktreeRoot(headSha, { repoRoot }) {
 }
 
 /**
- * Base-only merge (ADR 0197):`fromHead` is an ancestor of `head`, every commit in `fromHead..head` that is not already on `mainRef` is a merge,
+ * Base-only merge (ADR 0197): `fromHead` is an ancestor of `head`, every commit in `fromHead..head` that is not already on `mainRef` is a merge,
  * and the main-relative PR-own delta since `fromHead` is empty, so the PR-own patch is unchanged. Reuses
  * {@link captureMainRelativeChangedFilesSince}. The comparison base is the merged base point `merge-base(head, mainRef)`, never the moving
  * `mainRef` tip, so a later base advance cannot misclassify the merge; an unresolved `mainRef` is never base-only. A PR-own file at

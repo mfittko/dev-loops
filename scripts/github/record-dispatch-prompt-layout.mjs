@@ -26,7 +26,7 @@ export const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 /**
  * Validate that `prefixPath`'s BASENAME is a canonical
  * `<gate>-<headSha>.briefing-prefix.txt` record name for the given head SHA
- * (write-gate-context.mjs's `buildGateBriefingPrefixPath` naming). Pure and
+ * (_gate-artifact-paths.mjs's `buildGateBriefingPrefixPath` naming). Pure and
  * path-resolution-free by design: the caller's directory portion
  * of `prefixPath` is NEVER trusted as ground truth — only the gate name it
  * encodes is extracted, and the ACTUAL bytes are always re-discovered from the

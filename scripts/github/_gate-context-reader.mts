@@ -254,7 +254,7 @@ export async function readReviewedBodySha256(
 
 // prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
 // also normalizes the spacing around the box, which the tick tool collapses.
-export const checkboxNeutralSha256 = (body?: string | null): string => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) =>line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
+export const checkboxNeutralSha256 = (body?: string | null): string => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
 
 // The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
 // that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
@@ -270,7 +270,7 @@ export async function readReleasedBodyDigest(
   repoRoot: string,
 ): Promise<string[]> {
   const suffix = prBodyReadSuffix(digest);
-  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root: string) =>path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
+  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root: string) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
   let text;
   let lastError;
   for (const bodyPath of new Set(bodyPaths)) {
