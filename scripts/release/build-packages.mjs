@@ -10,7 +10,9 @@ const [outArg, repoArg] = process.argv.slice(2);
 if (!outArg) throw new Error("usage: build-packages.mjs <outDir> [repoDir]");
 const out = path.resolve(outArg);
 const repo = path.resolve(repoArg ?? path.join(import.meta.dirname, "../.."));
-const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, timeout: 60_000 }).split("\0");
+// Git hooks set these, and they override cwd.
+const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined };
+const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, timeout: 60_000 }).split("\0");
 
 const packages = [["dev-loops", ""], ["core", "packages/core/"]].map(([name, dir]) => {
   const from = path.join(repo, dir);
@@ -36,7 +38,7 @@ for (const { from, files, target } of packages) {
   const sources = files.filter((file) => file.endsWith(".mts"));
   if (sources.length > 0) {
     const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-    execFileSync(process.execPath, [tsc, "--noCheck", "--erasableSyntaxOnly", "--verbatimModuleSyntax",
+    execFileSync(process.execPath, [tsc, "--noCheck", "--verbatimModuleSyntax",
       "--rewriteRelativeImportExtensions", "--module", "nodenext", "--target", "es2023",
       "--rootDir", ".", "--outDir", target, ...sources], { cwd: from, stdio: "inherit", timeout: 300_000 });
   }

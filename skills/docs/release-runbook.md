@@ -243,7 +243,9 @@ NOT satisfy this gate.
 tracking issue (then the automated flow proceeds), or run the publish steps
 manually. A manual publish first runs `node scripts/release/build-packages.mjs
 <new-dir>` in the source checkout, then publishes `<new-dir>/core` and
-`<new-dir>/dev-loops`. Local pre-flight (optional but recommended before pushing the tag):
+`<new-dir>/dev-loops`. `<new-dir>` is an absolute path to a folder outside the
+checkout, because npm reads a relative path such as `out/core` as a GitHub
+repository. Local pre-flight (optional but recommended before pushing the tag):
 `bun scripts/release/verify-release-approval.mjs --version <X.Y.Z> --repo
 <owner/name>`.
 

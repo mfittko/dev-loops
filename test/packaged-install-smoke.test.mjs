@@ -27,8 +27,8 @@ const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mjs");
 // The loader release of the supported Pi release (Pi 1.11.0).
 const JITI_VERSION = "2.7.0";
 
-const trackedFiles = (cwd) => execFileSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
-const build = (out, repo) => execFileSync("node", [BUILD_SCRIPT, out, ...(repo ? [repo] : [])], { stdio: "pipe", timeout: 120_000 });
+const trackedFiles = (cwd) => execFileSync("git", ["ls-files", "-z"], { cwd, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+const build = (out, repo, env) => execFileSync("node", [BUILD_SCRIPT, out, ...(repo ? [repo] : [])], { env: { ...process.env, ...env }, stdio: "pipe", timeout: 120_000 });
 
 // The tracked files of a package's published folders, under the names they must have in the tarball.
 function expectedPackList(dir) {
@@ -79,6 +79,12 @@ test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree with
     assert.equal(read("moved/core/src/c.mjs"), "export const c = 1;\n");
     assert.equal(read("moved/dev-loops/scripts/list.mjs"), pattern);
     assert.throws(() => build(path.join(tmp, "moved"), repo), /EEXIST/, "an old output is not reused");
+
+    const other = path.join(tmp, "other");
+    mkdirSync(other);
+    runGitFixture(other, ["init", "--quiet"]);
+    build(path.join(tmp, "foreign"), repo, { GIT_DIR: path.join(other, ".git"), GIT_INDEX_FILE: path.join(other, ".git/index") });
+    assert.equal(read("foreign/dev-loops/scripts/list.mjs"), pattern, "inherited git variables do not change the file list");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
