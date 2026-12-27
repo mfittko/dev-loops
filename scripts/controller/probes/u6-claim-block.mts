@@ -276,6 +276,6 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
   }
 }
 for (const [title, entries] of lists) console.log(`${title}:\n  ${entries.join("\n  ")}`);
-console.log("accepted exceptions of released v1:\n  post-gate-verdict-fallback.mjs posts a gate verdict comment (draft_gate, pre_approval_gate)\n  resolve-dev-loop-startup.mjs --claim adds the assignee before it stops at the claim");
-console.log("writers of released v1 without a row: apply-thread-judge, verify-fixer-disposition, ui-review-submit, record-operator-decision, promote-plan, exit-spike, run-queue, run-post-merge-actions, resolve-active-board-item");
+console.log("accepted exceptions of released v1:\n  post-gate-verdict-fallback.mjs posts a gate verdict comment (draft_gate, pre_approval_gate)\n  resolve-dev-loop-startup.mjs --pr <n> --claim adds the assignee before it stops at the claim");
+console.log("writers of released v1 without a row: apply-thread-judge, verify-fixer-disposition, ui-review-submit, record-operator-decision, promote-plan, exit-spike, run-queue, run-post-merge-actions, resolve-active-board-item, resolve-dev-loop-startup --issue <n> --claim (takes no claim), debt-remediate, ui-review-report, ui-review-teardown, validate-coordinator-handback");
 report("U6", { released: version, git: must("git", ["--version"]).replace("git version ", "") }, claims);

@@ -56,10 +56,11 @@ export function stopGroup(pid: number): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
   }
+  groups.delete(pid);
 }
 
 // A detached group gets no terminal signal, so the probe passes its own end on. A group stays listed
-// because it can outlive its leader.
+// until `stopGroup` has killed it, because it can outlive its leader.
 const groups = new Set<number>();
 for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]] as const) {
   process.once(signal, () => {
