@@ -98,7 +98,7 @@ export async function runCli(argv = process.argv.slice(2), {
   countRounds = countCompletedRounds,
   runChild: run = runChild,
 } = {}) {
-  // Bounds each child. An injected runChild also keeps the read-only result out of the shared context snapshot.
+  // Bounds each child.
   const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   let opts;
   try {

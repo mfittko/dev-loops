@@ -1441,11 +1441,9 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
 /** A snapshot older than this is refetched; one gate round finishes well inside it. */
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
-// A caller with its own child runner stays off the shared tmp root unless it names its own `coordinationSnapshotRoot`.
 const coordinationSnapshotPath = (options, runtime) => {
-  const root = runtime.coordinationSnapshotRoot
-    ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
-  return root && path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
+  const root = runtime.coordinationSnapshotRoot ?? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd()));
+  return path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
 };
 
 const deletionStampPath = (file) => `${file}.deleted`;
@@ -1456,7 +1454,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
   if (runtime.readOnly) return;
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // A delete at or after the fetch time means the loaded data predates a draft flip or a verdict post: do not resurrect it.
     if (Number(await readFile(deletionStampPath(file), "utf8").catch(() => 0)) >= nowMs) return;
@@ -1470,7 +1467,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
 export async function deletePrGateCoordinationSnapshot(options, runtime = {}) {
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // Stamp first: a writer that checks the stamp after this point skips, and one that wrote earlier sees the stamp on its re-read.
     await writeFile(deletionStampPath(file), String(Date.now()));
@@ -1485,7 +1481,7 @@ export async function loadPrGateCoordinationContextReusingSnapshot(options, runt
   if (typeof expectedHeadSha === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(expectedHeadSha)) {
     try {
       // A seal mismatch (out-of-band edit) throws and falls to the fresh load.
-      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime) ?? ""));
+      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime)));
       if (snap.repo === options.repo && snap.pr === options.pr && (!matchLightweight || snap.lightweight === (options.lightweight === true))
         && typeof snap.headSha === "string" && snap.headSha.toLowerCase() === expectedHeadSha.toLowerCase()
         && Number.isFinite(snap.fetchedAtMs) && nowMs >= snap.fetchedAtMs && nowMs - snap.fetchedAtMs < PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS && snap.context) {

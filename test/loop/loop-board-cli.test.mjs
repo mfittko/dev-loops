@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { runCli } from "../../scripts/loop/loop-board.mjs";
 import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
@@ -53,6 +54,9 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
     assert.equal(runtime.readOnly, true);
     assert.equal(typeof runtime.checkBaseFreshness, "function");
     assert.equal(runtime.cwd, resolveRepoCoordinationRoot(dir));
+    // The board's own runner plus read-only: a load with this runtime persists no snapshot.
+    await writePrGateCoordinationSnapshot({ repo: "o/r", pr: 2 }, { ...runtime, coordinationSnapshotRoot: dir }, { currentHeadSha: "abc" });
+    await assert.rejects(access(path.join(dir, "gate-coordination")));
   });
 });
 

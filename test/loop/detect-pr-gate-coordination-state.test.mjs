@@ -99,7 +99,9 @@ function buildMockRuntime(rawEnv = {}, extra = {}) {
   // The early-surface and base-freshness checks read real git, so a test that wants a result passes its own.
   const evaluateEarlySurface = async () => ({ adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) });
   const checkBaseFreshness = async () => ({ ok: true, status: "base_current" });
-  return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, evaluateEarlySurface, checkBaseFreshness, ...extra };
+  // Without its own repoRoot a load would write its snapshot into this checkout's shared tmp root.
+  const snapshotRoot = extra.repoRoot ? {} : { coordinationSnapshotRoot: capFixtureRepoRoot };
+  return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, evaluateEarlySurface, checkBaseFreshness, ...snapshotRoot, ...extra };
 }
 
 // Run the real main() in-process when gh entries are stashed on the env. Falls back to a
@@ -5711,7 +5713,8 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
       let upsertError = null;
       const upserted = await upsertCheckpointVerdict(
         parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "10", "--gate", "draft_gate", "--head-sha", headSha, "--verdict", "clean", "--findings-summary", "no issues found", "--next-action", "mark ready for review", "--inline-reason", "ac1 fixture", "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}']),
-        { env: {}, repoRoot: tempDir, runChild: rt.runChild },
+        // Its own snapshot root: the poster loads GitHub itself and does not reuse the detector's snapshot above.
+        { env: {}, repoRoot: tempDir, runChild: rt.runChild, coordinationSnapshotRoot: path.join(tempDir, "upsert-snapshots") },
       ).then((result) => result.draftGateAlreadySatisfied === true, (error) => { upsertError = error; return false; });
       // A not-satisfied post fails for the gate reason: a draft PR is refused by the draft_gate post path, and a ready PR takes the draft transition (its first gh call, which the stub has no entry for).
       // Any other error (a config load failure, a changed call order) fails the test.
