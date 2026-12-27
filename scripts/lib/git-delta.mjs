@@ -393,9 +393,9 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
   // reviewedWorktreeRoot (below) is the non-throwing sibling used by the briefing evidence.
   // Fail-closed self-guard: the abbreviation prefix-match below (declared must be a
   // prefix of the full-length HEAD) FALSE-ACCEPTS an
-  // empty/too-short `headSha` (an empty string is a prefix of every HEAD). The sole
-  // caller (the context writer's main) pre-validates via normalizeHeadSha, but re-validate here so this
-  // exported boundary stays fail-closed for any future importer.
+  // empty/too-short `headSha` (an empty string is a prefix of every HEAD). The callers
+  // validate the SHA first, but re-validate here so this exported boundary stays
+  // fail-closed for any importer.
   const declared = String(headSha).trim().toLowerCase();
   if (!/^[0-9a-f]{7,64}$/.test(declared)) {
     throw new Error(

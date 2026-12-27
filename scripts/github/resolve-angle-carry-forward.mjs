@@ -39,7 +39,7 @@ import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesB
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
 export { runGitCommand } from "../lib/git-delta.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -53,7 +53,6 @@ import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
 import { buildCarryForwardPlanPath, mapGateToConfigKey } from "./_gate-artifact-paths.mjs";
-import { assertWorktreeAtHead, captureDiffFromBase } from "../lib/git-delta.mjs";
 import {
   readFullLabel,
   readSizeOutcome,

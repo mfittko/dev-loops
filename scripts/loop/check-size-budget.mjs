@@ -434,7 +434,7 @@ export function computeSizeBudget({
  * name-status + full diff (feed the shared classifier's ambiguity check) and
  * `--numstat -z` (feeds per-file LOC — see parseNumstatZ). Isolated from
  * ambient git config the same way captureDiffFromBase is (see
- * scripts/github/write-gate-context.mjs) so the byte-for-byte diff/LOC counts
+ * scripts/lib/git-delta.mjs) so the byte-for-byte diff/LOC counts
  * a run produces don't depend on the operator's local git config.
  */
 function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024 }) {
@@ -442,7 +442,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
   // workingTree diffs `base` against the working tree (committed plus uncommitted).
   const range = workingTree ? base : `${base}...${head}`;
   // Shared byte-identical flag set (see captureDiffFromBase in
-  // scripts/github/write-gate-context.mjs); this path keeps its own runGit stdio
+  // scripts/lib/git-delta.mjs); this path keeps its own runGit stdio
   // and three captured views below.
   const isolation = DIFF_ISOLATION_FLAGS;
   const runGit = (args) => execFileSync("git", [...isolation, ...args], {
