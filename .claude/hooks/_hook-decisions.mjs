@@ -39,7 +39,7 @@ export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, deci
  *   (exit 2 + plain-text stderr), used by `decideSubagentStopGuard`; `allow`/`deny` are the PreToolUse
  *   vocabulary used by `decideBashGate`/`decideWriteGuard`.
  * @property {string} [reason] - Human-readable reason (shown to the agent on deny/block).
- * @property {boolean} [advisory] - True on an `allow` that carries a reason for the actor to read (the read-only-role stop exemption).
+ * @property {boolean} [advisory] - True on an `allow` that carries a reason for the actor to read (the read-only-role stop exemption, or a continued stop with uncommitted changes).
  */
 
 const ALLOW = Object.freeze({ decision: "allow" });
@@ -646,7 +646,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     }
     return lines.join("\n");
   };
-  const dirty = [...cwdDirty, ...edited];
+  const dirty = [...edited, ...cwdDirty];
   const listed = listPaths(dirty);
   // Both sources block once per stop sequence: a second stop (`stop_hook_active`) is allowed with an
   // advisory, so foreign changes or a denied `git commit` leave an exit (`LOCAL-COMMIT-BEFORE-EXIT`).

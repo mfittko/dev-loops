@@ -369,7 +369,7 @@ export function createModel() {
       ["L3","implement","L3 test first",0,3,{a:"agent,code",src:"LOCAL-TEST-FIRST-COVERAGE; VALIDATE-TARGETED-FIRST",L:["back","Tests first, then code, then the narrowest targeted check. A failing check sends the work back."]}],
       ["L4","self-check","L4 one pass",0,4,{a:"agent",src:"LOCAL-DEV-SELF-CHECK-NO-FANOUT",L:["check","Exactly one self-review. It is not gate evidence."]}],
       ["L5","docs + retro","L5 fresh context",1,4,{a:"agent",src:"LOCAL-RETRO-FRESH-CONTEXT-DISPATCH, LOCAL-RETROSPECTIVE-REQUIRED",L:["nested","A fresh-context subagent writes the summary, the phase retro and the manifest."]}],
-      ["L6","exit gate","L6 clean worktree",1,3,{k:"gate",a:"code",src:"LOCAL-COMMIT-BEFORE-EXIT; hook-decisions.mjs decideSubagentStopGuard",L:["failclosed","A dirty worktree under tmp/worktrees/ blocks SubagentStop with exit 2."]}],
+      ["L6","exit gate","L6 clean worktree",1,3,{k:"gate",a:"code",src:"LOCAL-COMMIT-BEFORE-EXIT; hook-decisions.mjs decideSubagentStopGuard",L:["failclosed","A dirty worktree under tmp/worktrees/ blocks the first SubagentStop of a sequence with exit 2."]}],
       ["L7","pre-PR review","L7 max 2 rounds",1,2,{k:"gate",a:"agent",src:"PRE-PR-BEFORE-FIRST-PUSH, PRE-PR-BOUNDED-TWO-ROUNDS, PRE-PR-NOT-GATE-EVIDENCE",L:["retry","One fresh reviewer reads the change before the first push. At most 2 rounds; the gate stays the authority."]}],
       ["L8","finalize","L8 by spec source",1,1,{a:"agent",src:"LOCAL-PR-CREATE-CANONICAL, LOCAL-TRACKER-NO-DIRECT-MERGE",L:["allowed","A tracker-backed change goes to a draft PR. It may never merge locally."]}],
       ["ret_pr","draft PR","to create-pr",1,0,{k:"ret"}],
