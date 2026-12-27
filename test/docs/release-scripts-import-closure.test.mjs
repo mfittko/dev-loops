@@ -35,7 +35,7 @@ const RELEASE_ENTRIES = [
   "resolve-npm-dist-tag.mjs",
 ].map((f) => path.join(RELEASE_DIR, f));
 // verify-release-approval spawns this child by path before every gh call, so its static closure must stay node:-pure too.
-RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "core", "src", "github", "gh-throttle-slot.mjs"));
+RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "gh-wire", "src", "gh-throttle-slot.ts"));
 // gate-evidence.yml runs this script from the `trusted/` checkout, where nothing is installed.
 RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-declared-keys.mjs"));
 
