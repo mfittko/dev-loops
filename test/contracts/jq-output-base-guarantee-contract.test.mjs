@@ -110,7 +110,7 @@ const EXCLUDED = new Map([
   ],
   [
     "loop/run-queue.mjs",
-    "Dormant no-op queue adapter: its runQueue() driver is not on any live pickup path (the active path is `scripts/projects/resolve-active-board-item.mjs`, wired into `loop-continue`), and its pretty-printed JSON is a human-readable dump, not a --jq-consumed tool result. Wire to emitResult if it is ever reactivated.",
+    "No-op command: it prints one constant pretty-printed result, not a --jq-consumed tool result. The live pickup path is `scripts/projects/resolve-active-board-item.mjs`.",
   ],
   [
     "github/create-pr.mjs",

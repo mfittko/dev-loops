@@ -428,22 +428,8 @@ If subagents are used for planning, review, research, or implementation support:
 Create one summary file per subagent run under:
 - `tmp/phases/phase-x/subagents/`
 
-Each summary must include a machine-readable header block using bullet-key format so
-`conductor-monitor.mjs` can detect and parse local phase subagent state:
-
-```
-- agent name: <developer|quality|docs|review|refiner|fixer>
-- status: <queued|running|completed|failed|paused>
-- run id: <subagent-run-id>
-- task: <one-line task summary>
-- cwd: <working directory>
-```
-
-Only `agent name` and `status` are required for conductor-monitor detection; the
-other fields improve resume-plan quality. The header block must start at the
-beginning of a line (no leading whitespace before the bullet).
-
-Below the header, include human-readable context:
+Each summary includes:
+- agent name, status, run id, task, and working directory
 - main findings or output
 - whether its advice was accepted, partially accepted, or rejected
 

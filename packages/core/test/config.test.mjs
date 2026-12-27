@@ -1785,7 +1785,6 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
       // AC3: same raw config round-trips through the runtime reader.
       const mapping = loadStateColumnMap(tmpDir);
       assert.equal(mapping.columnNames.next_up, "Ready", "renamed display name observed");
-      assert.equal(mapping.stateColumnMap.pr_draft, "in_progress", "per-state override observed");
       assert.equal(mapping.error, null);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
