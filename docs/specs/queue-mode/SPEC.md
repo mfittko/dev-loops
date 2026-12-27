@@ -97,84 +97,6 @@ When `--parallel` is set:
 | CI failure (non-fixable) | Pause entry, continue remaining entries |
 | Timeout (review wait expired) | Re-dispatch entry once; pause on second timeout |
 
-## 4. Implementation phases
-
-### Phase 1: Queue state + CLI (infrastructure)
-
-- [ ] `dev-loops queue parse` — parse queue arguments, validate issue/PR numbers
-- [ ] `.pi/dev-loop-queue.json` read/write module (`packages/core/src/loop/queue-state.mjs`)
-- [ ] `dev-loop queue` subcommand registered in CLI (`cli/index.mjs`)
-- [ ] Queue state machine: entry lifecycle transitions
-- [ ] Tests: queue state CRUD, CLI arg parsing
-
-### Phase 2: Sequential queue driver
-
-- [ ] `dev-loops loop run-queue` — thin driver that iterates entries, calls startup resolver per entry
-- [ ] Per-entry routing through existing `dev-loop` strategies
-- [ ] Dependency resolution (`dependsOn` check before starting entry)
-- [ ] State persistence after each entry transition
-- [ ] Tests: sequential execution mock, dependency blocking
-
-### Phase 3: Autonomous merge + retrospectives
-
-- [ ] Pre-authorized merge: when queue started with merge authorization, merge on all-gates-pass
-- [ ] Per-merge retrospective checkpoint write (`checkpoint-contract.mjs --state complete --repo <owner/name> --pr <n> --merge-commit <full oid> --retro-context fresh --record-source <tool-call-record-path>` — identity flags and fresh-context provenance are mandatory for `complete`)
-- [ ] Merge gate evidence check (`detect-checkpoint-evidence.mjs`) before each merge
-- [ ] Tests: merge flow, retrospective write
-
-### Phase 4: Self-healing
-
-- [ ] Failure classification: acceptance-report parse failure, round cap, blocked, CI failure, timeout
-- [ ] Re-dispatch logic for recoverable failures
-- [ ] Pause-entry logic for blocked entries (continue remaining)
-- [ ] Tests: each failure mode, injection
-
-### Phase 5: Parallel execution
-
-- [ ] File-overlap detection (`git diff --stat` against each queued issue's target files)
-- [ ] Overlap matrix computation
-- [ ] Parallel dispatch with concurrency cap
-- [ ] Serialization within overlap groups and dependency chains
-- [ ] Tests: overlap detection, parallel dispatch orchestration
-
-### Phase 6: Integration + hardening
-
-- [ ] End-to-end queue run with real issues
-- [ ] Queue state recovery on interrupted runs
-- [ ] Edge cases: empty queue, invalid issue numbers, PR numbers, mixed issue+PR entries
-- [ ] `npm run verify` green
-
-## 5. Acceptance criteria (refined)
-
-- [ ] `dev-loops queue run` subcommand exists and runs the entries of the queue file, issues and PRs
-- [ ] Queue processes items sequentially in declared order
-- [ ] Queue merges autonomously when operator pre-authorized merge and all gates pass
-- [ ] Queue writes retrospective checkpoint after every merge
-- [ ] `--parallel` flag enables opt-in parallel execution with file-overlap detection
-- [ ] `dependsOn` in the queue file enforces dependency ordering
-- [ ] Queue state persists to `.pi/dev-loop-queue.json` and is updated after every state transition
-- [ ] Queue self-heals: re-dispatches on parse failures, continues on round-cap, pauses on human blocks
-- [ ] `npm run verify` green
-- [ ] No unattended subagents — queue re-dispatches on timeout/blocker
-
-## 6. Verification strategy
-
-| Layer | What |
-|---|---|
-| Unit tests | Queue state CRUD, CLI arg parsing, failure classification, overlap detection |
-| Integration tests | Sequential driver with mocked issue/PR lifecycle, dependency resolution |
-| Contract tests | Queue state schema compliance, retrospective checkpoint contract |
-| Smoke test | `dev-loops queue run` over a queue file of real issues with merge authorization |
-
-## 7. Risks
-
-| Risk | Mitigation |
-|---|---|
-| Queue state corruption | Atomic writes, backup before each mutation |
-| Parallel dispatch conflicts | File-overlap detection + serialization groups |
-| Unattended subagents after timeout | Queue re-dispatch on each cycle; run ID tracking |
-| Merge without proper gate evidence | Mechanical `detect-checkpoint-evidence.mjs` before every merge |
-
 ## 8. Config
 
 ```yaml
@@ -183,17 +105,3 @@ queue:
   maxParallel: 3           # concurrency cap for --parallel
   reDispatchMaxRetries: 1  # max re-dispatches for recoverable failures
 ```
-
-## 9. File manifest
-
-| File | Purpose |
-|---|---|
-| `cli/index.mjs` | Register `dev-loop queue` subcommand |
-| `packages/core/src/loop/queue-state.mjs` | Queue state read/write/transition machine |
-| `packages/core/src/loop/queue-driver.mjs` | Sequential queue driver |
-| `packages/core/src/loop/queue-parallel.mjs` | Parallel execution + overlap detection |
-| `scripts/loop/run-queue.mjs` | Thin CLI wrapper for queue driver |
-| `.pi/dev-loop-queue.json` | Durable queue state (created at runtime) |
-| `packages/core/test/queue-state.test.mjs` | Queue state tests |
-| `packages/core/test/queue-driver.test.mjs` | Queue driver tests |
-| `test/loop/queue-mode.test.mjs` | Integration tests |

@@ -27,13 +27,6 @@ import { classifyRenderedArtifactPath } from "./ui-e2e-scoping.mjs";
 // or an absent outcome blocks.
 export const DESIGNER_REVIEW_SATISFIED_OUTCOME = "ui_review_satisfied";
 
-// The loop's existing outcome enum, re-used verbatim (no new schema).
-export const DESIGNER_REVIEW_OUTCOMES = Object.freeze([
-  DESIGNER_REVIEW_SATISFIED_OUTCOME,
-  "continue_ui_fix_loop",
-  "blocked_needs_human_decision",
-]);
-
 /**
  * Normalize a designer/vision recorded-evidence value into an artifact-id →
  * outcome map, tolerating both the array and keyed-object shapes.

@@ -3,6 +3,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import {
   STEERING_KIND,
   STEERING_RESULT,
@@ -325,12 +326,14 @@ function buildReadbackPath({ repo, pr, runId, stateFilePath }) {
   const statusStateFileFlag = stateFilePath ? ` --state-file ${quoteCliValue(stateFilePath)}` : "";
   const quotedRepo = repo ? quoteCliValue(repo) : null;
   const quotedPr = pr !== undefined && pr !== null ? quoteCliValue(pr) : null;
+  // Absolute script paths, so the printed commands run from any folder of an installed package.
+  const script = (name) => `node ${quoteCliValue(fileURLToPath(new URL(name, import.meta.url)))}`;
   const inspection = quotedRepo && quotedPr
-    ? `node scripts/loop/inspect-run.mjs --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
+    ? `${script("./inspect-run.mjs")} --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
     : null;
   const steeringStatus = quotedRepo && quotedPr
-    ? `node scripts/loop/steer-loop.mjs status --repo ${quotedRepo} --pr ${quotedPr}${statusStateFileFlag}`
-    : `node scripts/loop/steer-loop.mjs status --run-id ${quoteCliValue(runId)}${statusStateFileFlag}`;
+    ? `${script("./steer-loop.mjs")} status --repo ${quotedRepo} --pr ${quotedPr}${statusStateFileFlag}`
+    : `${script("./steer-loop.mjs")} status --run-id ${quoteCliValue(runId)}${statusStateFileFlag}`;
   return {
     inspection,
     steeringStatus,
