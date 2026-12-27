@@ -124,11 +124,11 @@ const runNode = async (args = [], options = {}) => {
   }
   if (opts.help) return fallback();
 
-  const runtime = buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot });
   let out = "";
   let err = "";
   const stdout = { write: (chunk) => { out += String(chunk); return true; } };
   const stderr = { write: (chunk) => { err += String(chunk); return true; } };
+  const runtime = buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot, stderr });
   try {
     const result = await detectPrGateCoordinationState(opts, runtime);
     const code = emitResult(result, { jq: opts.jq, silent: opts.silent, stdout, stderr });
@@ -1459,11 +1459,9 @@ test("detect-pr-gate-coordination-state routes a post-cap clean head to pre_appr
 // guidance. Copilot WAS formally requested in this fixture's timeline (a
 // prior round actually ran) so the separate #613 formal-request guard does
 // not also fire, isolating the #1387 routing behavior under test.
-test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossible rerequest) when significant post-convergence changes land after cap convergence (#1387)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-round-cap-significant-"));
-
-  try {
-    const env = await writeGhStub(tempDir, [
+const POST_CAP_COMPARE_PATH = "repos/owner/repo/compare/555555555555555555555555555555555555555a...def56789abcdef";
+function postCapGhEntries(compare, latestReview = {}) {
+  return [
       {
         assertArgs: ["pr", "view", "266", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
         stdout: jsonLine({
@@ -1478,7 +1476,7 @@ test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossi
             { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "2222222222222222222222222222222222222222" }, submittedAt: "2026-05-31T20:05:00Z" },
             { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "3333333333333333333333333333333333333333" }, submittedAt: "2026-05-31T20:10:00Z" },
             { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "4444444444444444444444444444444444444444" }, submittedAt: "2026-05-31T20:15:00Z" },
-            { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "5555555555555555555555555555555555555555" }, submittedAt: "2026-05-31T20:20:00Z" },
+            { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "555555555555555555555555555555555555555a" }, submittedAt: "2026-05-31T20:20:00Z", ...latestReview },
           ],
         }),
       },
@@ -1497,14 +1495,31 @@ test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossi
         ]]),
       },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/266/reviews?per_page=100"], stdout: '[]\n' },
-      { assertArgs: ["api", "repos/owner/repo/compare/5555555555555555555555555555555555555555...def56789abcdef"], stdout: jsonLine({ files: [{ filename: "scripts/loop/resolve-active-board-item.mjs", changes: 670 }] }) },
+      { assertArgs: ["api", POST_CAP_COMPARE_PATH], ...compare },
       {
         // Copilot WAS formally requested (a prior round actually ran) — the
         // durable #613 signal must not also gate this scenario.
         assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'],
         stdout: "copilot-pull-request-reviewer[bot]\n",
       },
-    ]);
+  ];
+}
+
+test("detect-pr-gate-coordination-state treats a failed compare call at the round cap as an open change and names the next command", async () => {
+  // An unconverged latest review, so the compare call runs and can reopen the cycle.
+  const env = await writeGhStub(null, postCapGhEntries({ exitCode: 1, stderr: "gh: HTTP 502\n" }, { body: "### 🟡 Changes recommended\n\nfix the off-by-one." }));
+
+  const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, `Unusable compare answer; the change is treated as open. Check \`gh api ${POST_CAP_COMPARE_PATH}\` and re-run the command.\n`);
+  assert.equal(JSON.parse(result.stdout).nextAction, "rerequest_copilot_review");
+});
+
+test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossible rerequest) when significant post-convergence changes land after cap convergence (#1387)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-round-cap-significant-"));
+
+  try {
+    const env = await writeGhStub(tempDir, postCapGhEntries({ stdout: jsonLine({ files: [{ filename: "scripts/loop/resolve-active-board-item.mjs", changes: 670 }] }) }));
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
     assert.equal(result.code, 0);

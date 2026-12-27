@@ -79,16 +79,30 @@ test("returns false when there is no submitted Copilot review to compare against
   assert.equal(await runGuarded({ reviews: [] }), false);
 });
 
-// --- fail-closed guards around the gh compare call ---
+// --- the answer of the gh compare call ---
 
-test("returns false when the gh compare command exits non-zero (fail closed)", async () => {
-  // Payload WOULD be significant if parsed — only the exit-code guard keeps it false.
-  assert.equal(await runWithCompare({ exitCode: 1, stdout: JSON.stringify({ files: [{ filename: "a.mjs", changes: 670 }] }) }), false);
-});
+const DOCS_ONLY = JSON.stringify({ files: [{ filename: "docs/guide.md", changes: 500 }] });
 
-test("returns false when the gh compare stdout is unparseable", async () => {
-  assert.equal(await runWithCompare({ stdout: "not json{" }), false);
-});
+for (const [name, answer] of [
+  // Doc-only payload: only the exit code can make this answer open.
+  ["a non-zero exit", { code: 1, stdout: DOCS_ONLY }],
+  ["text that is not JSON", { code: 0, stdout: "not json{" }],
+  ["JSON without a files array", { code: 0, stdout: JSON.stringify({ status: "ahead" }) }],
+  ["JSON null", { code: 0, stdout: "null" }],
+  ["files that is not an array", { code: 0, stdout: JSON.stringify({ files: {} }) }],
+]) {
+  test(`an unusable compare answer (${name}) is an open change; a repeated call with a usable answer is normal`, async () => {
+    const answers = [answer, { code: 0, stdout: DOCS_ONLY }];
+    const runChild = async () => ({ stderr: "", ...answers.shift() });
+    let written = "";
+    const stderr = { write: (text) => { written += text; } };
+    assert.equal(await detectPostConvergenceSignificantChange(baseInput(), { runChild, stderr }), true);
+    assert.equal(written, "Unusable compare answer; the change is treated as open. Check `gh api repos/owner/repo/compare/oldsha...newsha` and re-run the command.\n");
+    written = "";
+    assert.equal(await detectPostConvergenceSignificantChange(baseInput(), { runChild, stderr }), false);
+    assert.equal(written, "");
+  });
+}
 
 test("returns false when the compare returns an empty files list", async () => {
   assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [] }) }), false);

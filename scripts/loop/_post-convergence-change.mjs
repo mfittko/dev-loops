@@ -3,7 +3,8 @@
 // detect-pr-gate-coordination-state.mjs and copilot-pr-handoff.mjs consume this
 // so they agree on the round-cap escape hatch: at the cap, a significant
 // post-convergence change reopens a Copilot cycle (rerequest) instead of the
-// clean fallback; a doc/comment-only change stays at the clean fallback.
+// clean fallback; a doc/comment-only change stays at the clean fallback. A
+// compare answer that cannot be used counts as an open change.
 //
 // It lives in scripts/loop/ (not packages/core) because significance is derived
 // from a `gh api .../compare` diff — gh I/O that does not belong in core.
@@ -140,7 +141,7 @@ export function isCommentOnlyFileChange(file) {
 
 export async function detectPostConvergenceSignificantChange(
   { repo, pr, currentHeadSha, reviews, changedFiles, roundCapReached, regularCopilotRounds, rules },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, stderr = process.stderr } = {},
 ) {
   if (!roundCapReached || !regularCopilotRounds) {
     return false;
@@ -149,29 +150,31 @@ export async function detectPostConvergenceSignificantChange(
     return false;
   }
   if (!currentHeadSha) {
-    // No usable current head → the compare call would be doomed; fail closed
-    // without issuing a wasted gh API request.
+    // No usable current head → nothing to compare, so no gh API request.
     return false;
   }
   const lastReviewedHeadSha = getLatestSubmittedCopilotReviewHeadSha(reviews);
   if (!lastReviewedHeadSha || lastReviewedHeadSha === currentHeadSha) {
     return false;
   }
+  const comparePath = `repos/${repo}/compare/${lastReviewedHeadSha}...${currentHeadSha}`;
   const compareResult = await runChild(
     ghCommand,
-    ["api", `repos/${repo}/compare/${lastReviewedHeadSha}...${currentHeadSha}`],
+    ["api", comparePath],
     env,
   );
-  if (compareResult.code !== 0) {
-    return false;
+  let rawFiles;
+  if (compareResult.code === 0) {
+    try {
+      rawFiles = parseJsonText(compareResult.stdout, { label: "gh compare" })?.files;
+    } catch {
+      // Not JSON: unusable, handled below.
+    }
   }
-  let payload;
-  try {
-    payload = parseJsonText(compareResult.stdout, { label: "gh compare" });
-  } catch {
-    return false;
+  if (!Array.isArray(rawFiles)) {
+    stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command.\n`);
+    return true;
   }
-  const rawFiles = Array.isArray(payload?.files) ? payload.files : [];
   if (rawFiles.length === 0) {
     return false;
   }
