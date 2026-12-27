@@ -256,6 +256,9 @@ for (const [name, answer] of [
   ["a 200 object without data and errors", { body: { message: "login required" } }],
   ["a 200 empty object", { body: {} }],
   ["a 200 object with errors that are no list", { body: { errors: "denied" } }],
+  ["a 200 object with null data and no errors", { body: { data: null } }],
+  ["a 200 object with an empty error list", { body: { errors: [] } }],
+  ["a 200 object with data and errors that are no list", { body: { data: { reply: { id: 1 } }, errors: "denied" } }],
   ["a GraphQL error without a type", { body: { errors: [{ message: "Something went wrong while executing your query." }] } }],
   ["a GraphQL error below the mutation field", { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] } }],
 ]) {
@@ -341,8 +344,9 @@ for (const [result, body] of [
   ["rejected", { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply"], message: "gone" }] }],
   ["unknown", { data: { reply: null }, errors: [{ type: "INTERNAL", path: ["reply"], message: "m" }] }],
   ["unknown", { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] }],
+  ["rejected", { data: null, errors: [{ type: "NOT_FOUND", path: ["reply"], message: "gone" }] }],
 ]) {
-  test(`a GraphQL ${body.errors[0].type} at path ${body.errors[0].path ?? "none"} returns ${result}`, async () => {
+  test(`a GraphQL ${body.errors[0].type} at path ${body.errors[0].path ?? "none"}${body.data === null ? " with null data" : ""} returns ${result}`, async () => {
     const { baseUrl } = await serve(() => ({ body }));
     const octokit = await client({ baseUrl });
     assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, result);

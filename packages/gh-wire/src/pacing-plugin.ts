@@ -72,9 +72,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
     record(response);
     // A status 200 page of a proxy is no answer of GitHub. Status 500 lets the retry plugin repeat a
     // read and leaves a write `unknown`; `request` alone keeps the token out of the error.
+    // A GraphQL answer has an error list with an entry, or no `errors` and a `data` object.
     const { data, headers } = response;
     const unusable = sent.url.endsWith("/graphql")
-      ? typeof data !== "object" || data === null || !("data" in data || errorsOf(data))
+      ? (data?.errors == null ? typeof data?.data !== "object" || data.data === null : !errorsOf(data)?.length)
       : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== "");
     if (unusable) throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
     return response;
