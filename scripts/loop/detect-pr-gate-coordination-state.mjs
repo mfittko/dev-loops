@@ -188,6 +188,7 @@ Output (stdout, JSON):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

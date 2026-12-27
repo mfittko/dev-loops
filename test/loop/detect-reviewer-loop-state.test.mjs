@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
+import { evaluateConductorRouting } from "@dev-loops/core/loop/conductor-routing";
+import { interpretReviewerLoopState } from "@dev-loops/core/loop/reviewer-loop-state";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-reviewer-loop-state.mjs");
@@ -196,6 +198,7 @@ test("detect-reviewer-loop-state auto-detect keeps fresh pending review ahead of
             id: 200,
             state: "COMMENTED",
             user: { login: "pi-reviewer" },
+            body: "Please rename this.",
             commit_id: "oldsha",
             html_url: "https://github.test/review/200",
           },
@@ -282,7 +285,7 @@ test("detect-reviewer-loop-state counts only canonical submitted-review states",
           // The non-canonical state gets the higher id: without the whitelist
           // filter it would win pickLatestById, so this test fails if the
           // filter is dropped.
-          { id: 300, state: "COMMENTED", user: { login: "pi-reviewer" }, commit_id: "abc123" },
+          { id: 300, state: "COMMENTED", user: { login: "pi-reviewer" }, commit_id: "abc123", body: "Looks fine." },
           { id: 301, state: "NOT_A_REVIEW_STATE", user: { login: "pi-reviewer" }, commit_id: "abc123" },
         ]) + "\n",
       },
@@ -389,5 +392,87 @@ test("detect-reviewer-loop-state auto-detect reads every review page and exclude
     assert.equal(output.snapshot.submittedReviewCommitSha, "abc123");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+async function detectWith({ requested = [], reviews = [] }) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reviewer-non-human-"));
+  try {
+    const { env } = await writeGhStub(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: JSON.stringify({ users: requested.map((login) => ({ login })), teams: [] }) + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify(reviews) + "\n" },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+const COPILOT_REVIEW = { id: 501, state: "COMMENTED", user: { login: "copilot-pull-request-reviewer[bot]" }, commit_id: "abc123", body: "Copilot reviewed 2 files." };
+const GATE_VERDICT = { id: 502, state: "COMMENTED", user: { login: "loop-account" }, commit_id: "abc123", body: "### Gate review: `draft_gate`\n\nVerdict: clean" };
+const EMPTY_REVIEW = { id: 503, state: "COMMENTED", user: { login: "loop-account" }, commit_id: "abc123", body: "" };
+const NON_HUMAN_REVIEWS = [COPILOT_REVIEW, GATE_VERDICT, EMPTY_REVIEW];
+
+for (const [name, reviews] of [
+  ["a Copilot review", [COPILOT_REVIEW]],
+  ["a gate verdict", [GATE_VERDICT]],
+  ["an empty COMMENTED review", [EMPTY_REVIEW]],
+  ["a COMMENTED review without a body field", [{ ...EMPTY_REVIEW, body: undefined }]],
+  ["all three kinds", NON_HUMAN_REVIEWS],
+]) {
+  test(`detect-reviewer-loop-state does not count ${name} as a submitted review`, async () => {
+    const output = await detectWith({ reviews });
+    assert.equal(output.snapshot.submittedReviewPresent, false);
+    assert.equal(output.state, "waiting_for_review_request");
+  });
+}
+
+test("detect-reviewer-loop-state keeps a human approval ahead of newer non-human reviews", async () => {
+  const approval = { id: 400, state: "APPROVED", user: { login: "human" }, commit_id: "human-sha", body: "" };
+  const output = await detectWith({ reviews: [approval, ...NON_HUMAN_REVIEWS] });
+  assert.equal(output.snapshot.submittedReviewState, "APPROVED");
+  assert.equal(output.snapshot.submittedReviewCommitSha, "human-sha");
+});
+
+test("detect-reviewer-loop-state counts a human COMMENTED review with a text", async () => {
+  const comment = { id: 400, state: "COMMENTED", user: { login: "human" }, commit_id: "abc123", body: "Please rename this." };
+  const output = await detectWith({ reviews: [comment, ...NON_HUMAN_REVIEWS] });
+  assert.equal(output.snapshot.submittedReviewPresent, true);
+  assert.equal(output.state, "submitted_review");
+});
+
+test("detect-reviewer-loop-state does not treat a requested Copilot review as review_requested", async () => {
+  const output = await detectWith({ requested: ["Copilot"] });
+  assert.equal(output.snapshot.reviewRequested, false);
+  assert.equal(output.state, "waiting_for_review_request");
+});
+
+test("detect-reviewer-loop-state reports review_requested for two requested human reviewers", async () => {
+  const output = await detectWith({ requested: ["human", "other-human"] });
+  assert.equal(output.snapshot.reviewRequested, true);
+});
+
+test("detect-reviewer-loop-state counts an empty COMMENTED review of the one requested human reviewer", async () => {
+  const output = await detectWith({ requested: ["loop-account"], reviews: [EMPTY_REVIEW] });
+  assert.equal(output.snapshot.submittedReviewPresent, true);
+});
+
+test("detect-reviewer-loop-state keeps a PR with only non-human reviews on the Copilot loop", async () => {
+  const { snapshot } = await detectWith({ reviews: NON_HUMAN_REVIEWS });
+  const reviewerState = interpretReviewerLoopState(snapshot).state;
+  for (const copilotState of [
+    "pr_ready_no_feedback",
+    "ready_to_rerequest_review",
+    "low_signal_converged",
+    "round_cap_clean_fallback",
+    "round_cap_reached",
+    "internal_tooling_direct_gate",
+    "copilot_unavailable",
+  ]) {
+    const routing = evaluateConductorRouting({ target: { repo: "owner/repo", pr: 17 }, copilotState, reviewerState });
+    assert.equal(routing.routingOutcome, "handoff_to_copilot_loop", copilotState);
   }
 });

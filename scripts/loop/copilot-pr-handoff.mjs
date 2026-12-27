@@ -126,6 +126,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   gh/runtime failures:
     { "ok": false, "error": "..." }
+  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -726,8 +727,8 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
   // notes. Proceeding to pre_approval_gate on a real in-flight review would skip
   // it, and detect-pr-gate-coordination-state gates pre-approval here. The reopen escape
   // hatch below can only recover the wait verdict via a SECOND, fail-silent gh
-  // fetch (fetchReopenCycleFacts) whose failure/compare-miss silently drops back
-  // to "proceed", diverging from detect (which reused already-validated facts).
+  // fetch (fetchReopenCycleFacts) whose failure silently drops back to
+  // "proceed", diverging from detect (which reused already-validated facts).
   // Fail closed instead: while the in-flight evidence stands, wait for it to
   // resolve rather than stop. If it never lands, a --watch-status refresh
   // (which skips this branch) re-resolves to the clean fallback, so this never
