@@ -489,7 +489,6 @@
     "test/loop/inline-interpreter-classify.test.mjs": 23,
     "test/loop/fixer-admission.test.mjs": 15,
     "test/loop/gate-prior-heads.test.mjs": 14,
-    "test/loop/handoff-contract.test.mjs": 2,
     "test/loop/gh-mock-self-check.test.mjs": 1,
     "test/loop/pr-worktree-binding.test.mjs": 50496,
     "test/loop/resolve-dev-loop-startup.test.mjs": 44266,
