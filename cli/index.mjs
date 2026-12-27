@@ -262,7 +262,7 @@ const QUEUE_ROUTES = {
 const { run: _queueRunRoute, ...PROJECT_ROUTES } = QUEUE_ROUTES;
 
 const QUEUE_DESCRIPTIONS = {
-  run: "Run queue driver",
+  run: "No effect: prints a no-op result",
   list: "List queue board items",
   add: "Add issue/PR to queue board",
   move: "Move queue item between Status columns",

@@ -491,7 +491,7 @@ alone is never sufficient for these PRs.
   key, an approve-merge comment counts only with its harness record (`MERGE-ASK-APPROVAL`),
   so the operator answers the approval question instead.
   `resolveHumanReviewDecision` (same module, `reviewDecision === "APPROVED"`) is only a
-  back-compat fallback for the queue-driver caller; the production `merge-pr.mjs` wiring
+  fallback that has no production caller; the production `merge-pr.mjs` wiring
   (`evaluateMergePreconditions`) always uses the shared resolver.
 - **Fail-closed**: absent or unreadable size-budget evidence (a `pre_approval_gate`
   verdict without the `**Size-budget outcome/T1 slice**` fields — see
