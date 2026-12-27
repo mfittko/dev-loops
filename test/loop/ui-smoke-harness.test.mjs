@@ -368,11 +368,13 @@ test('captureNamedUiState states the headline of a throwing snapshot call withou
     const artifact = await captureIn(tempDir, {
       page: {
         async screenshot() {},
-        locator: () => ({ async ariaSnapshot() { throw new Error('Timeout 5000ms exceeded.\nCall log:\n  - waiting'); } }),
+        locator: () => ({ async ariaSnapshot() { throw new Error('Timeout 5000ms exceeded.\nCall log:\n  - waiting\n  - locator resolved to <button>sudo delete</button>'); } }),
       },
       stateName: 'Throwing accessibility API',
     });
-    assert.deepEqual(JSON.parse(await readFile(artifact.snapshotPath, 'utf8')), { skipped: true, reason: 'snapshot: Timeout 5000ms exceeded.' });
+    const written = JSON.parse(await readFile(artifact.snapshotPath, 'utf8'));
+    assert.doesNotMatch(written.reason, /sudo|<button>/);
+    assert.deepEqual(written, { skipped: true, reason: 'snapshot: Timeout 5000ms exceeded.' });
   });
 });
 

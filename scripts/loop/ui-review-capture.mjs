@@ -309,7 +309,9 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     const tree = await page.locator('body').ariaSnapshot({ boxes: true, timeout: 5000 });
     snapshot = tree.split('\n').filter(Boolean);
   } catch (error) {
-    snapshot = { skipped: true, reason: toStopReason(`snapshot: ${error?.message ?? error}`) };
+    // First line only: the call log can quote markup of the page under review.
+    const [headline] = String(error?.message ?? error).split('\n');
+    snapshot = { skipped: true, reason: toStopReason(`snapshot: ${headline}`) };
   }
   await writeFile(paths.snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
 
