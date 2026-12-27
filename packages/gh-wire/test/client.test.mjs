@@ -458,6 +458,10 @@ test("a read that timed out or failed slowly is not repeated", async () => {
     sent = 0;
     assert.equal((await (await client({ fetch: limited, sleep: async () => {} })).request(PULL, pull)).data, "diff --git");
     assert.equal(sent, 2);
+    // Over real HTTP: the server counts the requests of one slow failed read.
+    const { requests, baseUrl } = await serve(() => { skew += 11_000; return { status: 502 }; });
+    await assert.rejects((await client({ baseUrl })).request(PULL, pull), { status: 502 });
+    assert.equal(requests.length, 1);
   } finally {
     Date.now = now;
   }
