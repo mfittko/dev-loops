@@ -101,6 +101,8 @@ function makeCopy(root, work, index) {
 function cleanEnv() {
   const env = scrubGitEnv(process.env);
   for (const name of [...ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER]) delete env[name];
+  // A changed module can reach the real `gh`; an invalid token beats a stored login, so no live request authenticates.
+  env.GH_TOKEN = "invalid-case-value-token";
   return env;
 }
 

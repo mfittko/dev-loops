@@ -102,6 +102,18 @@ test("a stopped run leaves the checkout unchanged and removes its temporary copy
   assert.deepEqual(await readdir(temp), []);
 }, 60_000);
 
+test("a test run sees a set GH_TOKEN that differs from the caller's", async () => {
+  await writeFile(path.join(fixture, "token.mjs"), "export const unused = 0;\n");
+  await writeFile(path.join(fixture, "token.test.mjs"), `import assert from "node:assert/strict";
+import { test } from "node:test";
+
+test("token replaced", () => { assert.ok(process.env.GH_TOKEN); assert.notEqual(process.env.GH_TOKEN, "caller-marker"); });
+`);
+  const result = spawnSync(process.execPath, [TOOL, "token.test.mjs", "token.mjs"], { cwd: fixture, env: { ...process.env, TMPDIR: temp, GH_TOKEN: "caller-marker" }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /Ignored, fail without a change/);
+});
+
 test("refuses a module outside the checkout and a bad option", () => {
   const outside = run("mod.test.mjs", "../temp");
   assert.equal(outside.status, 1);
