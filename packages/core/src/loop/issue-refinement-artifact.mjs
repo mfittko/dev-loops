@@ -621,9 +621,10 @@ function selectSliceRows(rows, slice) {
     if (slice.keyword === "Refs") throw sliceRefusal(`the PR names slice "${slice.sliceId}" but the issue matrix has no Slice column`);
     return rows;
   }
-  const own = rows.filter((r) => r.slice === slice.sliceId);
+  const names = (r) => (r.slice ?? "").split(",").some((id) => id.trim() === slice.sliceId);
+  const own = rows.filter(names);
   if (own.length === 0) throw sliceRefusal(`no Slice cell of the issue matrix names slice "${slice.sliceId}"`);
-  return slice.keyword === "Closes" ? rows.filter((r) => r.slice === slice.sliceId || r.slice === "") : own;
+  return slice.keyword === "Closes" ? rows.filter((r) => names(r) || r.slice === "") : own;
 }
 
 const checklistSection = (heading, items, ticked = new Set()) =>

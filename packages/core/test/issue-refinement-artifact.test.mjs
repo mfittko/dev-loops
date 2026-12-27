@@ -423,6 +423,22 @@ test("derivePrChecklistsFromIssueMatrix selects the rows of the PR's slice", () 
   assert.equal(derivePrChecklistsFromIssueMatrix({ body: "## Problem\n\nX\n" + MATRIX, slice: { keyword: "Closes", sliceId: "pack" } }).acChecklist.length, 2, "no Slice column renders every row");
 });
 
+test("derivePrChecklistsFromIssueMatrix reads a Slice cell as a comma-separated list of slice ids", () => {
+  const body = [
+    "## AC / DoD matrix", "",
+    "| Slice | Acceptance criterion | Completion evidence |",
+    "|---|---|---|",
+    "| del , judge | the shared row | a shared test proves it |",
+    "| del-router | the router row | a router test proves it |",
+    "|  | the whole-issue row | the diff shows it |",
+    "",
+  ].join("\n");
+  const acOf = (keyword, sliceId) => derivePrChecklistsFromIssueMatrix({ body, slice: { keyword, sliceId } }).acChecklist;
+  assert.deepEqual(acOf("Refs", "del"), ["the shared row"]);
+  assert.deepEqual(acOf("Refs", "judge"), ["the shared row"]);
+  assert.deepEqual(acOf("Closes", "del-router"), ["the router row", "the whole-issue row"]);
+});
+
 test("derivePrChecklistsFromIssueMatrix refuses a Refs slice PR the matrix cannot place", () => {
   const refused = (body, slice) => assert.throws(() => derivePrChecklistsFromIssueMatrix({ body, slice }), (err) => err.code === "SLICE_UNRESOLVED");
   refused("## Problem\n\nX\n" + MATRIX, { keyword: "Refs", sliceId: "pack" });
