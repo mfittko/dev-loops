@@ -25,7 +25,9 @@ export async function reportHeadDeclaredKeys(headRoot) {
   try {
     const root = path.resolve(headRoot);
     // The HEAD's own schema decides what it declares; no export added by this fix is required.
-    const { loadDevLoopConfig } = await import(pathToFileURL(path.join(root, "packages/core/src/config/config.mjs")).href);
+    const mjs = path.join(root, "packages/core/src/config/config.mjs");
+    const mts = mjs.replace(/\.mjs$/, ".mts");
+    const { loadDevLoopConfig } = await import(pathToFileURL(!existsSync(mjs) && existsSync(mts) ? mts : mjs).href);
     const { errors = [] } = await loadDevLoopConfig({ repoRoot: root });
     if (errors.some((e) => e.layer === "devloops" || e.layer === "merged")) return [];
     const file = ["", ".yaml", ".yml", ".json"].map((ext) => path.join(root, `.devloops${ext}`)).find((p) => existsSync(p));
