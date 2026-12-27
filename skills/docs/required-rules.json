@@ -1108,7 +1108,7 @@
     {
       "id": "REFINE-STATE-RECOVERY-ROWS",
       "enforcement": "agent",
-      "enforcementNote": "Spec-lint flags the keyword-detectable omissions as state_recovery_rows_missing; reading intent beyond those keywords is refiner and grill judgment, and the contract test pins the prose."
+      "enforcementNote": "Spec-lint flags the keyword-detectable omissions as state_recovery_rows_missing; reading intent beyond those keywords is refiner and grill judgment, and the contract test checks the rule owner, its citations and the `recovery` and `--auto` tokens."
     },
     {
       "id": "REFINER-DOD-PROPOSED-SUBSECTION"

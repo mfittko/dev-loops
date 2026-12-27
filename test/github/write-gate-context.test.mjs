@@ -1567,7 +1567,7 @@ test("CLI fails closed to the untriered set when the labels read errors", async 
 });
 
 // GATE-EXEC-PROPORTIONALITY (checkFloors wiring): a docs-classified diff
-// under a shipped risk-path floor entry (docs/decisions/**) matches the same
+// under a shipped risk-path floor entry (the decision-record entry) matches the same
 // "docs-only" tier makeDocsOnlyDiffRepo's sibling above exercises. The
 // CLI's --base-derived floor check forces full_fanout dispatch but leaves the
 // mandatory-complete tier angle set intact.
