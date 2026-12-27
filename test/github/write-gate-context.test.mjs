@@ -417,7 +417,7 @@ test("each gate artifact path builder returns the deterministic keyed path", () 
 });
 
 // Number() would coerce "1e3" or "0x10" to another pr-<N> segment than the CLI parser accepts.
-test("the gate artifact path builders refuse an unsafe repo, pr, gate or headSha segment", () => {
+test("the context, briefing-volatile and dispatch-plan path builders refuse an unsafe repo, pr, gate or headSha segment", () => {
   for (const build of [buildGateContextPath, buildGateBriefingVolatilePath, buildGateRequestPlanPath]) {
     for (const [args, message] of [
       [{ repo: "no-slash" }, /owner\/name/],

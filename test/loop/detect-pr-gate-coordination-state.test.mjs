@@ -201,8 +201,8 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
   ]) {
     const { fieldLists, runChild } = stubPrViewGh(responses);
     const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls });
-    assert.deepEqual(fieldLists, expectedFields);
-    assert.deepEqual(result, expected);
+    assert.deepEqual(fieldLists, expectedFields, JSON.stringify(responses));
+    assert.deepEqual(result, expected, JSON.stringify(responses));
   }
 });
 
