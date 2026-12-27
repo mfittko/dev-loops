@@ -51,7 +51,7 @@ function normalizeClaimGeneration(claim) {
  * non-string member would normalize to the all-null generation and surface as a
  * lost-race `active_run_exists` for input the caller never sent.
  */
-function isClaimGeneration(value) {
+export function isClaimGeneration(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return false;
@@ -285,7 +285,7 @@ export function normalizeRunnerCoordinationState(raw, { repo, pr } = {}) {
   };
 }
 // Foreign-owner refusals name whether the owner is live and the agent-runnable remedy.
-function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs } = {}) {
+export function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs } = {}) {
   const { stale, staleReason } = describeRunnerLiveness(state, {
     now: Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now(),
     maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }),
