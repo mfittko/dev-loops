@@ -1143,9 +1143,7 @@ test("main(): a no-config-table angle set dispatches ONE shared reviewer per aut
 // #1971 (cap raised 2 -> 4 by #2366, 4 -> 5 by #2414) — caller-boundary coverage for the
 // Claude-harness concurrency clamp: this CLI is the second (of two)
 // resolveFanoutEffectiveConcurrency call sites, and reads process.env
-// directly rather than through an injectable seam, so a caller-level test
-// here has to pin the env at the OS-process boundary (spawnSync's own `env`
-// option) rather than via a function argument.
+// directly, so a caller-level test sets process.env for the call.
 test("emits maxConcurrent 5 (configured default, unchanged by the cap) under a Claude-harness env (#2366)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
@@ -4037,7 +4035,12 @@ test("fan-in accepts the resumed units and the retried unit of a --pending --ret
     // The records-floor needs one reviewer sentinel that records the briefing prefix hash.
     const prefixHash = createHash("sha256").update(await readFile(contextPath.replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
     await writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-srp-${HEAD_SHA}.json`), JSON.stringify({ scope: "draft-gate-srp", prefixHash }), "utf8");
-    const payload = await consolidateGateFanin(parseConsolidateFaninCliArgs(["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot]));
+    let payload;
+    const fanin = await runInProcess(async () => {
+      payload = await consolidateGateFanin(parseConsolidateFaninCliArgs(["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot]));
+      return 0;
+    }, { cwd: repoRoot });
+    assert.equal(fanin.status, 0, fanin.stderr);
     assert.equal(payload.ok, true);
     assert.equal(payload.overallVerdict, "clean");
   });

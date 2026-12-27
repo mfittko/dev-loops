@@ -31,15 +31,15 @@ import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-dispos
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, initGitFixture, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { formatCliError } from "../../scripts/_core-helpers.mjs";
 
-// Cases spawn the emitter CLI repeatedly, which can outlast the 5 s default under CI load.
+// Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
-const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
 const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
@@ -66,7 +66,7 @@ const verdictReviews = (postedHead, gates) => gates.map((gate, id) => ({
 }));
 // A fetchVerdictMarkers seam fed by the real marker parser.
 const verdictPostedAt = (postedHead, gates = ["draft_gate", "pre_approval_gate"]) => async ({ headSha }) => summarizeGateReviewCommentMarkers(verdictReviews(postedHead, gates), { headSha });
-// A gh stub for the spawned CLI: PR view, an empty comment stream and a review stream carrying the posted verdicts.
+// A gh stub for the emitter CLI: PR view, an empty comment stream and a review stream carrying the posted verdicts.
 const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head })}';;\nesac\n`;
 
 const AGENT = "agent-a";
@@ -89,11 +89,15 @@ const fixerCli = async (argv, { cwd, env = runIdFreeEnv() }) => {
     for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
   };
-  useEnv(env);
+  const previousCwd = process.cwd();
   // The CLI wrapper maps a throw to exit 2.
-  try { return await runMain(fixerMain, argv, { cwd }); }
-  catch (error) { return { status: 2, stdout: "", stderr: error.message }; }
-  finally { useEnv(previous); }
+  try {
+    process.chdir(cwd);
+    useEnv(env);
+    return await runMain(fixerMain, argv, { cwd });
+  }
+  catch (error) { return { status: 2, stdout: "", stderr: `${formatCliError(error)}\n` }; }
+  finally { useEnv(previous); process.chdir(previousCwd); }
 };
 // The same pull script `main` without the Bash-gate grant, for cases that need a pulled
 // receipt or a pull outcome but do not prove the grant. The result has the shape of `pull`.
@@ -756,7 +760,7 @@ test("a mixed act list assigns explicit PR-body items to the coordinator and lea
     await mkdir(bin, { recursive: true });
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
-    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
     const run = async (actList) => JSON.parse((await fixerCli(["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", actList, "--gate", "draft_gate"], { cwd: wt, env })).stdout);
     const out = await run(files.actList);
     assert.equal(out.ok, true, JSON.stringify(out));
@@ -1054,8 +1058,12 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
 });
 
 test("F1: free-form brief, payload override and summary-file substitution exit 2", async () => {
+  ensureOriginHead(REPO_ROOT); // the raw spawn below skips runNode, and the trust-config load runs before option parsing
   for (const flag of ["--brief", "--payload", "--summary-file"]) {
-    const result = await fixerCli(["--repo", REPO, "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "t.json", flag, "x"], { cwd: REPO_ROOT });
+    const argv = ["--repo", REPO, "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "t.json", flag, "x"];
+    const result = flag === "--brief"
+      ? spawnSync("node", [EMITTER, ...argv], { encoding: "utf8", env: runIdFreeEnv(), cwd: REPO_ROOT }) // the one spawned refusal
+      : await fixerCli(argv, { cwd: REPO_ROOT });
     assert.equal(result.status, 2, `${flag}: ${result.stdout}${result.stderr}`);
     assert.match(result.stderr, /Unknown option/);
   }
@@ -1309,8 +1317,10 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     // Hermetic: a launched session's DEVLOOPS_AGENT_OVERRIDES must not flip the consumer-checkout agent type.
-    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    const cli = (harness, extra = []) => fixerCli(["--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", ...extra], { cwd: wt, env });
+    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+    const argv = (harness, extra = []) => ["--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", ...extra];
+    const cli = (harness, extra) => fixerCli(argv(harness, extra), { cwd: wt, env });
+    const spawnedCli = (harness) => spawnSync("node", [EMITTER, ...argv(harness)], { cwd: wt, encoding: "utf8", env }); // the one spawned success
     const unsupportedRoot = path.join(root, "tmp", "unsupported");
     const unsupported = await cli("unknown", ["--tmp-root", unsupportedRoot]);
     assert.equal(refusal(unsupported), "unsupported_adapter");
@@ -1321,7 +1331,7 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     const partial = { workOrder: { target: { pr: PR }, headSha: head } };
     assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: partial }), (err) => err.refusal === "unsupported_adapter");
     for (const [harness, textKey] of [["claude", "prompt"], ["pi", "task"], ["codex", "message"]]) {
-      const initial = JSON.parse((await cli(harness)).stdout);
+      const initial = JSON.parse((harness === "claude" ? spawnedCli(harness) : await cli(harness)).stdout);
       assert.equal(initial.ok, true, `${harness}: ${JSON.stringify(initial)}`);
       const plan = JSON.parse(await readFile(initial.planPath, "utf8"));
       const resumed = buildFixerDispatchPayload({ harness, plan, cwd: wt, model: harness === "claude" ? "opus" : null });
@@ -1393,7 +1403,7 @@ test("F3: the short pull line binds the grant, pulls the same bytes and writes t
     const unit = await emit();
     const line = `dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}`;
     assert.equal(bash(wt, line), "allow");
-    const result = spawnSync("node", [PULL, unit.executionIdentity], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }); // the one spawned success
+    const result = await runMain(pullMain, [unit.executionIdentity], { cwd: wt });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"));
     const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef, unit.executionIdentity), "utf8"));
@@ -1417,7 +1427,7 @@ test("F3: the short pull line binds the grant, pulls the same bytes and writes t
 test("F3: an unknown execution, a changed payload and a malformed payload refuse by name", async () => {
   await withFixture(async ({ wt, emit }) => {
     const unit = await emit();
-    const unknown = spawnSync("node", [PULL, "f1-ffffffff"], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }); // the one spawned refusal
+    const unknown = await runMain(pullMain, ["f1-ffffffff"], { cwd: wt });
     assert.equal(refusal(unknown), "dispatch_reference_mismatch");
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: ["src"] } } }));

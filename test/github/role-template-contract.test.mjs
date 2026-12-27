@@ -28,6 +28,7 @@ import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
+import { formatCliError } from "../../scripts/_core-helpers.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
@@ -36,10 +37,13 @@ const spawnRun = (script, args, cwd) => {
   ensureTrustConfigCheckout(cwd, script);
   return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
 };
-// The exported entry of each command; a script outside this map (another toolchain) still spawns.
+// The exported entry of each command. The entry block of a `main` script writes a throw and exits 2.
+const exitTwoOnThrow = (main) => async (argv) => {
+  try { return await main(argv); } catch (error) { process.stderr.write(`${formatCliError(error)}\n`); return 2; }
+};
 const ENTRIES = new Map(Object.entries({
-  "github/pull-work-order": (argv) => pullMain(argv),
-  "github/emit-fanout-dispatch": (argv) => emitFanout(argv),
+  "github/pull-work-order": exitTwoOnThrow(pullMain),
+  "github/emit-fanout-dispatch": exitTwoOnThrow(emitFanout),
   "loop/emit-coordinator-work-order": (argv) => emitCoordinator(argv),
   "loop/emit-gate-coordinator-work-order": (argv) => emitGateCoordinator(argv),
   "loop/emit-worker-work-order": (argv) => emitWorker(argv),
@@ -48,7 +52,7 @@ const ENTRIES = new Map(Object.entries({
 // The spawned result shape without a child process, for a case that reads only the exit code, output and files.
 const run = async (script, args, cwd) => {
   const entry = ENTRIES.get(script);
-  if (!entry) return spawnRun(script, args, cwd);
+  assert.ok(entry, script); // a case that needs a process calls spawnRun itself
   ensureTrustConfigCheckout(cwd, script);
   const previousCwd = process.cwd();
   const { write: stdoutWrite } = process.stdout;
@@ -59,8 +63,8 @@ const run = async (script, args, cwd) => {
     process.stdout.write = (chunk) => ((stdout += chunk), true);
     process.stderr.write = (chunk) => ((stderr += chunk), true);
     let status;
-    // The CLI wrappers map a throw to exit 2.
-    try { status = await entry(args); } catch (error) { stderr += `${error.message}\n`; status = 2; }
+    // A `runCli` entry block has no catch, so node exits 1 on a throw.
+    try { status = await entry(args); } catch (error) { stderr += `${error.stack}\n`; status = 1; }
     return { status, stdout, stderr };
   } finally {
     process.stdout.write = stdoutWrite;
