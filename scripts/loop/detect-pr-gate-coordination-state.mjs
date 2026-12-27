@@ -1886,12 +1886,10 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     ? { ...context, interpretation: reopenedInterpretation, disposition: summarizeLoopInterpretation(reopenedInterpretation) }
     : context;
   // ADR-TRIPWIRE-EARLY-SURFACE: draft PRs only; a payload without baseRefName yields unknown.
-  // An injected runChild (hermetic runtime) must never reach real git: it defaults to unknown.
-  const unknownEarlySurface = async () => ({ adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) });
   const prBaseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   const earlySurface = context.prData?.isDraft !== true ? null : prBaseRefName.length === 0
     ? { adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) }
-    : await (runtime.evaluateEarlySurface ?? (runtime.runChild ? unknownEarlySurface : evaluateEarlySurface))({
+    : await (runtime.evaluateEarlySurface ?? evaluateEarlySurface)({
         baseRefName: prBaseRefName,
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
@@ -1920,8 +1918,8 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
     return [];
   }) : [];
-  const baseRefresher = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-  const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
+  const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
+  const refreshBase = (base, head) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
@@ -2025,8 +2023,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   // GATE-EXEC-BASE-REFRESH: a stale head must integrate the base before run_pre_approval_gate or await_final_human_approval only (ADR 0326). A fetch failure or unresolved head keeps the action (write-gate-context still refuses a pre_approval_gate dispatch, and a draft_gate dispatch on those two errors).
   // ADR 0299: the same check guards the routes a clean verdict posted with the stale-base line would otherwise reach.
   if ([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL].includes(result.nextAction)) {
-    const checkFreshness = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-    if (checkFreshness && prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
+    if (prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
       const freshness = await checkFreshness({ base: prBaseRefName, head: context.currentHeadSha, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true })
         .catch(() => ({ ok: false, error: "base_fetch_failed" }));
       result.baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base: prBaseRefName };

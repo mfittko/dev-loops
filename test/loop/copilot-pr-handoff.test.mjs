@@ -10,7 +10,6 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain,
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
@@ -81,16 +80,25 @@ const runNode = async (args = [], options = {}) => {
   }
 };
 
-// In-process gh stub: stash entries on the returned env under GH_MOCK_ENTRIES so
-// runNode replays them via makeGhMock. No PATH gh-stub files are written — the
-// CLI logic runs in-process and every gh call is answered from `entries`.
 // The internal-only detection read and the PR comment check of a review request.
 const NO_CHANGED_FILES = { assertArgs: ["--json", "files"], stdout: "" };
 const NO_PR_COMMENTS = { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" };
 
+// In-process gh stub: stash entries on the returned env under GH_MOCK_ENTRIES so
+// runNode replays them via makeGhMock. No PATH gh-stub files are written — the
+// CLI logic runs in-process and every gh call is answered from `entries`.
 function ghMockEnv(entries) {
   return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: entries };
 }
+
+test("runCli writes a --jq or --fields preflight refusal to the caller's stderr", async () => {
+  for (const flags of [["--jq", ".["], ["--fields", ","]]) {
+    let err = "";
+    const code = await runCli(["--repo", "owner/repo", "--pr", "17", ...flags], { stderr: { write: (chunk) => { err += chunk; return true; } } });
+    assert.equal(code, 2);
+    assert.match(err, new RegExp(`"ok":false.*${flags[0]}`));
+  }
+});
 
 const EMPTY_THREADS = JSON.stringify({
   data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },

@@ -122,7 +122,7 @@ export async function runCli(argv = process.argv.slice(2), {
     runChild: boundedRunChild,
     // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
     readOnly: true,
-    // The detector drops these two checks for an injected runChild unless they are passed.
+    // The base check runs without a fetch: a board read runs no git fetch.
     checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
     evaluateEarlySurface,
     releaseAsyncRunnerOwnershipImpl: async () => ({}),

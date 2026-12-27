@@ -1179,11 +1179,6 @@ test("renderGateReviewCommentBody shows no evidence-only label on a rejected fin
   assert.doesNotMatch(body, /no file change/);
 });
 
-// #2163: real-subprocess guard for main()'s `fields: options.fields` passthrough
-// (upsert-checkpoint-verdict.mjs:3186). writeGhStubHelper + the runNode fallback
-// spawn the ACTUAL CLI (no GH_MOCK_ENTRIES stashed, so the in-process branch above
-// is not exercised), so a regression dropping that passthrough would fail this
-// test even though it stays invisible to the in-process harness.
 test("upsert-checkpoint-verdict --fields returns the named top-level scalars as one tab-separated line (real CLI)", async () => {
   await withTempDir(async (tempDir) => {
     const { env } = await writeGhStubHelper(tempDir, [
@@ -7357,7 +7352,7 @@ test("upsert-checkpoint-verdict records executionMode and warns on inline, stays
       "--execution-mode", "inline_single_agent", "--inline-reason", "manual single-agent run",
     ], { env });
     assert.equal(inline.code, 0, inline.stderr);
-    assert.match(inline.stderr, /WARNING: gate ran inline_single_agent/);
+    assert.equal(inline.stderr, "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop). Reason: manual single-agent run\n");
     const inlineOut = JSON.parse(inline.stdout);
     assert.equal(inlineOut.executionMode, "inline_single_agent");
     assert.equal(inlineOut.inlineReason, "manual single-agent run");
@@ -7389,8 +7384,7 @@ test("upsert-checkpoint-verdict records executionMode and warns on inline, stays
       "--execution-mode", "fanout_fanin",
     ], { env: env2 });
     assert.equal(fanout.code, 0, fanout.stderr);
-    assert.doesNotMatch(fanout.stderr, /inline_single_agent/);
-    assert.match(fanout.stderr, /--findings-json without --findings-ledger files zero inline comments/);
+    assert.equal(fanout.stderr, "WARNING: --findings-json without --findings-ledger files zero inline comments — the --findings-ledger (consolidate-fanin --ledger-out → write-gate-findings-log) is the only inline-comment source. Pass --findings-ledger to file inline findings.\n");
     assert.equal(JSON.parse(fanout.stdout).executionMode, "fanout_fanin");
   }, { prefix: "dev-loops-upsert-execmode-" });
 });

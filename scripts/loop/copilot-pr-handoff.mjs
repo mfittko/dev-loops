@@ -675,7 +675,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
   let internalOnlySkipCopilot = false;
   // Config opt-out: maxCopilotRounds: 0 disables the external Copilot review
   // gate for the repo (local-harness-only review). Treat it like an internal-only PR
-  // — skip the request, not just the wait — regardless of stub/sequence mode. This
+  // — skip the request, not just the wait. This
   // mirrors the gate-coordination side, which routes maxCopilotRounds: 0 to internal_only.
   if (refinementConfig?.maxCopilotRounds === 0 &&
       options.watchStatus === undefined &&
@@ -1030,7 +1030,7 @@ export async function runCli(
       stdout.write(`${USAGE}\n`);
       return;
     }
-    const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+    const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
     if (outputError !== undefined) return outputError;
     const result = await runHandoff(options, runtime);
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

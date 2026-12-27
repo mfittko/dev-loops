@@ -208,7 +208,7 @@ async function runRequestTool(fixture, { root = capRoot, markerDir = checkpointD
 async function runDetector(fixture, options = {}) {
   const { runtime } = runtimeFor([], options);
   const { runChild, unmatched } = strictRunChild(detectorEntries(fixture, options));
-  const result = await detectPrGateCoordinationState({ repo: REPO, pr: PR, lightweight: options.lightweight === true }, { ...runtime, runChild });
+  const result = await detectPrGateCoordinationState({ repo: REPO, pr: PR, lightweight: options.lightweight === true }, { ...runtime, runChild, checkBaseFreshness: async () => ({ ok: true, status: "base_current" }) });
   assert.deepEqual(unmatched, [], "detector made an undeclared gh call");
   return result;
 }
