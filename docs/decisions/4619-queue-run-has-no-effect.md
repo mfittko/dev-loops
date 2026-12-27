@@ -1,0 +1,21 @@
+# 4619. Delete the dormant queue driver; `queue run` has no effect
+
+## Status
+
+Accepted, 2026-12-27 ([issue 4619](https://github.com/mfittko/dev-loops/issues/4619)).
+
+Supersedes [ADR 0040](./0040-queue-driver-dormant-nextup-live.md).
+
+## Context
+
+ADR 0040 kept the autonomous queue driver unwired. No caller passed an orchestrator, so `queue run` always ended without an effect, while the driver code and its tests still had to be read, tested and typed. On 2026-12-27 the operator answered "Smaller queue run (Recommended)": `queue run` and the tracker layer lose the parts that nobody calls, and the commands stay.
+
+## Decision
+
+1. The queue driver, the local queue state, the board membership reconcile and the queue Next Up resolver are deleted, with their package exports.
+2. `queue run` stays. It checks its options and prints a constant no-op result (`reason: "no-orchestrator"`). It exits 0, or 1 for a wrong option. It reads no board and writes no file.
+3. The GitHub Projects `Next Up` column stays the live, fail-closed pickup source, resolved by `scripts/projects/resolve-active-board-item.mjs`. Backlog is never pulled automatically.
+
+## Consequences
+
+`.pi/dev-loop-queue.json` has no reader. The queue-mode SPEC is a historical record. An autonomous queue driver is a new feature and needs a new record.

@@ -95,7 +95,7 @@ export function resolveSizeBudgetHumanApprovalRequired({
   if (!requiresEscalatedReview) return false; // pass, T1 untouched — no size-imposed requirement
 
   // ponytail: reviewDecision === "APPROVED" is kept only as the back-compat
-  // path for the queue-driver.mjs caller (no comment context) and the
+  // path for a caller without comment context and the
   // pure-function unit tests; production wiring feeds humanApprovalSatisfied.
   const approvalPresent = humanApprovalSatisfied === true || reviewDecision === "APPROVED";
   if (!approvalPresent) return true; // absent / CHANGES_REQUESTED / Copilot-only / unknown

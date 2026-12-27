@@ -54,8 +54,7 @@ export const DEFAULT_STATE_LOGICAL_MAP = Object.freeze({
   // This reconciles with the outer `implementation` lifecycle mapping.
   pr_draft: LOGICAL_COLUMN.IN_PROGRESS,
   implementation: LOGICAL_COLUMN.IN_PROGRESS,
-  // Tolerated alias for `implementation` (conceptual name);
-  // the queue driver passes the real `implementation` lifecycle state.
+  // Tolerated alias for the `implementation` lifecycle state (conceptual name).
   local_implementation_active: LOGICAL_COLUMN.IN_PROGRESS,
   draft_gate: LOGICAL_COLUMN.IN_PROGRESS,
   pr_ready_no_feedback: LOGICAL_COLUMN.IN_PROGRESS,

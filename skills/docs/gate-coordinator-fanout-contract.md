@@ -287,17 +287,15 @@ rate-limit, 5xx) MUST be retried on the SAME dispatch unit with exponential back
 (30s/60s/120s) rather than abandoned or re-planned, so the run continues instead of the whole
 drive dying and needing an orchestrator resume — safe because a reviewer's findings artifact is
 an idempotent single-write at a deterministic path (`GATE-EXEC-COLLECTABLE-DISPATCH`), so
-retrying the same unit can never double-write or corrupt fan-in. The pure helper `planDispatchRetry(attempt, errorClass)`
-(`@dev-loops/core/loop/gate-fanin`) returns the same 30s/60s/120s decision for a 429 or any 5xx,
-and the conductor MUST consult it rather than reinvent the schedule. Only after ~3 failed
-attempts on a unit (`planDispatchRetry`'s `reduceConcurrency: true`) does the conductor reduce
+retrying the same unit can never double-write or corrupt fan-in. The repeats of a unit wait
+30s, then 60s, then 120s, and each later repeat waits 120s. Only after three failed
+attempts on a unit does the conductor reduce
 concurrency (halve the active batch via `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch)
 — the round MUST NOT be aborted on a transient failure. A hard 4xx (e.g.
-`402 Insufficient Balance`) is never transient (`planDispatchRetry` returns
-`{ retry: false, escalate: true }`): the conductor MUST escalate to the supervisor/operator
+`402 Insufficient Balance`) is never transient: the conductor MUST escalate to the supervisor/operator
 immediately. A capacity error is a hard 4xx: the harness or provider reports exhausted credits,
 balance, quota or usage limit, with or without a status code. The status code may be 429; such
-an error is not passed to `planDispatchRetry` as a 429. This holds for the judge dispatch
+an error is not retried as a 429. This holds for the judge dispatch
 as well as for reviewer units. On a hard 4xx or a capacity error the gate coordinator MUST
 dispatch nothing more, join the units already running, then stop with the typed observation
 `dispatch_escalated`, which names the role (`review` or `judge`), the gate, the head and the
