@@ -49,14 +49,16 @@ const marks = ["main", "background", "subagent"].map((name) => {
   );
   return { name, shell, group, child: child ?? 0, ran: proven && (shell ?? 0) > 0 };
 });
+// The system can reuse the pid of an ended child, so the recorded group must match too.
+const alive = (live: Map<number, number>, { child, group }: (typeof marks)[number]) => child > 0 && live.get(child) === group;
 const atExit = processes();
-const running = marks.filter(({ child }) => atExit.has(child));
+const running = marks.filter((mark) => alive(atExit, mark));
 stopGroup(result.pid);
 await new Promise((resolve) => setTimeout(resolve, 500));
 const after = processes();
-const left = [...after].filter(([, group]) => group === result.pid).length + marks.filter(({ child }) => after.has(child)).length;
+const left = [...after].filter(([, group]) => group === result.pid).length + marks.filter((mark) => alive(after, mark)).length;
 // A child that left the group survives the group stop.
-for (const { child } of marks) if (after.has(child)) process.kill(child, "SIGKILL");
+for (const mark of marks) if (alive(after, mark)) process.kill(mark.child, "SIGKILL");
 
 report("U1", { claude: must(bin, ["--version"]) }, [
   ["claude exits 0 in time", result.unavailable ? null : result.exit === 0 && !result.timedOut, `exit ${result.exit}`],

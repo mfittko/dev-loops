@@ -6,17 +6,14 @@
 // Expected model turns (haiku): blocking, main thread 2 and subagent 3; background, main thread 3 and
 // subagent 3. Each run is capped at --max-turns 4. The output gives the harness's own cost estimate.
 // Run (needs a logged-in Claude Code; about 25 minutes):
-//   node scripts/controller/probes/u2-long-subagent.mts --claude <path> [--minutes 11]
+//   node scripts/controller/probes/u2-long-subagent.mts --claude <path>
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { claude, claudePath, lines, logHook, must, options, report, scratch, script, stopGroup } from "./_probe.mts";
 
 const flags = options();
 const bin = claudePath(flags.claude);
-const minutes = Number(flags.minutes ?? 11);
-if (!Number.isInteger(minutes) || minutes < 11 || minutes > 19) {
-  throw new Error("--minutes is a whole number from 11 to 19: above the 10 minute limit, and each half fits in one Bash call");
-}
+const minutes = 11;
 // Two halves, because one Bash call ends after 10 minutes at most.
 const half = Math.ceil((minutes * 60) / 2);
 const root = scratch("u2", flags.work);

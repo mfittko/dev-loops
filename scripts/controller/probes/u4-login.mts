@@ -1,6 +1,6 @@
 // U4: an existing subscription login works for a `claude -p` run without an API key, and CI works with
 // its own login. It prints no model output and no account data.
-// Run on macOS and on Linux, after `claude` has a subscription login:
+// Run on macOS, after `claude` has a subscription login:
 //   node scripts/controller/probes/u4-login.mts --claude <path>
 // Run for CI, with a token of `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN and an empty config folder:
 //   node scripts/controller/probes/u4-login.mts --claude <path> --ci

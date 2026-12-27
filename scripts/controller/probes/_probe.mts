@@ -1,20 +1,20 @@
-// Shared helpers of the runtime probes for issue 2996. Probes are run by hand and are no part of the controller.
+// Shared helpers of the runtime probes for the v2 architecture record. Probes are run by hand and are no part of the controller.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { gitEnvNoDirOverrides } from "../../loop/_repo-root-resolver.mjs";
 
 export const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
-export function options(): { claude?: string; work?: string; source?: string; ci?: boolean; minutes?: string; released?: string } {
+export function options(): { claude?: string; work?: string; source?: string; ci?: boolean; released?: string } {
   return parseArgs({
     options: {
       claude: { type: "string" },
       work: { type: "string" },
       source: { type: "string" },
       released: { type: "string" },
-      minutes: { type: "string" },
       ci: { type: "boolean" },
     },
   }).values;
@@ -32,8 +32,10 @@ export function discard(target: string): void {
 }
 
 export function run(command: string, args: string[], extra: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000, ...extra });
-  return { exit: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? String(result.error ?? "") };
+  // An inherited GIT_DIR or index would redirect `git -C` to the caller's repository.
+  const env = { ...gitEnvNoDirOverrides(process.env), GIT_INDEX_FILE: undefined };
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000, env, ...extra });
+  return { exit: result.status ?? -1, stdout: result.stdout ?? "", stderr: [result.stderr, result.error].filter(Boolean).join("\n") };
 }
 
 export function must(command: string, args: string[], extra: Parameters<typeof run>[2] = {}): string {
@@ -59,7 +61,7 @@ export function stopGroup(pid: number): void {
 // A detached group gets no terminal signal, so the probe passes its own end on. A group stays listed
 // because it can outlive its leader.
 const groups = new Set<number>();
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]] as const) {
   process.once(signal, () => {
     groups.forEach(stopGroup);
     process.exit(code);

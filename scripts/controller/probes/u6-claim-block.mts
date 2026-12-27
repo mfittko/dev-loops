@@ -72,6 +72,8 @@ script(path.join(bin, "git"), `#!/bin/sh\ncase " $* " in *" push "*) echo "git $
 const statePath = path.join(dir, "github.json");
 const threadNode = { id: "PRRC_1", databaseId: 1, body: "probe", createdAt: "2026-01-01T00:00:00Z", authorAssociation: "OWNER", viewerDidAuthor: true, pullRequestReview: null, author: { login: "viewer", __typename: "User" } };
 const issue = { number: 2, title: "probe", state: "OPEN", body: "- [ ] probe", url: "https://github.com/probe/repo/issues/2", labels: [], assignees: [], milestone: null };
+const page = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false }, nodes });
+const projects = page([{ id: "PVT_1", number: 1, title: "probe", url: "https://github.com/users/probe/projects/1" }]);
 // Reads that the round fake does not know, by a pattern on the arguments.
 const reads: [string, unknown][] = [
   ["issues/1/comments --paginate --jq", ""],
@@ -84,6 +86,11 @@ const reads: [string, unknown][] = [
   ["issues/comments/500$", { id: 500, body: "probe", user: { login: "viewer" }, issue_url: "https://api.github.com/repos/probe/repo/issues/1" }],
   ["^label list ", []],
   ["^api repos/probe/repo$", { default_branch: "main" }],
+  // A board with one closed issue in In Progress, so that `reconcile-queue` has a card to move.
+  ["projectsV2\\(first", { data: { user: { projectsV2: projects }, organization: { projectsV2: projects } } }],
+  ["fields\\(first", { data: { node: { fields: page([{ id: "F_1", name: "Status", options: ["Backlog", "Next Up", "In Progress", "Done"].map((name) => ({ id: name, name })) }]) } } }],
+  ["items\\(first:100", { data: { node: { items: page([{ id: "PVTI_1", fieldValues: { nodes: [{ field: { id: "F_1", name: "Status" }, name: "In Progress" }] }, content: { __typename: "Issue", id: "I_2", number: 2, title: "probe", url: issue.url, state: "CLOSED" } }]) } } }],
+  ["on ProjectV2Item \\{ id isArchived", { data: { node: { id: "PVTI_1", isArchived: false, project: { id: "PVT_1" }, fieldValueByName: { name: "In Progress" }, content: { __typename: "Issue", number: 2, repository: { nameWithOwner: "probe/repo" }, labels: { nodes: [] } } } } }],
   ["\\(login:\\$login\\)", { data: { user: { id: "U_1" }, organization: { id: "O_1" } } }],
 ];
 script(path.join(bin, "gh"), `#!/usr/bin/env node
@@ -91,7 +98,8 @@ script(path.join(bin, "gh"), `#!/usr/bin/env node
 Promise.all([import("node:fs"), import(${JSON.stringify(fakeUrl)})]).then(([fs, { answerGh }]) => {
   const args = process.argv.slice(2), line = args.join(" ");
   const stdin = args.includes("-") ? fs.readFileSync(0, "utf8") : "";
-  const state = JSON.parse(fs.readFileSync(${JSON.stringify(statePath)}, "utf8"));
+  const before = fs.readFileSync(${JSON.stringify(statePath)}, "utf8");
+  const state = JSON.parse(before);
   const read = ${JSON.stringify(reads)}.find(([pattern]) => new RegExp(pattern).test(line));
   let out;
   try {
@@ -107,7 +115,12 @@ Promise.all([import("node:fs"), import(${JSON.stringify(fakeUrl)})]).then(([fs, 
       return;
     }
   }
-  fs.writeFileSync(${JSON.stringify(statePath)}, JSON.stringify(state));
+  // Commands run gh reads in parallel: write only a changed state, and replace the file in one step.
+  if (JSON.stringify(state) !== before) {
+    const next = ${JSON.stringify(statePath)} + "." + process.pid;
+    fs.writeFileSync(next, JSON.stringify(state));
+    fs.renameSync(next, ${JSON.stringify(statePath)});
+  }
   process.stdout.write(typeof out === "string" ? out : JSON.stringify(out));
 });
 `);
@@ -120,16 +133,21 @@ const queue = (name: string, ...args: string[]) => [`scripts/projects/${name}.mj
 const verdict = (gate: string) => gh("upsert-checkpoint-verdict", ...target, "--head-sha", "HEAD", "--gate", gate,
   "--verdict", "clean", "--findings-summary", "probe", "--inline-reason", "probe", "--next-action", "probe",
   "--findings-severity-counts", '{"high":0,"medium":0,"low":0,"question":0,"nit":0}');
+// The second released verdict writer. It needs no `@dev-loops/core`.
+const fallback = (gate: string) => ["skills/dev-loop/scripts/post-gate-verdict-fallback.mjs", ...target, "--head-sha", "HEAD", "--gate", gate,
+  "--verdict", "clean", "--findings-summary", "probe", "--next-action", "probe"];
 
 const REASON = "rejected: the probe only checks which command still writes here";
 // `must`: the command has to fail before its first write after the switch. `before` runs without the block first.
-type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean; copilot?: boolean };
+type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean; copilot?: boolean; unassigned?: boolean };
 const rows: Row[] = [
   ...["status", "claim", "takeover", "assert", "release", "handoff"].map((name) => (
     { name, must: true, args: ["cli/index.mjs", "loop", "runner-coordination", name, ...target, ...(name === "status" ? [] : ["--run-id", "probe-run"])] })),
   { name: "gate evidence", must: true, args: gh("detect-checkpoint-evidence", ...target) },
   { name: "draft_gate verdict", must: true, args: verdict("draft_gate") },
   { name: "pre_approval_gate verdict", must: true, before: ["draft_gate verdict", "ready-for-review"], args: verdict("pre_approval_gate") },
+  { name: "draft_gate verdict (fallback poster)", must: true, args: fallback("draft_gate") },
+  { name: "pre_approval_gate verdict (fallback poster)", must: true, args: fallback("pre_approval_gate") },
   { name: "review verdict", args: verdict("review") },
   { name: "ready-for-review", before: ["draft_gate verdict"], args: gh("ready-for-review", ...target) },
   { name: "restore-ready", before: ["draft_gate verdict"], args: gh("restore-ready", ...target) },
@@ -137,8 +155,9 @@ const rows: Row[] = [
   { name: "merge-pr", must: true, before: ["draft_gate verdict", "ready-for-review", "pre_approval_gate verdict"], args: gh("merge-pr", ...target, "--human-approved-by", "human") },
   { name: "copilot-pr-handoff", must: true, draft: false, copilot: true, args: loop("copilot-pr-handoff", ...target) },
   { name: "run-watch-cycle", must: true, draft: false, copilot: true, args: loop("run-watch-cycle", ...target) },
-  { name: "resolve-dev-loop-startup", must: true, args: loop("resolve-dev-loop-startup", "--pr", "1", "--claim") },
-  { name: "reconcile-queue", must: true, args: queue("reconcile-queue") },
+  { name: "resolve-dev-loop-startup", must: true, unassigned: true, args: loop("resolve-dev-loop-startup", "--pr", "1", "--claim") },
+  { name: "reconcile-queue", args: queue("reconcile-queue") },
+  { name: "milestone", args: gh("milestone", "create", ...repo, "--title", "probe") },
   { name: "comment-issue", args: gh("comment-issue", ...repo, "--issue", "2", "--body", "probe") },
   { name: "edit-comment", args: gh("edit-comment", ...repo, "--comment-id", "500", "--body", "probe") },
   { name: "create-issue", args: gh("create-issue", ...repo, "--title", "probe", "--body", "probe") },
@@ -197,7 +216,7 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
         pr: {
           number: 1, title: "probe", body, state: "OPEN", isDraft: row.draft ?? true, url: "https://github.com/probe/repo/pull/1",
           headRefName: "probe", headRefOid: head, baseRefName: "main", baseRefOid: head, isCrossRepository: false, labels: [],
-          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [], assignees: [{ login: "viewer" }], mergedAt: null,
+          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [], assignees: row.unassigned ? [] : [{ login: "viewer" }], mergedAt: null,
         },
         checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
       });
@@ -244,7 +263,7 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
     const reads = row.args[0] === "cli/index.mjs" || row.name === "gate evidence";
     const detail = `control: exit ${control.exit}, writes [${control.writes}]; blocked: exit ${blocked.exit}, writes [${blocked.writes}], claim error ${named ? "yes" : "no"}`;
     const shown = `${where}: ${row.name}`;
-    if (row.must) claims.push([`${shown} fails before its first write`, blocked.writes.length > 0 ? false : reads ? named : reached ? true : null, detail]);
+    if (row.must) claims.push([`${shown} fails before its first write`, blocked.writes.length > 0 ? false : reads ? named : reached && blocked.exit !== 0 && named ? true : null, detail]);
     else if (row.name === "review verdict") claims.push([`${shown} still writes (accepted exception)`, reached ? blocked.writes.length > 0 : null, detail]);
     else list(blocked.writes.length ? "still writes" : reached ? "writes nothing after the block" : "proves nothing (no write in the control)", `${shown} [${blocked.writes.length ? blocked.writes : control.writes}]`);
     if (!reached && !reads) console.log(`no control write: ${shown}: ${control.error.slice(0, 300)}`);
