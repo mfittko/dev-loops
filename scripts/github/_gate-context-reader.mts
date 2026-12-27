@@ -11,12 +11,21 @@ import { buildGateArtifactPath, buildGateContextPath, buildGateReviewsDir, build
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 
+/** The round a recorded file belongs to. */
+type Round = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string };
+type BodyRound = Round & { prBodySha256?: string | null };
+/** `config` is the loaded dev-loop config; the core reads it. */
+type Runtime = { repoRoot?: string; config?: unknown };
+type RequiredRead = { kind: string; path: string; sha256?: string; bytes?: number; required: boolean };
+/** The fields this module reads of a recorded context; the file holds more. */
+type GateContext = { [key: string]: unknown; prBodyBaselineSha256?: unknown; requiredReads?: Array<Partial<RequiredRead> | null> };
+
 // The body-only rerun set (GATE-EXEC-BODY-ONLY-RERUN) derives from the angle config: an angle is body-reading when its configured
 // prompt or developer-checklist lines name the PR body or PR description, when its entry declares `readsPrBody: true`, when its surface is `always`, or when it is a
 // verifiedItems angle (labels copied from the PR body checklists). An angle with no config entry fails closed to body-reading.
 // Local to this path: angleReviewSurface keeps serving carry-forward.
 const PR_BODY_PROMPT = /\b(?:PR|pull[ -]?request)(?:['’]s)?[\s-]+(?:body|bodies|description|descriptions)\b/i;
-export function readsPrBody(angle, config) {
+export function readsPrBody(angle: string, config?: unknown): boolean {
   const name = baseAngleName(String(angle).trim());
   if (angleReviewSurface(angle).kind === "always" || VERIFIED_ITEMS_ANGLES.has(name)) return true;
   // The same ungated lookup the dispatch emitter uses (resolveReviewerRole), so this check reads the entry.prompt the reviewer receives; the rendered checklist lines follow it, so they are tested with it.
@@ -56,7 +65,10 @@ export function readsPrBody(angle, config) {
  *
  * @returns {Promise<string[]>} angle names with a terminal (clean or findings_present) artifact at this head
  */
-export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256 = null, newerThanMs = null, verifiedItemLabels = null }, { repoRoot = process.cwd(), config } = {}) {
+export async function readCompletedAnglesForHead(
+  { repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256 = null, newerThanMs = null, verifiedItemLabels = null }: BodyRound & { newerThanMs?: number | null; verifiedItemLabels?: string[] | null },
+  { repoRoot = process.cwd(), config }: Runtime = {},
+): Promise<string[]> {
   const priorBodySha256 = typeof prBodySha256 === "string" ? await readPriorPrBodySha256({ repo, pr, gate, headSha, tmpRoot }, { repoRoot }) : null;
   // A missing prior digest counts as changed: an always-angle artifact cannot be shown to have read this body.
   const bodyChanged = typeof prBodySha256 === "string" && priorBodySha256 !== prBodySha256;
@@ -68,11 +80,11 @@ export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpR
   } catch {
     return [];
   }
-  const completed = [];
+  const completed: string[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(".json")) continue;
     // newerThanMs: only artifacts written after that instant count (e.g. after the context was built).
-    if (newerThanMs !== null && !((await stat(path.join(dir, entry)).catch(() => null))?.mtimeMs > newerThanMs)) continue;
+    if (newerThanMs !== null && !((await stat(path.join(dir, entry)).catch(() => null))?.mtimeMs! > newerThanMs)) continue;
     let parsed;
     try {
       parsed = JSON.parse(await readFile(path.join(dir, entry), "utf8"));
@@ -97,7 +109,11 @@ export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpR
  * builds never overwrite). A missing baseline counts as changed, matching
  * readCompletedAnglesForHead.
  */
-export async function dropBodyReadingCarriedAngles(carriedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256: bodySha256 = null }, { repoRoot = process.cwd(), config } = {}) {
+export async function dropBodyReadingCarriedAngles<T extends string[] | null | undefined>(
+  carriedAngles: T,
+  { repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256: bodySha256 = null }: BodyRound,
+  { repoRoot = process.cwd(), config }: Runtime = {},
+): Promise<T | string[]> {
   if (!Array.isArray(carriedAngles) || carriedAngles.length === 0 || typeof bodySha256 !== "string") return carriedAngles;
   const baseline = await readPrBodyBaselineSha256({ repo, pr, gate, headSha, tmpRoot }, { repoRoot });
   if (baseline === bodySha256) return carriedAngles;
@@ -108,7 +124,7 @@ export async function dropBodyReadingCarriedAngles(carriedAngles, { repo, pr, ga
  * The pr-body digest the head's first context recorded in its baseline file,
  * falling back to that context's `prBodyBaselineSha256` and its pr-body read; null when neither exists.
  */
-export async function readPrBodyBaselineSha256(input, { repoRoot = process.cwd() } = {}) {
+export async function readPrBodyBaselineSha256(input: Round, { repoRoot = process.cwd() }: Runtime = {}): Promise<string | null> {
   const stored = (await readFile(path.resolve(repoRoot, buildPrBodyBaselinePath({ ...input, tmpRoot: input.tmpRoot || "tmp" })), "utf8").catch(() => "")).trim();
   if (/^[0-9a-f]{64}$/.test(stored)) return stored;
   const context = await readGateContext(input, { repoRoot }).catch(() => null);
@@ -120,7 +136,7 @@ export async function readPrBodyBaselineSha256(input, { repoRoot = process.cwd()
  * The sha256 of the `pr-body` read recorded by the previous context at this
  * head, or null when there is no previous context or it records no such read.
  */
-export async function readPriorPrBodySha256(input, { repoRoot = process.cwd() } = {}) {
+export async function readPriorPrBodySha256(input: Round, { repoRoot = process.cwd() }: Runtime = {}): Promise<string | null> {
   const context = await readGateContext(input, { repoRoot }).catch(() => null);
   const read = Array.isArray(context?.requiredReads) ? context.requiredReads.find((r) => r?.kind === "pr-body") : null;
   return typeof read?.sha256 === "string" ? read.sha256 : null;
@@ -150,13 +166,13 @@ export const PR_BODY_ABSENT_SENTINEL = "(no PR description is shown)";
  * @param {string|null} prBody
  * @returns {string}
  */
-export function renderPrBodyRead(prBody) {
+export function renderPrBodyRead(prBody?: string | null): string {
   const trimmed = typeof prBody === "string" ? prBody.replace(/\r\n?/g, "\n").trim() : "";
   return `${trimmed.length > 0 ? trimmed : PR_BODY_ABSENT_SENTINEL}\n`;
 }
 
 /** The sha256 of the rendered `pr-body` read. */
-export function prBodySha256(prBody) {
+export function prBodySha256(prBody?: string | null): string {
   return createHash("sha256").update(renderPrBodyRead(prBody ?? null)).digest("hex");
 }
 
@@ -168,7 +184,7 @@ export function prBodySha256(prBody) {
  * @param {string} worktreeRoot
  * @returns {string}
  */
-export function renderRequiredReadLine(read, worktreeRoot) {
+export function renderRequiredReadLine(read: RequiredRead, worktreeRoot: string): string {
   const identity = typeof read.sha256 === "string" ? ` (sha256 ${read.sha256}, ${read.bytes} bytes)` : "";
   return `- ${read.required ? "required" : "optional"} ${read.kind}: \`${path.resolve(worktreeRoot, read.path)}\`${identity}`;
 }
@@ -180,7 +196,7 @@ export function renderRequiredReadLine(read, worktreeRoot) {
  * @param {{ repoRoot?: string }} [options]
  * @returns {Promise<object|null>}
  */
-export async function readGateContext(input, { repoRoot = process.cwd() } = {}) {
+export async function readGateContext(input: Round, { repoRoot = process.cwd() }: Runtime = {}): Promise<GateContext | null> {
   const contextPath = buildGateContextPath({
     repo: input.repo,
     pr: input.pr,
@@ -193,24 +209,28 @@ export async function readGateContext(input, { repoRoot = process.cwd() } = {}) 
     const raw = await readFile(fullPath, "utf8");
     return JSON.parse(raw);
   } catch (err) {
-    if (err && err.code === "ENOENT") return null;
+    if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
 }
 
 // The writer's --tmp-root of a ledger at <root>/gate-findings/<slug>/pr-N/<file>; undefined for any other layout (default root).
-export function ledgerTmpRoot(ledgerPath) {
+export function ledgerTmpRoot(ledgerPath?: string): string | undefined {
   if (!ledgerPath) return undefined;
   const parts = path.resolve(ledgerPath).split(path.sep);
-  return parts.length > 4 && parts.at(-4) === "gate-findings" && /^pr-\d+$/.test(parts.at(-2)) ? parts.slice(0, -4).join(path.sep) || path.sep : undefined;
+  return parts.length > 4 && parts.at(-4) === "gate-findings" && /^pr-\d+$/.test(parts.at(-2)!) ? parts.slice(0, -4).join(path.sep) || path.sep : undefined;
 }
 
 // The pr-body digest the context at the given head recorded. write-gate-context.mjs writes the context under the reviewed worktree's tmp/,
 // while the ledger sits under the main checkout's tmp/, so every checkout's tmp/ and --context-tmp-root come first and the ledger root is the fallback.
-export async function readReviewedBodySha256(options, headSha, repoRoot) {
+export async function readReviewedBodySha256(
+  options: Omit<Round, "headSha" | "tmpRoot"> & { contextTmpRoot?: string; findingsLedger?: string },
+  headSha: string,
+  repoRoot: string,
+): Promise<string | null> {
   const id = { repo: options.repo, pr: options.pr, gate: options.gate, headSha };
   // Every root is read: a same-head earlier round under another root can hold an older digest, so disagreeing digests refuse.
-  const found = new Map();
+  const found = new Map<string, string>();
   // The round's own context sits in the reviewed worktree (the first checkout); a digest found only elsewhere is an earlier round's and never stands alone.
   let reviewedWorktreeHasContext = false;
   for (const [t, tmpRoot] of [options.contextTmpRoot, undefined, ledgerTmpRoot(options.findingsLedger)].entries()) {
@@ -234,7 +254,7 @@ export async function readReviewedBodySha256(options, headSha, repoRoot) {
 
 // prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
 // also normalizes the spacing around the box, which the tick tool collapses.
-export const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
+export const checkboxNeutralSha256 = (body?: string | null): string => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) =>line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
 
 // The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
 // that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
@@ -243,9 +263,14 @@ export const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace
 // open. write-gate-context writes the file under the tmp of the checkout it ran in (the reviewed worktree), so each ledger
 // checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
-export async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
+export async function readReleasedBodyDigest(
+  { repo, pr, gate, tmpRoot }: Omit<Round, "headSha">,
+  verdictHead: string,
+  digest: string,
+  repoRoot: string,
+): Promise<string[]> {
   const suffix = prBodyReadSuffix(digest);
-  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
+  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root: string) =>path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
   let text;
   let lastError;
   for (const bodyPath of new Set(bodyPaths)) {
@@ -261,7 +286,7 @@ export async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdic
   if (text === undefined) {
     throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable or does not match in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
   }
-  const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
+  const local = closingRefs(text, repo).filter((ref: { repo: string }) => ref.repo === "");
   const bodies = local.length === 1 ? [text, releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })] : [text];
   return bodies.map(checkboxNeutralSha256);
 }
