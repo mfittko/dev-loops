@@ -582,7 +582,7 @@ const HEAD_SHA = "a".repeat(40);
 const steerArgs = ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"];
 
 const STATE_CHANGING_COMMANDS = [
-  ["loop/resolve-pr-conflicts.mjs", "submit merge", async (dir) => {
+  ["loop/resolve-pr-conflicts.mjs", "merge", async (dir) => {
     const repo = await initRepo(dir);
     git(repo, "checkout", "-b", "feature");
     git(repo, "commit", "--allow-empty", "-m", "feature");
@@ -657,7 +657,8 @@ async function runStateRow(relPath, setup, extra, verify) {
 
 for (const [relPath, label, setup] of STATE_CHANGING_COMMANDS) {
   test(`${relPath} (${label}): changes state with valid output flags`, async () => {
-    await runStateRow(relPath, setup, [], (result, before, after) => {
+    await runStateRow(relPath, setup, ["--jq", "."], (result, before, after) => {
+      assert.equal(result.code, 0, result.stderr);
       assert.notDeepEqual(after, before, `control row changed nothing: ${result.stderr}`);
     });
   });
