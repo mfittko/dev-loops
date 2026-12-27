@@ -170,7 +170,8 @@ export async function openUsabilityTester(
     const ariaPath = path.join(paths.artifactDir, "aria.txt");
     let aria;
     try {
-      aria = await target.locator("body").ariaSnapshot();
+      // The timeout is required: a document without a body never resolves otherwise.
+      aria = await target.locator("body").ariaSnapshot({ timeout: 5000 });
     } catch (err) {
       aria = `aria snapshot unavailable: ${err.message}`;
     }
