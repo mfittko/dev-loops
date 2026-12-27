@@ -32,7 +32,6 @@
   "scripts/loop/check-shell-slug-injection.mjs": 1,
   "scripts/loop/claude-launch.mjs": 1,
   "scripts/loop/cleanup-worktree.mjs": 1,
-  "scripts/loop/conductor-monitor.mjs": 6,
   "scripts/loop/detect-agent-stall.mjs": 1,
   "scripts/loop/detect-change-scope.mjs": 4,
   "scripts/loop/detect-pr-gate-coordination-state.mjs": 2,

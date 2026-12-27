@@ -103,8 +103,6 @@ test("Pi packaging is preserved in package.json (dual-harness)", async () => {
 const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mjs");
 const PI_ADAPTER_TEST = path.join("packages", "core", "test", "harness.test.mjs");
 const COMMENT_ISSUE_TEST = path.join("test", "github", "comment-issue.test.mjs");
-const CONDUCTOR = path.join("scripts", "loop", "conductor-monitor.mjs");
-const CONDUCTOR_TEST = path.join("test", "loop", "conductor-monitor.test.mjs");
 const RUN_CONTEXT = path.join("packages", "core", "src", "loop", "run-context.mjs");
 const RUN_CONTEXT_TEST = path.join("packages", "core", "test", "run-context.test.mjs");
 const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mjs");
@@ -160,10 +158,6 @@ const HARNESS_RUNTIME_ENV = new Map([
   ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST]], // inside-Pi detection
   ["PI_SUBAGENT_MAX_DEPTH", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
   ["PI_CODING_AGENT_DIR", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
-  ["PI_AGENT_SESSIONS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi session dir
-  ["PI_SUBAGENT_SESSIONS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi session dir
-  ["PI_SUBAGENT_ASYNC_RUNS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi async-run dir
-  ["PI_SUBAGENT_ASYNC_RESULTS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi async-result dir
 ]);
 
 /** Match any `PI_<UPPER_SNAKE>` token (candidate env-var name). */
