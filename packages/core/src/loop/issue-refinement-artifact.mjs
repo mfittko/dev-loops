@@ -430,7 +430,7 @@ function rowIsSemantic(criterion, evidence) {
 function resolveMatrixColumns(headerCells, underHeading) {
   const criterionCol = headerCells.findIndex((h) => MATRIX_CRITERION_HEADER.test(h ?? ""));
   const evidenceCol = headerCells.findIndex((h) => MATRIX_EVIDENCE_HEADER.test(h ?? ""));
-  // The optional `Slice` column names the slice that owns each row; an empty cell is a whole-issue row.
+  // The optional `Slice` column names the slices that own each row; an empty cell is a whole-issue row.
   const sliceCol = headerCells.findIndex((h) => /^slice$/iu.test(h ?? ""));
   // The typed shape (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) names one `Type` column that matches both header families, so read it by name.
   const typeCol = underHeading ? headerCells.findIndex((h) => /^type\b/iu.test(h ?? "")) : -1;
