@@ -16,10 +16,11 @@ Optional:
   --port <port>                         Bind port (default: 4311)
   --allow-non-localhost                 Permit non-loopback binds
                                         (otherwise rejected)
-  --restart                             Stop any existing listener on the
-                                        chosen port before starting
-                                        (requires lsof/POSIX; sends
-                                        SIGTERM to all listeners)
+  --restart                             Stop an earlier inspect-run viewer on
+                                        the chosen port before starting
+                                        (requires lsof/POSIX and ps; sends
+                                        SIGTERM to viewers only, and stops
+                                        nothing when another program listens)
   --steering-state-file <path>          Pass-through to inspect-run
   --copilot-input <path>                Pass-through to inspect-run
   --reviewer-input <path>               Pass-through to inspect-run`.trim();

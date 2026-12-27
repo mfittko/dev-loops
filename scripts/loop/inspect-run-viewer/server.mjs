@@ -294,9 +294,22 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
   return dedupeRepoSlugOptions(repos).sort((left, right) => left.localeCompare(right));
 }
 
+const VIEWER_COMMAND_LINE = /(^|[\s/])inspect-run-viewer\.m[jt]s(\s|$)/;
+
+// A failed or empty read is no proof of a viewer.
+async function isViewerProcess(pid, execFileImpl) {
+  try {
+    const { stdout } = await execFileImpl("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
+    return VIEWER_COMMAND_LINE.test(stdout.trim());
+  } catch {
+    return false;
+  }
+}
+
 export async function restartExistingPortListener(
   port,
   {
+    execFileImpl = execFile,
     listListeningPidsImpl = listListeningPidsForPort,
     killProcessImpl = (pid, signal) => process.kill(pid, signal),
     sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -307,6 +320,13 @@ export async function restartExistingPortListener(
   const pids = (await listListeningPidsImpl(port)).filter((pid) => pid !== process.pid);
   if (pids.length === 0) {
     return [];
+  }
+
+  // Check every listener before the first signal.
+  for (const pid of pids) {
+    if (!(await isViewerProcess(pid, execFileImpl))) {
+      throw new Error(`--restart stopped nothing: process ${pid} on port ${port} is not an inspect-run viewer, or its command line cannot be read. Stop that program or choose another --port.`);
+    }
   }
 
   for (const pid of pids) {

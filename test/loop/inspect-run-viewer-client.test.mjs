@@ -616,11 +616,37 @@ test("listListeningPidsForPort only treats empty-stderr lsof exit 1 as no listen
   );
 });
 
+const viewerCommandLine = async () => ({ stdout: "node /repo/scripts/loop/inspect-run-viewer.mjs --restart\n" });
+
+test("restartExistingPortListener signals no process when one listener is not a readable viewer", async () => {
+  const unreadable = async () => {
+    throw new Error("ps failed");
+  };
+  for (const otherListener of [
+    async () => ({ stdout: "python3 -m http.server 4999\n" }),
+    async () => ({ stdout: "node /repo/test/loop/inspect-run-viewer-client.test.mjs\n" }),
+    async () => ({ stdout: "\n" }),
+    unreadable,
+  ]) {
+    const killed = [];
+    await assert.rejects(
+      () => restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => [111, 222],
+        execFileImpl: async (command, args) => (args.at(-1) === "111" ? viewerCommandLine() : otherListener()),
+        killProcessImpl: (pid) => killed.push(pid),
+      }),
+      /process 222 on port 4999.*Stop that program or choose another --port/,
+    );
+    assert.deepEqual(killed, []);
+  }
+});
+
 test("restartExistingPortListener stops existing listeners on the chosen port", async () => {
   const killed = [];
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -644,6 +670,7 @@ test("restartExistingPortListener tolerates listeners that exit before SIGTERM",
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -672,6 +699,7 @@ test("restartExistingPortListener waits for the port to become free, not for the
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111] : [];
