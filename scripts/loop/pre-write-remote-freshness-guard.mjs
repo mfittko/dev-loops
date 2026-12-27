@@ -25,8 +25,7 @@ async function runGit(command, args, env, cwd) {
  */
 export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false, fetch = true }) {
   // Scrub the git-dir overrides so every spawn targets cwd, never an inherited repository.
-  const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
+  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
   const git = async (args) => lines(await runGit(gitCommand, args, gitEnv, cwd));
   // `trusted`: the caller passes GitHub's baseRefName, which is always an origin branch, so skip the user-input remote-name probe.
   const base = trusted ? rawBase : normalizeBaseBranch(rawBase);
@@ -94,8 +93,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
  */
 export async function staleBaseReason({ base, head, cwd, env = process.env, check = checkBaseFreshness }) {
   if (!base) {
-    const gitEnv = { ...env };
-    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
+    const gitEnv = gitEnvNoDirOverrides(env);
     // No --short: it returns remotes/origin/<b> when a local branch named origin/<b> exists.
     const prefix = "refs/remotes/origin/";
     base = await runGit("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], gitEnv, cwd)

@@ -113,7 +113,7 @@ export function parseUiReviewProvisionCliArgs(argv) {
 
 /** Run a shell command in `cwd`, capturing stdout. Throws on non-zero exit. */
 function runShell(command, cwd) {
-  return execFileSync("sh", ["-c", command], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("sh", ["-c", command], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Read a file's text, or null when absent/unreadable. */
@@ -274,7 +274,7 @@ export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
   const fd = openSync(logFile, "w");
   let child;
   try {
-    child = spawn(recipe.command, { cwd: runCwd, shell: true, detached: true, stdio: ["ignore", fd, fd] });
+    child = spawn(recipe.command, { cwd: runCwd, env: gitEnvNoDirOverrides(), shell: true, detached: true, stdio: ["ignore", fd, fd] });
   } finally {
     closeSync(fd);
   }

@@ -52,6 +52,24 @@ test("resolve-pr-conflicts merges into the named checkout under an inherited GIT
   });
 });
 
+test("resolve-pr-conflicts leaves another worktree's index alone under an inherited GIT_INDEX_FILE", () => {
+  withRepos(({ tmp, origin, target }) => {
+    writeFileSync(path.join(origin, "added.txt"), "added\n");
+    git(origin, "add", "added.txt");
+    git(origin, "commit", "-q", "-m", "add a file");
+    const side = path.join(tmp, "side");
+    git(target, "worktree", "add", "-q", "-b", "side", side);
+    const sideIndex = git(side, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const before = readFileSync(sideIndex);
+    const result = spawnSync("node", [scriptPath("resolve-pr-conflicts"), "--repo-root", target, "--base", "main", "--no-verify"], {
+      cwd: target, env: { ...cleanEnv, GIT_INDEX_FILE: sideIndex }, encoding: "utf8", timeout: 60_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(sideIndex), before);
+    assert.equal(git(target, "status", "--porcelain", "--untracked-files=no"), "");
+  });
+});
+
 test("run-post-merge-actions runs the actions of the named checkout under an inherited GIT_DIR", () => {
   withRepos(({ tmp, target, other, run }) => {
     assert.notEqual(git(target, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD"));

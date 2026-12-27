@@ -785,7 +785,7 @@ export function resolvePendingRetrospectives({ config, cwd, env = process.env, r
       } else {
         const inspected = resolveHasNewerMerge({
           mergeCommit: identity.mergeCommit,
-          baseBranch: resolveBaseBranch(config, { cwd, env: gitEnvNoDirOverrides() }),
+          baseBranch: resolveBaseBranch(config, { cwd }),
           cwd,
           repo: currentRepo,
           env,
@@ -1778,7 +1778,7 @@ export function buildResolveDevLoopStartupResult(input, {
   // default itself (see resolveBaseBranch).
   // A `Base branch:` line of the issue wins over the configured value.
   const configuredBase = configuredBaseBranch(config);
-  const hintBase = input?.issueBaseBranch ?? (configuredBase ? resolveBaseBranch(config, { cwd: effectiveCwd, env: gitEnvNoDirOverrides() }) : null);
+  const hintBase = input?.issueBaseBranch ?? (configuredBase ? resolveBaseBranch(config, { cwd: effectiveCwd }) : null);
   const worktreeHintBaseFlag = hintBase ? ` --base origin/${hintBase}` : "";
   // Normalize a non-object input (e.g. `--input null`, which parses to a legal
   // JSON null) to {} so the destructure below cannot throw before routing can

@@ -431,7 +431,7 @@ export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig }
   } catch {
     config = null;
   }
-  return resolveBaseBranch(config, { cwd, env: gitEnvNoDirOverrides() });
+  return resolveBaseBranch(config, { cwd });
 }
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
