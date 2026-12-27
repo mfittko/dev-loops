@@ -45,7 +45,7 @@ export function runRefinementCompletenessChecker(tree) {
     const matrix = detectAcDodMatrix(issue.body);
 
     if (!hasNonGoalsContent(issue.body)) {
-      errors.push({ code: "missing_non_goals", issue: issue.number, message: "Missing ## Non-goals section." });
+      errors.push({ code: "missing_non_goals", issue: issue.number, message: "Missing or empty ## Non-goals section." });
     }
 
     if (!matrix.found) {

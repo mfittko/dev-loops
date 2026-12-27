@@ -1007,7 +1007,7 @@ export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
   non_goals: {
     code: "missing_explicit_non_goals",
     label: "Explicit non-goals",
-    patterns: [/^explicit non[- ]?goals\b/iu, /^non[- ]?goals\b/iu, /^out of scope\b/iu],
+    patterns: [/^non[- ]?goals\b/iu, /^explicit non[- ]?goals\b/iu, /^out of scope\b/iu],
   },
   open_questions: {
     code: "missing_open_questions",
@@ -1381,11 +1381,20 @@ const ACCEPTED_SECTION_PATTERNS = Object.freeze({
   nonGoals: PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns,
 });
 
-// The section of one family: an exact name first, then the decorated first accepted name, then an alias. -1 when none matches.
+// The section of one family: an exact name first, then the decorated first accepted name, then an alias.
+// A matrix-named heading (`## AC / DoD matrix`) comes after every other decorated or alias match. -1 when none matches.
 function findAcceptedSectionIndex(sections, family) {
   const patterns = ACCEPTED_SECTION_PATTERNS[family];
-  for (const tier of [SPEC_SECTION_NAME_PATTERNS[family], [patterns[0]], patterns]) {
-    const index = findSpecSectionIndex(sections, tier);
+  // Blanked names keep the indices aligned with `sections`.
+  const noMatrix = sections.map((s) => (MATRIX_SECTION_PATTERNS.some((p) => p.test(s.name)) ? { ...s, name: "" } : s));
+  for (const [list, tier] of [
+    [sections, SPEC_SECTION_NAME_PATTERNS[family]],
+    [noMatrix, [patterns[0]]],
+    [noMatrix, patterns],
+    [sections, [patterns[0]]],
+    [sections, patterns],
+  ]) {
+    const index = findSpecSectionIndex(list, tier);
     if (index !== -1) return index;
   }
   return -1;
@@ -1400,10 +1409,13 @@ export function hasNonGoalsContent(body) {
 /**
  * Read the AC, DoD and Non-goals section bodies of a spec body at ANY heading
  * level (`##`, `###`, ...). Each body is flattened past deeper sub-headings,
- * so a `##` section keeps its nested `###` items. The flatten skips only a
+ * so a `##` section keeps its nested `###` items. The flatten skips a
  * deeper sub-section that ANOTHER family selected (with its descendants), so
  * a selected `### Definition of done` nested under `## Acceptance criteria`
- * is never counted twice. A missing section is null. Pure.
+ * is never counted twice. Non-goals has two differences: with a valid matrix,
+ * only a sub-section with an exact AC or DoD name leaves its text; and a
+ * sub-section that holds a matrix table always leaves it, with its
+ * descendants. A missing section is null. Pure.
  *
  * @param {string} body
  * @returns {{ acceptanceCriteria: string|null, definitionOfDone: string|null, nonGoals: string|null }}
@@ -1419,12 +1431,13 @@ export function readSpecSectionBodies(body) {
   // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
   const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set(["acceptanceCriteria", "definitionOfDone"]
     .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
-  const read = (index, skip = selected) =>
-    index === -1 ? null : flattenSectionDeep(sections, index, (i) => skip.has(i));
+  const holdsMatrix = (i) => detectAcDodMatrix(`## ${sections[i].name}\n${sections[i].bodyLines.join("\n")}`).found;
+  const read = (index, skip = (i) => selected.has(i)) =>
+    index === -1 ? null : flattenSectionDeep(sections, index, skip);
   return {
     acceptanceCriteria: read(indices.acceptanceCriteria),
     definitionOfDone: read(indices.definitionOfDone),
-    nonGoals: read(indices.nonGoals, nonGoalsSkip),
+    nonGoals: read(indices.nonGoals, (i) => nonGoalsSkip.has(i) || holdsMatrix(i)),
   };
 }
 

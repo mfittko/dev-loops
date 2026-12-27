@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact, validatePrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { extractSpecFromBody, resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
 import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mjs";
 import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mjs";
@@ -28,6 +28,9 @@ const treeOf = (body) => normalizeTreePayload({ root: 1, issues: [
 ] });
 const missingNonGoals = (body) =>
   runRefinementCompletenessChecker(treeOf(body)).errors.some((e) => e.issue === 2 && e.code === "missing_non_goals");
+const prBodyRefusesNonGoals = (body) =>
+  validatePrBodySpec({ body }).errors.some((e) => e.code === "missing_explicit_non_goals");
+const MATRIX = "| Criterion | Evidence |\n|---|---|\n| the feature works | a test proves it |";
 
 function assertOneAnswer(body, label) {
   const floor = detectIssueRefinementArtifact({ body });
@@ -44,6 +47,7 @@ function assertOneAnswer(body, label) {
   // A light-track PR body keeps its formal spec.
   assert.equal(resolvePrDescriptionSpec(body).specSource, "pr_body", `pr body: ${label}`);
   assert.equal(missingNonGoals(body), false, `completeness checker: ${label}`);
+  assert.equal(prBodyRefusesNonGoals(body), false, `pr body check: ${label}`);
   // The delegation under the heading is read: the sibling does not claim the delegated scope.
   const gaps = runScopeBoundaryCrossChecker(treeOf(body)).errors.filter((e) => e.code === "mutual_exclusion_gap");
   assert.equal(gaps.length, 1, `scope checker: ${label}`);
@@ -97,4 +101,38 @@ test("Non-goals items under a sub-heading count for the floor and refine verify"
   const body = "## Non-goals\n### Later\n- x\n";
   assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
   assert.equal(missingNonGoals(body), false);
+  assert.equal(prBodyRefusesNonGoals(body), false);
+});
+
+test("an AC section wins over a matrix heading that matches the AC alias", () => {
+  for (const matrixHeading of ["## AC / DoD matrix", "## AC/DoD matrix"]) {
+    for (const ac of ["### AC", "## AC"]) {
+      const real = `${ac}\n- [ ] real\n`;
+      const matrix = `${matrixHeading}\n${MATRIX}\n`;
+      for (const body of [real + matrix, matrix + real]) {
+        assert.deepEqual(detectIssueRefinementArtifact({ body }).uncheckedAcItems, ["real"], body);
+      }
+    }
+  }
+});
+
+test("a lone matrix-named checklist section is still read as acceptance criteria", () => {
+  const body = "## AC / DoD\n- [ ] real\n";
+  assert.deepEqual(detectIssueRefinementArtifact({ body }).uncheckedAcItems, ["real"]);
+});
+
+test("a decorated Non-goals heading wins over a deeper Explicit non-goals heading", () => {
+  const body = "## Non-goals (v2)\n- first\n## Context\n### Explicit non-goals\n- second\n";
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, ["first"]);
+});
+
+test("a matrix nested under an empty Non-goals section does not count as Non-goals text", () => {
+  for (const table of [MATRIX, "| Criterion | Evidence |\n|---|---|\n| AC1 | D1 |"]) {
+    const empty = `## Non-goals\n### AC / DoD matrix\n${table}\n`;
+    assert.equal(detectIssueRefinementArtifact({ body: empty }).hasNonGoals, false, table);
+    assert.equal(missingNonGoals(empty), true, table);
+    const filled = `## Non-goals\n- n1\n### AC / DoD matrix\n${table}\n`;
+    assert.equal(detectIssueRefinementArtifact({ body: filled }).hasNonGoals, true, table);
+    assert.equal(missingNonGoals(filled), false, table);
+  }
 });
