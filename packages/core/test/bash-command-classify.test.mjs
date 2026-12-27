@@ -155,6 +155,17 @@ test("extractPrNumberFromGhPrMergeAnywhere finds merge PR number in any segment"
   assert.equal(extractRepoFlagFromGhPrMergeAnywhere("echo gh pr merge 5 --repo other/tool && gh pr merge 5"), null);
 });
 
+test("only a verb's flags without a value can precede a clustered -R", () => {
+  const merge = extractRepoFlagFromGhPrMergeAnywhere;
+  const create = extractRepoFlagFromGhPrCreateAnywhere;
+  assert.equal(merge(`gh pr merge 5 --repo other/tool -t"Release 1.2"`), "other/tool");
+  assert.equal(create("gh pr create --repo other/tool --fill -tRelease"), "other/tool");
+  assert.equal(create("gh pr create --repo other/tool --fill -rRobin"), "other/tool");
+  assert.equal(merge("gh pr merge 5 --repo other/tool -Racme/widgets"), null);
+  assert.equal(merge("gh pr merge 5 --repo other/tool -sRacme/widgets"), null);
+  assert.equal(create("gh pr create --repo other/tool -fRacme/widgets"), null);
+});
+
 test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {
   assert.equal(extractPrNumberFromGhPrMerge("gh pr merge 1023 --squash"), 1023);
   assert.equal(extractPrNumberFromGhPrMerge("gh pr merge --repo mfittko/dev-loops 42"), 42);

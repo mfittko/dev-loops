@@ -786,6 +786,15 @@ const REPO_READING_ROWS = [
   ["gh pr merge 5 --squash --body-file=<(echo https://github.com/other/tool/pull/7)", undefined, true],
   [`gh pr merge 5 --repo other/tool -F - <<< "note"`, undefined, false],
   [`gh pr merge 5 --repo other/tool --body "see <(x)"`, undefined, false],
+  [`gh pr merge 5 --repo other/tool --body "$(cat <<'EOF'\nUse "parse(x)" here\nEOF\n)"`, undefined, false],
+  ["gh pr merge 5 --squash -F <(echo --repo other/tool x)", undefined, true],
+  // Only flags without a value can precede a clustered -R; the set depends on the verb.
+  [`gh pr merge 5 --repo other/tool -t"Release 1.2"`, undefined, false],
+  ["gh pr create --repo other/tool --fill -tRelease", undefined, false],
+  // No b or f in the value: the older body-write token rule denies a `create` with such a short word.
+  ["gh pr create --repo other/tool --fill -rRon", undefined, false],
+  ["gh pr merge 5 --repo other/tool -sRacme/widgets", undefined, true],
+  ["gh pr create --repo other/tool -fRacme/widgets", undefined, true],
 ];
 test("the hook reads the repository of a gh pr command from its flags and URL argument", async () => {
   await withRepo(async (root) => {

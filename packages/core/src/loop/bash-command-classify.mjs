@@ -481,14 +481,17 @@ const GH_TEXT_VALUE_FLAG = /^(?:-[dfmrsw]*[AbFt]|--(?:author-email|body|body-fil
  * @returns {string|null}
  */
 function readGhTargetRepo(command, segment, offset, subcmd, verb) {
-  const { segments, incomplete, incompleteAt } = tokenizeShellCommand(command.slice(offset));
+  const text = command.slice(offset);
+  const { segments, spans, incomplete, incompleteAt } = tokenizeShellCommand(text);
   if (!segments[0] || (incomplete && incompleteAt <= segments[0].end)) {
     const raw = extractRepoFlagFromSubcmdSegment(segment, subcmd, verb);
     return isCleanRepoSlug(raw) ? null : raw;
   }
   const call = segments[0].words;
   // gh never receives here-string text, a heredoc delimiter or the words of a process substitution (`<(`, `>(`, zsh `=(`).
-  if (call.some((w) => unquotedText(w.raw).replaceAll("$(", "").includes("("))) return null;
+  // Blank the tokenizer's quote spans at equal length: a regex mispairs the quotes nested in `"$(...)"`.
+  const bare = spans.reduce((t, { start, end }) => t.slice(0, start) + " ".repeat(end - start) + t.slice(end), text);
+  if (call.some((w) => unquotedText(bare.slice(w.start, w.end)).replaceAll("$(", "").includes("("))) return null;
   const words = call.filter((w, i) => !w.op && !["<<", "<<<"].includes(call[i - 1]?.op)).map((w) => w.value);
   let flag = null;
   const urlRepos = [];
@@ -496,7 +499,8 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
     const word = words[i];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
     else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
-    else if (/^-[A-Za-z]*R/.test(word)) return null; // an attached or clustered -R value
+    // An attached or clustered -R value. Only the verb's flags without a value can precede R; other letters start a value.
+    else if ((verb === "merge" ? /^-[dmrs]*R/ : /^-[defw]*R/).test(word)) return null;
     else if (GH_TEXT_VALUE_FLAG.test(word)) i++;
     else if (verb !== "create" && !word.startsWith("-")) {
       for (const url of word.matchAll(/https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/gi)) urlRepos.push(url[1].toLowerCase());
