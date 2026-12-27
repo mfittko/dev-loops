@@ -84,7 +84,7 @@ test('buildNamedUiStateArtifactPaths gives distinct dirs for viewport- or intera
 test('captureNamedUiState writes the deterministic screenshot and state artifact bundle', async () => {
   await withTempDir(async (tempDir) => {
     const screenshots = [];
-    const accessibilityTree = { role: 'WebArea', name: 'Current PR dashboard', children: [{ role: 'heading', name: 'Runs' }] };
+    const snapshotCalls = [];
     const axeResults = { violations: [{ id: 'color-contrast', impact: 'serious' }], passes: [], incomplete: [], inapplicable: [] };
     const consoleReport = { consoleErrors: [{ message: 'TypeError: boom', stack: 'TypeError: boom\n    at app.js:1' }], failedRequests: [{ kind: 'error-response', url: 'http://app/save', status: 500 }] };
 
@@ -93,11 +93,12 @@ test('captureNamedUiState writes the deterministic screenshot and state artifact
         async screenshot(options) {
           screenshots.push(options);
         },
-        accessibility: {
-          async snapshot() {
-            return accessibilityTree;
+        locator: (selector) => ({
+          async ariaSnapshot(options) {
+            snapshotCalls.push({ selector, options });
+            return '- heading "Runs" [box=1,2,3,4]\n- text: two';
           },
-        },
+        }),
       },
       runAxe: async () => axeResults,
       captureConsole: async () => consoleReport,
@@ -150,7 +151,9 @@ test('captureNamedUiState writes the deterministic screenshot and state artifact
 
     assert.equal(artifact.snapshotPath, path.join(artifact.artifactDir, 'snapshot.json'));
     const snapshotJson = JSON.parse(await readFile(artifact.snapshotPath, 'utf8'));
-    assert.deepEqual(snapshotJson, accessibilityTree);
+    assert.deepEqual(snapshotJson, ['- heading "Runs" [box=1,2,3,4]', '- text: two']);
+    assert.deepEqual(snapshotCalls, [{ selector: 'body', options: { boxes: true, timeout: 5000 } }]);
+    assert.equal(Object.hasOwn(artifact, 'snapshotSkipReason'), false);
 
     assert.equal(artifact.axePath, path.join(artifact.artifactDir, 'axe.json'));
     const axeJson = JSON.parse(await readFile(artifact.axePath, 'utf8'));
@@ -232,23 +235,18 @@ test('captureNamedUiState accepts an explicit outputDir without testInfo metadat
   });
 });
 
-test('captureNamedUiState emits snapshot.json as JSON null when the page exposes no accessible tree', async () => {
+test('captureNamedUiState emits snapshot.json as an empty array for an empty accessibility tree', async () => {
   await withTempDir(async (tempDir) => {
     const artifact = await captureIn(tempDir, {
       page: {
         async screenshot() {},
-        accessibility: {
-          async snapshot() {
-            return null;
-          },
-        },
+        locator: () => ({ async ariaSnapshot() { return ''; } }),
       },
       stateName: 'No accessible tree',
     });
 
-    // Deterministic emit: still written (never skipped), as JSON null.
-    const raw = await readFile(artifact.snapshotPath, 'utf8');
-    assert.equal(raw, 'null\n');
+    assert.equal(await readFile(artifact.snapshotPath, 'utf8'), '[]\n');
+    assert.equal(Object.hasOwn(artifact, 'snapshotSkipReason'), false);
 
     const stateJson = JSON.parse(await readFile(artifact.statePath, 'utf8'));
     assert.equal(stateJson.artifacts.snapshot.fileName, 'snapshot.json');
@@ -256,13 +254,13 @@ test('captureNamedUiState emits snapshot.json as JSON null when the page exposes
   });
 });
 
-test('captureNamedUiState emits snapshot.json as JSON null when the accessibility API is unavailable', async () => {
+test('captureNamedUiState states a snapshot skip reason when the page has no snapshot method', async () => {
   await withTempDir(async (tempDir) => {
-    // `page.accessibility` is a deprecated Playwright API that can be genuinely
-    // absent in a deployed browser build; capture is best-effort and emits a
-    // deterministic JSON null rather than throwing (which would break real smokes).
     const artifact = await captureIn(tempDir, { stateName: 'No accessibility API' });
-    assert.equal(await readFile(artifact.snapshotPath, 'utf8'), 'null\n');
+    const snapshot = JSON.parse(await readFile(artifact.snapshotPath, 'utf8'));
+    assert.equal(snapshot.skipped, true);
+    assert.match(snapshot.reason, /^snapshot: /);
+    assert.equal(artifact.snapshotSkipReason, snapshot.reason);
   });
 });
 
@@ -365,18 +363,18 @@ test('captureNamedUiState emits console.json as JSON null when the injected capt
   });
 });
 
-test('captureNamedUiState emits snapshot.json as JSON null when the accessibility API throws', async () => {
+test('captureNamedUiState states the headline of a throwing snapshot call without its call log', async () => {
   await withTempDir(async (tempDir) => {
-    // A present-but-throwing accessibility API stays best-effort: fall back to a
-    // deterministic JSON null rather than crashing the whole capture.
     const artifact = await captureIn(tempDir, {
       page: {
         async screenshot() {},
-        accessibility: { async snapshot() { throw new Error('accessibility unsupported'); } },
+        locator: () => ({ async ariaSnapshot() { throw new Error('Timeout 5000ms exceeded.\nCall log:\n  - waiting\n  - locator resolved to <button>sudo delete</button>'); } }),
       },
       stateName: 'Throwing accessibility API',
     });
-    assert.equal(await readFile(artifact.snapshotPath, 'utf8'), 'null\n');
+    const written = JSON.parse(await readFile(artifact.snapshotPath, 'utf8'));
+    assert.doesNotMatch(written.reason, /sudo|<button>/);
+    assert.deepEqual(written, { skipped: true, reason: 'snapshot: Timeout 5000ms exceeded.' });
   });
 });
 

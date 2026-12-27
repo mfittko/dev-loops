@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, readdir, rename, writeFile } from "node:fs/prom
 import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
 import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
@@ -101,7 +101,7 @@ Exit codes:
   0  Success (including the no-op)
   1  Argument error, a round_mismatch refusal, a missing --findings-dir path, or a move failure
      (partial retirement is reported as above)
-  2  Invalid --jq filter`.trim();
+  2  Invalid --jq filter or --fields list (a syntax error changes nothing)`.trim();
 
 const VALID_GATES = new Set(GATE_NAMES);
 const parseError = buildParseError(USAGE);
@@ -423,6 +423,11 @@ async function main() {
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   try {

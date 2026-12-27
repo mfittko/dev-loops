@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { formatCliError } from "../_core-helpers.mjs";
-import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectAcDodMatrix, hasNonGoalsContent } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   DEFAULT_USAGE_SUFFIX,
-  extractSection,
   loadTreeFromInput,
   runChecker,
   isDirectCliRun,
@@ -30,7 +29,6 @@ export function runRefinementCompletenessChecker(tree) {
   const errors = [];
 
   for (const issue of tree.issues) {
-    const nonGoals = extractSection(issue.body, "Non-goals");
     // The AC→DoD mapping matrix is the authoritative issue artifact for
     // AC and DoD; interactive issue-side `## Acceptance criteria` /
     // `## Definition of done` checklists are NOT required (they duplicate the
@@ -46,8 +44,8 @@ export function runRefinementCompletenessChecker(tree) {
     // `found && !valid` → invalid.
     const matrix = detectAcDodMatrix(issue.body);
 
-    if (!nonGoals) {
-      errors.push({ code: "missing_non_goals", issue: issue.number, message: "Missing ## Non-goals section." });
+    if (!hasNonGoalsContent(issue.body)) {
+      errors.push({ code: "missing_non_goals", issue: issue.number, message: "Missing or empty ## Non-goals section." });
     }
 
     if (!matrix.found) {

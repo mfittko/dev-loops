@@ -392,3 +392,15 @@ test("diagnoseFailures: passes one state per capture with a screenshot, with 0 f
   ]);
   assert.deepEqual(diagnoseFailures({}).states, []);
 });
+
+test("diagnoseFailures: a state carries snapshotSkipReason only when its capture has one, and stays ok", () => {
+  const { ok, states } = diagnoseFailures({
+    captures: [
+      { flow: "home", step: "load", screenshotPath: "/o/a.png" },
+      { flow: "home", step: "svg", screenshotPath: "/o/b.png", snapshotSkipReason: "snapshot: no body" },
+    ],
+  });
+  assert.equal(ok, true);
+  assert.equal(Object.hasOwn(states[0], "snapshotSkipReason"), false);
+  assert.equal(states[1].snapshotSkipReason, "snapshot: no body");
+});

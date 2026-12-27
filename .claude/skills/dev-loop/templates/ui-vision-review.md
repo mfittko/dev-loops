@@ -22,7 +22,7 @@ You are a vision-capable UI reviewer (model: `gpt-5.4`) reviewing deterministic 
 Judge each named state through four **lenses**, each grounded in one artifact, and tag every finding with the lens that produced it plus a `region` (a selector/area) and a `category` (the rule/class of defect):
 
 - `a11y` — grounded in `axePath` (`axe.json`); `category` is the axe rule `id`
-- `layout-geometry` — grounded in `snapshotPath` (`snapshot.json`)/geometry
+- `layout-geometry` — grounded in `snapshotPath` (`snapshot.json`)/geometry. Each element line can contain `[box=x,y,width,height]`, in CSS pixels relative to the viewport; compare boxes for overlap, clipping and spacing. `[]` is an empty tree. A `{ "skipped": true }` snapshot is no missing input: do not fail closed, and report layout defects of that state under the lens `visual`
 - `visual` — grounded in `screenshotPath` (the pixels)
 - `interaction` — grounded in `consolePath` (`console.json`) and interaction state
 

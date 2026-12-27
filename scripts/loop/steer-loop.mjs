@@ -33,7 +33,7 @@ import {
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue as readSharedTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 const SUBMIT_USAGE = `Usage:
   steer-loop.mjs submit --repo <owner/name> --pr <number>
     --kind stop_at_next_safe_gate --directive <text> --seq <n>
@@ -462,6 +462,11 @@ export async function runSubmit(
     stdout.write(`${SUBMIT_USAGE}\n`);
     return;
   }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
+    return;
+  }
   const runId = resolveRequestedRunId(options, SUBMIT_USAGE);
   const target = options.repo !== undefined && options.pr !== undefined
     ? { repo: options.repo, pr: options.pr }
@@ -611,6 +616,11 @@ export async function runPromote(argv = [], { stdout = process.stdout, stderr = 
   const options = parsePromoteCliArgs(argv);
   if (options.help) {
     stdout.write(`${PROMOTE_USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   const runId = resolveRequestedRunId(options, PROMOTE_USAGE);
