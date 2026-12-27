@@ -16,7 +16,7 @@
  * portion (inner states are sub-phase detail).
  */
 
-import { STATE_TABLE, copilotStateRow } from "./copilot-loop-state.mjs";
+import { copilotStateRow } from "./copilot-loop-state.mjs";
 
 // ---------------------------------------------------------------------------
 // Exported constants
@@ -297,23 +297,6 @@ export function isKnownLifecycleState(value) {
 // ---------------------------------------------------------------------------
 // Connection to copilot-loop-state.mjs inner machine
 // ---------------------------------------------------------------------------
-
-/**
- * Map from outer lifecycle phases to copilot-loop-state.mjs inner machine states.
- *
- * Skills use this mapping to determine which inner-machine states are active
- * during a given lifecycle phase. Not all lifecycle phases have a corresponding
- * inner-machine state (issue_intake and refinement are outer-only).
- *
- * The inner machine is the authority for Copilot review/fix loop states;
- * this mapping is advisory for routing and status reporting.
- */
-export const COPILOT_INNER_STATE_MAP = Object.freeze(Object.fromEntries(
-  LIFECYCLE_STATE_VALUES.map((phase) => [
-    phase,
-    Object.freeze(Object.keys(STATE_TABLE).filter((state) => STATE_TABLE[state].lifecyclePhase === phase)),
-  ]),
-));
 
 /**
  * Resolve the lifecycle phase implied by a given copilot-loop-state.mjs inner state.

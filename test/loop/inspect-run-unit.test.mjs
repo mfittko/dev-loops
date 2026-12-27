@@ -144,7 +144,7 @@ test("composeRunInspectionSnapshot: live evidence + done → statusClass done, n
 });
 
 test("composeRunInspectionSnapshot: explicitTargetMissing uses hasLinkedPr false in lifecycle fallback", () => {
-  // Use a copilot state not in any COPILOT_INNER_STATE_MAP entry to force fallback
+  // Use a copilot state not in STATE_TABLE to force fallback
   const copilotEvidence = makeCopilotEvidence("some_unknown_state");
   const reviewerEvidence = makeReviewerEvidence("waiting_for_author_followup");
 

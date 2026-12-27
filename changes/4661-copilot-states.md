@@ -1,6 +1,6 @@
 ### Changed
 
 - Loop commands now share one definition of each Copilot state and of mergeability; the merge command keeps its own reading of mergeability (#4661)
-- The outer loop now hands low-signal, clean round-cap and unavailable-Copilot PRs to the Copilot loop. Steering applies at once in these states and also for internal-tooling PRs (#4661)
-- A spent round cap with open work now stops with `copilot_blocked`. An active or waiting reviewer and a wait still come first. A live owner alone does not hold the stop (#4661)
-- Limit: the three states handed to the Copilot loop still yield to an active or waiting reviewer (#4661)
+- Low-signal, clean round-cap and unavailable-Copilot PRs go to the Copilot loop unless a reviewer waits. Steering applies at once, also for internal-tooling PRs (#4661)
+- A spent round cap with open work stops with `copilot_blocked` unless a reviewer or a wait comes first. A live owner alone does not hold the stop (#4661)
+- Limit: without exactly one requested human reviewer, Copilot reviews count too, so live `low_signal_converged`, `round_cap_clean_fallback` and `round_cap_reached` still wait (#4661)
