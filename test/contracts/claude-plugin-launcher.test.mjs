@@ -817,3 +817,50 @@ test("npm layout: a reviewed tree never supplies the code, neither relative nor 
     }
   });
 });
+
+// Each extension case for both path forms. `files` are the script files that exist in the checkout.
+for (const form of ["relative", "absolute"]) {
+  for (const [name, files, status, stdout] of [
+    ["only x.mts exists: starts x.mts", ["mts"], 0, "FROM_MTS"],
+    ["both exist: starts x.mjs", ["mjs", "mts"], 0, "FROM_MJS"],
+    // A missing file keeps the old outcome: Node fails on a relative path, the launcher refuses an absolute one.
+    ["none exists: fails as before", [], form === "relative" ? 1 : 2, ""],
+  ]) {
+    test(`.mts lookup, ${form} path, ${name}`, () => {
+      const { dir, launcher } = makeFixtureRoot();
+      try {
+        const checkout = path.join(dir, "checkout");
+        mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+        mkdirSync(path.join(checkout, ".git"));
+        writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "dev-loops" }));
+        for (const ext of files) writeScript(path.join(checkout, `scripts/x.${ext}`), `FROM_${ext.toUpperCase()}`);
+
+        const script = form === "relative" ? "scripts/x.mjs" : path.join(checkout, "scripts/x.mjs");
+        const r = runLauncher(launcher, [script], checkout);
+        assert.equal(r.status, status, r.stderr);
+        assert.equal(r.stdout.trim(), stdout);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+test(".mts lookup: a path outside the checkout is still refused with the same recovery text", () => {
+  const { dir, launcher } = makeFixtureRoot();
+  try {
+    writeScript(path.join(dir, "outside/x.mts"), "OUTSIDE");
+    const checkout = path.join(dir, "checkout");
+    mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkout, ".git"));
+    writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "dev-loops" }));
+    for (const script of [path.join(dir, "outside/x.mjs"), "../outside/x.mjs"]) {
+      const r = runLauncher(launcher, [script], checkout);
+      assert.equal(r.status, 2, r.stderr);
+      assert.equal(r.stdout, "");
+      assert.ok(r.stderr.includes(`dev-loops-run: rejecting script path outside the resolved root: '${script}'; pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package; run a script of another repository through its package script or test runner`), r.stderr);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -103,6 +103,12 @@ const ownPackage = path.dirname(pluginRoot);
 const isOwnInstall = path.basename(path.dirname(ownPackage)) === "node_modules" && looksLikeCheckout(ownPackage);
 const installed = isOwnInstall ? ownPackage : path.join(pluginRoot, "node_modules", "dev-loops");
 
+// A command path `x.mjs` starts `x.mts` when only that file exists (a checkout whose scripts are TypeScript).
+function scriptFile(file) {
+  const mts = file.replace(/\.mjs$/, ".mts");
+  return !existsSync(file) && existsSync(mts) ? mts : file;
+}
+
 // The real path of an absolute script when it is a file inside the installed package or an honored
 // checkout, else null. The installed package is tested first: the trust rule would skip it.
 // For a directory, Node picks an entry file that this containment check never sees.
@@ -129,14 +135,14 @@ function relativeTarget() {
   const resolved = path.resolve(resolvedRoot, rel);
   const escapes = rel.split(/[\\/]/).includes("..")
     || !(resolved === resolvedRoot || resolved.startsWith(resolvedRoot + path.sep));
-  return escapes ? null : resolved;
+  return escapes ? null : scriptFile(resolved);
 }
 
 // Path-escape guard. A relative `rel` names a package-relative script path: a `../` segment is
 // rejected before it can leave the resolved root. An absolute `rel` selects its own root and is
 // accepted only when its real path lies inside the installed package or an honored checkout; that
 // real path is what runs. Fail closed: same exit code as the missing-arg case above.
-const target = path.isAbsolute(rel) ? absoluteTarget(rel) : relativeTarget();
+const target = path.isAbsolute(rel) ? absoluteTarget(scriptFile(rel)) : relativeTarget();
 if (!target) {
   console.error(`dev-loops-run: rejecting script path outside the resolved root: '${rel}'; pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package; run a script of another repository through its package script or test runner`);
   process.exit(2);
