@@ -1441,11 +1441,9 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
 /** A snapshot older than this is refetched; one gate round finishes well inside it. */
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
-// An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
 const coordinationSnapshotPath = (options, runtime) => {
-  const root = runtime.coordinationSnapshotRoot
-    ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
-  return root && path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
+  const root = runtime.coordinationSnapshotRoot ?? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd()));
+  return path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
 };
 
 const deletionStampPath = (file) => `${file}.deleted`;
@@ -1456,7 +1454,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
   if (runtime.readOnly) return;
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // A delete at or after the fetch time means the loaded data predates a draft flip or a verdict post: do not resurrect it.
     if (Number(await readFile(deletionStampPath(file), "utf8").catch(() => 0)) >= nowMs) return;
@@ -1470,7 +1467,6 @@ export async function writePrGateCoordinationSnapshot(options, runtime, context,
 export async function deletePrGateCoordinationSnapshot(options, runtime = {}) {
   try {
     const file = coordinationSnapshotPath(options, runtime);
-    if (!file) return;
     await mkdir(path.dirname(file), { recursive: true });
     // Stamp first: a writer that checks the stamp after this point skips, and one that wrote earlier sees the stamp on its re-read.
     await writeFile(deletionStampPath(file), String(Date.now()));
@@ -1485,7 +1481,7 @@ export async function loadPrGateCoordinationContextReusingSnapshot(options, runt
   if (typeof expectedHeadSha === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(expectedHeadSha)) {
     try {
       // A seal mismatch (out-of-band edit) throws and falls to the fresh load.
-      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime) ?? ""));
+      const snap = JSON.parse(await readSealed(coordinationSnapshotPath(options, runtime)));
       if (snap.repo === options.repo && snap.pr === options.pr && (!matchLightweight || snap.lightweight === (options.lightweight === true))
         && typeof snap.headSha === "string" && snap.headSha.toLowerCase() === expectedHeadSha.toLowerCase()
         && Number.isFinite(snap.fetchedAtMs) && nowMs >= snap.fetchedAtMs && nowMs - snap.fetchedAtMs < PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS && snap.context) {
@@ -1669,7 +1665,7 @@ export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
-export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase = null }) {
+export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1690,7 +1686,7 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
   if (forecastWloc > 0) {
     try {
       // The growth diff is `origin/<base>...head`: a stale local ref counts every base commit a merge brought as PR logic, so the ref is fetched first (a stale head is fine, a failed fetch is not).
-      const refreshed = refreshBase ? await refreshBase(context.prData?.baseRefName, head) : { ok: true };
+      const refreshed = await refreshBase(context.prData?.baseRefName, head);
       if (!refreshed.ok && ["base_fetch_failed", "base_not_origin_branch"].includes(refreshed.error)) throw new Error(`${refreshed.error}: ${refreshed.message ?? "origin/<base> was not refreshed"}`);
       growth = { wholeLogicLoc: (await evaluateSize({ base: `origin/${context.prData?.baseRefName}`, head, repoRoot })).wholeLogicLoc };
     } catch (error) { growthReadError = error?.message ?? String(error); }
@@ -1886,12 +1882,10 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     ? { ...context, interpretation: reopenedInterpretation, disposition: summarizeLoopInterpretation(reopenedInterpretation) }
     : context;
   // ADR-TRIPWIRE-EARLY-SURFACE: draft PRs only; a payload without baseRefName yields unknown.
-  // An injected runChild (hermetic runtime) must never reach real git: it defaults to unknown.
-  const unknownEarlySurface = async () => ({ adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) });
   const prBaseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   const earlySurface = context.prData?.isDraft !== true ? null : prBaseRefName.length === 0
     ? { adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) }
-    : await (runtime.evaluateEarlySurface ?? (runtime.runChild ? unknownEarlySurface : evaluateEarlySurface))({
+    : await (runtime.evaluateEarlySurface ?? evaluateEarlySurface)({
         baseRefName: prBaseRefName,
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
@@ -1920,8 +1914,8 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
     return [];
   }) : [];
-  const baseRefresher = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-  const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
+  const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
+  const refreshBase = (base, head) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
@@ -2025,8 +2019,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   // GATE-EXEC-BASE-REFRESH: a stale head must integrate the base before run_pre_approval_gate or await_final_human_approval only (ADR 0326). A fetch failure or unresolved head keeps the action (write-gate-context still refuses a pre_approval_gate dispatch, and a draft_gate dispatch on those two errors).
   // ADR 0299: the same check guards the routes a clean verdict posted with the stale-base line would otherwise reach.
   if ([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL].includes(result.nextAction)) {
-    const checkFreshness = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
-    if (checkFreshness && prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
+    if (prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
       const freshness = await checkFreshness({ base: prBaseRefName, head: context.currentHeadSha, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true })
         .catch(() => ({ ok: false, error: "base_fetch_failed" }));
       result.baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base: prBaseRefName };
@@ -2094,24 +2087,24 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   }
   return result;
 }
-async function main() {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime } = {}) {
   let options;
   try {
-    options = parseDetectPrGateCoordinationCliArgs(process.argv.slice(2));
+    options = parseDetectPrGateCoordinationCliArgs(argv);
   } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
+    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
     return;
   }
   if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
+    stdout.write(`${USAGE}\n`);
     return;
   }
   try {
-    const result = await detectPrGateCoordinationState(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+    const result = await detectPrGateCoordinationState(options, runtime);
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

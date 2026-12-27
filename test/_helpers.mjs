@@ -290,6 +290,47 @@ export function makeGhMock(entries = [], {
   return { runChild, calls };
 }
 
+// Runs a real CLI entry in this process and reports what a subprocess run would: the process
+// streams are captured too, for writes that do not take the runtime's stdout/stderr.
+export async function runMain(main, argv, runtime = {}) {
+  let out = "";
+  let err = "";
+  const write = (append) => (chunk, encoding, cb) => {
+    append(String(chunk));
+    (typeof encoding === "function" ? encoding : cb)?.();
+    return true;
+  };
+  const stdout = { write: write((text) => { out += text; }) };
+  const stderr = { write: write((text) => { err += text; }) };
+  const original = { out: process.stdout.write, err: process.stderr.write, exitCode: process.exitCode };
+  process.stdout.write = stdout.write;
+  process.stderr.write = stderr.write;
+  process.exitCode = 0;
+  try {
+    const returned = await main(argv, { stdout, stderr, ...runtime });
+    const code = typeof returned === "number" ? returned : Number(process.exitCode ?? 0);
+    return { code, stdout: out, stderr: err };
+  } finally {
+    process.stdout.write = original.out;
+    process.stderr.write = original.err;
+    process.exitCode = original.exitCode ?? 0;
+  }
+}
+
+// Answers, for a fixture that does not declare them, the two reads a review request makes:
+// the PR comment check (no comments) and internal-only detection (no changed files).
+export function withReviewRequestDefaults(entries, runChild) {
+  const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
+  return async (cmd, args = [], ...rest) => {
+    const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
+    const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
+    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return runChild(cmd, args, ...rest);
+  };
+}
+
 // In-memory stdout/stderr sink for CLI-level tests that pass a `{ write, get }`
 // stream stand-in instead of process.stdout/stderr. Distinct from makeGhMock/
 // writeGhStub (which stub the `gh` command itself): this only captures what a
