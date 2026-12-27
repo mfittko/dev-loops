@@ -273,6 +273,7 @@ export async function runCli(
     hosting,
     hostedUrl,
     driveIncomplete: diagnose.driveIncomplete ?? null,
+    states: Array.isArray(diagnose.states) ? diagnose.states : [],
   });
   const reviewFile = options.reviewFile
     ? path.resolve(options.reviewFile)
