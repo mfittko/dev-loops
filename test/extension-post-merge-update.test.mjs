@@ -899,14 +899,14 @@ test("extractRepoFlagFromGhPrReady extracts -R/--repo", () => {
 });
 
 test("extractRepoFlagFromGhPrReady handles -R with --repo in same segment", () => {
-  // Both -R and --repo present: prefer the one that appears first with a value
-  assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 -R first/repo --repo second/repo"), "first/repo");
+  // Both -R and --repo present: the last one wins
+  assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 -R first/repo --repo second/repo"), "second/repo");
   // Only --repo with = syntax
   assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 --repo=eq/repo"), "eq/repo");
   // -R with = syntax
   assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 -R=other/repo"), "other/repo");
-  // Case variations in flag
-  assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 -r other/repo"), "other/repo");
+  // Lowercase -r is no repository flag
+  assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 42 -r other/repo"), null);
 });
 
 test("gh pr ready later in a shell chain passes through", async () => {
@@ -943,7 +943,7 @@ test("gh pr ready passes through when -R or --repo targets non-target repo", asy
   assert.equal(calls.length, 0);
 });
 
-test("gh pr ready still intercepts when -R targets same repo (case-insensitive)", async () => {
+test("gh pr ready still intercepts when the last -R targets same repo (case-insensitive)", async () => {
   const calls = [];
   const hook = createPostMergeUpdateHook({
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
@@ -958,8 +958,8 @@ test("gh pr ready still intercepts when -R targets same repo (case-insensitive)"
   });
   const { ctx } = createUiCalls();
 
-  // Exact match, then case-insensitive match: each runs the gate script and then the command.
-  for (const slug of [TARGET_REPO_SLUG, TARGET_REPO_SLUG.toUpperCase()]) {
+  // Exact match, case-insensitive match, last of two flags: each runs the gate script and then the command.
+  for (const slug of [TARGET_REPO_SLUG, TARGET_REPO_SLUG.toUpperCase(), `other/repo -R ${TARGET_REPO_SLUG}`]) {
     calls.length = 0;
     const command = `gh pr ready 42 -R ${slug}`;
     const result = await hook.onUserBash({ command, cwd: "/repo" }, ctx);

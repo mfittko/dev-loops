@@ -385,7 +385,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     itemId: newItem.id,
     fieldId: statusField.id,
     optionId: effectiveTargetOption.id,
-  }, env, child);
+  }, env, child, { rawFields: ["optionId"] });
 
   const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
   if (!updated) {

@@ -152,6 +152,28 @@ test("commandContainsGhPrMerge (all-segments, PreToolUse gate) detects merge in 
 test("extractPrNumberFromGhPrMergeAnywhere finds merge PR number in any segment", () => {
   assert.equal(extractPrNumberFromGhPrMergeAnywhere("echo ok && gh pr merge 42 --squash"), 42);
   assert.equal(extractRepoFlagFromGhPrMergeAnywhere("echo ok && gh pr merge --repo other/repo 1"), "other/repo");
+  assert.equal(extractRepoFlagFromGhPrMergeAnywhere("echo gh pr merge 5 --repo other/tool && gh pr merge 5"), null);
+});
+
+test("only a verb's flags without a value can precede a clustered -R", () => {
+  const merge = extractRepoFlagFromGhPrMergeAnywhere;
+  const create = extractRepoFlagFromGhPrCreateAnywhere;
+  assert.equal(merge(`gh pr merge 5 --repo other/tool -t"Release 1.2"`), "other/tool");
+  assert.equal(create("gh pr create --repo other/tool --fill -tRelease"), "other/tool");
+  assert.equal(create("gh pr create --repo other/tool --fill -rRobin"), "other/tool");
+  assert.equal(merge("gh pr merge 5 --repo other/tool -Racme/widgets"), null);
+  assert.equal(merge("gh pr merge 5 --repo other/tool -sRacme/widgets"), null);
+  assert.equal(create("gh pr create --repo other/tool -fRacme/widgets"), null);
+  // -m and -r take a value in create, so a t after them is that value and no title flag.
+  assert.equal(create("gh pr create --repo other/tool -mt -R acme/widgets --fill"), "acme/widgets");
+  assert.equal(create("GH_REPO=other/tool gh pr create -mt -R acme/widgets --fill"), "acme/widgets");
+  assert.equal(create("gh pr create -rt -R other/tool --fill"), "other/tool");
+  assert.equal(merge("gh pr merge 5 --repo other/tool -mt x -R acme/widgets"), "acme/widgets");
+  assert.equal(merge("gh pr merge 5 -st x -R other/tool"), "other/tool");
+  // The value of any value flag is skipped, even when it is spelled like a repository flag.
+  assert.equal(create("gh pr create --label '--repo=other/tool' --fill"), null);
+  assert.equal(create("gh pr create -R other/tool --base -R --fill"), "other/tool");
+  assert.equal(create("gh pr create --recover '--repo=other/tool'"), null);
 });
 
 test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {
@@ -1670,6 +1692,20 @@ test("commandContainsRawPrBodyEdit denies global-flag and wrapped literal forms"
     "echo 5 | xargs -I{} gh pr edit {} --body-file pr.md",
   ]) {
     assert.equal(commandContainsRawPrBodyEdit(cmd), true, cmd);
+  }
+});
+
+test("commandContainsRawPrBodyEdit passes a body write only when every reading of the repository is foreign", () => {
+  for (const [cmd, denied] of [
+    ["gh pr edit 5 --repo other/tool --repo acme/widgets --body x", true],
+    ["gh pr edit 5 --repo acme/widgets --repo other/tool --body x", true],
+    ["gh pr edit https://github.com/acme/widgets/pull/5 --repo other/tool --body x", true],
+    ["gh pr edit 5 --body x --repo other/tool && gh pr edit 5 --body x", true],
+    ["gh pr edit 5 --repo other/tool --body x", false],
+    ["gh -R other/tool pr edit 5 --body x", false],
+    ["gh pr edit https://github.com/other/tool/pull/5 --repo other/tool --body x", false],
+  ]) {
+    assert.equal(commandContainsRawPrBodyEdit(cmd, "acme/widgets"), denied, cmd);
   }
 });
 
