@@ -7,10 +7,10 @@
 // This computes the packed file set the same way `npm pack` would, WITHOUT
 // shelling out to `npm pack` (too slow for a unit-run contract test): it
 // parses the root package.json `files` array and expands it against the
-// worktree — directories walked recursively — plus the files npm always
-// ships regardless of `files` (package.json itself). This repo ships no
-// `.npmignore` (when `files` is present, npm packs exactly what it expands
-// to — there is no separate ignore-pattern layer to reproduce here). The
+// worktree — directories walked recursively, a `!path` entry removing that
+// path and everything below it — plus the files npm always ships regardless
+// of `files` (package.json itself). This repo ships no `.npmignore`, so there
+// is no further ignore-pattern layer to reproduce here. The
 // expansion was cross-validated once against a live `npm pack --dry-run`
 // (exact match at the time of the check) during review; the test itself runs offline and
 // re-validating against a live pack is a manual spot-check, not a suite step.
@@ -48,6 +48,13 @@ function expandPackedFileSet(repoRoot) {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   const files = new Set(["package.json"]); // npm always ships package.json regardless of `files`
   for (const entry of pkg.files ?? []) {
+    if (entry.startsWith("!")) {
+      const excluded = entry.slice(1);
+      for (const file of files) {
+        if (file === excluded || file.startsWith(`${excluded}/`)) files.delete(file);
+      }
+      continue;
+    }
     const absEntry = path.join(repoRoot, entry);
     if (!fs.existsSync(absEntry)) continue;
     const stat = fs.statSync(absEntry);
@@ -165,6 +172,12 @@ test("every scripts/...mjs reference in the shipped instruction surfaces is in t
   const failures = computeDanglingReferenceFailures(REPO_ROOT, references, packedFiles);
 
   assert.deepEqual(failures, [], `dangling/unshipped scripts/...mjs references:\n${failures.join("\n")}`);
+});
+
+test("a `!` files entry removes its paths from the packed set", () => {
+  const packedFiles = expandPackedFileSet(REPO_ROOT);
+  assert.ok(!packedFiles.has("scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"));
+  assert.ok(packedFiles.has("scripts/loop/consolidate-fanin.mjs"));
 });
 
 // Negative self-test: proves the contract can actually FAIL, not just pass

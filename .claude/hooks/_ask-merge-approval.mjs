@@ -24,7 +24,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCommandHead, SCRIPT_VALUE_FLAG_RE, tokenizeShellCommand, UNRESOLVABLE_WORD_RE } from "./_bash-command-classify.mjs";
+import { readScriptNames, resolveCommandHead, SCRIPT_VALUE_FLAG_RE, tokenizeShellCommand, UNRESOLVABLE_WORD_RE } from "./_bash-command-classify.mjs";
 
 export const APPROVAL_DIR_ENV = "DEVLOOPS_APPROVAL_DIR";
 // The directory override applies only when this flag is "1": an agent-set variable cannot redirect the verifier.
@@ -613,7 +613,7 @@ function grantServes(text, argv) {
       // A check, test, eval, version or help flag means the interpreter does not run the script.
       if (ws.slice(i + 1, at).some((w) => /^(?:-c|-e|-p|-pe|-v|-h|--check|--test|--eval|--print|--version|--help)(?:=|$)/.test(w.value))) return false;
     }
-    if (!/(?:^|\/)merge-pr\.mjs$/u.test(ws[at]?.value ?? "")) return false;
+    if (!/(?:^|\/)merge-pr\.mjs$/u.test(readScriptNames(ws[at]?.value ?? ""))) return false;
     const rest = ws.slice(at + 1).map((w) => w.word);
     return rest.length === argv.length && rest.every((w, k) => !shellExpands(w) && w.value === argv[k]);
   });

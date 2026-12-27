@@ -84,7 +84,7 @@ round, it fetches the base branch. A `draft_gate` round needs no refresh: it rev
 merge-base diff (`git diff origin/<base>...HEAD`, the PR's own changes) and runs at a stale head,
 and the `pre_approval_gate` reviews the final head in full. When `origin/<base>` is not an ancestor
 of the PR head, it MUST integrate the current base into the PR branch, so the round runs the
-current gate tooling. It integrates through the sanctioned `scripts/loop/resolve-pr-conflicts.mjs`,
+current gate tooling. The gate coordinator emitter and `write-gate-context` refuse a `pre_approval_gate` round at such a head with `base_stale_integrate_first` and a `recovery`. The dev-loop coordinator integrates through the sanctioned `scripts/loop/resolve-pr-conflicts.mjs`,
 the same tool that ADR 0066 uses at PR pickup (`FACADE-PICKUP-INTEGRATE-BASE-FIRST`). That tool
 runs `git merge --no-edit origin/<base>`, so the merge commit carries git's default merge
 subject. It auto-resolves only additive CHANGELOG conflicts and root lockfile conflicts (it regenerates the lockfile from the base side), and otherwise fails closed. On a

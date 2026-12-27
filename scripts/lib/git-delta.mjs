@@ -4,6 +4,7 @@
 // the SAME git invocation and isolation flags rather than re-deriving them.
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 
 // ponytail: a DENYLIST, not an allowlist — the `git diff` call runs via
@@ -54,7 +55,7 @@ export function parseChangedFiles(nameStatusOutput) {
     } else {
       dest = cols[1];
     }
-    const file = (dest ?? "").trim();
+    const file = decodeGitDiffPathToken(dest);
     if (file.length > 0) files.push(file);
   }
   return files;
@@ -200,8 +201,8 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
   const incrementalFiles = [];
   for (const line of incResult.stdout.split("\n")) {
     const cols = line.replace(/\r$/, "").split("\t");
-    if (/^[RC]\d*$/i.test(cols[0]?.trim()) && cols[1]?.trim()) incrementalFiles.push(cols[1].trim());
-    if (cols.length >= 2 && cols.at(-1)?.trim()) incrementalFiles.push(cols.at(-1).trim());
+    if (/^[RC]\d*$/i.test(cols[0]?.trim()) && cols[1]?.trim()) incrementalFiles.push(decodeGitDiffPathToken(cols[1]));
+    if (cols.length >= 2 && cols.at(-1)?.trim()) incrementalFiles.push(decodeGitDiffPathToken(cols.at(-1)));
   }
 
   // The main-relative exclusion needs mainRef to resolve. If it does not, fall
@@ -232,7 +233,7 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
     if (baseResult.code === 0) {
       baseSide = new Set();
       for (const line of baseResult.stdout.split("\n")) {
-        for (const c of line.replace(/\r$/, "").split("\t").slice(1)) if (c.trim()) baseSide.add(c.trim());
+        for (const c of line.replace(/\r$/, "").split("\t").slice(1)) if (c.trim()) baseSide.add(decodeGitDiffPathToken(c));
       }
     }
   }
@@ -254,12 +255,12 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
     let src = "";
     if (isRenameOrCopy) {
       if (cols.length < 3) continue;
-      src = (cols[1] ?? "").trim();
+      src = decodeGitDiffPathToken(cols[1]);
       dest = cols[cols.length - 1];
     } else {
       dest = cols[1];
     }
-    const file = (dest ?? "").trim();
+    const file = decodeGitDiffPathToken(dest);
     if (file.length === 0) continue;
     // A file is PR-own when its head path differs from mainRef (present in
     // prOwn). For a rename, EITHER endpoint surviving the main-relative
@@ -306,7 +307,7 @@ export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, 
   if (ownBase.code !== 0 || !ownBase.stdout.trim()) return false;
   const names = async (a, b) => {
     const r = await runGit([...GIT_DIFF, "--no-renames", "--name-only", `${a}..${b}`], { repoRoot });
-    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => l.trim()).filter(Boolean)) : null;
+    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => decodeGitDiffPathToken(l)).filter(Boolean)) : null;
   };
   const prOwnAtFromHead = await names(ownBase.stdout.trim(), fromHead);
   const prOwnAtHead = await names(mergedBase, head);
