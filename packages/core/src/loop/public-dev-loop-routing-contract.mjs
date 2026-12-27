@@ -183,7 +183,7 @@ export const DEV_LOOP_TARGET_PREFERENCE = Object.freeze({
  */
 export const DEV_LOOP_VARIATION_PARAMETER_CONTRACT = Object.freeze({
   /** Allowed first-slice variation parameter names. */
-  allowedParameters: Object.freeze(["mode", "watch", "intent", "targetPreference"]),
+  allowedParameters: Object.freeze(["mode", "intent", "targetPreference"]),
   /** Allowed values for the `mode` parameter. */
   allowedModeValues: Object.freeze([DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO]),
   /** Allowed values for the `targetPreference` parameter. */

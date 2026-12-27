@@ -237,7 +237,7 @@ First-match-wins routing posture:
 
 ## Required transitions
 
-The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
+The gate graph is stateless per cycle: each `resolveAuthoritativeStartupResumeBundle` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
 
 - `final_approval` -> any dev-loop gate
 - `wait_watch` -> any dev-loop gate

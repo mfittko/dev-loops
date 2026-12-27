@@ -91,7 +91,7 @@ The public routing helpers in `packages/core/src/loop/public-dev-loop-routing.mj
 ```js
 evaluateRetrospectiveGate({
   checkpointState,  // one of RETROSPECTIVE_CHECKPOINT_STATE
-  proposedRouting,  // result from evaluatePublicDevLoopRouting()
+  proposedRouting,  // result from resolveAuthoritativeStartupResumeBundle()
 })
 ```
 
@@ -111,16 +111,14 @@ Callers have two supported integration options:
 
 1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
 2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Pass that value as `retrospectiveCheckpointState` to one of:
-   - `evaluatePublicDevLoopRouting(...)`
-   - `resolveAuthoritativeStartupResumeBundle(...)`
+3. Pass that value as `retrospectiveCheckpointState` to `resolveAuthoritativeStartupResumeBundle(...)`.
 4. Use the returned result directly. A missing checkpoint does not change the routing; report it as `pendingRetrospectives` (see [Pending retrospectives and the merge precondition](#pending-retrospectives-and-the-merge-precondition)).
 
 #### Option B — explicit manual gate composition
 
 1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
 2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Call `evaluatePublicDevLoopRouting(...)` to get the proposed routing.
+3. Call `resolveAuthoritativeStartupResumeBundle(...)` without `retrospectiveCheckpointState` to get the proposed routing.
 4. Call `evaluateRetrospectiveGate({ checkpointState, proposedRouting })`.
 5. Use the gate result as the effective routing decision. A `missing` state passes through unchanged and an unrecognized state returns `needs_reconcile`.
 

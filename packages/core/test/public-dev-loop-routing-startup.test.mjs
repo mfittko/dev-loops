@@ -20,7 +20,7 @@ import {
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
   DEV_LOOP_WAIT_SEMANTICS,
-  evaluatePublicDevLoopRouting,
+  resolveBundle,
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   INTERNAL_DEV_LOOP_STRATEGY,
   PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,
@@ -59,7 +59,7 @@ test("authoritative startup/resume bundle resolves routed state with authoritati
   );
 });
 
-test("the plain-review intent routes only a matching PR target to the read-only review strategy", () => {
+test("the plain-review intent routes a PR state to the read-only review strategy", () => {
   const prState = {
     target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
     ownership: DEV_LOOP_ACTOR.COPILOT,
@@ -68,9 +68,8 @@ test("the plain-review intent routes only a matching PR target to the read-only 
     authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
   };
 
-  const routed = evaluatePublicDevLoopRouting({
+  const routed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
     currentState: prState,
   });
   assert.equal(routed.selectedGate, DEV_LOOP_GATE.REVIEW);
@@ -87,17 +86,8 @@ test("the plain-review intent routes only a matching PR target to the read-only 
   assert.equal(bundle.selectedGate, DEV_LOOP_GATE.REVIEW);
   assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.REVIEW);
 
-  const missingPrTarget = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
-    currentState: prState,
-  });
-  assert.equal(missingPrTarget.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.match(missingPrTarget.reason, /requires a PR target/);
-
-  const unchangedPlainContinue = evaluatePublicDevLoopRouting({
+  const unchangedPlainContinue = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
     currentState: prState,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
@@ -114,9 +104,8 @@ test("the ui-review intent routes a PR target to the ui_review strategy", () => 
     authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
   };
 
-  const routed = evaluatePublicDevLoopRouting({
+  const routed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
     currentState: prState,
   });
   assert.equal(routed.selectedGate, DEV_LOOP_GATE.UI_REVIEW);
@@ -144,25 +133,15 @@ test("refine_issue_ux routes an issue state to ux_refine and fails closed on a P
     status: DEV_LOOP_STATUS.ACTIVE,
     authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
   };
-  const routed = evaluatePublicDevLoopRouting({
+  const routed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
     currentState: issueState,
   });
   assert.equal(routed.selectedGate, DEV_LOOP_GATE.UX_REFINE);
   assert.equal(routed.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE);
 
-  const prTarget = evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 }, currentState: issueState });
-  assert.equal(prTarget.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.match(prTarget.reason, /requires an issue target/);
-
-  const otherIssue = evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 87 }, currentState: issueState });
-  assert.equal(otherIssue.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.match(otherIssue.reason, /requires a valid canonical state for the same issue/);
-
-  const linkedPr = evaluatePublicDevLoopRouting({
+  const linkedPr = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
     currentState: { ...issueState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86, linkedPr: 88 }, ownership: DEV_LOOP_ACTOR.COPILOT },
   });
   assert.equal(linkedPr.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
@@ -178,28 +157,9 @@ test("refine_issue_ux routes an issue state to ux_refine and fails closed on a P
   assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
 });
 
-test("review_pr_ui without a PR target fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-  });
-
-  assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
-  assert.match(result.reason, /requires a PR target/);
-});
-
 test("review_pr_ui with a non-PR canonical state fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
+  const result = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
@@ -212,41 +172,21 @@ test("review_pr_ui with a non-PR canonical state fails closed", () => {
   assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
   assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
   assert.match(result.reason, /requires a valid canonical PR state/);
-});
-
-test("review_pr_ui with a conflicting canonical PR state fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 99 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-  });
-
-  assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
-  assert.match(result.reason, /target conflicts/);
 });
 
 test("review_pr without a canonical state fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
+  const result = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
   });
 
   assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
   assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
-  assert.match(result.reason, /requires a valid canonical PR state/);
+  assert.match(result.reason, /requires a valid canonical current state/);
 });
 
 test("review_pr with a non-PR canonical state fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
+  const result = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
@@ -259,24 +199,6 @@ test("review_pr with a non-PR canonical state fails closed", () => {
   assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
   assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
   assert.match(result.reason, /requires a valid canonical PR state/);
-});
-
-test("review_pr with a conflicting canonical PR state fails closed", () => {
-  const result = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 99 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-  });
-
-  assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
-  assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
-  assert.match(result.reason, /target conflicts/);
 });
 
 test("review_pr never preempts the authoritative lifecycle gates (the plain-review intercept stays after them)", () => {
@@ -330,7 +252,7 @@ test("review_pr never preempts the authoritative lifecycle gates (the plain-revi
   ];
 
   for (const testCase of cases) {
-    const result = evaluatePublicDevLoopRouting({
+    const result = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
@@ -383,7 +305,7 @@ test("review_pr wins over the ownership-derived write-capable gates (the plain-r
     // Prove the state really would select a write-capable gate first, so the
     // precedence claim below is a contrast and not a tautology: an intercept
     // that slipped BELOW these checks would still be caught here.
-    const withoutReview = evaluatePublicDevLoopRouting({
+    const withoutReview = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
@@ -392,7 +314,7 @@ test("review_pr wins over the ownership-derived write-capable gates (the plain-r
     });
     assert.equal(withoutReview.selectedGate, testCase.wouldRouteTo, testCase.name);
 
-    const result = evaluatePublicDevLoopRouting({
+    const result = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
@@ -474,7 +396,7 @@ test("absent the ui-review intent, a copilot PR target still routes to copilot f
     status: DEV_LOOP_STATUS.ACTIVE,
     authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
   };
-  const routed = evaluatePublicDevLoopRouting({
+  const routed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
     currentState: prState,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
@@ -1138,6 +1060,34 @@ test("authoritative startup/resume bundle falls back to reconcile when issue sho
 
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
+});
+
+test("authoritative startup/resume bundle fails closed on final approval without current-head pre-approval gate evidence", () => {
+  const stale = { currentHeadSha: "new-sha-123", preApprovalGate: { visible: true, headSha: "old-sha-456", verdict: "clean" } };
+
+  for (const [status, gateReviewEvidence] of [
+    [DEV_LOOP_STATUS.APPROVAL_READY, undefined],
+    [DEV_LOOP_STATUS.APPROVAL_READY, stale],
+    [DEV_LOOP_STATUS.MERGE_READY, stale],
+  ]) {
+    const bundle = resolveAuthoritativeStartupResumeBundle({
+      intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
+      currentState: {
+        target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
+        ownership: DEV_LOOP_ACTOR.MAINTAINER,
+        nextActor: DEV_LOOP_ACTOR.MAINTAINER,
+        status,
+        authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+      },
+      artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+      loopState: "active",
+      gateReviewEvidence,
+    });
+    assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE, status);
+    assert.equal(bundle.selectedGate, DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE, status);
+    assert.match(bundle.reason, /pre_approval_gate/i);
+    assert.match(bundle.reason, /current head sha/i);
+  }
 });
 
 test("authoritative startup/resume bundle substitutes a shorthand state only when no state is given", () => {
