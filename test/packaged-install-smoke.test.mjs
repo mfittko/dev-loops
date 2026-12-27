@@ -34,8 +34,12 @@ const build = (out, repo, env) => execFileSync("node", [BUILD_SCRIPT, out, ...(r
 function expectedPackList(dir) {
   const from = path.join(REPO_ROOT, dir);
   const tops = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files.map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
-  return trackedFiles(from)
-    .filter((file) => file === "package.json" || tops.some((top) => file === top || file.startsWith(`${top}/`)))
+  const tracked = trackedFiles(from);
+  const under = (file, top) => file === top || file.startsWith(`${top}/`);
+  // The build reduces entries with the same expression, so an unmatched one would be missing on both sides.
+  for (const top of tops) assert.ok(tracked.some((file) => under(file, top)), `${dir}/package.json files entry reduced to "${top}" matches no tracked file`);
+  return tracked
+    .filter((file) => file === "package.json" || tops.some((top) => under(file, top)))
     .map((file) => file.replace(/\.mts$/, ".mjs"))
     .sort();
 }
