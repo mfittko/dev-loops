@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../lib/command-routes.mjs";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";

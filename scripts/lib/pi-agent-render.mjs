@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PACKAGED_AGENTS_ROOT = new URL("../agents/", import.meta.url);
+const PACKAGED_AGENTS_ROOT = new URL("../../agents/", import.meta.url);
 
 /**
  * The project-local agents directory, relative to the session's project root.

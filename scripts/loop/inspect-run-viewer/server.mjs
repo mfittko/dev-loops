@@ -16,7 +16,7 @@ import {
   INSPECTION_GRAPH_BROWSER_ASSET_PATH,
   INSPECTION_GRAPH_BROWSER_ASSET_ROUTE,
 } from "./constants.mjs";
-import { normalizeCliRepoOption } from "./cli.mjs";
+import { listListeningPidsForPort, normalizeCliRepoOption } from "./listener.mjs";
 import { renderHandoffEnvelopeSection } from "./handoff-envelope-renderer.mjs";
 import { renderLoopIterationMetrics } from "./status.mjs";
 import { escapeHtml } from "./shared.mjs";
@@ -292,40 +292,6 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
     }
   }
   return dedupeRepoSlugOptions(repos).sort((left, right) => left.localeCompare(right));
-}
-
-export function formatInspectRunViewerUrl(host, port) {
-  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-  return new URL(`http://${formattedHost}:${port}`).toString().replace(/\/$/, "");
-}
-
-function isLsofNoListenerResult(error) {
-  if (!error || error.code !== 1) {
-    return false;
-  }
-
-  const stderr = typeof error.stderr === "string" ? error.stderr.trim() : "";
-  return stderr.length === 0;
-}
-
-export function isMissingLsofError(error) {
-  return error?.code === "ENOENT"
-    && (error?.path === "lsof" || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? "")));
-}
-
-export async function listListeningPidsForPort(port, { execFileImpl = execFile } = {}) {
-  try {
-    const { stdout } = await execFileImpl("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"]);
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => Number(line.trim()))
-      .filter((pid) => Number.isInteger(pid) && pid > 0);
-  } catch (error) {
-    if (isLsofNoListenerResult(error)) {
-      return [];
-    }
-    throw error;
-  }
 }
 
 export async function restartExistingPortListener(

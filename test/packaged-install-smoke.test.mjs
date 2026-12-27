@@ -218,8 +218,17 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(jitiDir, "package.json"), "{}");
     execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", `jiti@${JITI_VERSION}`], { cwd: jitiDir, env: npmEnv });
     writeFileSync(path.join(jitiDir, "load.mjs"), `
+      import { realpathSync } from "node:fs";
+      import { registerHooks } from "node:module";
+      import { fileURLToPath } from "node:url";
       import { createJiti } from "jiti";
-      const jiti = createJiti(import.meta.url, { moduleCache: false, tryNative: false });
+      // jiti hands .mjs files to Node and keeps the files it loads itself in its cache: record both.
+      const native = [];
+      registerHooks({ load: (url, context, nextLoad) => {
+        if (url.startsWith("file:")) native.push(fileURLToPath(url));
+        return nextLoad(url, context);
+      } });
+      const jiti = createJiti(import.meta.url, { tryNative: false });
       const tree = process.argv[2];
       const names = { commands: [], events: [] };
       const extension = await jiti.import(tree + "/extension/index.ts", { default: true });
@@ -228,7 +237,10 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
         if (key === "on") names.events.push(name);
       } }));
       const { PRE_PR_READY_GATE_SCRIPT } = await jiti.import(tree + "/extension/post-merge-update.ts");
-      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT }));
+      const root = realpathSync(tree);
+      const modules = [...new Set([...native, ...Object.keys(jiti.cache)])].filter((file) => file.startsWith(root + "/"))
+        .map((file) => file.slice(root.length + 1)).filter((file) => !file.startsWith("node_modules/")).sort();
+      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT, modules }));
     `);
     const gitTree = path.join(tmpRoot, "git-tree");
     for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true, verbatimSymlinks: true });
@@ -238,6 +250,12 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       const loaded = JSON.parse(execFileSync("node", [path.join(jitiDir, "load.mjs"), tree], { cwd: jitiDir, env, timeout: 60_000 }).toString());
       assert.deepEqual(loaded.commands, ["dev-loops"], tree);
       assert.deepEqual(loaded.events, ["agent_end", "session_shutdown", "session_start", "tool_call", "tool_result", "user_bash"], tree);
+      // Of the run viewer, the extension loads the lifecycle manager and its leaves, never the server.
+      assert.deepEqual(loaded.modules.filter((file) => file.includes("inspect-run") || file.startsWith("cli/")), [
+        "scripts/loop/inspect-run-viewer/constants.mjs",
+        "scripts/loop/inspect-run-viewer/listener.mjs",
+        "scripts/loop/inspect-run-viewer/managed-instance.mjs",
+      ], `${tree}: ${loaded.modules.join(" ")}`);
       assert.match(execFileSync("bash", ["-c", `${loaded.gate} --help`], { cwd: jitiDir, env, timeout: 60_000 }).toString(), /pre-pr-ready-gate/, tree);
     }
 

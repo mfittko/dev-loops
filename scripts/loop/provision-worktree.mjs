@@ -351,7 +351,7 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
       if (trackedPiAgents()) {
         actions.push({ entry: ".pi/agents", mode: "skip", reason: "pi-agents-tracked: .pi/agents is tracked in the worktree index; rebase or merge onto main first, then provision again" });
       } else {
-        const { renderProjectAgents } = await import("../../extension/pi-agent-render.mjs");
+        const { renderProjectAgents } = await import("../lib/pi-agent-render.mjs");
         // The worktree branch may change Pi model/role mapping: pin from the worktree's own config, not the main checkout's.
         const { config: dstConfig, errors: dstErrors } = await loadConfig({ repoRoot: dst });
         const dstSafeConfig = dstErrors && dstErrors.length > 0 ? null : dstConfig;
