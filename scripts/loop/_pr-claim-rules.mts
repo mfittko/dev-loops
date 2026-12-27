@@ -172,22 +172,23 @@ export function dropRule(claim: Claim | null, target: Target): Decision {
 export function bindPrRule(claim: Claim | null, other: Claim | null, request: Request, boundPr: number | null, otherIssue: number | null): Decision {
   const runId = trimmed(request.runId);
   if (!runId) return noRunId(claim);
-  if (!claim) return refuse(ERROR.OWNERSHIP_MISSING, `${label(request.target)} has no claim. Claim the issue before the pull request.`, "Claim the issue with this run, then bind the pull request.");
-  if (claim.activeRun?.runId !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, request, runId);
-  if (boundPr !== null && boundPr !== request.target.pr) {
-    const { repo, issue, pr } = request.target;
-    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label({ repo, issue })} already covers PR ${boundPr}, so PR ${pr} is refused. Release run ${runId}, drop the claim of the issue, claim it again, then bind the pull request.`, `operator: release run ${runId}, drop the claim of ${label({ repo, issue })}, claim it again, then bind PR ${pr}.`, claim);
+  const { repo, issue, pr } = request.target;
+  // The request names the issue and the new PR. A refusal about the issue claim must name the issue only.
+  const issueTarget = { repo, issue };
+  if (!claim) return refuse(ERROR.OWNERSHIP_MISSING, `${label(issueTarget)} has no claim. Claim the issue before the pull request.`, "Claim the issue with this run, then bind the pull request.");
+  if (claim.activeRun?.runId !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, { ...request, target: issueTarget }, runId);
+  if (boundPr !== null && boundPr !== pr) {
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label(issueTarget)} already covers PR ${boundPr}, so PR ${pr} is refused. Release run ${runId}, drop the claim of the issue, claim it again, then bind the pull request.`, `operator: release run ${runId}, drop the claim of ${label(issueTarget)}, claim it again, then bind PR ${pr}.`, claim);
   }
   // The claim of the same run is no refusal, except a controller claim that would become a claim by hand.
   const own = other?.activeRun?.runId === runId && (other.kind === "run" || claim.kind === "controller");
   if (other && !own && (other.kind === "controller" || other.activeRun)) {
-    return foreign(ERROR.ACTIVE_RUN_EXISTS, other, { ...request, target: { repo: request.target.repo, pr: request.target.pr } }, runId);
+    return foreign(ERROR.ACTIVE_RUN_EXISTS, other, { ...request, target: { repo, pr } }, runId);
   }
   // The bind removes the other row, so it must not take a live claim of a second issue with it.
   if (own && otherIssue !== null) {
-    const { repo, issue, pr } = request.target;
     const bound = label({ repo, issue: otherIssue });
-    return refuse(ERROR.ACTIVE_RUN_EXISTS, `PR ${repo}#${pr} is already bound to ${bound} by run ${runId}, so ${label({ repo, issue })} is refused.`, `operator: keep PR ${pr} bound to ${bound}, or release run ${runId} there and drop that claim, then bind PR ${pr} again.`, claim);
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `PR ${repo}#${pr} is already bound to ${bound} by run ${runId}, so ${label(issueTarget)} is refused.`, `operator: keep PR ${pr} bound to ${bound}, or release run ${runId} there and drop that claim, then bind PR ${pr} again.`, claim);
   }
   return keep("bound", claim);
 }

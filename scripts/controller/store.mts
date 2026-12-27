@@ -201,7 +201,7 @@ function holderHint(file: string): string {
 
 /**
  * Takes the controller lock, then creates the database or moves a damaged one aside.
- * `notice` is set when the database is new, so no earlier run is resumed.
+ * `notice` is set as long as the operator has not confirmed a new database, so every claim is refused.
  */
 export function startController(cwd: string = process.cwd(), { now = new Date().toISOString() }: { now?: string } = {}) {
   const file = databasePath(cwd);
@@ -221,9 +221,14 @@ export function startController(cwd: string = process.cwd(), { now = new Date().
         throw sqliteCode(error) ? unusableError(file, error) : error;
       }
     }
-    withDatabase(file, (db) => setMeta(db, "controller", JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: now })));
+    const confirmed = withDatabase(file, (db) => {
+      setMeta(db, "controller", JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: now }));
+      return meta(db, "runs_confirmed") === "1";
+    });
     const cause = reason === "lost" ? "There was no claim database (lost or never created)." : `The claim database was ${reason}.`;
-    const notice = reason && `${cause} The new one resumes nothing, and no pull request starts yet. ${CONFIRM}`;
+    const notice = confirmed ? null : reason
+      ? `${cause} The new one resumes nothing, and no pull request starts yet. ${CONFIRM}`
+      : `The confirmation for the new database is still missing. ${CONFIRM}`;
     return { store: openClaimStore(cwd), notice, release };
   } catch (error) {
     release();

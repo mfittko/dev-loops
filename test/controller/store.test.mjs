@@ -228,6 +228,15 @@ test("store: a claim for an issue also covers the pull request that its run open
   assert.match(taken.message, /already bound to Issue o\/r#5/);
   assert.match(taken.recovery, /^operator: .*release run a/);
   assert.equal(store.read(ISSUE).activeRun.runId, "a", "the claim of issue 5 is still there");
+  // A foreign owner by hand holds only the issue, so the refusal must not name a PR claim or a --pr command.
+  const byHand = { repo: "o/r", issue: 9 };
+  store.claim(byHand, { runId: "a", now: T0 });
+  for (const now of [SOON, LATE]) {
+    const foreignRun = store.bindPr(byHand, 10, { runId: "b", now });
+    assert.equal(foreignRun.error, "ownership_lost", now);
+    assert.match(foreignRun.message, /^Issue o\/r#9 is owned by run a/, now);
+    assert.doesNotMatch(foreignRun.recovery, /--pr/, now);
+  }
 });
 
 test("store: a run binds the pull request that it already claimed itself", () => {
@@ -361,7 +370,12 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
       assert.match(refused.message, /confirm with `resume`/, op);
       assert.match(refused.recovery, /^operator: .*`resume`/, op);
     }
+    next.release();
+    const again = start(root);
+    assert.match(again.notice, /still missing.*confirm with `resume`/, name);
     next.store.confirmNoEarlierRuns();
+    again.release();
+    assert.equal(start(root).notice, null, name);
     assert.equal(next.store.claim(PR, { runId: "b", now: T0 }).status, "claimed_new");
     const kept = readdirSync(path.dirname(dbFile(root))).filter((entry) => /\.damaged-\d+$/.test(entry));
     assert.equal(kept.length, name === "lost" ? 0 : 1, name);
