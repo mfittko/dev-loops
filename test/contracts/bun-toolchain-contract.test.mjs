@@ -43,7 +43,7 @@ test("automation pins Bun 1.4.1 and preserves intentional npm publication", asyn
     assert.doesNotMatch(source, /\bnpm ci\b/i, `${files[index]} has no ordinary npm install`);
   }
   const publish = sources[4];
-  for (const boundary of [/npm pack --dry-run/, /npm view /, /npm publish -w packages\/core --provenance/, /npm publish --provenance/]) assert.match(publish, boundary);
+  for (const boundary of [/npm pack --dry-run/, /npm view /, /npm publish "\$\{RUNNER_TEMP\}\/packages\/core" --provenance/, /npm publish "\$\{RUNNER_TEMP\}\/packages\/dev-loops" --provenance/]) assert.match(publish, boundary);
   assert.match(sources[5], /hashFiles\('bun\.lock'\)/);
   assert.match(sources[5], /playwright\/test\/cli\.js install --with-deps webkit/);
   const docker = await read("Dockerfile");
