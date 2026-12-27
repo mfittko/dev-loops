@@ -51,6 +51,25 @@ test("finds the one distinct case of a file with two equal cases, over both halv
   assert.deepEqual(await readdir(temp), []);
 }, 120_000);
 
+test("lists a run that exits 0 without results as ended first, and ignores a case that always fails", async () => {
+  await writeFile(path.join(fixture, "end.mjs"), "export function stop(n) { if (n > 5) process.exit(0); return n; }\n");
+  await writeFile(path.join(fixture, "end.test.mjs"), `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stop } from "./end.mjs";
+
+test("stops", () => assert.equal(stop(1), 1));
+test("always fails", () => assert.fail("broken"));
+`);
+  const halves = [run("end.test.mjs", "end.mjs"), run("end.test.mjs", "end.mjs", "--report")];
+  for (const half of halves) assert.equal(half.status, 0, half.stderr);
+  const all = (title) => halves.map((half) => section(half.stdout, title)).join("\n");
+  const ending = "`n > 5` -> `true`";
+  assert.ok(all("Changes detected by no single case").includes(`${ending} (run failed)`), halves[0].stdout);
+  assert.ok(!all("Changes that no case detects").includes(ending), halves[0].stdout);
+  assert.match(all("Ignored, fail without a change"), /always fails/);
+  assert.doesNotMatch(all("Cases that alone detect a change"), /always fails/);
+}, 120_000);
+
 test("a stopped run leaves the checkout unchanged and removes its temporary copy", async () => {
   await writeFile(path.join(fixture, "slow.test.mjs"), `${CASES}test("slow", () => new Promise((done) => setTimeout(done, 1000)));\n`);
   const child = spawn(process.execPath, [TOOL, "slow.test.mjs", "mod.mjs"], { cwd: fixture, env: { ...process.env, TMPDIR: temp }, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });

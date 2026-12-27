@@ -10,13 +10,13 @@ import { parseArgs } from "node:util";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER } from "@dev-loops/core/loop/run-context";
 import ts from "typescript";
 
-import { checkCoreResolutionBeforeImport } from "../../scripts/run-bun-test.mjs";
+import { scrubGitEnv } from "../../scripts/github/_patch-id.mjs";
+import { checkCoreResolutionBeforeImport, resolveBunCommand } from "../../scripts/run-bun-test.mjs";
 
-const USAGE = `Usage: bun test/tools/case-value.mjs <test-file> <module> [--report] [--jobs <n>] [--timeout <ms>]
+const USAGE = `Usage: bun test/tools/case-value.mjs <test-file> <module> [--report] [--jobs <n>]
 Run from the checkout root. Changes go to a temporary copy, never to the checkout.
   --report    run the held-out half of the changes. Use the default half while you edit cases.
   --jobs      parallel test runs (default 2; other work shares this computer)
-  --timeout   time limit for one change (default: three times the unchanged run, plus 5000)
 `;
 
 const SK = ts.SyntaxKind;
@@ -70,7 +70,7 @@ function runCases(copy, testFile, limit, env) {
   rmSync(copy.scratch, { recursive: true, force: true });
   mkdirSync(copy.scratch);
   return new Promise((resolve, reject) => {
-    const child = spawn(process.versions.bun ? process.execPath : "bun",
+    const child = spawn(resolveBunCommand(),
       ["test", `./${testFile}`, `--timeout=${Math.ceil(limit / 2)}`, "--reporter=junit", `--reporter-outfile=${report}`],
       { cwd: copy.root, env: { ...env, TMPDIR: copy.scratch }, stdio: "ignore", detached: true });
     running.add(child);
@@ -99,7 +99,7 @@ function makeCopy(root, work, index) {
 }
 
 function cleanEnv() {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const env = scrubGitEnv(process.env);
   for (const name of [...ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER]) delete env[name];
   return env;
 }
@@ -137,11 +137,10 @@ function report({ testFile, moduleFile, half, total, results, broken }) {
 }
 
 async function main(argv) {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { report: { type: "boolean" }, jobs: { type: "string", default: "2" }, timeout: { type: "string" }, help: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { report: { type: "boolean" }, jobs: { type: "string", default: "2" }, help: { type: "boolean" } } });
   if (values.help) return process.stdout.write(USAGE);
   if (positionals.length !== 2) throw new Error(USAGE);
   const jobs = positive(values.jobs, "jobs");
-  const asked = values.timeout === undefined ? undefined : positive(values.timeout, "timeout");
   const root = realpathSync(process.cwd());
   const [testFile, moduleFile] = positionals.map((file) => insideRoot(root, file));
   const original = readFileSync(path.join(root, moduleFile), "utf8");
@@ -160,10 +159,10 @@ async function main(argv) {
     const core = checkCoreResolutionBeforeImport(copies[0].root);
     if (!core.ok) throw new Error(core.message);
     const started = Date.now();
-    const baseline = await runCases(copies[0], testFile, asked ?? 600_000, env);
+    const baseline = await runCases(copies[0], testFile, 600_000, env);
     if (!baseline.cases.some((entry) => !entry.failed)) throw new Error(`no case of ${testFile} passes in the unchanged copy (exit ${baseline.code})`);
     const broken = baseline.cases.filter((entry) => entry.failed).map((entry) => entry.name);
-    const limit = asked ?? (Date.now() - started) * 3 + 5000;
+    const limit = (Date.now() - started) * 3 + 5000;
     process.stderr.write(`${changes.length} changes to run, ${limit} ms each, ${copies.length} in parallel\n`);
 
     const results = [];
@@ -176,7 +175,9 @@ async function main(argv) {
         const { code, timedOut, cases } = await runCases(copy, testFile, limit, env);
         const failed = [...new Set(cases.filter((entry) => entry.failed && !broken.includes(entry.name)).map((entry) => entry.name))];
         // With cases that fail anyway, a non-zero exit alone proves no detection.
-        results[index] = { change, failed, timedOut, code: code === baseline.code && cases.length === baseline.cases.length ? 0 : code };
+        // A run with missing case results has ended early, also at exit code 0.
+        const short = cases.length < baseline.cases.length;
+        results[index] = { change, failed, timedOut, code: short ? code || 1 : code === baseline.code && cases.length === baseline.cases.length ? 0 : code };
         process.stderr.write(".");
       }
     }));
