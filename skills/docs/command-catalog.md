@@ -111,7 +111,7 @@ Output filtering:
 - `scripts/loop/checkpoint-contract.mjs`: ` Usage: dev-loops checkpoint-contract --state <state> [--notes <text>] [--reason <text>] `
 - `scripts/loop/claude-launch.mjs` (`loop claude-launch`: Start Claude Code with .devloops extraTools delivered to developer/fixer/refiner): ` Usage: loop claude-launch [--dry-run] [--claude-bin <path>] [-- <claude args>] `
 - `scripts/loop/cleanup-worktree.mjs`: ` Usage: cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name>) [--head-sha <sha>] `
-- `scripts/loop/conductor-monitor.mjs`: ` Usage: conductor-monitor.mjs --repo <owner/name> [--auto-resume] `
+- `scripts/loop/conductor-monitor.mjs`: ` Usage: conductor-monitor.mjs --repo <owner/name> `
 - `scripts/loop/consolidate-fanin.mjs` (`gate consolidate-fanin`: Consolidate per-angle findings artifacts): ` Usage: consolidate-fanin.mjs --findings-dir <dir> [options] `
 - `scripts/loop/copilot-pr-handoff.mjs` (`loop handoff`: Copilot PR handoff): ` Usage: copilot-pr-handoff.mjs --pr <number> [--repo <owner/name>] [--watch-status <changed|timeout|idle>] `
 - `scripts/loop/detect-agent-stall.mjs`: ` Usage: detect-agent-stall.mjs --repo <owner/name> [--pr <n>] [--status <path> | --session <path>] [--threshold-min <n>] [--pending-request] `
