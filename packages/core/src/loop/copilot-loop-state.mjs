@@ -440,7 +440,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
   //     would dead-end at WAITING_FOR_COPILOT_REVIEW on a review that can never
   //     come. The pre_approval_gate (enforced elsewhere) reviews post-cap head
   //     changes, so this skips no review of new code.
-  //   - not clean, no in-flight request: hard stop at ROUND_CAP_REACHED.
+  //   - not clean, no in-flight request: the Copilot loop ends at ROUND_CAP_REACHED.
   //   - not clean WITH an in-flight request: fall through to the normal
   //     fix/reply-resolve/wait routing below (no forced clean fallback).
   const maxRounds = refinementConfig?.maxCopilotRounds;
