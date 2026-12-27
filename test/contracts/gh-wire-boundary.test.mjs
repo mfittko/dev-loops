@@ -170,7 +170,7 @@ test("the package sources import only Node modules, each other and the declared 
   const files = sourceFiles(["packages/gh-wire/src"], /\.ts$/u);
   const declared = Object.keys(JSON.parse(readFileSync(path.join(PACKAGE_DIR, "package.json"), "utf8")).dependencies);
   const outside = files.flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
-    .filter(({ target }) => target === null || !(isBuiltin(target) || declared.includes(target) || (target.startsWith(".") &&path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
+    .filter(({ target }) => target === null || !(isBuiltin(target) || declared.includes(target) || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
     .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
   assert.deepEqual(outside, []);
   assert.deepEqual(files.flatMap((file) => networkImports(file, readFileSync(file, "utf8"))), []);

@@ -124,15 +124,18 @@ function appendRecord(file: string | null, record: object) {
 
 /** The line of one HTTP request: method and route stand in place of the gh arguments; origin and query are dropped. */
 export function recordGhRequest(
-  { method, url, pr, durationMs, status, rateLimited }: { method: string; url: string; pr?: unknown; durationMs: number; status: number; rateLimited: boolean },
-  { cwd, env, script = process.argv[1] }: { cwd?: string; env?: NodeJS.ProcessEnv; script?: string } = {},
+  { method, url, pr, durationMs, status, rateLimited }: { method: string; url: string; pr?: unknown; durationMs: number; status: number | null; rateLimited: boolean },
+  { cwd, env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): void {
   try {
     const route = url.replace(/^https?:\/\/[^/]+/u, "").replace(/\?.*$/su, "");
+    // A next page of a list is a full URL without parameters, so its number comes from the path.
+    const number = Number(pr ?? /\/(?:pulls|issues)\/(\d+)(?:\/|$)/u.exec(route)?.[1]);
+    const script = process.argv[1];
     appendRecord(resolveGhCallLogPath(cwd, env), {
       timestamp: new Date().toISOString(),
       script: script ? path.basename(script) : null,
-      pr: Number.isInteger(Number(pr)) ? Number(pr) : null,
+      pr: Number.isInteger(number) && number > 0 ? number : null,
       kind: route.endsWith("/graphql") ? "graphql" : "rest",
       subcommand: `${method} ${route}`,
       durationMs,

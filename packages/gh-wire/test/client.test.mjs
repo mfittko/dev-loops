@@ -50,6 +50,11 @@ async function serve(handler) {
       requests.push(request);
       const answer = handler(request, requests.length);
       if (!answer) return req.socket.destroy();
+      // `cut`: the headers and half a body, then the connection ends.
+      if (answer.cut) {
+        res.writeHead(200, { "content-type": "application/json", "content-length": "40" });
+        return res.write('{"data":{"reply":', () => setTimeout(() => req.socket.destroy(), 20));
+      }
       res.writeHead(answer.status ?? 200, { "content-type": "application/json", ...answer.headers });
       res.end(JSON.stringify(answer.body ?? {}));
     });
@@ -146,6 +151,7 @@ for (const [name, answer] of [
 for (const [name, status, body] of [
   ["REST", 403, { message: "API rate limit exceeded" }],
   ["GraphQL", 200, { errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] }],
+  ["untyped GraphQL", 200, { errors: [{ message: "API rate limit already exceeded for user ID 1." }] }],
 ]) {
   test(`a used-up ${name} limit ends at once with RATE_LIMITED and names the reset time as the recovery`, async () => {
     const { requests, baseUrl } = await serve(() => ({ status, body, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" } }));
@@ -180,27 +186,58 @@ test("a REST list follows the next page", async () => {
     : { body: [1], headers: { link: `<http://127.0.0.1:${server.address().port}/items?page=2>; rel="next"` } }));
   const octokit = await client({ baseUrl });
   assert.deepEqual(await octokit.paginate("GET /items"), [1, 2]);
+  await octokit.paginate(`http://127.0.0.1:${server.address().port}/repos/o/r/pulls/7/comments?page=2`);
+  assert.equal(logLines().at(-1).pr, 7);
 });
 
 for (const [name, answer] of [
   ["a connection that ends after the reply is stored", null],
+  ["a connection that ends inside the answer body", { cut: true }],
   ["a server error", { status: 502 }],
   ["a GraphQL error without a type", { body: { errors: [{ message: "Something went wrong while executing your query." }] } }],
+  ["a GraphQL error below the mutation field", { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] } }],
 ]) {
   test(`a write is sent once and returns unknown: ${name}`, async () => {
     const stored = [];
-    const { requests, baseUrl } = await serve((request) => { stored.push(request.body.variables.body); return answer; });
+    const { requests, baseUrl } = await serve((request) => {
+      if (request.method === "GET") return { body: {} };
+      stored.push(request.body.variables.body);
+      return answer;
+    });
     const octokit = await client({ baseUrl });
+    // The read leaves a keep-alive connection, which the write reuses.
+    await octokit.request("GET /a");
     const written = await sendWrite((request) => octokit.graphql("mutation($body:String!){ reply(body:$body) }", { body: "done", request }));
     assert.equal(written.result, "unknown", written.error?.message);
     assert.deepEqual(stored, ["done"]);
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
   });
 }
 
+test("a read whose answer body is cut off is repeated, and the lost attempt logs no status", async () => {
+  const { requests, baseUrl } = await serve((_, count) => (count === 1 ? { cut: true } : { body: { number: 7 } }));
+  const octokit = await client({ baseUrl });
+  assert.deepEqual((await octokit.request(PULL, pull)).data, { number: 7 });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(logLines().map((line) => line.status), [null, 200]);
+});
+
+test("a lost connection logs no status and a request without a number logs no pr", async () => {
+  const { baseUrl } = await serve(() => null);
+  const octokit = await client({ baseUrl });
+  await sendWrite((request) => octokit.graphql("mutation($number:Int){ x }", { number: null, request }));
+  assert.deepEqual(logLines().map(({ status, pr }) => ({ status, pr })), [{ status: null, pr: null }]);
+});
+
+test("a token with a character that a header cannot carry is refused and not quoted", async () => {
+  for (const token of ["secret\nsecond", "secr\u00e9t", "two words"]) {
+    await assert.rejects(createGitHubClient({ env: { ...env, GH_TOKEN: token } }), (error) => error.code === "GH_API_ERROR" && /GH_TOKEN/u.test(error.message) && !/secr|second|words/u.test(error.message));
+  }
+});
+
 test("a refused write returns rejected", async () => {
   const { baseUrl } = await serve((request) => (request.url === "/graphql"
-    ? { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", message: "gone" }] } }
+    ? { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply"], message: "gone" }] } }
     : { status: 422, body: { message: "Validation Failed" } }));
   const octokit = await client({ baseUrl });
   assert.equal((await sendWrite((request) => octokit.request("POST /x", { request }))).result, "rejected");
@@ -263,6 +300,25 @@ test("a session without a login is refused and the message names gh auth login",
   }
 });
 
+test("a gh that is missing or does not answer has its own message", async () => {
+  const bin = path.join(tmp, "hanging");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexec sleep 30\n");
+  chmodSync(path.join(bin, "gh"), 0o755);
+  delete env.GH_TOKEN;
+  await assert.rejects(createGitHubClient({ env: { ...env, PATH: path.join(tmp, "nowhere") } }), /gh program was not found/u);
+  await assert.rejects(createGitHubClient({ env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` } }), /did not answer within 10 s/u);
+}, 30_000);
+
+test("www.github.com and api.github.com in GH_HOST mean github.com", async () => {
+  for (const host of ["www.github.com", "api.github.com"]) {
+    const urls = [];
+    const local = async (url) => { urls.push(url); return new Response("{}", { headers: { "content-type": "application/json" } }); };
+    await (await createGitHubClient({ env: { ...env, GH_HOST: host }, cwd: repo, fetch: local })).request("GET /a");
+    assert.deepEqual(urls, ["https://api.github.com/a"]);
+  }
+});
+
 test("GH_HOST sends REST and GraphQL to that host with its enterprise token", async () => {
   const { requests, baseUrl } = await serve(() => ({ body: { data: {} } }));
   const urls = [];
@@ -284,8 +340,8 @@ test("a GH_HOST under ghe.com uses its api host", async () => {
 });
 
 test("a GH_HOST that is not a host name is refused before a token is read", async () => {
-  for (const host of ["https://github.example.com", "a.example.com/path", "user@a.example.com"]) {
-    await assert.rejects(createGitHubClient({ env: { ...env, GH_HOST: host } }), /GH_HOST/u);
+  for (const host of ["https://github.example.com", "a.example.com/path", "user@a.example.com", "a.example.com:99999"]) {
+    await assert.rejects(createGitHubClient({ env: { ...env, GH_HOST: host } }), (error) => error.code === "GH_API_ERROR" && /GH_HOST/u.test(error.recovery));
   }
 });
 

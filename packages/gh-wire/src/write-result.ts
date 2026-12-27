@@ -16,8 +16,9 @@ export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>
   } catch (error: any) {
     if (error.code === "RATE_LIMITED") throw error;
     if (error.name === "GraphqlResponseError") {
-      // Only a typed error on a mutation without data is a refusal.
-      const refused = error.errors.every((entry: any) => entry.type) && Object.values(error.data ?? {}).every((value) => value === null);
+      // A refusal is a typed error on the mutation field itself and no data. A deeper path means the
+      // mutation ran and only its answer failed.
+      const refused = error.errors.every((entry: any) => entry.type && entry.path?.length === 1) &&Object.values(error.data ?? {}).every((value) => value === null);
       return { result: refused ? "rejected" : "unknown", error };
     }
     if (typeof error.status !== "number") throw error;

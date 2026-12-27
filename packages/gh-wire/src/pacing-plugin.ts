@@ -9,7 +9,7 @@ import type { Octokit, OctokitOptions } from "@octokit/core";
 
 import { recordGhRequest } from "./gh-call-log.ts";
 import { takeGhSlot } from "./gh-throttle.ts";
-import { SECONDARY_RATE_LIMIT_BACKOFF_MS, rateLimitedError } from "./gh.ts";
+import { SECONDARY_RATE_LIMIT_BACKOFF_MS, isRateLimitError, rateLimitedError } from "./gh.ts";
 import { assertGithubRequestStubbedInTestMode } from "./test-mode-write-guard.ts";
 
 export interface PacingOptions {
@@ -25,7 +25,7 @@ function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null
   const errors: any[] | undefined = status === 200 ? data?.errors : undefined;
   if (status === 200 ? !errors : status !== 403 && status !== 429) return null;
   if (/secondary rate limit/iu.test(messageOf(data))) return "secondary";
-  if (errors ? errors.some((error) => error.type === "RATE_LIMITED") : headers["x-ratelimit-remaining"] === "0") return "used-up";
+  if (errors ? errors.some((error) => error.type === "RATE_LIMITED" || isRateLimitError(error.message)) : headers["x-ratelimit-remaining"] === "0") return "used-up";
   return status === 429 || (status === 403 && headers["retry-after"]) ? "secondary" : null;
 }
 
@@ -50,17 +50,24 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       url: sent.url,
       pr: sent.pull_number ?? sent.issue_number ?? sent.variables?.pr ?? sent.variables?.number,
       durationMs: Date.now() - started,
-      status: answer?.status ?? 0,
+      status: answer?.status ?? null,
       rateLimited: Boolean(answer && limitOf(answer)),
     }, { cwd, env });
+    let response: any;
     try {
-      const response = await request(sent);
-      record(response);
-      return response;
+      response = await request(sent);
     } catch (error: any) {
       record(error.response);
       throw error;
     }
+    // Octokit returns a JSON body that was cut off as a string. That is a lost connection: status 500
+    // lets the retry plugin repeat a read, and `request` alone keeps the token out of the error.
+    if (typeof response.data === "string" && /\bjson\b/iu.test(response.headers["content-type"] ?? "")) {
+      record(undefined);
+      throw Object.assign(new Error("The connection to GitHub ended before the whole answer arrived."), { status: 500, request: { request: sent.request } });
+    }
+    record(response);
+    return response;
   });
   octokit.hook.before("request", async (sent) => {
     assertGithubRequestStubbedInTestMode(new URL(sent.url, sent.baseUrl), stubbed);
