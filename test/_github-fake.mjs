@@ -141,8 +141,13 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   return undefined;
 }
 
+// Restores the real `fetch`, not the one before a bridge: hooks of a test can run in any order.
+export function removeGhBridge() {
+  if (FAKE_FETCH in globalThis.fetch) globalThis.fetch = REAL_FETCH;
+}
+
 /**
- * The CI and issue reads of this process answer from a `gh` stub until `restore`: `runChild(command, args)`
+ * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`:`runChild(command, args)`
  * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
  */
 export function installGhBridge(runChild) {
@@ -160,8 +165,6 @@ export function installGhBridge(runChild) {
   };
   fetch[FAKE_FETCH] = true;
   globalThis.fetch = fetch;
-  // Restores the real `fetch`, not the one before: Bun runs `onTestFinished` after `afterEach`.
-  return { restore: () => { globalThis.fetch = REAL_FETCH; } };
 }
 
 // --- state -----------------------------------------------------------------

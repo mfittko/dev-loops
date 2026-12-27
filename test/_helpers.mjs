@@ -16,17 +16,10 @@ import { formatCliError } from "../scripts/_core-helpers.mjs";
 import { installGhBridge } from "./_github-fake.mjs";
 import { githubPreloadEnv } from "./_github-fake-preload.mjs";
 
-// Scripts outside the test runner also import this module.
-const bunTest = process.versions.bun ? await import("bun:test") : null;
-
-// The CI and issue reads answer from `runChild` until the current test ends. Returns `runChild`.
+// The CI and issue reads answer from `runChild` until the current test ends (`_gh-call-log-preload.mjs`
+// removes the bridge). Returns `runChild`.
 export function useGhBridge(runChild) {
-  const { restore } = installGhBridge(runChild);
-  try {
-    bunTest?.onTestFinished(restore);
-  } catch {
-    // no running test: the next bridge replaces this one
-  }
+  installGhBridge(runChild);
   return runChild;
 }
 

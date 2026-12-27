@@ -5,7 +5,7 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, s
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, test } from "bun:test";
+import { beforeEach, test } from "bun:test";
 import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
@@ -108,9 +108,7 @@ function git(cwd, args) {
 }
 
 // The issue reads of a case answer from `stubGhRun` unless the case has a stub of its own.
-let restoreGitHub;
-beforeEach(() => { restoreGitHub = installGhBridge(stubGhRun).restore; });
-afterEach(() => restoreGitHub());
+beforeEach(() => installGhBridge(stubGhRun));
 
 // The CLI resolves the PR body + linked issue from GitHub itself (#1496), so
 // every in-process main() call needs a `gh` reader. This one answers with a PR
