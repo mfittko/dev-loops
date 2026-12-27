@@ -1047,7 +1047,6 @@ test("parseConsolidateFaninCliArgs rejects the retired --primer-evidence / --pri
   );
 });
 
-// --------------------------------------------------------------------------
 const ROUND_HEAD = "abcdef1234567890abcdef1234567890abcdef12";
 
 // ---------------------------------------------------------------------------
@@ -3960,7 +3959,21 @@ test("#1868: a compliant round (plan expects units, sentinels recorded with matc
         await writeGateRequestPlan(tmpRoot, "draft_gate", HEAD_A, {
           gate: "draft_gate",
           headSha: HEAD_A,
-          requestGroups: [{ model: "test-model", angles: ["coverage", "correctness"] }],
+          // Stored plan of the old form: the retired fields must not stop the read.
+          requestGroups: [{
+            model: "test-model",
+            angles: ["coverage", "correctness"],
+            requestPrefixFingerprint: `sha256:${"a".repeat(64)}`,
+            cacheBoundary: "after_shared_prefix",
+            ttlIntent: "harness_managed",
+          }],
+          capabilities: {
+            breakpointControl: "automatic",
+            barrierSignal: "completion_only",
+            cacheTtlControl: "fixed",
+            usageTelemetry: "available",
+          },
+          planHash: `sha256:${"b".repeat(64)}`,
         });
         const hash = await writeGateBriefingRecord(tmpRoot, "draft_gate", HEAD_A, "invariant briefing bytes");
         await writePrefixSentinel(tmpRoot, "draft-gate-coverage", HEAD_A, hash);

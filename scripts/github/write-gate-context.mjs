@@ -3229,7 +3229,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // round still dispatches it.
   //
   // Built — and validated (buildAngleRequestGroups/buildReviewDispatchPlan
-  // throw on a bad angle/model/capability shape) — BEFORE any destructive
+  // throw on a bad angle/model shape) — BEFORE any destructive
   // write below, so a config-reachable bad model spelling fails closed here
   // rather than after the stale-sibling unlink.
   const harness = options.harness ?? resolveRuntimeHarness();
