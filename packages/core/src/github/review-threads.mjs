@@ -347,6 +347,7 @@ export async function readInput({ inputPath, stdin = process.stdin } = {}) {
   }
 
   let input = "";
+  stdin.setEncoding?.("utf8");
   for await (const chunk of stdin) {
     input += chunk;
   }
