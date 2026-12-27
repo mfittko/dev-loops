@@ -9,7 +9,7 @@ The skill may be provided repo-locally or globally; this contract does not assum
 ## Working agreement
 
 - Work test-first for all non-trivial logic.
-- Maintain at least 90% coverage for lines, statements, functions, and branches.
+- Prove each changed behavior in an existing test case or table first; a repeated test is as much a defect as a missing one.
 - Implement one phase at a time.
 - Use fan-out / fan-in / review / merge before implementing each phase.
 - Keep logs under `tmp/` in deterministic phase-scoped paths.

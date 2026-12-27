@@ -3351,7 +3351,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   // was found missing its prompt this way during review.
   const PRE_1404_PERSONA_PROMPTS = {
     scope: ["review", "Check whether every changed file belongs in this PR"],
-    coverage: ["review", "Check whether tests cover the changed behavior adequately"],
+    coverage: ["review", "Check whether tests cover the changed behavior, applying `VALIDATE-COVERAGE-ADMISSION`"],
     correctness: ["review", "Check whether the implementation matches the acceptance criteria"],
     "ci-guard": ["review", "Audit CI/workflow semantics for reproducibility"],
     "contract-surface": ["review", "Review this change for public contract-surface drift"],
