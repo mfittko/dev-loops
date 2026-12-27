@@ -258,7 +258,7 @@ export function classifyFailures({
  * @param {object} seams - Injected IO.
  * @param {(a:{appUrl:string,login:object})=>Promise<{ok:boolean,detail:string}>} seams.authenticate
  * @param {(a:{interstitials:object[]})=>Promise<{dismissed:string[]}>} [seams.dismissInterstitials]
- * @param {(a:{appUrl:string,flow:object,step:object,index:number})=>Promise<{screenshotPath?:string,statePath?:string,ok?:boolean,detail?:string}>} seams.runStep
+ * @param {(a:{appUrl:string,flow:object,step:object,index:number})=>Promise<{screenshotPath?:string,statePath?:string,snapshotSkipReason?:string,ok?:boolean,detail?:string}>} seams.runStep
  * @param {()=>{responses?:object[],requestFailures?:object[],pageErrors?:object[]}} seams.getCapturedEvents
  * @param {()=>Promise<string>} [seams.readServerLogTail]
  * @param {(msg:string)=>void} [seams.log]
@@ -359,7 +359,7 @@ export async function driveUiReview(
         detail: outcome?.detail ?? null,
       };
       steps.push(entry);
-      if (entry.screenshotPath) captures.push({ flow: flow.name, step: entry.step, screenshotPath: entry.screenshotPath, statePath: entry.statePath });
+      if (entry.screenshotPath) captures.push({ flow: flow.name, step: entry.step, screenshotPath: entry.screenshotPath, statePath: entry.statePath, ...(outcome.snapshotSkipReason && { snapshotSkipReason: outcome.snapshotSkipReason }) });
       if (session && MUTATING_ACTIONS.has(step.action)) {
         rowManifest.push({ session, flow: flow.name, step: entry.step, action: step.action });
       }

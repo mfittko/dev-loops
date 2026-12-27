@@ -66,7 +66,6 @@
   "packages/core/src/loop/stale-surface-hits.mjs": 1,
   "packages/core/src/loop/steering.mjs": 2,
   "packages/core/src/loop/ui-designer-review-scoping.mjs": 1,
-  "packages/core/src/loop/ui-review-diagnose.mjs": 1,
   "packages/core/src/loop/ui-review-drive.mjs": 2,
   "packages/core/src/loop/ui-review-provision.mjs": 2,
   "packages/core/src/loop/ui-review-report.mjs": 1,
