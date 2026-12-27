@@ -21,7 +21,7 @@ export interface PacingOptions {
   stubbed?: boolean;
 }
 
-const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors : undefined);
+const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
 
 // A GraphQL answer carries its limit in `errors` with status 200.
 function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null {
@@ -33,7 +33,7 @@ function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null
 }
 
 const messageOf = (data: any): string =>
-  Array.isArray(data?.errors) && !data.message ? data.errors.map((error: any) => error.message).join("; ") : String(data?.message ?? "");
+  errorsOf(data) && !data.message ? errorsOf(data)!.map((error: any) => error.message).join("; ") : String(data?.message ?? "");
 
 // The call log also counts a limit that `limitOf` does not wait for. A successful REST body can quote such text.
 function namesLimit({ status, data }: any, graphql: boolean): boolean {
@@ -73,9 +73,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
     // A status 200 page of a proxy is no answer of GitHub. Status 500 lets the retry plugin repeat a
     // read and leaves a write `unknown`; `request` alone keeps the token out of the error.
     // A GraphQL answer has an error list with an entry, or no `errors` and a `data` object.
+    // A null entry would make `@octokit/graphql` throw a TypeError.
     const { data, headers } = response;
     const unusable = sent.url.endsWith("/graphql")
-      ? (data?.errors == null ? typeof data?.data !== "object" || data.data === null : !errorsOf(data)?.length)
+      ? (data?.errors == null ? typeof data?.data !== "object" || data.data === null : !errorsOf(data)?.length || data.errors.includes(null))
       : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== "");
     if (unusable) throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
     return response;
