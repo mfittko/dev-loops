@@ -437,6 +437,7 @@ test("derivePrChecklistsFromIssueMatrix reads a Slice cell as a comma-separated 
   assert.deepEqual(acOf("Refs", "del"), ["the shared row"]);
   assert.deepEqual(acOf("Refs", "judge"), ["the shared row"]);
   assert.deepEqual(acOf("Closes", "del-router"), ["the router row", "the whole-issue row"]);
+  assert.deepEqual(acOf("Closes", "del"), ["the shared row", "the whole-issue row"]);
 });
 
 test("derivePrChecklistsFromIssueMatrix refuses a Refs slice PR the matrix cannot place", () => {
