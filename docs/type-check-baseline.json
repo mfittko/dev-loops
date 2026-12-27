@@ -43,7 +43,7 @@
   "packages/core/src/loop/plan-file-promote-contract.mjs": 3,
   "packages/core/src/loop/plan-file-refine-contract.mjs": 1,
   "packages/core/src/loop/pr-gate-coordination.mjs": 8,
-  "packages/core/src/loop/public-dev-loop-routing.mjs": 37,
+  "packages/core/src/loop/public-dev-loop-routing.mjs": 24,
   "packages/core/src/loop/queue-board-sync.mjs": 3,
   "packages/core/src/loop/queue-driver.mjs": 4,
   "packages/core/src/loop/queue-membership.mjs": 3,

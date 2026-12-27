@@ -84,14 +84,14 @@ An **absent** checkpoint file or an explicit `{ "state": "none" }` resolves to `
 
 The enforcement seam is the pure function `evaluateRetrospectiveGate` in `packages/core/src/loop/retrospective-checkpoint.mjs`. The checkpoint artifact may still exist even when enforcement is disabled; callers must first consult `workflow.requireRetrospective` to decide whether the checkpoint is evaluated at all. A `missing` state never blocks routed start/resume; `merge-pr` enforces it at merge time.
 
-The public routing helpers in `packages/core/src/loop/public-dev-loop-routing.mjs` also accept an optional `retrospectiveCheckpointState` input and apply the same gate internally before returning routed start/resume/status results. Callers should only pass that input when `workflow.requireRetrospective` is enabled for the active repo/workflow posture.
+`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mjs` also accepts an optional `retrospectiveCheckpointState` input and applies the same gate internally before it returns routed start/resume/status results. Callers should only pass that input when `workflow.requireRetrospective` is enabled for the active repo/workflow posture.
 
 ### Inputs
 
 ```js
 evaluateRetrospectiveGate({
   checkpointState,  // one of RETROSPECTIVE_CHECKPOINT_STATE
-  proposedRouting,  // result from evaluatePublicDevLoopRouting()
+  proposedRouting,  // routed result that resolveAuthoritativeStartupResumeBundle() passes in before it builds the bundle
 })
 ```
 
@@ -105,24 +105,12 @@ evaluateRetrospectiveGate({
 
 ### Caller contract
 
-Callers have two supported integration options:
-
-#### Option A — direct public-routing helper integration (preferred)
+Callers integrate through the public routing helper:
 
 1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
 2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Pass that value as `retrospectiveCheckpointState` to one of:
-   - `evaluatePublicDevLoopRouting(...)`
-   - `resolveAuthoritativeStartupResumeBundle(...)`
+3. Pass that value as `retrospectiveCheckpointState` to `resolveAuthoritativeStartupResumeBundle(...)`.
 4. Use the returned result directly. A missing checkpoint does not change the routing; report it as `pendingRetrospectives` (see [Pending retrospectives and the merge precondition](#pending-retrospectives-and-the-merge-precondition)).
-
-#### Option B — explicit manual gate composition
-
-1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
-2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Call `evaluatePublicDevLoopRouting(...)` to get the proposed routing.
-4. Call `evaluateRetrospectiveGate({ checkpointState, proposedRouting })`.
-5. Use the gate result as the effective routing decision. A `missing` state passes through unchanged and an unrecognized state returns `needs_reconcile`.
 
 <!-- rule: RETRO-GATE-FAIL-CLOSED -->
 If the gate result is `needs_reconcile` (an unrecognized checkpoint state or an invalid routing input), the caller MUST NOT proceed with the proposed routing. A `missing` checkpoint does not stop startup. It is enforced fail-closed at merge: `merge-pr` refuses while an earlier qualifying merge has no `complete` or `skipped` checkpoint (ADR 0125).
