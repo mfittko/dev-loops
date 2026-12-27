@@ -388,154 +388,66 @@ function stubGhRunWithLabels(labelsAnswer) {
 // Path builder
 // ---------------------------------------------------------------------------
 
-test("buildGateContextPath produces a deterministic slugged path", () => {
-  const p = buildGateContextPath({
-    repo: "owner/repo",
-    pr: 42,
-    gate: "draft_gate",
-    headSha: "abc1234",
-    tmpRoot: "tmp",
-  });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-42", "draft_gate-abc1234.json"));
+const PATH_KEY = { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234" };
+const SHA_C = "c".repeat(40);
+
+// A mixed-case SHA lowercases, so the context, diff and briefing siblings of one head share a stem.
+test("each gate artifact path builder returns the deterministic keyed path", () => {
+  for (const [build, args, ...segments] of [
+    [buildGateContextPath, { tmpRoot: "tmp" }, "tmp", "owner-repo", "pr-42", "draft_gate-abc1234.json"],
+    [buildGateContextPath, { repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "deadbeef", tmpRoot: "custom" }, "custom", "a-b", "pr-1", "pre_approval_gate-deadbeef.json"],
+    [buildGateContextPath, { pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" }, "tmp", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.json"],
+    [buildGateContextPath, { pr: 7, gate: "pre_approval_gate", headSha: "ABC1234DEF" }, "tmp", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.json"],
+    [buildGateContextPath, { pr: " 9 " }, "tmp", "owner-repo", "pr-9", "draft_gate-abc1234.json"],
+    [buildGateDiffPath, { tmpRoot: "tmp" }, "tmp", "owner-repo", "pr-42", "draft_gate-abc1234.diff"],
+    [buildGateDiffPath, { repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "deadbeef", tmpRoot: "custom" }, "custom", "a-b", "pr-1", "pre_approval_gate-deadbeef.diff"],
+    [buildGateDiffPath, { pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" }, "tmp", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.diff"],
+    [buildGateEmitPlanPath, { repo: "o/r", pr: 7, gate: "review", headSha: SHA_C, tmpRoot: "tmp" }, "tmp", "o-r", "pr-7", `review-${SHA_C}.emit-plan.json`],
+    [buildGateEmitPlanPath, { repo: "o/r", pr: 7, gate: "review", headSha: SHA_C }, "tmp", "o-r", "pr-7", `review-${SHA_C}.emit-plan.json`],
+    [buildGateEmitPlanPath, { repo: "o/r", pr: 7, gate: "draft_gate", headSha: SHA_C }, "tmp", "o-r", "pr-7", `draft_gate-${SHA_C}.emit-plan.json`],
+    [buildGateBriefingPrefixPath, { pr: 9, headSha: "abc1234567890" }, "tmp", "owner-repo", "pr-9", "draft_gate-abc1234567890.briefing-prefix.txt"],
+    [buildGateBriefingScopePath, { pr: 9, headSha: "abc1234567890", scope: "docs-only" }, "tmp", "owner-repo", "pr-9", "draft_gate-abc1234567890.briefing-docs-only.txt"],
+    [buildGateBriefingVolatilePath, {}, "tmp", "owner-repo", "pr-42", "draft_gate-abc1234.briefing-volatile.txt"],
+    [buildGateRequestPlanPath, {}, "tmp", "owner-repo", "pr-42", "draft_gate-abc1234.dispatch-plan.json"],
+  ]) {
+    const [root, ...rest] = segments;
+    assert.equal(build({ ...PATH_KEY, ...args }), path.join(root, "gate-context", ...rest), `${build.name} ${JSON.stringify(args)}`);
+  }
+  assert.throws(() => buildGateBriefingScopePath({ ...PATH_KEY, scope: "full" }), /non-"full"/);
 });
 
-test("buildGateContextPath honors custom tmp-root", () => {
-  const p = buildGateContextPath({
-    repo: "a/b",
-    pr: 1,
-    gate: "pre_approval_gate",
-    headSha: "deadbeef",
-    tmpRoot: "custom",
-  });
-  assert.equal(p, path.join("custom", "gate-context", "a-b", "pr-1", "pre_approval_gate-deadbeef.json"));
+// Number() would coerce "1e3" or "0x10" to another pr-<N> segment than the CLI parser accepts.
+test("the context, briefing-volatile and dispatch-plan path builders refuse an unsafe repo, pr, gate or headSha segment", () => {
+  for (const build of [buildGateContextPath, buildGateBriefingVolatilePath, buildGateRequestPlanPath]) {
+    for (const [args, message] of [
+      [{ repo: "no-slash" }, /owner\/name/],
+      [{ repo: "../x/y" }, /owner\/name|unsafe/],
+      [{ repo: "a b/c" }, /--repo segment.*unsafe/],
+      [{ gate: "../etc" }, /gate.*unsafe/],
+      ...["1.5", "../9", 0, "1e3", "0x10", "abc"].map((pr) => [{ pr }, /pr.*unsafe/]),
+      [{ headSha: "../../etc/passwd" }, /head-sha.*unsafe/],
+      [{ headSha: "xyz" }, /head-sha.*unsafe/],
+    ]) {
+      assert.throws(() => build({ ...PATH_KEY, ...args }), message, `${build.name} ${JSON.stringify(args)}`);
+    }
+  }
 });
 
-test("buildGateContextPath rejects malformed repo", () => {
-  assert.throws(() => buildGateContextPath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
-  assert.throws(() => buildGateContextPath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "a b/c", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /--repo segment.*unsafe/);
-});
-
-test("buildGateContextPath lowercases the headSha segment (case-canonical, matches normalizeHeadSha)", () => {
-  // A mixed-case headRefOid must compute the SAME filename as its lowercase form
-  // so readGateContext / the .diff lookup never misses it (determinism).
-  const p = buildGateContextPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.json"));
-  // Upper- and lower-case SHAs resolve to the same path.
-  assert.equal(
-    buildGateContextPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234DEF" }),
-    buildGateContextPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "abc1234def" }),
-  );
-});
-
-test("buildGateContextPath accepts a whitespace-padded canonical pr (trims to digits)", () => {
-  const p = buildGateContextPath({ repo: "owner/repo", pr: " 9 ", gate: "draft_gate", headSha: "abc1234" });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-9", "draft_gate-abc1234.json"));
-});
-
-test("buildGateContextPath rejects unsafe pr/gate/headSha segments", () => {
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: 1, gate: "../etc", headSha: "abc1234" }), /gate.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: "1.5", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: "../9", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: 0, gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  // Non-canonical numeric forms that Number() would silently coerce to a DIFFERENT
-  // pr-<N> segment than the CLI's parsePrNumber (`/^\d+$/`) would accept.
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: "1e3", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: "0x10", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: "abc", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "../../etc/passwd" }), /head-sha.*unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "xyz" }), /head-sha.*unsafe/);
-});
-
-// ---------------------------------------------------------------------------
-// Diff path builder (mirrors buildGateContextPath, .diff extension)
-// ---------------------------------------------------------------------------
-
-test("buildGateDiffPath produces a deterministic slugged .diff path", () => {
-  const p = buildGateDiffPath({
-    repo: "owner/repo",
-    pr: 42,
-    gate: "draft_gate",
-    headSha: "abc1234",
-    tmpRoot: "tmp",
-  });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-42", "draft_gate-abc1234.diff"));
-});
-
-test("buildGateDiffPath honors custom tmp-root and sits beside the context artifact", () => {
-  const diffPath = buildGateDiffPath({ repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "deadbeef", tmpRoot: "custom" });
-  const jsonPath = buildGateContextPath({ repo: "a/b", pr: 1, gate: "pre_approval_gate", headSha: "deadbeef", tmpRoot: "custom" });
-  assert.equal(diffPath, path.join("custom", "gate-context", "a-b", "pr-1", "pre_approval_gate-deadbeef.diff"));
-  assert.equal(path.dirname(diffPath), path.dirname(jsonPath));
-});
-
-test("buildGateDiffPath lowercases the headSha segment (case-canonical, matches the context path)", () => {
-  const p = buildGateDiffPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.diff"));
-  // The .diff and .json siblings must agree on the lowercased SHA so a scoped
-  // reviewer that found the JSON also finds the diff.
-  const jsonPath = buildGateContextPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" });
-  assert.equal(path.basename(p, ".diff"), path.basename(jsonPath, ".json"));
-});
-
-// ---------------------------------------------------------------------------
-// Emit-plan path builder (mirrors buildGateContextPath, .emit-plan.json suffix)
-// ---------------------------------------------------------------------------
-
-test("buildGateEmitPlanPath produces the keyed .emit-plan.json sibling of the context artifact", () => {
-  const sha = "c".repeat(40);
-  const p = buildGateEmitPlanPath({ repo: "o/r", pr: 7, gate: "review", headSha: sha, tmpRoot: "tmp" });
-  assert.equal(p, path.join("tmp", "gate-context", "o-r", "pr-7", `review-${sha}.emit-plan.json`));
-  // Default tmpRoot is "tmp" (same convention as every buildGate*Path sibling).
-  assert.equal(buildGateEmitPlanPath({ repo: "o/r", pr: 7, gate: "review", headSha: sha }), p);
-});
-
-test("buildGateEmitPlanPath differs from buildGateContextPath by exactly the suffix and keys two gates at one head apart", () => {
-  const sha = "c".repeat(40);
-  const planPath = buildGateEmitPlanPath({ repo: "o/r", pr: 7, gate: "review", headSha: sha });
-  const jsonPath = buildGateContextPath({ repo: "o/r", pr: 7, gate: "review", headSha: sha });
-  assert.equal(path.dirname(planPath), path.dirname(jsonPath));
-  assert.equal(path.basename(planPath, ".emit-plan.json"), path.basename(jsonPath, ".json"));
-  // Two gates at the same head derive DISTINCT paths — the keyed de-collision
-  // property the concurrent-emitter incident shape depends on.
-  const other = buildGateEmitPlanPath({ repo: "o/r", pr: 7, gate: "draft_gate", headSha: sha });
-  assert.notEqual(other, planPath);
-});
-
-// ---------------------------------------------------------------------------
-// parseChangedFiles — full repo-relative paths from --name-status output
-// ---------------------------------------------------------------------------
-
-test("parseChangedFiles parses M/A/D entries and tolerates blanks", () => {
-  const out = "M\tscripts/a.mjs\nA\tscripts/b.mjs\n\nD\tdocs/old.md\n";
-  assert.deepEqual(parseChangedFiles(out), ["scripts/a.mjs", "scripts/b.mjs", "docs/old.md"]);
-});
-
-test("parseChangedFiles records destination path for renames/copies", () => {
-  const out = "R100\tsrc/old.mjs\tsrc/new.mjs\nC75\tsrc/base.mjs\tsrc/copy.mjs\n";
-  assert.deepEqual(parseChangedFiles(out), ["src/new.mjs", "src/copy.mjs"]);
-});
-
-test("parseChangedFiles records the new path for a well-formed 3-column rename/copy", () => {
-  assert.deepEqual(parseChangedFiles("R100\told\tnew\n"), ["new"]);
-  assert.deepEqual(parseChangedFiles("C75\ta\tb\n"), ["b"]);
-});
-
-test("parseChangedFiles skips a malformed 2-column rename/copy row (no new path)", () => {
-  // "R100\told" lacks the destination column; recording the OLD path would be wrong.
-  assert.deepEqual(parseChangedFiles("R100\told\n"), []);
-  assert.deepEqual(parseChangedFiles("C75\tonly-old\n"), []);
-  // Malformed rename row is skipped but valid neighbors are still recorded.
-  assert.deepEqual(
-    parseChangedFiles("R100\told\nM\tkept.mjs\nR50\tx\ty\n"),
-    ["kept.mjs", "y"],
-  );
-});
-
-test("parseChangedFiles returns empty for empty/non-string input", () => {
-  assert.deepEqual(parseChangedFiles(""), []);
-  assert.deepEqual(parseChangedFiles(undefined), []);
-  assert.deepEqual(parseChangedFiles(null), []);
+test("parseChangedFiles reads name-status output: the new path of a rename or copy, and no malformed row", () => {
+  for (const [input, expected] of [
+    ["M\tscripts/a.mjs\nA\tscripts/b.mjs\n\nD\tdocs/old.md\n", ["scripts/a.mjs", "scripts/b.mjs", "docs/old.md"]],
+    ["R100\tsrc/old.mjs\tsrc/new.mjs\nC75\tsrc/base.mjs\tsrc/copy.mjs\n", ["src/new.mjs", "src/copy.mjs"]],
+    ["R100\told\tnew\n", ["new"]],
+    ["C75\ta\tb\n", ["b"]],
+    ["R100\told\n", []],
+    ["C75\tonly-old\n", []],
+    ["R100\told\nM\tkept.mjs\nR50\tx\ty\n", ["kept.mjs", "y"]],
+    ["", []],
+    [undefined, []],
+    [null, []],
+  ]) {
+    assert.deepEqual(parseChangedFiles(input), expected, JSON.stringify(input));
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -580,87 +492,50 @@ test("parseWriteGateContextCliArgs: --angles dedupes a repeated angle name (firs
   assert.deepEqual(result.angles, ["scope", "docs"]);
 });
 
-test("parseWriteGateContextCliArgs parses optional scope fields", () => {
-  const result = parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "3", "--gate", "pre_approval_gate",
-    "--head-sha", "deadbeef1234567890",
-    "--angles", '["scope"]',
-    "--acceptance-criteria", "#877",
-    "--validation-posture", "npm run verify",
-  ]);
-  assert.equal(result.acceptanceCriteria, "#877");
-  assert.equal(result.validationPosture, "npm run verify");
-});
+const CLI_ARGS = ["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234"];
+// A later flag replaces an earlier one, so a row states only what it changes.
+const parseCli = (...extra) => parseWriteGateContextCliArgs([...CLI_ARGS, ...extra]);
 
-test("parseWriteGateContextCliArgs rejects the deleted --rationale, --branch and --touched-files flags and an unknown --harness (issue 3471)", () => {
-  const base = ["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", '["scope"]'];
-  for (const flag of ["--rationale", "--branch", "--touched-files"]) {
-    assert.throws(() => parseWriteGateContextCliArgs([...base, flag, "x"]), /Unknown argument/, flag);
+// Body text is kept untrimmed, a pointer is trimmed, and a whitespace-only spec flag counts as absent.
+test("parseWriteGateContextCliArgs parses the optional flags", () => {
+  for (const [extra, expected] of [
+    [["--gate", "pre_approval_gate", "--acceptance-criteria", "#877", "--validation-posture", "npm run verify"], { acceptanceCriteria: "#877", validationPosture: "npm run verify" }],
+    [["--pr-body", "   ", "--issue-body", "  ", "--acceptance-criteria", "   "], { prBody: null, issueBody: null, acceptanceCriteria: null }],
+    [["--pr-body", " Fixes the thing ", "--issue-body", " Has real content ", "--acceptance-criteria", " #900 "], { prBody: " Fixes the thing ", issueBody: " Has real content ", acceptanceCriteria: "#900" }],
+    [["--base", "origin/main"], { base: "origin/main" }],
+    [[], { base: null, availableReviewers: null, carriedAngles: null }],
+    // Ancestry, reflog, upstream and tag-peel syntaxes are argv-safe; git resolves their validity.
+    ...["HEAD~3", "main^", "HEAD~2^2", "release/1.0~1", "HEAD@{upstream}", "main@{1}", "v1.0.0^{commit}"].map((ref) => [["--base", ref], { base: ref }]),
+    [["--available-reviewers", "3"], { availableReviewers: 3 }],
+    [["--available-reviewers", " 3 "], { availableReviewers: 3 }],
+    [["--carried-angles", '["a", " b "]'], { carriedAngles: ["a", "b"] }],
+  ]) {
+    const result = parseCli(...extra);
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(result[key], value, `${JSON.stringify(extra)} ${key}`);
   }
-  assert.throws(() => parseWriteGateContextCliArgs([...base, "--harness", "bogus"]), /pi\|claude\|codex/);
 });
 
-test("parseWriteGateContextCliArgs rejects invalid gate", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "bad", "--head-sha", "abc1234", "--angles", "[]",
-  ]), /gate/);
-});
-
-test("parseWriteGateContextCliArgs rejects a malformed --repo before any network call could happen", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "not-a-slug", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", "[]",
-  ]), /owner\/name/);
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "owner/name/extra", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", "[]",
-  ]), /owner\/name/);
-});
-
-test("parseWriteGateContextCliArgs rejects invalid head-sha", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "zzz", "--angles", "[]",
-  ]), /head-sha/);
-});
-
-test("parseWriteGateContextCliArgs rejects non-array angles", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", "{}",
-  ]), /array/);
-});
-
-test("parseWriteGateContextCliArgs reports missing required args", () => {
+test("parseWriteGateContextCliArgs refuses a deleted flag, a malformed value and missing required args", () => {
+  for (const [extra, message] of [
+    ...["--rationale", "--branch", "--touched-files"].map((flag) => [[flag, "x"], /Unknown argument/]),
+    [["--prev-head", "a".repeat(40)], /Unknown argument: --prev-head/],
+    [["--harness", "bogus"], /pi\|claude\|codex/],
+    [["--gate", "bad"], /gate/],
+    [["--repo", "not-a-slug"], /owner\/name/],
+    [["--repo", "owner/name/extra"], /owner\/name/],
+    [["--head-sha", "zzz"], /head-sha/],
+    [["--angles", "{}"], /array/],
+    [["--prefix-file", "   "], /--prefix-file must not be empty/],
+    // A leading "-" reads as a flag and ".." is ambiguous with <base>...HEAD.
+    ...["--evil-flag", "a..b", "   "].map((ref) => [["--base", ref], /--base/]),
+    ...["1.5", "-1", "nope", "0x10", "1e2", "+3", "3.0"].map((n) => [["--available-reviewers", n], /non-negative integer/]),
+    [["--available-reviewers", "   "], /must not be empty\/whitespace-only/],
+    [["--carried-angles", "not json"], /JSON array of angle-name strings/],
+    ...['{"a":1}', '["a", ""]', '["a", "   "]', '["a", 1]'].map((value) => [["--carried-angles", value], /JSON array of non-empty angle-name strings/]),
+  ]) {
+    assert.throws(() => parseCli(...extra), message, JSON.stringify(extra));
+  }
   assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b"]), /Missing required/);
-});
-
-test("parseWriteGateContextCliArgs rejects a whitespace-only --prefix-file (fails closed, no silent self-render fallback)", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234",
-    "--prefix-file", "   ",
-  ]), /--prefix-file must not be empty/);
-});
-
-test("parseWriteGateContextCliArgs treats whitespace-only spec flags as absent, not provided (#1540)", () => {
-  const result = parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234",
-    "--angles", "[]",
-    "--pr-body", "   ",
-    "--issue-body", "  ",
-    "--acceptance-criteria", "   ",
-  ]);
-  assert.equal(result.prBody, null, "whitespace-only --pr-body is treated as absent");
-  assert.equal(result.issueBody, null, "whitespace-only --issue-body is treated as absent");
-  assert.equal(result.acceptanceCriteria, null, "whitespace-only --acceptance-criteria is treated as absent");
-});
-
-test("parseWriteGateContextCliArgs keeps real-content spec flags verbatim (#1540)", () => {
-  const result = parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", "[]",
-    "--pr-body", " Fixes the thing ",
-    "--issue-body", " Has real content ",
-    "--acceptance-criteria", " #900 ",
-  ]);
-  assert.equal(result.prBody, " Fixes the thing ", "real content is kept untrimmed (body text is not modified)");
-  assert.equal(result.issueBody, " Has real content ", "real content is kept untrimmed");
-  assert.equal(result.acceptanceCriteria, "#900", "pointer is trimmed to its content");
 });
 
 // ---------------------------------------------------------------------------
@@ -760,16 +635,11 @@ test("readGateContext returns null when artifact absent", async () => {
 // Gate-name mapping
 // ---------------------------------------------------------------------------
 
-test("mapGateToConfigKey maps artifact gate names to config keys", () => {
+// "review" has no 1:1 config key: its angle set is the union that resolveReviewGateAngles builds.
+test("mapGateToConfigKey maps artifact gate names to config keys and refuses any other name, review included", () => {
   assert.equal(mapGateToConfigKey("draft_gate"), "draft");
   assert.equal(mapGateToConfigKey("pre_approval_gate"), "preApproval");
   assert.throws(() => mapGateToConfigKey("bogus"), /Unknown gate/);
-});
-
-// #1808 review deliberately has no 1:1 config key (its angle set is a UNION
-// of draft's and pre-approval's, resolved by resolveReviewGateAngles below,
-// never resolveGateAnglesDynamic) — mapGateToConfigKey must keep refusing it.
-test("mapGateToConfigKey still refuses \"review\" (no 1:1 config key; see resolveReviewGateAngles)", () => {
   assert.throws(() => mapGateToConfigKey("review"), /Unknown gate/);
 });
 
@@ -788,90 +658,27 @@ function reviewAnglesConfig({ draftAngles, preApprovalAngles }) {
   };
 }
 
-test("resolveReviewGateAngles unions draft's and pre-approval's configured angles (dedup, order-stable)", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "security"],
-    preApprovalAngles: ["security", "docs"],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: true, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "security", "docs"]);
-  assert.deepEqual(result.skippedAngles, []);
-  assert.equal(result.dynamicAnglesActive, false);
-});
-
-test("resolveReviewGateAngles DROPS acceptance-criteria (with a \"no spec-of-record\" rationale) when the PR closes no issue and its body has no AC checklist", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "acceptance-criteria"],
-    preApprovalAngles: ["docs"],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "docs"]);
-  assert.deepEqual(result.skippedAngles, ["acceptance-criteria"]);
-  assert.deepEqual(result.reasons, { "acceptance-criteria": "no spec-of-record" });
-});
-
-// #1839 Copilot round 1: --prefix-file mode never queries GitHub, so
-// options.hasClosingIssue is `undefined` (unknown), not `false` (a real "no"
-// answer). Coercing unknown to false would fail OPEN (drop a review angle we
-// cannot prove should be dropped). This must fail CLOSED: keep
-// acceptance-criteria, and record no "no spec-of-record" rationale, since we
-// never proved there is no spec-of-record.
-test("resolveReviewGateAngles KEEPS acceptance-criteria (no drop, no rationale) when hasClosingIssue is UNKNOWN (undefined, e.g. --prefix-file mode never queried GitHub)", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "acceptance-criteria"],
-    preApprovalAngles: ["docs"],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: undefined, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "acceptance-criteria", "docs"]);
-  assert.deepEqual(result.skippedAngles, []);
-  assert.deepEqual(result.reasons, {});
-});
-
-test("resolveReviewGateAngles KEEPS acceptance-criteria when the PR closes an issue (even with no AC checklist in its own body)", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "acceptance-criteria"],
-    preApprovalAngles: [],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: true, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "acceptance-criteria"]);
-  assert.deepEqual(result.skippedAngles, []);
-});
-
-test("resolveReviewGateAngles KEEPS acceptance-criteria when the PR's own body carries an AC checklist (even closing no issue)", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "acceptance-criteria"],
-    preApprovalAngles: [],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: true });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "acceptance-criteria"]);
-  assert.deepEqual(result.skippedAngles, []);
-});
-
-test("resolveReviewGateAngles is a no-op, with no spurious skip entries, when no spec-of-record-dependent angle is in the union", () => {
-  const config = reviewAnglesConfig({ draftAngles: ["correctness"], preApprovalAngles: ["docs"] });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "docs"]);
-  assert.deepEqual(result.skippedAngles, []);
-  assert.deepEqual(result.reasons, {});
-});
-
-// #2201: provablyNoSpecOfRecord also drops the process angles that depend on
-// a spec of record (pr-checklist, pr-description), not just
-// acceptance-criteria — REVIEW GATE ONLY, mirroring the acceptance-criteria
-// drop above with the same "no spec-of-record" rationale.
-test("resolveReviewGateAngles DROPS pr-checklist and pr-description (alongside acceptance-criteria) when the PR has no spec-of-record", () => {
-  const config = reviewAnglesConfig({
-    draftAngles: ["correctness", "acceptance-criteria", "pr-checklist"],
-    preApprovalAngles: ["pr-description", "docs"],
-  });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "docs"]);
-  assert.deepEqual([...result.skippedAngles].sort(), ["acceptance-criteria", "pr-checklist", "pr-description"]);
-  assert.deepEqual(result.reasons, {
-    "acceptance-criteria": "no spec-of-record",
-    "pr-checklist": "no spec-of-record",
-    "pr-description": "no spec-of-record",
-  });
+// Only a proven absence (both facts false) drops a spec-dependent angle. --prefix-file mode never queries
+// GitHub, so an unknown (undefined) closing-issue fact keeps the angle and records no rationale.
+test("resolveReviewGateAngles unions both gates' angles and drops the spec-dependent ones only when the PR has no spec of record", () => {
+  const noSpec = "no spec-of-record";
+  for (const [draftAngles, preApprovalAngles, hasClosingIssue, hasAcChecklist, recommended, skipped, reasons] of [
+    [["correctness", "security"], ["security", "docs"], true, false, ["correctness", "security", "docs"], [], {}],
+    [["correctness", "acceptance-criteria"], ["docs"], false, false, ["correctness", "docs"], ["acceptance-criteria"], { "acceptance-criteria": noSpec }],
+    [["correctness", "acceptance-criteria"], ["docs"], undefined, false, ["correctness", "acceptance-criteria", "docs"], [], {}],
+    [["correctness", "acceptance-criteria"], [], true, false, ["correctness", "acceptance-criteria"], [], {}],
+    [["correctness", "acceptance-criteria"], [], false, true, ["correctness", "acceptance-criteria"], [], {}],
+    [["correctness"], ["docs"], false, false, ["correctness", "docs"], [], {}],
+    [["correctness", "acceptance-criteria", "pr-checklist"], ["pr-description", "docs"], false, false, ["correctness", "docs"],
+      ["acceptance-criteria", "pr-checklist", "pr-description"], { "acceptance-criteria": noSpec, "pr-checklist": noSpec, "pr-description": noSpec }],
+  ]) {
+    const label = JSON.stringify([draftAngles, preApprovalAngles, hasClosingIssue, hasAcChecklist]);
+    const result = resolveReviewGateAngles(reviewAnglesConfig({ draftAngles, preApprovalAngles }), { hasClosingIssue, hasAcChecklist });
+    assert.deepEqual(result.recommendedAngles, recommended, label);
+    assert.deepEqual([...result.skippedAngles].sort(), skipped, label);
+    assert.deepEqual(result.reasons, reasons, label);
+    assert.equal(result.dynamicAnglesActive, false, label);
+  }
 });
 
 // The standalone review has no lifecycle gates, so gate-evidence never
@@ -899,111 +706,34 @@ for (const [label, facts] of [
 // rationaleFromResolver — maps resolver output, does not re-derive angles
 // ---------------------------------------------------------------------------
 
-test("rationaleFromResolver maps recommended→kept and skipped→dropped with reasons", () => {
-  const { resolvedAngles, rationale } = rationaleFromResolver({
-    recommendedAngles: ["gate-evidence", "docs"],
-    skippedAngles: ["coverage"],
-    reasons: { coverage: "DOCS_ONLY" },
-    dynamicAnglesActive: true,
-  });
-  assert.deepEqual(resolvedAngles, ["gate-evidence", "docs"]);
-  assert.deepEqual(rationale.find((r) => r.angle === "gate-evidence"), {
-    angle: "gate-evidence", action: "kept", reason: "selected by dynamic angle resolver",
-  });
-  assert.deepEqual(rationale.find((r) => r.angle === "coverage"), {
-    angle: "coverage", action: "dropped", reason: "DOCS_ONLY",
-  });
-});
-
-test("rationaleFromResolver marks kept angles as static when dynamic resolution is inactive", () => {
-  const { rationale } = rationaleFromResolver({
-    recommendedAngles: ["gate-evidence", "coverage"],
-    skippedAngles: [],
-    reasons: {},
-    dynamicAnglesActive: false,
-  });
-  for (const r of rationale) {
-    assert.equal(r.action, "kept");
-    assert.equal(r.reason, "static pool (dynamic angle resolution inactive)");
+// An angle in addedAngles is recorded as added also on the static path; a mandatory angle outside it stays kept.
+test("rationaleFromResolver maps each resolver angle to kept, added or dropped with its reason", () => {
+  const selected = "selected by dynamic angle resolver";
+  const row = (action, reason) => (angle) => ({ angle, action, reason });
+  const kept = row("kept", selected);
+  const ciOnly = "Added: triggered by change category CI_ONLY";
+  const logic = "Added: triggered by change category LOGIC_CHANGE";
+  const dropped = { angle: "coverage", action: "dropped", reason: "DOCS_ONLY" };
+  for (const [input, resolved, expected] of [
+    [{ recommendedAngles: ["gate-evidence", "docs"], skippedAngles: ["coverage"], reasons: { coverage: "DOCS_ONLY" }, dynamicAnglesActive: true },
+      ["gate-evidence", "docs"], [kept("gate-evidence"), kept("docs"), dropped]],
+    [{ recommendedAngles: ["gate-evidence", "coverage"], skippedAngles: [], reasons: {}, dynamicAnglesActive: false },
+      ["gate-evidence", "coverage"], ["gate-evidence", "coverage"].map(row("kept", "static pool (dynamic angle resolution inactive)"))],
+    [{ recommendedAngles: null }, [], []],
+    [{ recommendedAngles: ["gate-evidence", "docs", "ci-guard"], skippedAngles: ["coverage"], reasons: { coverage: "DOCS_ONLY" }, addedAngles: ["ci-guard"], addedReasons: { "ci-guard": ciOnly }, dynamicAnglesActive: true },
+      ["gate-evidence", "docs", "ci-guard"], [kept("gate-evidence"), kept("docs"), row("added", ciOnly)("ci-guard"), dropped]],
+    [{ recommendedAngles: ["some-angle"], skippedAngles: [], reasons: {}, addedAngles: ["some-angle"], addedReasons: { "some-angle": ciOnly }, dynamicAnglesActive: false },
+      ["some-angle"], [row("added", ciOnly)("some-angle")]],
+    [{ recommendedAngles: ["renderer-security", "scope", "contract-surface"], skippedAngles: [], reasons: {}, addedAngles: ["contract-surface"], addedReasons: { "contract-surface": logic }, dynamicAnglesActive: true },
+      ["renderer-security", "scope", "contract-surface"], [kept("renderer-security"), kept("scope"), row("added", logic)("contract-surface")]],
+    [{ recommendedAngles: ["ci-guard"], skippedAngles: [], reasons: {}, addedAngles: ["ci-guard"], addedReasons: {}, dynamicAnglesActive: true },
+      ["ci-guard"], [row("added", "added by dynamic angle resolver (catalog addition)")("ci-guard")]],
+  ]) {
+    const { resolvedAngles, rationale } = rationaleFromResolver(input);
+    assert.deepEqual(resolvedAngles, resolved, JSON.stringify(input));
+    const byAngle = (rows) => [...rows].sort((a, b) => (a.angle < b.angle ? -1 : 1));
+    assert.deepEqual(byAngle(rationale), byAngle(expected), JSON.stringify(input));
   }
-});
-
-test("rationaleFromResolver tolerates null/empty resolver output", () => {
-  const { resolvedAngles, rationale } = rationaleFromResolver({ recommendedAngles: null });
-  assert.deepEqual(resolvedAngles, []);
-  assert.deepEqual(rationale, []);
-});
-
-test("rationaleFromResolver marks addedAngles entries as 'added' with their addedReasons, not 'kept' (#1048)", () => {
-  const { resolvedAngles, rationale } = rationaleFromResolver({
-    recommendedAngles: ["gate-evidence", "docs", "ci-guard"],
-    skippedAngles: ["coverage"],
-    reasons: { coverage: "DOCS_ONLY" },
-    addedAngles: ["ci-guard"],
-    addedReasons: { "ci-guard": "Added: triggered by change category CI_ONLY" },
-    dynamicAnglesActive: true,
-  });
-  assert.deepEqual(resolvedAngles, ["gate-evidence", "docs", "ci-guard"]);
-  assert.deepEqual(rationale.find((r) => r.angle === "ci-guard"), {
-    angle: "ci-guard", action: "added", reason: "Added: triggered by change category CI_ONLY",
-  });
-  // Not also recorded as kept
-  assert.equal(rationale.filter((r) => r.angle === "ci-guard").length, 1);
-  assert.deepEqual(rationale.find((r) => r.angle === "gate-evidence"), {
-    angle: "gate-evidence", action: "kept", reason: "selected by dynamic angle resolver",
-  });
-});
-
-test("rationaleFromResolver records addedAngles entries as 'added' even when dynamicAnglesActive is false (static-path seam override)", () => {
-  // The static path (dynamic subtractive off) can add threat-model for a
-  // SECURITY_SENSITIVE_SEAM diff with dynamicAnglesActive false; the override
-  // must be recorded as added, never silent.
-  const { rationale } = rationaleFromResolver({
-    recommendedAngles: ["some-angle"],
-    skippedAngles: [],
-    reasons: {},
-    addedAngles: ["some-angle"],
-    addedReasons: { "some-angle": "Added: triggered by change category CI_ONLY" },
-    dynamicAnglesActive: false,
-  });
-  assert.deepEqual(rationale, [
-    { angle: "some-angle", action: "added", reason: "Added: triggered by change category CI_ONLY" },
-  ]);
-});
-
-test("rationaleFromResolver marks a mandatory angle absent from addedAngles as 'kept', not 'added' (#1136 regression)", () => {
-  // Mirrors resolveGateAnglesDynamic's fixed output shape: renderer-security is
-  // in recommendedAngles (mandatory floor) but excluded from addedAngles because
-  // it's mandatory, even though it also appears in the anglePool catalog.
-  const { resolvedAngles, rationale } = rationaleFromResolver({
-    recommendedAngles: ["renderer-security", "scope", "contract-surface"],
-    skippedAngles: [],
-    reasons: {},
-    addedAngles: ["contract-surface"],
-    addedReasons: { "contract-surface": "Added: triggered by change category LOGIC_CHANGE" },
-    dynamicAnglesActive: true,
-  });
-  assert.deepEqual(resolvedAngles, ["renderer-security", "scope", "contract-surface"]);
-  assert.deepEqual(rationale.find((r) => r.angle === "renderer-security"), {
-    angle: "renderer-security", action: "kept", reason: "selected by dynamic angle resolver",
-  });
-  assert.deepEqual(rationale.find((r) => r.angle === "contract-surface"), {
-    angle: "contract-surface", action: "added", reason: "Added: triggered by change category LOGIC_CHANGE",
-  });
-});
-
-test("rationaleFromResolver falls back to a sane default reason for an added angle with no addedReasons entry", () => {
-  const { rationale } = rationaleFromResolver({
-    recommendedAngles: ["ci-guard"],
-    skippedAngles: [],
-    reasons: {},
-    addedAngles: ["ci-guard"],
-    addedReasons: {},
-    dynamicAnglesActive: true,
-  });
-  assert.deepEqual(rationale, [
-    { angle: "ci-guard", action: "added", reason: "added by dynamic angle resolver (catalog addition)" },
-  ]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1360,49 +1090,6 @@ test("writeGateContext leaves scope.diffPath null and changedFiles empty when no
 // ---------------------------------------------------------------------------
 // CLI --base flag (#1140) — the CLI-driven "build once, seed many" bundle
 // ---------------------------------------------------------------------------
-
-test("parseWriteGateContextCliArgs parses --base", () => {
-  const result = parseWriteGateContextCliArgs([
-    "--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate",
-    "--head-sha", "abc1234", "--angles", '["scope"]',
-    "--base", "origin/main",
-  ]);
-  assert.equal(result.base, "origin/main");
-});
-
-test("parseWriteGateContextCliArgs defaults --base to null", () => {
-  const result = parseWriteGateContextCliArgs([
-    "--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate",
-    "--head-sha", "abc1234", "--angles", '["scope"]',
-  ]);
-  assert.equal(result.base, null);
-});
-
-test("parseWriteGateContextCliArgs rejects only the genuinely-unsafe/malformed --base refs (denylist)", () => {
-  // Leading "-" (flag-injection shape), ".." (ambiguous with <base>...HEAD),
-  // and empty/whitespace-only are the ONLY rejected shapes.
-  for (const bad of ["--evil-flag", "a..b", "   "]) {
-    assert.throws(() => parseWriteGateContextCliArgs([
-      "--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "abc1234", "--angles", '["scope"]',
-      "--base", bad,
-    ]), /--base/, `${JSON.stringify(bad)} should be rejected`);
-  }
-});
-
-test("parseWriteGateContextCliArgs accepts valid git revision syntaxes (denylist lets git resolve validity)", () => {
-  // Ancestry, reflog/upstream selectors, and tag-peel — all argv-safe under
-  // execFileSync (no shell), so the parser accepts them and defers resolution
-  // to `git diff` (a nonexistent-but-well-shaped ref fails closed downstream).
-  for (const ref of ["HEAD~3", "main^", "HEAD~2^2", "release/1.0~1", "HEAD@{upstream}", "main@{1}", "v1.0.0^{commit}"]) {
-    const result = parseWriteGateContextCliArgs([
-      "--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "abc1234", "--angles", '["scope"]',
-      "--base", ref,
-    ]);
-    assert.equal(result.base, ref, `${ref} should be accepted`);
-  }
-});
 
 test("CLI --base <ref> produces a full build-once bundle: non-null diffPath, populated changedFiles, adjacentCode present", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
@@ -3331,13 +3018,6 @@ test("renderBriefingEvidence: fully empty optional input (no PR/issue/diff/chang
   assert.ok(text.includes("(no diff text captured for this bundle)"));
   assert.ok(text.includes("Changed files (0):"));
   assert.ok(!text.includes("## Linked issue"));
-});
-
-test("buildGateBriefingPrefixPath sits beside the context artifact + diff (same dir, same basename stem)", () => {
-  const prefixPath = buildGateBriefingPrefixPath({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: "abc1234567890" });
-  const jsonPath = buildGateContextPath({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: "abc1234567890" });
-  assert.equal(path.dirname(prefixPath), path.dirname(jsonPath));
-  assert.equal(prefixPath, path.join("tmp", "gate-context", "owner-repo", "pr-9", "draft_gate-abc1234567890.briefing-prefix.txt"));
 });
 
 // ---------------------------------------------------------------------------
@@ -5353,17 +5033,6 @@ test("renderBriefingEvidence: a same-substitution run is measured at its full fi
 // renderScopedBriefingVariant, and their wiring into writeGateContext
 // ---------------------------------------------------------------------------
 
-test("buildGateBriefingScopePath produces a deterministic per-scope companion path; rejects scope \"full\"", () => {
-  const p = buildGateBriefingScopePath({
-    repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: "abc1234567890", scope: "docs-only",
-  });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-9", "draft_gate-abc1234567890.briefing-docs-only.txt"));
-  assert.throws(
-    () => buildGateBriefingScopePath({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: "abc1234567890", scope: "full" }),
-    /non-"full"/,
-  );
-});
-
 test("renderScopedBriefingVariant: docs-only scope with no doc-file hunks in the diff states so explicitly, and links back to the full prefix", () => {
   const { text } = renderScopedBriefingVariant("docs-only", {
     repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
@@ -6094,40 +5763,16 @@ test("#1635 resolveFanoutDispatch: absent carriedAngles is unchanged from today'
   assert.deepEqual(withoutCarried.preflight.carriedAngles, []);
 });
 
-test("issue 1778 resolveFanoutDispatch rejects a non-string carried-angle element with a named error (no silent String() coercion)", () => {
-  assert.throws(
-    () => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles: ["a", 1] }),
-    /carriedAngles must contain only non-empty angle-name strings/,
-  );
-});
-
-test("issue 1778 resolveFanoutDispatch rejects a blank (whitespace-only) carried-angle element with a named error", () => {
-  assert.throws(
-    () => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles: ["a", "   "] }),
-    /carriedAngles must contain only non-empty angle-name strings/,
-  );
-});
-
-test("issue 1778 resolveFanoutDispatch rejects a bare-string carriedAngles rather than spreading it into per-character angles", () => {
-  assert.throws(
-    () => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles: "abc" }),
-    /not a bare string/,
-  );
-});
-
-test("issue 1778 resolveFanoutDispatch rejects a boxed String wrapper as a bare string (not spread per-character)", () => {
-  assert.throws(
-    // eslint-disable-next-line no-new-wrappers
-    () => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles: new String("abc") }),
-    /not a bare string/,
-  );
-});
-
-test("issue 1778 resolveFanoutDispatch rejects a non-iterable carriedAngles with a named error (not a raw TypeError)", () => {
-  assert.throws(
-    () => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles: 123 }),
-    /carriedAngles must be an array \(or iterable\) of angle-name strings/,
-  );
+test("resolveFanoutDispatch refuses a malformed carriedAngles with a named error, never a coerced or per-character angle list", () => {
+  for (const [carriedAngles, message] of [
+    [["a", 1], /carriedAngles must contain only non-empty angle-name strings/],
+    [["a", "   "], /carriedAngles must contain only non-empty angle-name strings/],
+    ["abc", /not a bare string/],
+    [new String("abc"), /not a bare string/],
+    [123, /carriedAngles must be an array \(or iterable\) of angle-name strings/],
+  ]) {
+    assert.throws(() => resolveFanoutDispatch({ version: 1 }, "draft", ["a", "b", "c"], { carriedAngles }), message, String(carriedAngles));
+  }
 });
 
 test("issue 1778 resolveFanoutDispatch accepts and trims a valid non-array iterable carriedAngles", () => {
@@ -6152,64 +5797,6 @@ test("#1507 buildGateContextArtifact carries the preflight in fanout.preflight",
   assert.equal(artifact.fanout.preflight.shortfall, 1);
   assert.equal(artifact.fanout.preflight.verdict, null);
   assert.equal(artifact.fanout.preflight.executionMode, null);
-});
-
-test("#1507 parseWriteGateContextCliArgs parses --available-reviewers (non-negative integer)", () => {
-  const opts = parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", "3"]);
-  assert.equal(opts.availableReviewers, 3);
-  // omitted → null (budget unexposed)
-  const omitted = parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234"]);
-  assert.equal(omitted.availableReviewers, null);
-});
-
-test("#1507 parseWriteGateContextCliArgs rejects a non-integer / negative --available-reviewers", () => {
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", "1.5"]), /non-negative integer/);
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", "-1"]), /non-negative integer/);
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", "nope"]), /non-negative integer/);
-});
-
-test("#1635 parseWriteGateContextCliArgs --available-reviewers rejects non-canonical numeric spellings routed through the shared parseNonNegativeInteger (0x10, 1e2, +3, 3.0)", () => {
-  for (const bad of ["0x10", "1e2", "+3", "3.0"]) {
-    assert.throws(
-      () => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", bad]),
-      /non-negative integer/,
-      `${JSON.stringify(bad)} should be rejected`,
-    );
-  }
-});
-
-test("#1635 parseWriteGateContextCliArgs --available-reviewers still trims whitespace and keeps the dedicated empty/whitespace error", () => {
-  const opts = parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", " 3 "]);
-  assert.equal(opts.availableReviewers, 3);
-  assert.throws(
-    () => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--available-reviewers", "   "]),
-    /must not be empty\/whitespace-only/,
-  );
-});
-
-test("#1635 parseWriteGateContextCliArgs parses --carried-angles (JSON array of angle-name strings)", () => {
-  const opts = parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", '["a", " b "]']);
-  assert.deepEqual(opts.carriedAngles, ["a", "b"]);
-  const omitted = parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234"]);
-  assert.equal(omitted.carriedAngles, null);
-});
-
-test("#1635 parseWriteGateContextCliArgs rejects a malformed --carried-angles", () => {
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", "not json"]), /JSON array of angle-name strings/);
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", '{"a":1}']), /JSON array of non-empty angle-name strings/);
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", '["a", ""]']), /JSON array of non-empty angle-name strings/);
-  // Mutation pin: weakening `a.trim().length === 0` to a bare `a.length === 0`
-  // would let a whitespace-only element pass validation and become an
-  // empty-string angle after the trim map.
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", '["a", "   "]']), /JSON array of non-empty angle-name strings/);
-  // Mutation pin: dropping the `typeof a !== "string"` half of the element
-  // check would let a non-string element reach `.trim()` and throw an
-  // unhandled TypeError from inside `.some()` instead of this usage error.
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--carried-angles", '["a", 1]']), /JSON array of non-empty angle-name strings/);
-});
-
-test("parseWriteGateContextCliArgs rejects --prev-head as an unknown option (prior rounds are discovered, never named)", () => {
-  assert.throws(() => parseWriteGateContextCliArgs(["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--prev-head", "a".repeat(40)]), /Unknown argument: --prev-head/);
 });
 
 test("#1635 resolveFanoutDispatch refuses a --carried-angles name that can never legitimately carry forward (mirrors consolidate-fanin.mjs's own mandatory-angle refusal)", () => {
@@ -6526,99 +6113,30 @@ test("CLI with --angles + malformed .devloops: fails closed with config_load_fai
   }
 });
 
-test("readCompletedAnglesForHead: missing gate-reviews directory yields []", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const completed = await readCompletedAnglesForHead({ repo: "owner/repo", pr: 60, gate: "draft_gate", headSha: "abc1234", tmpRoot: path.join(repoRoot, "tmp") });
-    assert.deepEqual(completed, []);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("readCompletedAnglesForHead: an artifact with a verifiedItems entry outside the given labels is not complete; exact labels and no list count", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const tmpRoot = path.join(repoRoot, "tmp");
-    const key = { repo: "owner/repo", pr: 62, gate: "pre_approval_gate", headSha: "abc1234", tmpRoot };
-    const dir = buildGateReviewsDir(key);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "acceptance-criteria.json"), JSON.stringify({ angle: "acceptance-criteria", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC9"] }), "utf8");
-    await writeFile(path.join(dir, "pr-checklist.json"), JSON.stringify({ angle: "pr-checklist", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: [" Exact label "] }), "utf8");
-    assert.deepEqual((await readCompletedAnglesForHead({ ...key, verifiedItemLabels: ["Exact label"] })).sort(), ["pr-checklist"]);
-    assert.deepEqual((await readCompletedAnglesForHead(key)).sort(), ["acceptance-criteria", "pr-checklist"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("readCompletedAnglesForHead: an artifact that validateAngleResult rejects or that declares carriedFromHead is not complete; a valid sibling is", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const tmpRoot = path.join(repoRoot, "tmp");
-    const key = { repo: "owner/repo", pr: 65, gate: "draft_gate", headSha: "abc1234", tmpRoot };
-    const dir = buildGateReviewsDir(key);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "correctness.json"), JSON.stringify({ angle: "correctness", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC1"] }), "utf8");
-    await writeFile(path.join(dir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: "abc1234", findings: [] }), "utf8");
-    await writeFile(path.join(dir, "kiss.json"), JSON.stringify({ angle: "kiss", verdict: "clean", headSha: "abc1234", findings: [], carriedFromHead: "def5678" }), "utf8");
-    assert.deepEqual(await readCompletedAnglesForHead(key), ["scope"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("readCompletedAnglesForHead: collects a clean per-angle artifact stamped at this head", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const tmpRoot = path.join(repoRoot, "tmp");
-    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 61, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: "abc1234", findings: [] }), "utf8");
-    const completed = await readCompletedAnglesForHead({ repo: "owner/repo", pr: 61, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    assert.deepEqual(completed, ["scope"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("readCompletedAnglesForHead: a findings_present artifact at this head is complete; a blocked or missing one stays pending (mutation pin: dropping findings_present from the terminal verdicts must fail this test)", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const tmpRoot = path.join(repoRoot, "tmp");
-    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 63, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "docs.json"), JSON.stringify({ angle: "docs", verdict: "blocked", headSha: "abc1234", findings: [] }), "utf8");
-    await writeFile(
-      path.join(dir, "correctness.json"),
-      JSON.stringify({ angle: "correctness", verdict: "findings_present", headSha: "abc1234", findings: [{ severity: "high", summary: "bug" }] }),
-      "utf8",
-    );
-    const completed = await readCompletedAnglesForHead({ repo: "owner/repo", pr: 63, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    assert.deepEqual(completed, ["correctness"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("readCompletedAnglesForHead: fail-open (never throws) — skips a different-head artifact and a malformed-JSON entry", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const tmpRoot = path.join(repoRoot, "tmp");
-    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 62, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    await mkdir(dir, { recursive: true });
-    // Clean, but stamped for a DIFFERENT head — a stale artifact must not
-    // count as complete for the head this round consolidates.
-    await writeFile(path.join(dir, "coverage.json"), JSON.stringify({ angle: "coverage", verdict: "clean", headSha: "deadbeef0000", findings: [] }), "utf8");
-    // Malformed JSON — a partial/interrupted write must not throw and abort
-    // the resume scan for every other angle's artifact.
-    await writeFile(path.join(dir, "docs.json"), "{not valid json", "utf8");
-    // Clean and at this head — still collected alongside the two skips above.
-    await writeFile(path.join(dir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: "abc1234", findings: [] }), "utf8");
-    const completed = await readCompletedAnglesForHead({ repo: "owner/repo", pr: 62, gate: "draft_gate", headSha: "abc1234", tmpRoot });
-    assert.deepEqual(completed, ["scope"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
+// Only a clean or findings_present artifact of this head, with known labels and no carry, counts as done.
+// A stale, carried, rejected or half-written artifact stays pending and never throws.
+test("readCompletedAnglesForHead counts only a valid terminal artifact of this head", async () => {
+  const artifact = (angle, extra = {}) => JSON.stringify({ angle, verdict: "clean", headSha: "abc1234", findings: [], ...extra });
+  for (const [files, expected, extraKey = {}] of [
+    [null, []],
+    [{ "acceptance-criteria": artifact("acceptance-criteria", { verifiedItems: ["AC9"] }), "pr-checklist": artifact("pr-checklist", { verifiedItems: [" Exact label "] }) }, ["pr-checklist"], { verifiedItemLabels: ["Exact label"] }],
+    [{ "acceptance-criteria": artifact("acceptance-criteria", { verifiedItems: ["AC9"] }), "pr-checklist": artifact("pr-checklist", { verifiedItems: [" Exact label "] }) }, ["acceptance-criteria", "pr-checklist"]],
+    [{ correctness: artifact("correctness", { verifiedItems: ["AC1"] }), scope: artifact("scope"), kiss: artifact("kiss", { carriedFromHead: "def5678" }) }, ["scope"]],
+    [{ scope: artifact("scope") }, ["scope"]],
+    [{ docs: artifact("docs", { verdict: "blocked" }), correctness: artifact("correctness", { verdict: "findings_present", findings: [{ severity: "high", summary: "bug" }] }) }, ["correctness"]],
+    [{ coverage: artifact("coverage", { headSha: "deadbeef0000" }), docs: "{not valid json", scope: artifact("scope") }, ["scope"]],
+  ]) {
+    const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
+    try {
+      const key = { repo: "owner/repo", pr: 62, gate: "pre_approval_gate", headSha: "abc1234", tmpRoot: path.join(repoRoot, "tmp") };
+      if (files) {
+        await mkdir(buildGateReviewsDir(key), { recursive: true });
+        for (const [angle, text] of Object.entries(files)) await writeFile(path.join(buildGateReviewsDir(key), `${angle}.json`), text, "utf8");
+      }
+      assert.deepEqual((await readCompletedAnglesForHead({ ...key, ...extraKey })).sort(), expected, JSON.stringify(files));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
   }
 });
 
@@ -6723,32 +6241,6 @@ test("main: a findings_present unit is absent from fanout.pendingGroups while a 
 // ---------------------------------------------------------------------------
 // Request plan + stable/volatile block split (#1474)
 // ---------------------------------------------------------------------------
-
-test("buildGateBriefingVolatilePath produces a deterministic path sibling to the briefing prefix", () => {
-  const p = buildGateBriefingVolatilePath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234" });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-42", "draft_gate-abc1234.briefing-volatile.txt"));
-});
-
-test("buildGateBriefingVolatilePath rejects unsafe repo/pr/gate/headSha segments (same safety as its siblings)", () => {
-  assert.throws(() => buildGateBriefingVolatilePath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
-  assert.throws(() => buildGateBriefingVolatilePath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
-  assert.throws(() => buildGateBriefingVolatilePath({ repo: "owner/repo", pr: 1, gate: "../etc", headSha: "abc1234" }), /gate.*unsafe/);
-  assert.throws(() => buildGateBriefingVolatilePath({ repo: "owner/repo", pr: "../9", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateBriefingVolatilePath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "../../etc/passwd" }), /head-sha.*unsafe/);
-});
-
-test("buildGateRequestPlanPath produces a deterministic path sibling to the briefing prefix", () => {
-  const p = buildGateRequestPlanPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234" });
-  assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-42", "draft_gate-abc1234.dispatch-plan.json"));
-});
-
-test("buildGateRequestPlanPath rejects unsafe repo/pr/gate/headSha segments (same safety as its siblings)", () => {
-  assert.throws(() => buildGateRequestPlanPath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
-  assert.throws(() => buildGateRequestPlanPath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
-  assert.throws(() => buildGateRequestPlanPath({ repo: "owner/repo", pr: 1, gate: "../etc", headSha: "abc1234" }), /gate.*unsafe/);
-  assert.throws(() => buildGateRequestPlanPath({ repo: "owner/repo", pr: "../9", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateRequestPlanPath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "../../etc/passwd" }), /head-sha.*unsafe/);
-});
 
 // A fake config with explicit per-angle model overrides for two angles
 // ("correctness", "security") and an explicit `tier: "inherit"` for a third
