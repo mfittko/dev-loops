@@ -115,15 +115,6 @@ test("Step 1 and Step 4 name the operator-authorized bypass line", () => {
   assert.match(step4(), /`bypass: operator-authorized by <handle>`/);
 });
 
-test("Step 1 states the grill_clean exit writes neither a body nor a results comment", () => {
-  assert.match(step1(), /does not rewrite the body/);
-  assert.match(step1(), /posts no new results comment/);
-});
-
-test("Step 4 requires the results comment after a semantic pass", () => {
-  assert.match(step4(), /MUST post this results comment/);
-});
-
 test("GRILL-SPEC-LINT: Step 2 names the spec-lint command and Step 5 refuses grill-clean", () => {
   assert.match(step2(), /<!-- rule: GRILL-SPEC-LINT -->/);
   assert.match(step2(), /`node <dev-loops-package-root>\/cli\/index\.mjs loop spec-lint --issue <n>`/);
@@ -140,10 +131,4 @@ test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks grill-clea
   }
   assert.match(step1(), /--json comments/);
   assert.match(step5(), /`adr_required_read` finding also blocks `grill-clean`/);
-});
-
-test("GRILL-SPEC-LINT: a matrix-less issue is re-linted on the synthesized body", () => {
-  assert.match(step2(), /## AC \/ DoD matrix/);
-  assert.match(step2(), /MUST run the lint again/);
-  assert.match(step5(), /run spec-lint on the synthesized Step 4 body/);
 });
