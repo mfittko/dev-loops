@@ -1521,7 +1521,7 @@ for (const [name, compare, nextAction, unusable] of [
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
     assert.equal(result.code, 0);
-    assert.equal(result.stderr, unusable ? `Unusable compare answer; the change is treated as open. Check \`gh api ${postCapComparePath(head)}\` and re-run the command.\n` : "");
+    assert.equal(result.stderr, unusable ? `Unusable compare answer; the change is treated as open. Check \`gh api ${postCapComparePath(head)}\` and re-run the command. If the answer lists 300 or more files, a re-run at this head gives the same result; continue with the result of the command.\n` : "");
     assert.equal(JSON.parse(result.stdout).nextAction, nextAction);
   });
 }

@@ -1217,7 +1217,7 @@ test("copilot-pr-handoff reopens the cycle at the cap when the compare call fail
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
-    assert.match(result.stderr, /^Unusable compare answer; .*compare\/oldsha-5\.\.\.newsha` and re-run the command\.\n/);
+    assert.match(result.stderr, /^Unusable compare answer; .*compare\/oldsha-5\.\.\.newsha` and re-run the command\. If the answer lists 300 or more files, a re-run at this head gives the same result; continue with the result of the command\.\n/);
     const output = JSON.parse(result.stdout);
     assert.equal(output.action, "watch");
     assert.equal(output.state, "waiting_for_copilot_review");

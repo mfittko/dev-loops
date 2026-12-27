@@ -111,7 +111,7 @@ for (const [name, answer] of [
     let written = "";
     const stderr = { write: (text) => { written += text; } };
     assert.equal(await detectPostConvergenceSignificantChange(baseInput(), { runChild, stderr }), true);
-    assert.equal(written, "Unusable compare answer; the change is treated as open. Check `gh api repos/owner/repo/compare/oldsha...newsha` and re-run the command.\n");
+    assert.equal(written, "Unusable compare answer; the change is treated as open. Check `gh api repos/owner/repo/compare/oldsha...newsha` and re-run the command. If the answer lists 300 or more files, a re-run at this head gives the same result; continue with the result of the command.\n");
     written = "";
     assert.equal(await detectPostConvergenceSignificantChange(baseInput(), { runChild, stderr }), false);
     assert.equal(written, "");

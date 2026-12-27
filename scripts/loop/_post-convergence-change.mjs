@@ -174,7 +174,7 @@ export async function detectPostConvergenceSignificantChange(
   }
   if (!Array.isArray(rawFiles) || rawFiles.length >= COMPARE_FILES_PAGE_CAP
     || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.trim().length > 0)) {
-    stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command.\n`);
+    stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command. If the answer lists ${COMPARE_FILES_PAGE_CAP} or more files, a re-run at this head gives the same result; continue with the result of the command.\n`);
     return true;
   }
   if (rawFiles.length === 0) {
