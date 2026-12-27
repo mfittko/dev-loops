@@ -5,7 +5,7 @@
  * (ADR 0238): a caller MUST filter at ingestion before the text reaches an agent.
  */
 
-import { flattenPaginatedSlurp, ghJson, parseJsonText } from "./gh.mjs";
+import { flattenPaginatedSlurp, ghJson, parseJsonText, readThreadPages } from "./gh.mjs";
 import { parseRepoSlug } from "./repo-slug.mjs";
 import { runChild as defaultRunChild } from "./run-child.mjs";
 
@@ -122,8 +122,8 @@ export const LIST_REVIEW_THREADS_QUERY = [
 
 /**
  * The raw thread nodes of all pages. Each node keeps `comments.pageInfo`.
- * Throws on a failed page, on a missing or repeated cursor and past `maxPages`,
- * so a payload that cycles or invents cursors fails closed.
+ * Throws on a failed page, on a page without `nodes`, on a missing or repeated
+ * cursor and past `maxPages` (`readThreadPages`).
  *
  * `fallback` covers a machine without `gh`: when `when(error)` matches a failed
  * spawn, `read` serves this page and all later ones.
@@ -132,76 +132,50 @@ export const LIST_REVIEW_THREADS_QUERY = [
  * @param {Runtime & {
  *   query: string,
  *   maxPages: number,
- *   readPage: (payload: any) => { nodes: any[], hasNextPage: boolean, endCursor: string | null },
  *   fallback?: { when: (error: unknown) => boolean, read: (query: string, variables: object, env: Env) => Promise<unknown> },
  * }} options
  */
 export async function readReviewThreads(
   { repo, pr },
-  { query, maxPages, readPage, fallback, env = process.env, ghCommand = "gh", runChild = defaultRunChild },
+  { query, maxPages, fallback, env = process.env, ghCommand = "gh", runChild = defaultRunChild },
 ) {
   const { owner, name } = parseRepoSlug(repo);
-  /** @type {any[]} */
-  const nodes = [];
-  /** @type {string | null} */
-  let after = null;
   let useFallback = false;
-  let pages = 0;
-  while (true) {
-    if (pages >= maxPages) {
-      throw new Error(`Invalid review-threads GraphQL payload: pagination exceeded ${maxPages} pages without completing`);
+  /** @param {string | null} after */
+  const readPayload = async (after) => {
+    if (fallback && useFallback) return fallback.read(query, { owner, name, pr, after }, env);
+    const args = [
+      "api",
+      "graphql",
+      "--field",
+      `owner=${owner}`,
+      "--field",
+      `name=${name}`,
+      "--field",
+      `pr=${pr}`,
+      "--field",
+      `query=${query}`,
+    ];
+    if (after) {
+      args.push("--field", `after=${after}`);
     }
-    /** @type {unknown} */
-    let payload;
-    if (fallback && useFallback) {
-      payload = await fallback.read(query, { owner, name, pr, after }, env);
-    } else {
-      const args = [
-        "api",
-        "graphql",
-        "--field",
-        `owner=${owner}`,
-        "--field",
-        `name=${name}`,
-        "--field",
-        `pr=${pr}`,
-        "--field",
-        `query=${query}`,
-      ];
-      if (typeof after === "string" && after.length > 0) {
-        args.push("--field", `after=${after}`);
+    let result;
+    try {
+      result = await runChild(ghCommand, args, env); // spawn-timeout:allow both thread readers run unbounded, and a limit would change their behavior
+    } catch (error) {
+      if (fallback?.when(error)) {
+        useFallback = true;
+        return fallback.read(query, { owner, name, pr, after }, env);
       }
-      let result;
-      try {
-        result = await runChild(ghCommand, args, env); // spawn-timeout:allow both thread readers run unbounded, and a limit would change their behavior
-      } catch (error) {
-        if (fallback?.when(error)) {
-          useFallback = true;
-          continue;
-        }
-        throw error;
-      }
-      if (result.code !== 0) {
-        const detail = result.stderr.trim() || `exit code ${result.code}`;
-        throw new Error(`gh command failed: ${detail}`);
-      }
-      payload = parseJsonText(result.stdout);
+      throw error;
     }
-    const page = readPage(payload);
-    pages += 1;
-    nodes.push(...page.nodes);
-    if (!page.hasNextPage) {
-      break;
+    if (result.code !== 0) {
+      const detail = result.stderr.trim() || `exit code ${result.code}`;
+      throw new Error(`gh command failed: ${detail}`);
     }
-    if (!page.endCursor) {
-      throw new Error("Invalid review-threads GraphQL payload: pageInfo.hasNextPage is true but endCursor is missing");
-    }
-    if (page.endCursor === after) {
-      throw new Error("Invalid review-threads GraphQL payload: pagination did not advance (endCursor repeated)");
-    }
-    after = page.endCursor;
-  }
-  return nodes;
+    return parseJsonText(result.stdout);
+  };
+  return readThreadPages(async (after) => /** @type {any} */ (await readPayload(after))?.data?.repository?.pullRequest?.reviewThreads, maxPages);
 }
 
 /**

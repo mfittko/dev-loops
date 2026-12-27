@@ -124,20 +124,6 @@ export function parseListReviewThreadsCliArgs(argv) {
   return options;
 }
 
-function readThreadsConnection(payload) {
-  const connection = payload?.data?.repository?.pullRequest?.reviewThreads;
-  if (!connection || typeof connection !== "object") {
-    throw new Error("Invalid review-threads GraphQL payload: missing data.repository.pullRequest.reviewThreads");
-  }
-  const nodes = Array.isArray(connection.nodes) ? connection.nodes : [];
-  const pageInfo = connection.pageInfo ?? {};
-  return {
-    nodes,
-    hasNextPage: Boolean(pageInfo.hasNextPage),
-    endCursor: typeof pageInfo.endCursor === "string" ? pageInfo.endCursor : null,
-  };
-}
-
 function excerptBody(rawBody, max = BODY_EXCERPT_MAX_CHARS) {
   const text = typeof rawBody === "string" ? rawBody.trim() : "";
   if (text.length <= max) {
@@ -198,7 +184,6 @@ export async function fetchAllReviewThreadsWithSkips(
     query: LIST_REVIEW_THREADS_QUERY,
     // 10k threads at 25/page, the same thread ceiling as capture-review-threads.mjs.
     maxPages: 400,
-    readPage: readThreadsConnection,
     env,
     ghCommand,
     runChild,

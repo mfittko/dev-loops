@@ -312,6 +312,7 @@ test("reply-resolve-review-thread fails closed before mutating when the validati
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
     error: "Could not find review threads in payload",
+    recovery: "Run the command again.",
   });
   assert.equal(ghLog.length, 1);
 });
