@@ -69,6 +69,9 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       throw err;
     }
 
+    // Only the public-site build reads the diagram library, so the package leaves it out.
+    assert.ok(!existsSync(path.join(installDir, "node_modules/dev-loops/scripts/loop/inspect-run-viewer/vendor")), "the packed package must not hold the diagram library");
+
     // 3. Import every @dev-loops/core export-map entry from a probe script run
     // with cwd inside the install dir, so bare-specifier resolution happens
     // against the INSTALLED tree, not the monorepo.
@@ -153,6 +156,8 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     for (const args of [
       ["loop", "pre-flight-gate", "--help"],
       ["loop", "ensure-worktree", "--help"],
+      // Loads the viewer's static import graph without the diagram library.
+      ["inspect", "viewer", "--help"],
       ["issue", "edit", "--help"],
       ["issue", "create", "--help"],
       // Every ui-review stage plus the visual-grill capture, not a sampled

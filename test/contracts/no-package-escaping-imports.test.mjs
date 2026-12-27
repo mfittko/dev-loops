@@ -67,6 +67,8 @@ export async function resolveShippedDirs(files, repoRootUrl) {
   // twice would double-report every offender it finds.
   const dirs = new Set();
   for (const entry of files) {
+    // Excluding a vendored folder holds no first-party code; every other negation still fails below.
+    if (entry.startsWith("!") && entry.endsWith("/vendor")) continue;
     // npm's "files" also accepts globs and negations. Those would stat as ENOENT
     // and be dropped, silently shrinking BOTH the walk list and the allowlist —
     // the guard would degrade toward scanning nothing and pass vacuously. Fail
@@ -688,6 +690,8 @@ test("resolveShippedDirs refuses a glob files entry rather than silently scannin
     () => resolveShippedDirs(["scripts/**/*.mjs"], new URL("../../", import.meta.url)),
     /glob syntax/,
   );
+  await assert.rejects(() => resolveShippedDirs(["!scripts/loop"], new URL("../../", import.meta.url)), /glob syntax/);
+  assert.deepEqual(await resolveShippedDirs(["!scripts/loop/inspect-run-viewer/vendor"], new URL("../../", import.meta.url)), []);
 });
 
 test("findEscapingImports skips a shipped dir that is absent without aborting the scan", async () => {
