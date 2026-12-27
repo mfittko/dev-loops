@@ -16,8 +16,8 @@
  *     findings: [{ severity, file?, line?, summary, recommendation?, failingCase?, defectKey? }]
  *   }
  *
- * Severity vocabulary (owned here; consumers import SEVERITY_ORDER /
- * VALID_SEVERITIES / normalizeSeverity):
+ * Severity vocabulary (owned by finding.mts; consumers import SEVERITY_ORDER /
+ * VALID_SEVERITIES / normalizeSeverity here):
  *   "high" | "medium" | "low" (defects) | "question" | "nit" (non-defects)
  * Severity is the reviewer's advisory weight. Deferral is a DISPOSITION
  * (fan-in leaves every finding unjudged; only a judge `defer` defers a
@@ -31,7 +31,31 @@ import { scheduleParallelWaves } from "./queue-parallel.mjs";
 import { trimmedOrNull } from "./normalize.mjs";
 import { clusterFindings } from "./finding-cluster.mjs";
 import { resolveReviewerUnitBound } from "./reviewer-unit-bound.mjs";
-import { isSecurityAngle } from "./fixer-disposition.mjs";
+import {
+  FANIN_SYNTHETIC_ANGLES,
+  JUDGE_DISPOSITIONS,
+  SEVERITY_ORDER,
+  UNJUDGED_DISPOSITION,
+  VALID_SEVERITIES,
+  VERIFIED_ITEMS_ANGLES,
+  baseAngleName,
+  isSecurityAngle,
+  normalizeSeverity,
+  resolveFindingFile,
+} from "./finding.mts";
+
+export {
+  FANIN_SYNTHETIC_ANGLES,
+  JUDGE_DISPOSITIONS,
+  SEVERITY_ORDER,
+  UNJUDGED_DISPOSITION,
+  VALID_SEVERITIES,
+  VERIFIED_ITEMS_ANGLES,
+  baseAngleName,
+  normalizeSeverity,
+  resolveFindingFile,
+};
+export { LEGACY_SEVERITY_ALIASES, NON_DEFECT_SEVERITIES, severityRank } from "./finding.mts";
 
 /**
  * Schedule fan-out dispatch units into bounded-concurrency waves: each wave
@@ -169,13 +193,6 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
   };
 }
 
-// Exported as the single ordered copy of the severity vocabulary so consumers
-// (consolidate-fanin.mjs, upsert-checkpoint-verdict.mjs) rank against it rather
-// than each re-listing — ORDER is part of the contract, not just membership.
-// Ranked by gate-close urgency: "question" sits right after "high"; it never blocks a round (issue 3723:
-// an act on a question cluster stands as defer). "nit" trails last: it is never deferred (the judge disposes it act or reject).
-export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
-
 /** The next step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
 export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row", size_budget: "approve the merge at this head for a size escalate, or fix the size evidence for a size block", ci: "wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails" });
 
@@ -185,15 +202,6 @@ export const DEFECT_KEY_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 export function isValidDefectKey(value) {
   return typeof value === "string" && DEFECT_KEY_RE.test(value);
 }
-
-// The non-defect subset of SEVERITY_ORDER: a "question" is deferred to the operator
-// (issue 3723) and a "nit" never blocks regardless of any gate's blockCleanOnFindingSeverities;
-// neither belongs in a defect-only blocking vocabulary. The single source for that
-// partition, so a consumer derives "defect severities" as SEVERITY_ORDER minus
-// this set. Object.freeze on a Set locks only its OWN properties, not the
-// add/delete that mutate its collection; it is applied for consistency with the
-// other frozen exports and does stop a stray own property on the Set object.
-export const NON_DEFECT_SEVERITIES = Object.freeze(new Set(["question", "nit"]));
 
 // Marker gate name → gates.<key> config key. Owned here so every caller of
 // resolveFanoutGroups maps the same way; passing the marker name verbatim
@@ -223,50 +231,6 @@ export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval
 export function resolveGateAngleCatalogKey(gate) {
   return gate === "review" ? "draft" : GATE_CONFIG_KEY[gate] ?? gate;
 }
-export const VALID_SEVERITIES = Object.freeze(new Set(SEVERITY_ORDER));
-
-// Pre-rename spellings. Old ledgers, markers, and configs still carry them;
-// every read boundary normalizes through this map. This is a read-side
-// normalizer, not a write-side enforcement boundary: buildFindingMarker emits
-// whatever severity string it is given verbatim, so a legacy-spelled marker
-// built directly still parses correctly via normalizeSeverity on read.
-export const LEGACY_SEVERITY_ALIASES = Object.freeze({
-  "must-fix": "high",
-  "worth-fixing-now": "medium",
-  "nice-to-have": "low",
-  defer: "low",
-});
-
-/**
- * Map a legacy severity spelling to its canonical name; unknown values pass
- * through trimmed (the caller's validation still rejects them), a non-string
- * unchanged. Trims BEFORE the alias lookup so every call site agrees on the
- * same value for a whitespace-varied input. Deliberately case-SENSITIVE: every
- * sanctioned writer emits lowercase, so a forged mixed-case value (e.g. "NIT")
- * must fail VALID_SEVERITIES validation and dangle fail-closed rather than be
- * silently coerced into a real severity that then auto-defers.
- * @param {unknown} severity
- * @returns {unknown}
- */
-export function normalizeSeverity(severity) {
-  if (typeof severity !== "string") return severity;
-  const normalized = severity.trim();
-  return Object.hasOwn(LEGACY_SEVERITY_ALIASES, normalized) ? LEGACY_SEVERITY_ALIASES[normalized] : normalized;
-}
-
-/**
- * Map a (possibly legacy-spelled/untrimmed) severity to its SEVERITY_ORDER
- * index — the one rank rule every sort/ordering consumer shares. An
- * unrecognized severity ranks LAST (`SEVERITY_ORDER.length`, never -1) so it
- * sorts after every known severity instead of floating above "high".
- * @param {unknown} severity
- * @returns {number}
- */
-export function severityRank(severity) {
-  const idx = SEVERITY_ORDER.indexOf(/** @type {string} */ (normalizeSeverity(severity)));
-  return idx === -1 ? SEVERITY_ORDER.length : idx;
-}
-
 /**
  * A zero-initialized severity→count map, one key per SEVERITY_ORDER entry in
  * order. Single source so a severity added to SEVERITY_ORDER is zero-initialized
@@ -309,24 +273,6 @@ export function normalizeSeverityCounts(counts) {
     normalized[canonicalKey] = (normalized[canonicalKey] ?? 0) + value;
   }
   return normalized;
-}
-
-/**
- * Resolve a finding's file path from either shape the floor accepts: `file`
- * (singular string) or `files[0]` (array shape). The value is TRIMMED and a
- * whitespace-only `file` is treated as ABSENT (falls back to `files[0]`), so the
- * path matches the trimmed commentable-line keys and is a valid GitHub
- * review-comment `path`. Returns `undefined` when neither shape names a
- * non-blank string path.
- * @param {{ file?: unknown, files?: unknown }} finding
- * @returns {string|undefined}
- */
-export function resolveFindingFile(finding) {
-  if (typeof finding?.file === "string" && finding.file.trim().length > 0) return finding.file.trim();
-  if (Array.isArray(finding?.files) && typeof finding.files[0] === "string" && finding.files[0].trim().length > 0) {
-    return finding.files[0].trim();
-  }
-  return undefined;
 }
 
 /**
@@ -747,18 +693,6 @@ function recordedUnitError(unit, baseUnits, baseOf, bound) {
   return null;
 }
 
-/**
- * Base angle name for a delta-suffixed re-review entry (`<angle>-delta-at-...`):
- * a re-review scoped to only the current head's delta still counts toward its
- * base angle for both mandatory-angle coverage and pool-membership checks.
- *
- * @param {string} angle
- * @returns {string}
- */
-export function baseAngleName(angle) {
-  return angle.replace(/-delta-at-.+$/, "");
-}
-
 // Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
 // must not read as missing); the one rule of both coverage checks (checkFanoutAngleCoverage and checkResolvedAngleEvidence).
 const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
@@ -791,13 +725,6 @@ export function checkFanoutAngleCoverage(recordedAngles, { mandatoryAngles = [],
   }
   return { missingMandatory, foreignAngles };
 }
-
-/**
- * Angles the fan-in itself mandates and may synthesize (consolidate-fanin's
- * `--pr-checklist clean` upsert) without appearing in any gate's configured
- * pool. Always legal in the foreign-angle check above.
- */
-export const FANIN_SYNTHETIC_ANGLES = Object.freeze(["pr-checklist"]);
 
 /**
  * Validate a round's RESOLVED angle set — the full angle list the round
@@ -919,13 +846,6 @@ export function validateAngleResult(result) {
 }
 
 /**
- * The only angles whose per-angle result may carry `verifiedItems`: the exact
- * trimmed AC/DoD checklist labels the reviewer verified at the reviewed head.
- * The pre_approval_gate verdict poster ticks exactly these labels.
- */
-export const VERIFIED_ITEMS_ANGLES = Object.freeze(new Set(["acceptance-criteria", "pr-checklist"]));
-
-/**
  * Consolidate the parallel per-angle review results into one gate verdict +
  * a merged, flattened findings list. Pure.
  *
@@ -942,7 +862,7 @@ export const VERIFIED_ITEMS_ANGLES = Object.freeze(new Set(["acceptance-criteria
  * @param {string[]} [input.blockCleanOnFindingSeverities] — blocking severities (default ["high"])
  * @returns {{
  *   verdict: "clean"|"findings_present"|"blocked",
- *   findings: Array<{severity: string, angle: string, summary: string, file?: string, line?: number, recommendation?: string, disposition: string}>,
+ *   findings: import("./finding.mts").Finding[],
  *   counts: { angles: number, findings: number, blocking: number, bySeverity: Record<string, number> },
  *   malformed: Array<{ index: number, reason: string }>
  * }}
@@ -965,7 +885,7 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
     if (err) malformed.push({ index, reason: err });
   });
 
-  /** @type {Array<{severity: string, angle: string, summary: string, file?: string, line?: number, recommendation?: string, disposition: string}>} */
+  /** @type {import("./finding.mts").Finding[]} */
   const findings = [];
   let blockingCount = 0;
 
@@ -1022,19 +942,6 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
     malformed,
   };
 }
-
-/** The ledger `disposition` of a finding no judge has disposed. */
-export const UNJUDGED_DISPOSITION = "unjudged";
-
-/**
- * The judge's relevance-based disposition vocabulary — distinct from the
- * ledger `disposition`, which fan-in leaves `unjudged`. The judge decides
- * *where* a finding is acted on (this PR or a follow-up), never *whether* it is
- * real: a `reject` is a relevance verdict (out-of-scope), not a reproduction
- * verdict. The fixer retains reproduction-based rejection; the judge owns
- * relevance.
- */
-export const JUDGE_DISPOSITIONS = Object.freeze(["act", "defer", "reject"]);
 
 /** The three reasons a low cluster keeps its judged disposition from draft round 2 on (ADR 0339). */
 export const LOW_EXCEPTIONS = Object.freeze(["unmet_ac", "regression", "security"]);
@@ -1445,7 +1352,7 @@ export function composeReviewVerdict(overallVerdict, findings) {
  * scripts/github/write-gate-findings-log.mjs (severity, angle, summary,
  * disposition, optional files, optional line). Pure.
  *
- * @param {Array<{severity: string, angle: string, summary: string, file?: string, disposition?: string, recommendation?: string, line?: number}>} findings
+ * @param {import("./finding.mts").Finding[]} findings
  * @returns {Array<{severity: string, angle: string, summary: string, disposition?: string, files?: string[], recommendation?: string, line?: number}>}
  */
 export function toFindingsLogShape(findings) {

@@ -8,7 +8,8 @@
 import { guardCommentBodyNoIssuePrIds } from "../github/comment-id-guard.mjs";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mjs";
 import { isNonEmptyString } from "./normalize.mjs";
-import { normalizeSeverity, baseAngleName, pastCapBlockers } from "./gate-fanin.mjs";
+import { isSecurityAngle, normalizeSeverity } from "./finding.mts";
+import { pastCapBlockers } from "./gate-fanin.mjs";
 import { sha256Hex } from "./review-dispatch-plan.mjs";
 
 /** Disposition values a handoff entry may carry. "tackled" and "partially_fixed"
@@ -436,9 +437,6 @@ export const convergedActItemKey = (item) => `${normalizeSeverity(item?.severity
 
 // An allowlist: a missing, blank or unknown severity blocks.
 export const isBlockedActItem = (item) => !["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
-// A security angle is `security`, a prefixed one (`renderer-security`) and any of them with a `-delta-at-<sha>` suffix.
-export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAngleName(String(angle ?? ""))); }
-
 /** A finding the low-only draft exit may take: every severity (cluster severities included) is low or nit, and it is not fail-open. */
 export const isLowOnlyActItem = (item) => item?.failOpen !== true
   && [item?.severity, ...(Array.isArray(item?.clusterSeverities) ? item.clusterSeverities : [])].every((s) => ["low", "nit"].includes(String(normalizeSeverity(s))));
