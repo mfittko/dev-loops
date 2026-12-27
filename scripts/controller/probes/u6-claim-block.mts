@@ -5,7 +5,7 @@
 // Each command also runs without the block (the control). A row whose control writes nothing proves nothing.
 // Run in a checkout (needs git and network for `npm install`):
 //   node scripts/controller/probes/u6-claim-block.mts [--released 1.3.0] [--source <git checkout>] [--work <folder>]
-import { appendFileSync, copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { discard, lines, must, options, repoRoot, report, run, scratch, script } from "./_probe.mts";
@@ -102,7 +102,6 @@ Promise.all([import("node:fs"), import(${JSON.stringify(fakeUrl)})]).then(([fs, 
       const url = "https://github.com/probe/repo/pull/1";
       out = args[0] === "api" ? { id: 1, node_id: "N_1", number: 2, html_url: url, body: "probe", data: {} } : url + "\\n";
     } else {
-      fs.appendFileSync(${JSON.stringify(path.join(repoRoot, "tmp/u6-unknown.log"))}, line.slice(0, 300) + "\\n");
       process.stderr.write(error.message + "\\n");
       process.exitCode = 1;
       return;
