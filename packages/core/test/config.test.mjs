@@ -4003,6 +4003,7 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
 
   test("a review-tree path trips the floor", () => {
     assert.equal(touchesRiskPath(["scripts/github/ready-for-review.mjs"]), true);
+    assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
   });
 
   test("a security/auth-named path trips the floor", () => {

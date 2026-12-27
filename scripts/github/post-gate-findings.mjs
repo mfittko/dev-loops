@@ -11,7 +11,8 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { resolveFindingsInput } from "./_findings-input.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
+import { escapeProse, renderEvidenceOnlyLabel, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mjs";
+export { escapeProse, sanitizeCodeSpan, sanitizeInline };
 import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
 
 const USAGE = `Usage: post-gate-findings.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --head-sha <sha> (--findings <json> | --findings-file <path>)
@@ -233,109 +234,6 @@ export function parsePostGateFindingsCliArgs(argv) {
 // not rendered by GitHub but is matched on the raw comment body.
 export function buildFindingsMarker({ gate }) {
   return `<!-- dev-loops:gate-findings gate=${gate} -->`;
-}
-
-// Sanitize free text rendered INSIDE an inline backtick code span (`angle`,
-// file refs). A code span's content is inert to markdown/HTML (CommonMark
-// parses it before link/image/HTML syntax), so only two transforms are still
-// needed: strip a literal backtick (would prematurely close the span) and
-// collapse embedded whitespace/newlines (would split the Markdown list item).
-// The marker delimiters (`<!--`/`-->`) are still entity-encoded despite that
-// inertness: findMarkedComment matches the RAW comment body for a line
-// starting with the marker BEFORE markdown rendering, so a code-span value
-// landing as the first token on its own line must never be able to forge one.
-export function sanitizeCodeSpan(value) {
-  return String(value)
-    .replace(/`/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/<!--/g, "&lt;!--")
-    .replace(/-->/g, "--&gt;")
-    .trim();
-}
-
-// Label for an act finding whose remedy is evidence, not a file change; shared by every finding renderer (GATE-COMMENT-SINGLE-SURFACE).
-export function renderEvidenceOnlyLabel({ judgeDisposition, remedyKind }) {
-  return judgeDisposition === "act" && remedyKind === "evidence_only"
-    ? " (evidence only, no file change; its criterion stays unproven until the evidence lands)"
-    : "";
-}
-
-// Sanitize free text rendered as bare prose (`summary`, `disposition`): unlike
-// sanitizeCodeSpan, it is not already inert to markdown/HTML. Composes the
-// code-span-safe base plus the neutralization bare prose still needs: raw `<`
-// (would pass a live tag through) and markdown link/image brackets
-// `[text](url)` / `![alt](url)` (a live link, or an auto-loaded remote image
-// and its read-receipt/IP-leak risk). Free text is untrusted producer input.
-// Every neutralization is an HTML entity, never a backslash-escape, so a
-// value's own literal character can never absorb the escape and turn live
-// again. upsert-checkpoint-verdict.mjs imports this exact function.
-export function sanitizeInline(value) {
-  return wrapInert(sanitizeCodeSpan(value)
-    .replace(/</g, "&lt;")
-    // Handle plain `[` (not part of `![`) before the image-form pass below,
-    // so an image's `[` is told apart from a plain link's `[`.
-    .replace(/(?<!!)\[/g, "&#91;")
-    .replace(/!\[/g, "!&#91;"));
-}
-
-// Callers delete or encode every original backtick first, so a backslash run before a backtick here
-// would escape a wrap delimiter and let the next code span render as live HTML. A summon token counts
-// as a backtick: sanitizeCopilotSummonTokens wraps it later.
-function wrapInert(text) {
-  return wrapOperatorOwnedPhrases(text).replace(/\\+(?=`|@copilot|\/copilot)/gi, (run) => "&#92;".repeat(run.length));
-}
-
-// A backtick, or a summon token that gets one later, would fuse with an adjacent code span's delimiter run.
-const OPENS_WITH_DELIMITER_RE = /^(?:`|@copilot|\/copilot)/i;
-const CLOSES_WITH_DELIMITER_RE = /(?:`|(?<=^|\W)(?:@copilot|\/copilot[a-z0-9_-]*))$/i;
-
-// Sanitize reviewer prose for a gate surface. A balanced code span of any
-// backtick length survives with its content inert (whitespace collapsed to one
-// line, `<!--`/`-->` entity-encoded). A span that holds a backtick run longer than its
-// delimiter gets a delimiter one backtick longer than its longest inner run. Every other backtick
-// (stray, unbalanced, backslash-escaped opener) becomes a numeric character entity, never deleted,
-// so the reviewer's text stays complete. Text outside a span gets the same
-// neutralization as sanitizeInline, and every bare operator-owned phrase there is
-// wrapped in a code span (ADR 0258). Enum-like single-line values keep using
-// sanitizeInline, which deletes backticks.
-// A run of N backticks opens a span that the next run of exactly N closes. A
-// backslash-escaped opener is literal text in CommonMark, so it never opens one.
-export const BALANCED_CODE_SPAN_RE =/(?<![`\\])(`+)(?!`)(?!\s)([\s\S]*?[^`])\1(?!`)/g;
-
-function neutralizeMarkerDelimiters(text) {
-  return text.replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").replace(/-->/g, "--&gt;");
-}
-
-function escapeOutsideCodeSpan(segment) {
-  return wrapInert(neutralizeMarkerDelimiters(segment)
-    .replace(/`/g, "&#96;")
-    .replace(/</g, "&lt;")
-    .replace(/(?<!!)\[/g, "&#91;")
-    .replace(/!\[/g, "!&#91;"));
-}
-
-export function escapeProse(value) {
-  const text = String(value);
-  let out = "";
-  let last = 0;
-  for (const match of text.matchAll(BALANCED_CODE_SPAN_RE)) {
-    const before = escapeOutsideCodeSpan(text.slice(last, match.index));
-    // A wrapped operator phrase or summon token starts or ends with a backtick that
-    // would fuse with the span's delimiter run, so keep the two runs apart with a space.
-    out += CLOSES_WITH_DELIMITER_RE.test(before) ? `${before} ` : before;
-    const inner = neutralizeMarkerDelimiters(match[2]).trim();
-    // sanitizeCopilotSummonTokens ends a span at an inner run longer than the delimiter.
-    const longest = (inner.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
-    const delimiter = longest > match[1].length ? "`".repeat(longest + 1) : match[1];
-    // A backtick at either edge would fuse with the delimiter run, so pad both
-    // sides with one space (CommonMark strips one space from each side).
-    const pad = inner.startsWith("`") || inner.endsWith("`") ? " " : "";
-    out += inner.length > 0 ? `${delimiter}${pad}${inner}${pad}${delimiter}` : "";
-    last = match.index + match[0].length;
-    if (OPENS_WITH_DELIMITER_RE.test(escapeOutsideCodeSpan(text.slice(last)))) out += " ";
-  }
-  out += escapeOutsideCodeSpan(text.slice(last));
-  return out.trim();
 }
 
 // GitHub rejects an issue comment body over this many characters. Exported so

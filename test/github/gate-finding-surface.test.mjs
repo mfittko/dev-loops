@@ -218,8 +218,8 @@ test("isDeferredAtRound and isFileableDeferral read only the judge disposition",
 test("no stamping path reads severity or round without a judgeDisposition (AC21 contract)", () => {
   assert.equal(isDeferredAtRound.length, 1);
   assert.equal(isFileableDeferral.length, 1);
-  const surface = readFileSync(new URL("../../scripts/github/_gate-finding-surface.mjs", import.meta.url), "utf8");
-  const stampLine = surface.split("\n").find((line) => line.includes("? \"deferred\" : undefined"));
+  const body = readFileSync(new URL("../../scripts/github/_verdict-body.mts", import.meta.url), "utf8");
+  const stampLine = body.split("\n").find((line) => line.includes("? \"deferred\" : undefined"));
   assert.match(stampLine, /isDeferredAtRound\(finding\.judgeDisposition\)/);
   assert.doesNotMatch(stampLine, /severity|round/);
 });

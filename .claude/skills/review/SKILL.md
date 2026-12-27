@@ -174,7 +174,7 @@ Every command of this route runs with the round's checkout as the launcher root 
    (above) and MUST NOT be posted with a raw `gh pr review` or `gh api
    .../reviews` call. A raw post skips the `dev-loops:gate-findings-review
    review <sha> round=<n>` marker (`buildReviewHeaderMarker`,
-   `_gate-finding-surface.mjs`) and every inline finding comment, so a reader
+   `_verdict-body.mts`) and every inline finding comment, so a reader
    cannot tell a contract-compliant round from a hand-authored comment that
    merely looks like one. The dev-loop skill's gh-only fallback poster
    ([Fallback gate-comment poster](../dev-loop/SKILL.md#fallback-gate-comment-poster))

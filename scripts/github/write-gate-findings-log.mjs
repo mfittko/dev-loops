@@ -259,7 +259,7 @@ function validateFindingsArray(parsed, flagLabel) {
       entry.disposition = UNJUDGED_DISPOSITION;
     }
     // net-reduction disposition policy: the explicit operator-visibility signal for a "low" finding —
-    // see buildFindingMarker's doc (_gate-finding-surface.mjs) for the full
+    // see buildFindingMarker's doc (_gate-finding-text.mjs) for the full
     // contract. Boolean-only; absent/false is the conservative default.
     if ("operatorVisible" in f) {
       if (typeof f.operatorVisible !== "boolean") {
