@@ -19,7 +19,7 @@ const GATE = "draft_gate";
 
 // No host git config, ssh command, repository override or session marker reaches a command or a fixture git call.
 const CLEAN_ENV = runIdFreeEnv({
-  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_SSH_COMMAND: undefined, GIT_DIR: undefined, GIT_WORK_TREE: undefined,
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_SSH_COMMAND: undefined, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined,
   [NATIVE_PI_SESSION_MARKER]: undefined,
 });
 
