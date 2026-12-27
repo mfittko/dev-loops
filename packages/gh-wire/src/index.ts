@@ -45,6 +45,7 @@ export {
   withGraphqlRateLimitWait,
   withSecondaryLimitBackoff,
 } from "./gh.ts";
+export { readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,
@@ -62,3 +63,29 @@ export { assertGhSuccess, runChild, type ChildResult, type RunChild, type RunChi
 export { GH_STUB_ATTESTATION_ENV, assertGithubWriteStubbedInTestMode, isLiveExecutor } from "./test-mode-write-guard.ts";
 export { WRITE_RESULTS, sendWrite, type WriteOutcome, type WriteResult } from "./write-result.ts";
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
+export {
+  getBranchProtection,
+  getIssueComment,
+  getPullRequestDiff,
+  getRateLimit,
+  getRelease,
+  getRepository,
+  getRuleset,
+  getViewer,
+  getWorkflowRun,
+  listCollaboratorsPage,
+  listIssueCommentsPage,
+  listLabelsPage,
+  listMilestonesPage,
+  listPullRequestCommits,
+  listPullRequestFiles,
+  listPullRequests,
+  listRulesetsPage,
+  listRunJobsPage,
+  listTimelinePage,
+  listWorkflowRuns,
+  searchIssues,
+  type PageTarget,
+  type PullRequestFilter,
+  type RepoTarget,
+} from "./rest-reads.ts";

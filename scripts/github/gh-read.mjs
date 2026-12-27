@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { ghJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import {
+  createGitHubClient, getBranchProtection, getIssueComment, getPullRequestDiff, getRateLimit, getRelease, getRepository,
+  getRuleset, getViewer, getWorkflowRun, listCollaboratorsPage, listIssueCommentsPage, listLabelsPage, listMilestonesPage,
+  listPullRequestCommits, listPullRequestFiles, listPullRequests, listRulesetsPage, listRunJobsPage, listTimelinePage,
+  listWorkflowRuns, searchIssues,
+} from "@dev-loops/core/github/rest-reads";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertGhSuccess, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { isBranchName } from "../lib/anchor-base-ref.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
 import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mjs";
 
-const TIMEOUT_MS = 60_000;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 const PR_FIELDS = "number,title,state,isDraft,headRefName,url";
-const RUN_FIELDS = "databaseId,name,workflowName,displayTitle,headBranch,headSha,status,conclusion,event,attempt,createdAt,updatedAt,url";
-const SEARCH_FIELDS = "number,title,state,url,labels,author,createdAt,updatedAt,closedAt";
 const GET_ONLY_FLAGS = new Set(["X", "method", "f", "F", "field", "raw-field", "input", "hostname", "H", "header", "paginate"]);
 
 // Each validator returns true for an accepted value.
@@ -24,56 +26,61 @@ const sha = (v) => /^[0-9a-f]{7,40}$/u.test(v);
 const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock")
   && !v.split("/").some((part) => part.startsWith("."));
 const text = (v) => v.trim() !== "" && !CONTROL.test(v);
-// gh quotes an argument that holds spaces, so each term is its own argument and the caller's quotes are stripped.
-// A whole-quoted phrase loses its colons: gh would read "key: value" as a qualifier.
+// Each term keeps the caller's quotes. A whole-quoted phrase loses its colons, so it is not read as a qualifier.
+const phrase = (w) => {
+  const inner = w.slice(1, -1).replaceAll(":", " ").trim();
+  return inner && `"${inner}"`;
+};
 const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
-  .map((w) => (/^"[^"]*"$/u.test(w) ? w.replaceAll(":", " ").replaceAll('"', "").trim() : w.replaceAll('"', ""))).filter(Boolean);
+  .map((w) => (/^"[^"]*"$/u.test(w) ? phrase(w) : w)).filter(Boolean);
 const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
 const oneOf = (...values) => (v) => values.includes(v);
 const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
 const flag = null; // boolean op flag
 
-const optional = (o, ...names) => names.flatMap((n) => (o[n] === undefined ? [] : [`--${n}`, o[n]]));
-const enc = encodeURIComponent;
-
 // A read never prints a credential: repository objects carry this token at any depth.
 const dropTokens = (data) => JSON.parse(JSON.stringify(data, (key, value) => (key === "temp_clone_token" ? undefined : value)));
 
-// One row per op, the closed allowlist. `path` is a REST GET, `argv` a gh CLI read,
-// `list` marks a paged result, `required` names the mandatory op flags.
+// One row per op, the closed allowlist. `page` reads one page of a paged result, `rows` reads a list up
+// to its limit, `one` reads one value, `required` names the mandatory op flags. Each gets the client,
+// the target `{ owner, repo, ...page }` and the parsed options.
 const OPS = Object.freeze({
-  "pr-list": { list: true, flags: { state: oneOf("open", "closed", "merged", "all"), search: text, head: ref, base: ref, json: fieldList },
-    argv: (o) => ["pr", "list", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", o.json ?? PR_FIELDS, ...optional(o, "state", "search", "head", "base")] },
-  "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"], raw: true,
-    argv: (o) => ["pr", "diff", o.pr, "--repo", o.repo, ...(o["name-only"] ? ["--name-only"] : [])] },
-  "pr-commits": { list: true, flags: { pr: id }, required: ["pr"], path: (o) => `repos/${o.repo}/pulls/${o.pr}/commits` },
-  comments: { list: true, flags: { issue: id }, required: ["issue"], path: (o) => `repos/${o.repo}/issues/${o.issue}/comments` },
-  comment: { flags: { "comment-id": id }, required: ["comment-id"], path: (o) => `repos/${o.repo}/issues/comments/${o["comment-id"]}` },
-  timeline: { list: true, flags: { issue: id }, required: ["issue"], path: (o) => `repos/${o.repo}/issues/${o.issue}/timeline` },
-  runs: { list: true, flags: { branch: ref, workflow: text, commit: sha },
-    argv: (o) => ["run", "list", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", RUN_FIELDS, ...optional(o, "branch", "workflow", "commit")] },
-  run: { flags: { run: id }, required: ["run"], argv: (o) => ["run", "view", o.run, "--repo", o.repo, "--json", `${RUN_FIELDS},startedAt,jobs`] },
-  "run-jobs": { list: true, key: "jobs", flags: { run: id }, required: ["run"], path: (o) => `repos/${o.repo}/actions/runs/${o.run}/jobs` },
-  "search-issues": { list: true, flags: { query }, required: ["query"],
-    argv: (o) => ["search", "issues", "--repo", o.repo, "--limit", String(o.limit + 1), "--json", SEARCH_FIELDS, "--", ...words(o.query)] },
-  milestones: { list: true, flags: { state: oneOf("open", "closed", "all") }, path: (o) => `repos/${o.repo}/milestones${o.state ? `?state=${o.state}` : ""}` },
-  labels: { list: true, flags: {}, path: (o) => `repos/${o.repo}/labels` },
-  release: { flags: { tag: ref }, required: ["tag"], path: (o) => `repos/${o.repo}/releases/tags/${enc(o.tag)}` },
-  repo: { flags: {}, path: (o) => `repos/${o.repo}` },
-  collaborators: { list: true, flags: { affiliation: oneOf("all", "direct", "outside") },
-    path: (o) => `repos/${o.repo}/collaborators${o.affiliation ? `?affiliation=${o.affiliation}` : ""}`,
+  "pr-list": { flags: { state: oneOf("open", "closed", "merged", "all"), search: text, head: ref, base: ref, json: fieldList },
+    rows: (c, t, o, limit) => listPullRequests(c, { ...t, state: o.state, search: o.search, head: o.head, base: o.base, fields: (o.json ?? PR_FIELDS).split(","), limit }) },
+  // --name-only reads the file list, which GitHub ends at 3000 files; the full diff has lower limits.
+  "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"], cutAt: 3000,
+    one: async (c, t, o) => (o["name-only"]
+      ? (await allPages((page) => listPullRequestFiles(c, { ...t, ...page, pr: Number(o.pr) }))).map((file) => file.filename)
+      : { diff: await getPullRequestDiff(c, { ...t, pr: Number(o.pr) }) }) },
+  "pr-commits": { flags: { pr: id }, required: ["pr"], page: (c, t, o) => listPullRequestCommits(c, { ...t, pr: Number(o.pr) }) },
+  comments: { flags: { issue: id }, required: ["issue"], page: (c, t, o) => listIssueCommentsPage(c, { ...t, issue: Number(o.issue) }) },
+  comment: { flags: { "comment-id": id }, required: ["comment-id"], one: (c, t, o) => getIssueComment(c, { ...t, commentId: Number(o["comment-id"]) }) },
+  timeline: { flags: { issue: id }, required: ["issue"], page: (c, t, o) => listTimelinePage(c, { ...t, issue: Number(o.issue) }) },
+  runs: { flags: { branch: ref, workflow: text, commit: sha },
+    rows: (c, t, o, limit) => listWorkflowRuns(c, { ...t, branch: o.branch, commit: o.commit, workflow: o.workflow, limit }) },
+  run: { flags: { run: id }, required: ["run"], one: (c, t, o) => getWorkflowRun(c, { ...t, runId: Number(o.run) }) },
+  "run-jobs": { key: "jobs", flags: { run: id }, required: ["run"], page: (c, t, o) => listRunJobsPage(c, { ...t, runId: Number(o.run) }) },
+  "search-issues": { flags: { query }, required: ["query"], rows: (c, t, o, limit) => searchIssues(c, { ...t, terms: words(o.query), limit }) },
+  milestones: { flags: { state: oneOf("open", "closed", "all") }, page: (c, t, o) => listMilestonesPage(c, { ...t, state: o.state }) },
+  labels: { flags: {}, page: (c, t) => listLabelsPage(c, t) },
+  release: { flags: { tag: ref }, required: ["tag"], one: (c, t, o) => getRelease(c, { ...t, tag: o.tag }) },
+  repo: { flags: {}, one: (c, t) => getRepository(c, t) },
+  collaborators: { flags: { affiliation: oneOf("all", "direct", "outside") },
+    page: (c, t, o) => listCollaboratorsPage(c, { ...t, affiliation: o.affiliation }),
     row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },
-  "branch-protection": { flags: { branch: ref }, required: ["branch"], notFoundIsNull: true, path: (o) => `repos/${o.repo}/branches/${enc(o.branch)}/protection` },
-  rulesets: { list: (o) => o.ruleset === undefined, flags: { ruleset: id }, path: (o) => `repos/${o.repo}/rulesets${o.ruleset ? `/${o.ruleset}` : ""}` },
-  viewer: { flags: {}, repoOptional: true, path: () => "user" },
-  "rate-limit": { flags: {}, repoOptional: true, path: () => "rate_limit" },
+  "branch-protection": { flags: { branch: ref }, required: ["branch"], one: (c, t, o) => getBranchProtection(c, { ...t, branch: o.branch }) },
+  rulesets: { flags: { ruleset: id }, page: (c, t) => listRulesetsPage(c, t),
+    one: (c, t, o) => (o.ruleset === undefined ? undefined : getRuleset(c, { ...t, rulesetId: Number(o.ruleset) })) },
+  viewer: { flags: {}, repoOptional: true, one: (c) => getViewer(c) },
+  "rate-limit": { flags: {}, repoOptional: true, one: (c) => getRateLimit(c) },
 });
 
 const USAGE = `Usage: gh-read.mjs <op> --repo <owner/name> [op flags] [--limit <n>] [--jq <f> | --silent | --fields <a,b>]
 GET-only generic GitHub reads. Writes go through their own wrappers.
 Ops:
   pr-list [--state <open|closed|merged|all>] [--search <q>] [--head <branch>] [--base <branch>] [--json <fields>]
-  pr-diff --pr <n> [--name-only]          (prefer --name-only for review scoping; a full diff can be large)
+                                          (the refusal of an unknown field lists the available fields)
+  pr-diff --pr <n> [--name-only]          (prefer --name-only for review scoping; a full diff can be large; GitHub lists at most 3000 files, and truncated is then true)
   pr-commits --pr <n>                     (GitHub returns at most 250 commits; truncated false does not prove a longer list is complete)
   comments --issue <n>                    (issue or PR number; rows carry the numeric comment id)
   comment --comment-id <n>
@@ -81,7 +88,7 @@ Ops:
   runs [--branch <b>] [--workflow <name|file>] [--commit <sha>]  (pass the full 40-character SHA; an abbreviated SHA matches no run)
   run --run <id>
   run-jobs --run <id>
-  search-issues --query <q>               (scoped to --repo; a repo:/org:/user: qualifier widens the results; double quotes must be balanced; a colon inside a whole-quoted phrase is searched as a space)
+  search-issues --query <q>               (scoped to --repo, also with OR or a repo:/org:/user: qualifier; parentheses and double quotes must be balanced, also in pr-list --search; a colon inside a whole-quoted phrase is searched as a space)
   milestones [--state <open|closed|all>]
   labels
   release --tag <tag>
@@ -102,7 +109,7 @@ ${JQ_OUTPUT_USAGE}
 --jq path matching no field in the output exits 2 listing the real paths.
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`;
 const parseError = buildParseError(USAGE);
 
@@ -177,41 +184,37 @@ export function parseGhReadCliArgs(argv) {
   return options;
 }
 
-export async function ghRead(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
-  const row = OPS[options.op];
-  const list = typeof row.list === "function" ? row.list(options) : row.list === true;
-  const envelope = (result, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result, truncated });
-  const cut = (rows) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
-  const json = async (args) => dropTokens(await ghJson(args, { env, ghCommand, runChild: run, timeoutMs: TIMEOUT_MS }));
-  const get = (path) => json(["api", "--method", "GET", path]);
-
-  if (row.raw) {
-    const result = await run(ghCommand, row.argv(options), env, undefined, { timeoutMs: TIMEOUT_MS });
-    if (result.timedOut) throw new Error(`gh command failed: timed out after ${TIMEOUT_MS}ms`);
-    assertGhSuccess(result, "gh command");
-    return envelope(options["name-only"] ? result.stdout.split("\n").filter(Boolean) : { diff: result.stdout });
-  }
-  if (row.argv) {
-    const data = await json(row.argv(options));
-    return list ? cut(data) : envelope(data);
-  }
-  const path = row.path(options);
-  if (!list) {
-    try {
-      const data = await get(path);
-      return envelope(data);
-    } catch (error) {
-      if (row.notFoundIsNull && /HTTP 404/u.test(error.message)) return envelope(null);
-      throw error;
-    }
-  }
+// The pages of one list, until a short page or more than `limit` rows.
+async function allPages(read, { key, limit = Infinity, op = "pr-diff" } = {}) {
   const rows = [];
   for (let page = 1; ; page += 1) {
-    const data = await get(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
-    const batch = row.key ? data?.[row.key] : data;
-    if (!Array.isArray(batch)) throw new Error(`Unexpected gh response for ${options.op}: not a list`);
+    const data = await read({ page, perPage: 100 });
+    const batch = key ? data?.[key] : data;
+    if (!Array.isArray(batch)) throw new Error(`Unexpected GitHub response for ${op}: not a list`);
     rows.push(...batch);
-    if (batch.length < 100 || rows.length > options.limit) return cut(rows);
+    if (batch.length < 100 || rows.length > limit) return rows;
+  }
+}
+
+export async function ghRead(options, { env = process.env, fetch, retryBaseMs } = {}) {
+  const row = OPS[options.op];
+  const envelope = (result, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result: dropTokens(result), truncated });
+  const cut = (rows) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
+  const target = options.repo === undefined ? {} : parseRepoSlug(options.repo);
+  const repoTarget = { owner: target.owner, repo: target.name };
+  try {
+    const client = await createGitHubClient({ env, fetch, retryBaseMs });
+    const single = row.one?.(client, repoTarget, options);
+    if (single !== undefined) {
+      const result = await single;
+      return envelope(result, result?.length >= row.cutAt);
+    }
+    if (row.rows) return cut(await row.rows(client, repoTarget, options, options.limit + 1));
+    return cut(await allPages((page) => row.page(client, { ...repoTarget, ...page }, options), { key: row.key, limit: options.limit, op: options.op }));
+  } catch (error) {
+    // An Octokit error holds the status beside the message. Without an answer, the status is not GitHub's.
+    if (error.status && error.response && !error.code) throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
+    throw error;
   }
 }
 

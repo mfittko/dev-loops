@@ -19,18 +19,12 @@ test("readReviewThreads returns an untrusted author's text, and both thread read
     },
   };
   const runChild = answer(payload([thread]));
-  const nodes = await readReviewThreads(TARGET, { query: "q", maxPages: 1, readPage: (p) => ({ ...p.data.repository.pullRequest.reviewThreads, hasNextPage: false }), env: {}, runChild });
+  const nodes = await readReviewThreads(TARGET, { query: "q", maxPages: 1, env: {}, runChild });
   assert.deepEqual(nodes, [thread]);
 
   const listed = await fetchAllReviewThreadsWithSkips(TARGET, { env: {}, runChild });
   const parsed = parseReviewThreads(await fetchGithubReviewThreadsPayload(TARGET, { env: {}, runChild }));
   for (const result of [listed, parsed]) assert.equal(JSON.stringify(result).includes("stranger text"), false);
-});
-
-test("a null node list gives an empty listing and an error in the capture", async () => {
-  const runChild = answer(payload(null));
-  assert.deepEqual(await fetchAllReviewThreadsWithSkips(TARGET, { env: {}, runChild }), { threads: [], skipped: [] });
-  await assert.rejects(fetchGithubReviewThreadsPayload(TARGET, { env: {}, runChild }), /Could not find review threads in payload/);
 });
 
 test("without gh the capture reads all pages through the fallback and the listing fails", async () => {

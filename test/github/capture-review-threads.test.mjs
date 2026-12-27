@@ -505,6 +505,6 @@ test("a LIVE page with non-array nodes fails closed in the pagination walk", asy
         }),
       }) },
     ),
-    /Could not find review threads in payload/,
+    { message: "Could not find review threads in payload", recovery: "Run the command again." },
   );
 });

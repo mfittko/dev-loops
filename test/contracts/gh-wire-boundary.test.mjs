@@ -44,6 +44,7 @@ const GH_WIRE_MODULES = [
   "github/ci-reads.mjs",
   "github/pr-writes.mjs",
   "github/issue-writes.mjs",
+  "github/rest-reads.mjs",
 ].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 // Members of the group that moved to packages/gh-wire; their old path is one export statement.
 const RE_EXPORTS = [
@@ -53,6 +54,7 @@ const RE_EXPORTS = [
   "github/gh-call-log.mjs",
   "github/gh-throttle.mjs",
   "github/test-mode-write-guard.mjs",
+  "github/rest-reads.mjs",
 ].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 const PACKAGE = "@dev-loops/gh-wire";
 const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");

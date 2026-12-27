@@ -137,32 +137,6 @@ export function parseCaptureCliArgs(argv) {
 // the accumulator without ceiling.
 const MAX_REVIEW_THREAD_PAGES = 100;
 
-function readThreadsConnection(payload) {
-  const connection = payload?.data?.repository?.pullRequest?.reviewThreads ?? payload?.data?.node?.reviewThreads;
-  if (connection && typeof connection === "object" && !Array.isArray(connection)) {
-    if (!Array.isArray(connection.nodes)) {
-      // nodes: null arrives only alongside a field-level error; fail closed
-      // rather than reporting a false-green empty working set.
-      throw new Error("Could not find review threads in payload");
-    }
-    const pageInfo = connection.pageInfo ?? {};
-    return {
-      nodes: connection.nodes,
-      hasNextPage: Boolean(pageInfo.hasNextPage),
-      endCursor: typeof pageInfo.endCursor === "string" ? pageInfo.endCursor : null,
-    };
-  }
-  // Legacy/snapshot shapes (plain array, { threads }, { reviewThreads } — the
-  // same candidates parseReviewThreads accepts): a single page, no pagination.
-  const candidates = [payload, payload?.threads, payload?.reviewThreads, payload?.reviewThreads?.nodes];
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate)) {
-      return { nodes: candidate, hasNextPage: false, endCursor: null };
-    }
-  }
-  throw new Error("Could not find review threads in payload");
-}
-
 // Falls back to a direct GraphQL POST (GH_TOKEN/GITHUB_TOKEN) ONLY when spawning
 // the `gh` binary itself fails (ENOENT — not on PATH), so a gh-less session can
 // still verify review-thread resolution state (#1358). Any other `gh` failure
@@ -179,7 +153,6 @@ export async function fetchGithubReviewThreadsPayload(
   return readReviewThreads(target, {
     query: REVIEW_THREADS_QUERY,
     maxPages: MAX_REVIEW_THREAD_PAGES,
-    readPage: readThreadsConnection,
     fallback: { when: isGhBinaryMissing, read: restGraphqlJson },
     env,
     ghCommand,
