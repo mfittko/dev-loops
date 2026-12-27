@@ -496,15 +496,16 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
   // Only the verb's flags without a value can precede another flag letter in a cluster; other letters start a value.
   const boolLetters = verb === "merge" ? "[dmrs]*" : "[defw]*";
   const attachedRepoFlag = new RegExp(`^-${boolLetters}R`);
-  // Flags whose next word is text, so that word is neither a flag nor a pull request argument.
-  const textValueFlag = new RegExp(`^(?:-${boolLetters}[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$`);
+  // Every other flag that takes a value: its next word is neither a flag nor a pull request argument.
+  const valueLetters = verb === "merge" ? "[AbFt]" : "[aBbFHlmprTt]";
+  const valueFlag = new RegExp(`^(?:-${boolLetters}${valueLetters}|--(?:author-email|body|body-file|match-head-commit|subject|title|assignee|base|head|label|milestone|project|reviewer|template|(?:add|remove)-(?:assignee|label|project|reviewer)))$`);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
     else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
     // An attached or clustered -R value.
     else if (attachedRepoFlag.test(word)) return null;
-    else if (textValueFlag.test(word)) i++;
+    else if (valueFlag.test(word)) i++;
     else if (verb !== "create" && !word.startsWith("-")) {
       for (const url of word.matchAll(/https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/gi)) urlRepos.push(url[1].toLowerCase());
     }
