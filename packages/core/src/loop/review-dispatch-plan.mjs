@@ -1,144 +1,16 @@
 /**
- * review-dispatch-plan.mjs — cache-aware review dispatch: harness capability
- * model, request-prefix fingerprinting, and the deterministic per-gate-round dispatch-plan builder.
+ * review-dispatch-plan.mjs — the per-gate-round dispatch-plan builder, the
+ * reviewer-prompt layout and the diff filtering of a review round.
  *
  * Pure and offline: no GitHub, no harness, no clock; runtime execution
- * adapters consume it, it never executes a reviewer itself. A capability a
- * harness owns opaquely (breakpoints/TTL/telemetry it cannot observe) is
- * always represented as opaque/unavailable rather than assumed identical —
- * this module never claims a verified cache hit it cannot prove.
+ * adapters consume it, it never executes a reviewer itself.
  */
 import { createHash } from "node:crypto";
 import { isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { HARNESS_VALUES } from "./reviewer-unit-bound.mjs";
 
 /* ------------------------------------------------------------------ *
- * 1. Harness capability model
- * ------------------------------------------------------------------ */
-
-/** Allowed values for each capability dimension (Section D). */
-const BREAKPOINT_CONTROL_VALUES = Object.freeze(["explicit", "automatic", "opaque"]);
-const BARRIER_SIGNAL_VALUES = Object.freeze(["first_output", "completion_only"]);
-const CACHE_TTL_CONTROL_VALUES = Object.freeze(["5m_1h", "fixed", "opaque"]);
-const USAGE_TELEMETRY_VALUES = Object.freeze(["available", "unavailable"]);
-
-/** Allowed breakpoint/TTL intents a consumer may declare for a request group. */
-export const TTL_INTENT_VALUES = Object.freeze(["5m", "1h", "harness_managed"]);
-
-/** Cache boundary markers; the only current boundary is after the shared prefix. */
-export const CACHE_BOUNDARY_AFTER_SHARED_PREFIX = "after_shared_prefix";
-export const CACHE_BOUNDARY_VALUES = Object.freeze([CACHE_BOUNDARY_AFTER_SHARED_PREFIX]);
-
-/**
- * Default capability posture per harness name. These are conservative defaults:
- * any harness whose provider-cache controls we cannot assert explicitly is
- * represented with `opaque` / `unavailable` capabilities, which fail closed
- * rather than over-claim. Consumers may pass explicit capabilities to
- * {normalizeHarnessCapabilities}.
- */
-export const HARNESS_DEFAULT_CAPABILITIES = Object.freeze({
-  claude: Object.freeze({
-    breakpointControl: "automatic",
-    barrierSignal: "completion_only",
-    cacheTtlControl: "fixed",
-    usageTelemetry: "available",
-  }),
-  pi: Object.freeze({
-    breakpointControl: "opaque",
-    barrierSignal: "completion_only",
-    cacheTtlControl: "opaque",
-    usageTelemetry: "unavailable",
-  }),
-  codex: Object.freeze({
-    breakpointControl: "opaque",
-    barrierSignal: "completion_only",
-    cacheTtlControl: "opaque",
-    usageTelemetry: "unavailable",
-  }),
-});
-
-const CAPABILITY_DIMENSIONS = [
-  ["breakpointControl", BREAKPOINT_CONTROL_VALUES],
-  ["barrierSignal", BARRIER_SIGNAL_VALUES],
-  ["cacheTtlControl", CACHE_TTL_CONTROL_VALUES],
-  ["usageTelemetry", USAGE_TELEMETRY_VALUES],
-];
-
-/**
- * Normalize + validate a harness capability object. Fails closed on unknown
- * dimension names, unknown values, or a non-object. Returns a frozen canonical
- * object.
- *
- * @param {object} input
- * @param {string} [input.harness] - harness name; used only for the default merge
- *   (matches HARNESS_DEFAULT_CAPABILITIES keys, else fails closed on unknown).
- * @param {object} [input.capabilities] - explicit per-dimension overrides.
- * @returns {Readonly<Record<string,string>>} frozen capability object.
- */
-export function normalizeHarnessCapabilities({ harness, capabilities } = {}) {
-  let base = {};
-  if (harness != null) {
-    const key = String(harness).trim().toLowerCase();
-    if (!Object.prototype.hasOwnProperty.call(HARNESS_DEFAULT_CAPABILITIES, key)) {
-      throw new Error(
-        `Unknown harness ${JSON.stringify(harness)} — must be one of ${Object.keys(HARNESS_DEFAULT_CAPABILITIES).join(", ")} or supply explicit capabilities`,
-      );
-    }
-    base = HARNESS_DEFAULT_CAPABILITIES[key];
-  }
-  const merged = { ...base };
-  if (capabilities != null) {
-    if (typeof capabilities !== "object" || Array.isArray(capabilities)) {
-      throw new Error("capabilities must be an object of dimension -> value pairs");
-    }
-    for (const [dim, value] of Object.entries(capabilities)) {
-      const known = CAPABILITY_DIMENSIONS.find(([name]) => name === dim);
-      if (!known) {
-        throw new Error(`Unknown capability dimension ${JSON.stringify(dim)}`);
-      }
-      const [, allowed] = known;
-      if (!allowed.includes(value)) {
-        throw new Error(
-          `Invalid ${dim} ${JSON.stringify(value)} — must be one of ${allowed.join(", ")}`,
-        );
-      }
-      merged[dim] = value;
-    }
-  }
-  // Fail closed if any dimension was never resolved to a real value.
-  for (const [dim] of CAPABILITY_DIMENSIONS) {
-    if (merged[dim] == null) {
-      throw new Error(`Capability dimension ${dim} was not resolved (must be explicit or from a known harness)`);
-    }
-  }
-  return Object.freeze({
-    breakpointControl: merged.breakpointControl,
-    barrierSignal: merged.barrierSignal,
-    cacheTtlControl: merged.cacheTtlControl,
-    usageTelemetry: merged.usageTelemetry,
-  });
-}
-
-/**
- * Is this capability set honest about provider cache reuse? A harness whose
- * usage telemetry is `unavailable` cannot claim verified `1 write + N reads`.
- * This is the fail-closed honesty gate for telemetry evidence (Section D).
- *
- * @param {Readonly<Record<string,string>>} caps - normalized capabilities.
- * @returns {{ verified: boolean, reason: string|null }}
- */
-export function cacheReuseVeracity(caps) {
-  if (!caps) return { verified: false, reason: "missing capability record" };
-  if (caps.usageTelemetry !== "available") {
-    return {
-      verified: false,
-      reason: `usageTelemetry=${caps.usageTelemetry} — provider reuse cannot be verified, only ordering + fingerprint invariants may be claimed`,
-    };
-  }
-  return { verified: true, reason: null };
-}
-
-/* ------------------------------------------------------------------ *
- * 2. Request-prefix fingerprinting
+ * 1. Hashing
  * ------------------------------------------------------------------ */
 
 const HEX = /^[0-9a-f]{64}$/;
@@ -182,7 +54,7 @@ function isPlainObject(value) {
  * order is preserved — order is itself cache-relevant).
  *
  * Fails closed rather than silently colliding distinct inputs onto one
- * fingerprint: a non-finite number is rejected rather than collapsed to
+ * hash: a non-finite number is rejected rather than collapsed to
  * `null`, a non-plain object (Date/Map/Set/...) is rejected rather than
  * treated as keyless, and undefined/function/symbol/bigint are rejected
  * rather than dropped or crash-serialized. The accumulator is null-prototype
@@ -200,14 +72,14 @@ function stableStringify(value, keyPath = "$") {
   // through memory vs disk yields identical bytes even for nested buffers.
   if (Buffer.isBuffer(value)) return `__buffer:${value.toString("hex")}`;
   if (typeof value === "number" && !Number.isFinite(value)) {
-    throw new Error(`sha256Hex: fingerprint input at ${keyPath} is a non-finite number (${value}) — refusing to collapse it to JSON null`);
+    throw new Error(`sha256Hex: hash input at ${keyPath} is a non-finite number (${value}) — refusing to collapse it to JSON null`);
   }
   if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
-    throw new Error(`sha256Hex: fingerprint input at ${keyPath} is a ${typeof value} — refusing to silently drop or crash-serialize it`);
+    throw new Error(`sha256Hex: hash input at ${keyPath} is a ${typeof value} — refusing to silently drop or crash-serialize it`);
   }
   if (value !== null && typeof value === "object") {
     if (!isPlainObject(value)) {
-      throw new Error(`sha256Hex: fingerprint input at ${keyPath} is not a plain object (got ${Object.prototype.toString.call(value)}) — refusing to canonicalize a keyless collision`);
+      throw new Error(`sha256Hex: hash input at ${keyPath} is not a plain object (got ${Object.prototype.toString.call(value)}) — refusing to canonicalize a keyless collision`);
     }
     const out = Object.create(null);
     for (const key of Object.keys(value).sort()) out[key] = stableStringify(value[key], `${keyPath}.${key}`);
@@ -216,76 +88,13 @@ function stableStringify(value, keyPath = "$") {
   return value;
 }
 
-function assertBoundaryAndTtl(label, boundary, ttl) {
-  if (!CACHE_BOUNDARY_VALUES.includes(boundary)) {
-    throw new Error(`${label} invalid cacheBoundary ${JSON.stringify(boundary)}`);
-  }
-  if (!TTL_INTENT_VALUES.includes(ttl)) {
-    throw new Error(`${label} invalid ttlIntent ${JSON.stringify(ttl)}`);
-  }
-}
-
-/**
- * Fingerprint the complete observable request prefix (Section A): concrete
- * model, tool definitions/order, system/project/agent instructions,
- * thinking/tool-choice settings, content-block boundaries, shared artifact
- * bytes, and breakpoint/TTL intent.
- *
- * @param {object} input
- * @param {string} input.model - non-empty concrete model id.
- * @param {string[]} [input.angleSuffix] - excluded from the STABLE prefix
- *   fingerprint elsewhere, but folded in here when present.
- * @returns {{ fingerprint: string, canonical: object }}
- */
-export function fingerprintRequestPrefix(input) {
-  if (!input || typeof input !== "object") {
-    throw new Error("fingerprintRequestPrefix requires an object input");
-  }
-  if (typeof input.model !== "string" || input.model.trim().length === 0) {
-    throw new Error("fingerprintRequestPrefix requires a non-empty concrete model");
-  }
-  // Fail closed on invalid shapes (AC-2: the fingerprint covers the COMPLETE
-  // observable prefix). A silently-coerced non-array tools/contentBlocks would
-  // collapse two genuinely different request prefixes into one fingerprint, so
-  // reject rather than quietly omit.
-  if (input.tools != null && !Array.isArray(input.tools)) {
-    throw new Error("fingerprintRequestPrefix tools must be an array of tool definitions");
-  }
-  if (input.contentBlocks != null && !Array.isArray(input.contentBlocks)) {
-    throw new Error("fingerprintRequestPrefix contentBlocks must be an array");
-  }
-  // Fail closed on out-of-enum cacheBoundary/ttlIntent: a caller typo would
-  // fold an undefinable value into the fingerprint that no other caller could
-  // ever reproduce/validate, silently undermining the mechanically-checkable
-  // contract (AC-2 parity with validateRequestGroups).
-  const boundary = input.cacheBoundary ?? CACHE_BOUNDARY_AFTER_SHARED_PREFIX;
-  const ttl = input.ttlIntent ?? "harness_managed";
-  assertBoundaryAndTtl("fingerprintRequestPrefix", boundary, ttl);
-  const canonical = {
-    model: input.model.trim(),
-    tools: input.tools ?? [],
-    systemInstructions: input.systemInstructions ?? null,
-    settings: input.settings ?? null,
-    contentBlocks: input.contentBlocks ?? null,
-    sharedArtifact: input.sharedArtifact ?? null,
-    cacheBoundary: boundary,
-    ttlIntent: ttl,
-    // angleSuffix is excluded from the STABLE prefix fingerprint but is always
-    // folded into this full request-prefix fingerprint when present, so the
-    // claimed volatile difference stays assertable.
-    ...(input.angleSuffix != null ? { angleSuffix: input.angleSuffix } : {}),
-  };
-  return { fingerprint: sha256Hex(canonical), canonical };
-}
-
 /* ------------------------------------------------------------------ *
- * 3. Dispatch-plan builder (Section A)
+ * 2. Dispatch-plan builder
  * ------------------------------------------------------------------ */
 
 /**
- * Build a deterministic per-gate-round dispatch plan. The plan records the
- * complete cache-relevant request shape WITHOUT duplicating briefing content
- * (it stores the shared-prefix path + hash, not the bytes).
+ * Build a deterministic per-gate-round dispatch plan. The plan stores the
+ * shared-prefix path + hash, not the briefing bytes.
  *
  * @param {object} input
  * @param {string} input.gate - draft_gate | pre_approval_gate | ...
@@ -293,57 +102,36 @@ export function fingerprintRequestPrefix(input) {
  * @param {string} [input.harness] - selected reviewer harness.
  * @param {string} [input.sharedPrefixPath] - path to the materialized briefing-prefix file.
  * @param {string} [input.sharedPrefixHash] - `sha256:<hex>` of those bytes.
- * @param {Array<object>} [input.requestGroups] - each { model, requestPrefixFingerprint, cacheBoundary, ttlIntent, angles[] }.
- * @param {object} [input.capabilities] - normalized harness capabilities.
- * @param {object} [input.extra] - opaque consumer fields folded into the canonical hash but ignored by validation.
+ * @param {Array<object>} [input.requestGroups] - each { model, angles[] }.
  * @returns {object} validated dispatch-plan object.
  */
-export function buildReviewDispatchPlan({ gate, headSha, harness, sharedPrefixPath, sharedPrefixHash, requestGroups = [], capabilities, extra } = {}) {
+export function buildReviewDispatchPlan({ gate, headSha, harness, sharedPrefixPath, sharedPrefixHash, requestGroups = [] } = {}) {
   if (typeof gate !== "string" || gate.length === 0) {
     throw new Error("buildReviewDispatchPlan requires a non-empty gate");
   }
   if (typeof headSha !== "string" || !/^[0-9a-f]{7,64}$/i.test(headSha.trim())) {
     throw new Error("buildReviewDispatchPlan requires a hex headSha");
   }
-  if (harness != null && !Object.hasOwn(HARNESS_DEFAULT_CAPABILITIES, harness)) {
+  if (harness != null && !HARNESS_VALUES.includes(harness)) {
     throw new Error(`Unknown harness ${JSON.stringify(harness)}`);
   }
   if (sharedPrefixHash != null && !isSha256Hex(String(sharedPrefixHash).replace(/^sha256:/, ""))) {
     throw new Error(`sharedPrefixHash must be sha256:<64 hex> or absent, got ${JSON.stringify(sharedPrefixHash)}`);
   }
   // Normalize the stored artifact to a single canonical `sha256:<hex>` form so
-  // the plan (and its planHash) never depends on whether the caller passed a
-  // raw 64-hex string or an already-prefixed one for identical bytes (mixed-
-  // format artifacts are byte-non-deterministic across callers).
+  // the plan never depends on whether the caller passed a raw 64-hex string or
+  // an already-prefixed one for identical bytes.
   const normalizedSharedPrefixHash = sharedPrefixHash != null
     ? `sha256:${String(sharedPrefixHash).replace(/^sha256:/, "").trim().toLowerCase()}`
     : null;
-  const groups = validateRequestGroups(requestGroups);
-  let caps = capabilities;
-  if (caps != null) {
-    // A capability spec may carry a `harness` key plus dimension overrides.
-    const hasHarness = typeof caps === "object" && !Array.isArray(caps) && typeof caps.harness === "string";
-    if (hasHarness) {
-      const { harness: harnessName, ...dims } = caps;
-      caps = normalizeHarnessCapabilities({ harness: harnessName, capabilities: dims });
-    } else {
-      caps = normalizeHarnessCapabilities({ capabilities: caps });
-    }
-  }
-  const plan = {
+  return Object.freeze({
     gate,
     headSha: headSha.trim().toLowerCase(),
     ...(harness != null ? { harness } : {}),
     ...(sharedPrefixPath != null ? { sharedPrefixPath } : {}),
     ...(normalizedSharedPrefixHash != null ? { sharedPrefixHash: normalizedSharedPrefixHash } : {}),
-    requestGroups: groups,
-    ...(caps != null ? { capabilities: caps } : {}),
-  };
-  // Deterministic plan hash over the canonical plan, with opaque `extra` folded
-  // under its own namespace so an `extra` key can never shadow a real plan
-  // field (the fingerprint must always pin the plan's actual values).
-  const planHash = sha256Hex({ ...plan, extra: extra ?? {} }).replace(/^sha256:/, "");
-  return Object.freeze({ ...plan, planHash: `sha256:${planHash}` });
+    requestGroups: validateRequestGroups(requestGroups),
+  });
 }
 
 function validateRequestGroups(requestGroups) {
@@ -354,34 +142,18 @@ function validateRequestGroups(requestGroups) {
     if (typeof g.model !== "string" || g.model.trim().length === 0) {
       throw new Error(`requestGroups[${i}].model must be a non-empty concrete model`);
     }
-    const fpRaw = typeof g.requestPrefixFingerprint === "string" ? g.requestPrefixFingerprint.trim() : null;
-    if (fpRaw != null && !isSha256Hex(fpRaw.replace(/^sha256:/, ""))) {
-      throw new Error(`requestGroups[${i}].requestPrefixFingerprint must be sha256:<hex> or absent`);
-    }
-    // Normalize to a single canonical `sha256:<hex>` form (same rationale as
-    // sharedPrefixHash) so the grouping/partition logic and the plan artifact
-    // see byte-identical fingerprints regardless of caller format.
-    const fp = fpRaw != null
-      ? `sha256:${fpRaw.replace(/^sha256:/, "").toLowerCase()}`
-      : null;
-    const cacheBoundary = g.cacheBoundary ?? CACHE_BOUNDARY_AFTER_SHARED_PREFIX;
-    const ttlIntent = g.ttlIntent ?? "harness_managed";
-    assertBoundaryAndTtl(`requestGroups[${i}]`, cacheBoundary, ttlIntent);
     if (!Array.isArray(g.angles) || g.angles.length === 0) {
       throw new Error(`requestGroups[${i}].angles must be a non-empty array of angle names`);
     }
     return Object.freeze({
       model: g.model.trim(),
-      ...(fpRaw != null ? { requestPrefixFingerprint: fp } : {}),
-      cacheBoundary,
-      ttlIntent,
       angles: [...new Set(g.angles.map(String))],
     });
   });
 }
 
 /* ------------------------------------------------------------------ *
- * 4b. Angle model bucketing (per-caller angle -> concrete model resolution)
+ * 3. Angle model bucketing (per-caller angle -> concrete model resolution)
  * ------------------------------------------------------------------ */
 
 /**
@@ -393,7 +165,7 @@ function validateRequestGroups(requestGroups) {
 export const INHERIT_MODEL_KEY = "inherit";
 
 /**
- * Partition a caller's angle -> concrete-model resolutions into fingerprinted
+ * Partition a caller's angle -> concrete-model resolutions into
  * request groups ready for {@link buildReviewDispatchPlan}'s `requestGroups`
  * input. Angles resolving to the same concrete model id share one group;
  * angles with no override (`model: null`/`undefined`) form their own explicit
@@ -402,27 +174,13 @@ export const INHERIT_MODEL_KEY = "inherit";
  * request groups); a concrete model literally named {@link INHERIT_MODEL_KEY}
  * also throws, since it would otherwise collide with the reserved bucket key.
  *
- * Each group's `requestPrefixFingerprint` is computed via
- * {@link fingerprintRequestPrefix} over every cache-relevant input this layer
- * observes for that group — changing only the angle set within a bucket never
- * changes its fingerprint.
- *
  * @param {object} input
  * @param {Array<{angle: string, model: string|null}>} input.angleModels
- * @returns {RequestGroup[]} sorted by model (code-unit order, never
- *   localeCompare — ICU-dependent sorting could order the same two model ids
- *   differently across runtimes); angles sorted within a group.
+ * @returns {Array<{model: string, angles: string[]}>} sorted by model (code-unit
+ *   order, never localeCompare — ICU-dependent sorting could order the same two
+ *   model ids differently across runtimes); angles sorted within a group.
  */
-export function buildAngleRequestGroups({
-  angleModels,
-  sharedPrefixHash,
-  toolDefinitions = [],
-  instructions = "",
-  settings = {},
-  blockBoundaries = [],
-  cacheBoundary = CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-  ttlIntent = "harness_managed",
-} = {}) {
+export function buildAngleRequestGroups({ angleModels } = {}) {
   if (!Array.isArray(angleModels)) {
     throw new Error("buildAngleRequestGroups: angleModels must be an array of { angle, model }");
   }
@@ -454,20 +212,7 @@ export function buildAngleRequestGroups({
   }
 
   return [...anglesByModelKey.entries()]
-    .map(([model, angleSet]) => {
-      const angles = [...angleSet].sort();
-      const { fingerprint } = fingerprintRequestPrefix({
-        model,
-        tools: toolDefinitions,
-        systemInstructions: instructions,
-        settings,
-        contentBlocks: blockBoundaries,
-        sharedArtifact: sharedPrefixHash,
-        cacheBoundary,
-        ttlIntent,
-      });
-      return { model, requestPrefixFingerprint: fingerprint, cacheBoundary, ttlIntent, angles };
-    })
+    .map(([model, angleSet]) => ({ model, angles: [...angleSet].sort() }))
     .sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
 }
 

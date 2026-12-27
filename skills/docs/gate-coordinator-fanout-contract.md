@@ -35,7 +35,7 @@ Resolve grouping through `resolveFanoutGroups(config, gate, resolvedAngles, { fu
 
 `gates.fanout.groups` is a global reviewer-identity table shared across gates. A group participates only when the gate resolves one of its angles. Grouping changes reviewer allocation, never the resolved angle set, per-angle evidence, or provenance requirement. The emitter's units are the dispatch authority.
 
-Keep reviewer groups separate from `requestGroups`: the latter batch models/request fingerprints for caching, not reviewer identity. Validate provenance against the recorded dispatch units (`fanoutReviewerPairingError`), never against model/cache groups.
+Keep reviewer groups separate from `requestGroups`: the latter batch angles by model, not by reviewer identity. Validate provenance against the recorded dispatch units (`fanoutReviewerPairingError`), never against model groups.
 
 The gate coordinator dispatches one independent, fresh-context `review` agent per emitted unit via the plain Agent tool — releasing the wave's units together (under Pi: ONE call per wave, the wave rule below), never N separate blocking calls — each given its unit's compact `dispatchPrompt`, from which the reviewer pulls the bounded work order that references the neutral evidence and names its angles (the angle prompts are the keyed `angle:<name>` sections of the pinned review template). Never inherit the gate coordinator's, the dev-loop coordinator's, or a sibling reviewer's context. Follow the scoped angle-review mode of the review role template (`agents/templates/review.md`).
 

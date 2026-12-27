@@ -39,7 +39,7 @@ import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } fr
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
 import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mjs";
-import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, normalizeHarnessCapabilities, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
+import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -818,8 +818,8 @@ export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = 
 
 /**
  * Build the deterministic path for the materialized VOLATILE tail block
- * (round-level values that sit AFTER the cache boundary the briefing prefix
- * establishes): a physically separate file sibling to the
+ * (round-level values that sit AFTER the briefing prefix): a physically
+ * separate file sibling to the
  * briefing prefix, so the stable/volatile split is a real file boundary
  * rather than only a documented convention. Mirrors buildGateBriefingPrefixPath
  * (same path-segment params).
@@ -832,7 +832,7 @@ export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot
  * Build the deterministic path for the dispatch-plan artifact — the
  * `buildReviewDispatchPlan` output from `@dev-loops/core/loop/review-dispatch-plan`,
  * fed `requestGroups` built by that module's `buildAngleRequestGroups` — the
- * per-round fingerprint of the complete observable request prefix, sibling to
+ * per-round record of the shared prefix and the request groups, sibling to
  * the briefing prefix. Mirrors buildGateBriefingPrefixPath (same path-segment
  * params).
  */
@@ -1411,16 +1411,6 @@ export function renderScopedBriefingVariant(scope, {
   return { text: lines.join("\n") + "\n" };
 }
 
-/**
- * The physical content-block boundary order this writer establishes, in
- * order: the materialized stable shared prefix, the cache boundary the
- * request plan's `cacheBoundary` field names, then the volatile tail. Fed
- * into `buildAngleRequestGroups`'s fingerprint as its `blockBoundaries` input
- * (a fixed, deterministic value here — a real per-dispatch value once a later
- * slice observes actual content-block boundaries at dispatch time).
- */
-export const REQUEST_PLAN_BLOCK_BOUNDARIES = Object.freeze(["shared_prefix", "cache_boundary", "volatile_tail"]);
-
 // Upper bound (chars) on --validation-posture, the one free-form caller value
 // the volatile tail still inlines. Refused past the bound, never truncated, so
 // the worst-case work order stays under the emitter's
@@ -1429,9 +1419,8 @@ export const VALIDATION_POSTURE_MAX_LENGTH = 500;
 
 /**
  * Render the materialized VOLATILE tail block (GATE-EXEC-BRIEFING-PREFIX's
- * counterpart): round-level values that sit AFTER the cache boundary the
- * briefing prefix establishes, physically separated into their own file so
- * the stable/volatile split the request plan's `cacheBoundary` claims is a
+ * counterpart): round-level values that sit AFTER the briefing prefix,
+ * physically separated into their own file so the stable/volatile split is a
  * real file boundary, not just a common substring.
  *
  * Rule for what belongs here: a value is volatile-tail material ONLY IF
@@ -3254,36 +3243,13 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     angle,
     model: !options.config ? null : resolveRoleModel(options.config, { role: angle, harness, kind: "angle", gate: options.gate === "review" ? undefined : resolveGateAngleCatalogKey(options.gate) }),
   }));
-  // Harness capability, routed through the canonical 4-dimension model
-  // (breakpointControl/barrierSignal/cacheTtlControl/usageTelemetry) — a
-  // capability missing a dimension, or carrying a typo'd value, fails closed
-  // here rather than silently deriving a wrong TTL default.
-  const capabilities = normalizeHarnessCapabilities({ harness });
-  // TTL intent by capability: only a harness whose cache-TTL control is
-  // caller-selectable (cacheTtlControl "5m_1h") may pick an explicit TTL
-  // (defaulting to "5m"); every other posture (fixed/opaque) is
-  // harness-managed — the caller cannot honestly claim a TTL it does not
-  // control.
-  const ttlIntent = capabilities.cacheTtlControl === "5m_1h" ? "5m" : "harness_managed";
-  const requestGroups = buildAngleRequestGroups({
-    angleModels,
-    // sha256:-prefixed, matching requestPrefixFingerprint's own format (one
-    // format for both hash fields in this artifact) — distinct from the
-    // bare-hex `prefixHash` this function returns/uses for the
-    // no-rebuild-mid-fan-out enforcement's sentinel-hash comparisons above, which is an independent, older
-    // contract this artifact does not own.
-    sharedPrefixHash: `sha256:${prefixHash}`,
-    blockBoundaries: REQUEST_PLAN_BLOCK_BOUNDARIES,
-    ttlIntent,
-  });
   const requestPlan = buildReviewDispatchPlan({
     gate: options.gate,
     headSha: options.headSha,
     harness,
     sharedPrefixPath: briefingPrefixPath,
     sharedPrefixHash: `sha256:${prefixHash}`,
-    requestGroups,
-    capabilities,
+    requestGroups: buildAngleRequestGroups({ angleModels }),
   });
 
   // Head-bump re-gate disposition memory: seed the angles re-running THIS

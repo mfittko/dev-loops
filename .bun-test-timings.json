@@ -198,7 +198,6 @@
     "packages/core/test/validation-record.test.mjs": 11,
     "test/contracts/coordinator-single-child-join.test.mjs": 11,
     "test/github/pr-view-memo.test.mjs": 11,
-    "packages/core/test/cache-telemetry-evidence.test.mjs": 10,
     "packages/core/test/coordinator-work-order.test.mjs": 10,
     "packages/core/test/copilot-loop-state.test.mjs": 10,
     "packages/core/test/execution-record-cross-harness.test.mjs": 10,

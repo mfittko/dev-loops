@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 Snapshot, not maintained. The code is authoritative.
 
-14 angles, 189 diagrams, 21 diagram types. Derived from the code and checked by a second agent.
+14 angles, 188 diagrams, 21 diagram types. Derived from the code and checked by a second agent.
 
 Every count and diagram reflects the repository on 2026-11-23.
 
@@ -22,7 +22,7 @@ Every count and diagram reflects the repository on 2026-11-23.
 
 - [Gate sub-loop: fan-out, fan-in, judge, fixer](05-gate-subloop.md) (11)
 
-- [External integrations and adapters](06-integrations.md) (16)
+- [External integrations and adapters](06-integrations.md) (15)
 
 - [Agent roles and model calls](07-model-calls.md) (12)
 

@@ -81,7 +81,6 @@
     "./loop/queue-parallel": "./src/loop/queue-parallel.mjs",
     "./loop/queue-state": "./src/loop/queue-state.mjs",
     "./loop/size-budget-merge-gate": "./src/loop/size-budget-merge-gate.mjs",
-    "./loop/cache-telemetry-evidence": "./src/loop/cache-telemetry-evidence.mjs",
     "./loop/execution-record": "./src/loop/execution-record.mjs",
     "./loop/stale-surface-hits": "./src/loop/stale-surface-hits.mjs",
     "./loop/review-dispatch-plan": "./src/loop/review-dispatch-plan.mjs",
