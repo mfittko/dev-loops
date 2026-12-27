@@ -597,6 +597,7 @@ test("outer-loop: active PR branch mismatch stops with explicit reconcile reason
     assert.equal(output.branchIdentity.headMatches, true);
     assert.equal(output.conductorRouting.routingOutcome, "stop_needs_human");
     assert.equal(output.conductorRouting.stopReason, "unsafe_local_branch_mismatch_requires_reconcile");
+    assert.match(output.conductorRouting.handoffEnvelope.reason, /reconcile local branch\/worktree before PR-local follow-up/);
     assert.equal(output.conductorRouting.handoffEnvelope.loopFamily, null);
     assert.equal(output.conductorRouting.handoffEnvelope.entrypoint, null);
   } finally {
@@ -652,6 +653,7 @@ test("outer-loop: branch match but local head mismatch stops with explicit recon
     assert.equal(output.branchIdentity.headMatches, false);
     assert.equal(output.conductorRouting.routingOutcome, "stop_needs_human");
     assert.equal(output.conductorRouting.stopReason, "unsafe_local_head_mismatch_requires_reconcile");
+    assert.match(output.conductorRouting.handoffEnvelope.reason, /reconcile local branch\/worktree before PR-local follow-up/);
     assert.equal(output.conductorRouting.handoffEnvelope.loopFamily, null);
     assert.equal(output.conductorRouting.handoffEnvelope.entrypoint, null);
   } finally {

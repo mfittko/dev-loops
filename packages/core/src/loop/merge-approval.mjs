@@ -23,6 +23,7 @@
 import { isSanctionedCopilotReviewerLogin } from "../github/comment-trust.mjs";
 import { isCopilotLogin, classifyCopilotReviewBodyDisposition, COPILOT_DISPOSITION, SUBMITTED_REVIEW_STATES, extractReviewCommitSha } from "../github/copilot-helpers.mjs";
 import { findBlockingTitleMarkers } from "./pr-title-markers.mjs";
+import { classifyMergeability } from "./copilot-loop-state.mjs";
 import { resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "./size-budget-merge-gate.mjs";
 import { deriveLoopCiStatusFromRollup } from "./copilot-ci-status.mjs";
 import { escapeRegExp } from "./normalize.mjs";
@@ -467,7 +468,11 @@ export function evaluateMergePreconditions({
     failures.push({ precondition: "human_approver", reason: "--human-approved-by must be a real GitHub login (not empty, a boolean, or free text)" });
   }
 
-  if (mergeable !== "MERGEABLE" || (typeof mergeStateStatus === "string" && ["DIRTY", "UNKNOWN"].includes(mergeStateStatus.toUpperCase()))) {
+  const mergeability = classifyMergeability({
+    mergeable,
+    mergeStateStatus: typeof mergeStateStatus === "string" ? mergeStateStatus.toUpperCase() : null,
+  });
+  if (mergeable !== "MERGEABLE" || mergeability === "conflict" || mergeability === "unknown") {
     failures.push({ precondition: "mergeable", reason: `PR is not conflict-free with base (mergeable=${mergeable ?? "unknown"}, mergeStateStatus=${mergeStateStatus ?? "unknown"}); expected mergeable=MERGEABLE` });
   }
 

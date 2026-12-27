@@ -310,38 +310,6 @@ test("createSteeringState rejects empty runId", () => {
 // classifySafePoint
 // ---------------------------------------------------------------------------
 
-test("classifySafePoint returns IMMEDIATE for idle/waiting states", () => {
-  for (const state of [
-    STATE.PR_READY_NO_FEEDBACK,
-    STATE.READY_TO_REREQUEST_REVIEW,
-    STATE.WAITING_FOR_COPILOT_REVIEW,
-    STATE.WAITING_FOR_CI,
-  ]) {
-    assert.equal(classifySafePoint(state), SAFE_POINT_CATEGORY.IMMEDIATE, `expected IMMEDIATE for ${state}`);
-  }
-});
-
-test("classifySafePoint returns NEXT_POINT for computing/mutation states", () => {
-  for (const state of [
-    STATE.PR_DRAFT,
-    STATE.UNRESOLVED_FEEDBACK_PRESENT,
-    STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE,
-  ]) {
-    assert.equal(classifySafePoint(state), SAFE_POINT_CATEGORY.NEXT_POINT, `expected NEXT_POINT for ${state}`);
-  }
-});
-
-test("classifySafePoint returns TERMINAL for terminal/error states", () => {
-  for (const state of [
-    STATE.NO_PR,
-    STATE.DONE,
-    STATE.REVIEW_REQUEST_UNAVAILABLE,
-    STATE.BLOCKED_NEEDS_USER_DECISION,
-  ]) {
-    assert.equal(classifySafePoint(state), SAFE_POINT_CATEGORY.TERMINAL, `expected TERMINAL for ${state}`);
-  }
-});
-
 test("classifySafePoint returns TERMINAL for unknown states", () => {
   assert.equal(classifySafePoint("completely_unknown_state"), SAFE_POINT_CATEGORY.TERMINAL);
   assert.equal(classifySafePoint(undefined), SAFE_POINT_CATEGORY.TERMINAL);

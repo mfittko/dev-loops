@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ import {
 import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mjs";
 
 import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mjs";
+import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mjs");
 
@@ -65,6 +67,114 @@ async function inDir(dir, fn) {
 }
 
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries);
+
+// ---------------------------------------------------------------------------
+// One row per Copilot loop state: exit code, structured result, order of writes
+// ---------------------------------------------------------------------------
+
+const noRun = (state) => `Loop state '${state}' does not have an active run to steer`;
+const queued = (state) => `Loop is in '${state}' (not a safe point for immediate application); steering queued for next safe point`;
+const immediate = ["immediate", "applied_now", null];
+const nextPoint = (state) => ["next_point", "queued_for_safe_point", queued(state)];
+const unsafe = (state, reason = noRun(state)) => ["terminal", "rejected_unsafe_now", reason];
+
+// state -> [safe-point category, result code, reason]
+const SUBMIT_ROWS = {
+  no_pr: unsafe("no_pr"),
+  pr_draft: nextPoint("pr_draft"),
+  pr_ready_no_feedback: immediate,
+  waiting_for_copilot_review: immediate,
+  unresolved_feedback_present: nextPoint("unresolved_feedback_present"),
+  already_fixed_needs_reply_resolve: nextPoint("already_fixed_needs_reply_resolve"),
+  ready_to_rerequest_review: immediate,
+  low_signal_converged: immediate,
+  review_request_unavailable: unsafe("review_request_unavailable", "Loop is in review_request_unavailable terminal state; steering cannot be applied"),
+  waiting_for_ci: immediate,
+  blocked_needs_user_decision: ["terminal", "needs_human_decision", "Loop is in blocked_needs_user_decision; human decision is required before steering can be applied"],
+  done: unsafe("done", "Loop run is already complete (done); steering has no effect"),
+  round_cap_reached: immediate,
+  round_cap_clean_fallback: immediate,
+  internal_tooling_direct_gate: immediate,
+  copilot_unavailable: immediate,
+};
+
+async function runRecorded(command, argv, stateFile, cwd) {
+  const writes = [];
+  let text = "";
+  const stdout = {
+    write(chunk) {
+      if (writes.length === 0 && existsSync(stateFile)) writes.push("state-file");
+      writes.push("stdout");
+      text += chunk;
+    },
+  };
+  const previousExitCode = process.exitCode;
+  await command(argv, { stdout, cwd });
+  const exitCode = process.exitCode;
+  process.exitCode = previousExitCode ?? 0;
+  return { exitCode, writes, output: JSON.parse(text) };
+}
+
+test("steer-loop: recorded submit and promote results for each Copilot loop state", async () => {
+  assert.deepEqual(Object.keys(SUBMIT_ROWS).sort(), Object.values(STATE).sort());
+  await withTempDir(async (dir) => {
+    for (const [state, [category, resultCode, reason]] of Object.entries(SUBMIT_ROWS)) {
+      const stateFile = path.join(dir, `${state}.json`);
+      const submit = await runRecorded(runSubmit, [
+        "--run-id", "run-states", "--kind", "stop_at_next_safe_gate", "--directive", "Stop", "--seq", "1",
+        "--event-id", "evt-1", "--loop-state", state, "--state-file", stateFile,
+      ], stateFile, dir);
+      const { acknowledgement, result, steeringState } = submit.output;
+      assert.equal(submit.exitCode, 0, state);
+      assert.deepEqual(submit.writes, ["state-file", "stdout"], state);
+      assert.deepEqual(JSON.parse(await readFile(stateFile, "utf8")), steeringState, state);
+      assert.deepEqual(
+        [acknowledgement.safePointCategory, acknowledgement.resultCode, acknowledgement.reason, acknowledgement.inspectedState],
+        [category, resultCode, reason, state],
+        state,
+      );
+      assert.deepEqual([result.result, result.reason], [resultCode, reason], state);
+      assert.deepEqual(
+        [steeringState.effectiveStack.length, steeringState.queuedEvents.length],
+        [category === "immediate" ? 1 : 0, category === "next_point" ? 1 : 0],
+        state,
+      );
+
+      const queuedFile = path.join(dir, `${state}-promote.json`);
+      await runRecorded(runSubmit, [
+        "--run-id", "run-states", "--kind", "stop_at_next_safe_gate", "--directive", "Stop", "--seq", "1",
+        "--loop-state", "pr_draft", "--state-file", queuedFile,
+      ], queuedFile, dir);
+      const before = await readFile(queuedFile, "utf8");
+      const promote = await runRecorded(runPromote, ["--run-id", "run-states", "--loop-state", state, "--state-file", queuedFile], queuedFile, dir);
+      const promoted = category === "immediate" ? 1 : 0;
+      assert.equal(promote.exitCode, 0, state);
+      assert.equal(promote.output.promotedCount, promoted, state);
+      assert.equal(await readFile(queuedFile, "utf8") === before, promoted === 0, state);
+    }
+  });
+});
+
+test("steer-loop: unreadable and refused inputs exit 1 and leave the state file unchanged", async () => {
+  await withTempDir(async (dir) => {
+    const stateFile = path.join(dir, "state.json");
+    for (const [label, content, loopState, message] of [
+      ["state file is not JSON", "not json", "done", /Failed to read steering state file/],
+      ["state file of another run", JSON.stringify({ runId: "other", schemaVersion: 1 }), "done", /run-id mismatch/],
+      ["refused loop state", "{}", "bogus", /--loop-state must be one of/],
+    ]) {
+      await writeFile(stateFile, content);
+      const run = await runNode([
+        "submit", "--run-id", "run-states", "--kind", "stop_at_next_safe_gate", "--directive", "Stop", "--seq", "1",
+        "--loop-state", loopState, "--state-file", stateFile,
+      ], { cwd: dir });
+      assert.equal(run.code, 1, label);
+      assert.equal(run.stdout, "", label);
+      assert.match(JSON.parse(run.stderr).error, message, label);
+      assert.equal(await readFile(stateFile, "utf8"), content, label);
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // parseSubmitCliArgs
