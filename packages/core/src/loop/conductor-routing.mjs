@@ -122,6 +122,11 @@ const COPILOT_STRONG_ACTIVE = new Set([
 const COPILOT_WEAK_ACTIVE = new Set([
   "pr_ready_no_feedback",
   "ready_to_rerequest_review",
+  "low_signal_converged",
+  "round_cap_clean_fallback",
+  "round_cap_reached",
+  "internal_tooling_direct_gate",
+  "copilot_unavailable",
 ]);
 
 // Copilot wait states owned by the orchestrator

@@ -508,6 +508,7 @@ Success output shape:
 
 Failure behavior:
 - malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 
 ### `scripts/loop/pr-runner-coordination.mjs`
 
@@ -659,6 +660,7 @@ Success output shape:
 
 Failure behavior:
 - malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 
 ### `scripts/loop/detect-copilot-loop-state.mjs`
 
@@ -829,6 +831,7 @@ Success output shape:
 Failure behavior:
 - malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
 - `gh` failures and malformed `gh` JSON emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 - `toolchain_head_mismatch` (issue 3139) refuses with a non-zero exit when the toolchain root is a dev-loops git checkout whose origin equals `--repo`, the PR is open, changes a path under `scripts/`, `packages/` or `cli/`, and the toolchain checkout that runs the helper does not contain the PR head. The message names the concrete worktree path, as a `dev-loops-run --repo-root <worktree> scripts/loop/detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <n>` command, only when exactly one linked worktree holds the PR head. Otherwise it prints a `<worktree>` placeholder and names `git fetch origin` and the worktree path rule (see Self-hosting gates in the gate-review sub-loop contract)
 
 ### `scripts/github/detect-checkpoint-evidence.mjs`

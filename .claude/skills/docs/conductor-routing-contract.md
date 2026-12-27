@@ -192,13 +192,13 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
 | 17 | anything else | `needs_reconcile` (`unknown_state`) |
 
-Rule 17 also catches `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable`: when no earlier row matches (for example with reviewer state `waiting_for_review_request`) they reach `needs_reconcile` with stop reason `unknown_state`.
+The states `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable` are Copilot weak-active: they yield to a reviewer wait and otherwise route to the Copilot loop (rules 15 and 16). At the round cap, the Copilot loop hands the PR to gate coordination (`GATE-EXEC-ROUND-CAP-THREAD-ROUTE`).
 
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
 **Copilot strong-active states** (win over reviewer wait states): `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`
 
-**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`
+**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_clean_fallback`, `round_cap_reached`, `internal_tooling_direct_gate`, `copilot_unavailable`
 
 **Reviewer active states**: `review_requested`, `determine_review_plan`, `reviews_running`, `merge_results`, `draft_review_ready`, `draft_review_posted`, `waiting_for_user_submit`, `review_invalidated`
 
