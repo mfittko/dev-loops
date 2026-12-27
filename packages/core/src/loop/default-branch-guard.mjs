@@ -102,6 +102,7 @@ export function renderGuardHook(hookName, defaultBranches = null, explicitBranch
   // stdout carries only the clean "{ok:true,hits:[]}" payload and is silenced.
   const secretScanBlock = hookName === "pre-commit"
     ? `scan_cli="scripts/security/scan-staged-diff.mjs"
+[ -f "$scan_cli" ] || scan_cli="scripts/security/scan-staged-diff.mts"
 if [ -f "$scan_cli" ]; then
   if ! node "$scan_cli" >/dev/null; then
     echo "secret-scan: candidates or a scanner error above (warning only; the merge gate blocks). Judge each candidate: remove and rotate a real credential, or add a same-line secret-scan:allow <reason> marker for a public value." >&2
