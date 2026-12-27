@@ -32,7 +32,7 @@ import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/c
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mjs";
 import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
-import { buildNamedUiStateArtifactPaths, captureNamedUiState, launchWebkit,toStopReason } from "./ui-review-capture.mjs";
+import { buildNamedUiStateArtifactPaths, captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:

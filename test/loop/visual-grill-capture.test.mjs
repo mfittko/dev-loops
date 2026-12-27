@@ -321,6 +321,7 @@ test("captureDescriptorScreen: two consecutive steps with the same name keep the
   assert.equal(result.ok, true);
   assert.match(result.screenshotPath, /settings/);
   assert.equal(existsSync(result.statePath), true, "the final bundle must survive a same-name predecessor prune");
+  assert.deepEqual(readdirSync(path.join(outputDir, "named-states")), [path.basename(path.dirname(result.statePath))], "the first step's bundle is pruned");
 });
 
 test("captureDescriptorScreen: a same-origin walk is not false-tripped by the runtime guard", async () => {
