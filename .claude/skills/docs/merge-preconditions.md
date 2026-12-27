@@ -347,13 +347,9 @@ worktree). The config sources of a valid fan-out are split per key:
   coverage. The base read ignores head-declared keys.
   Without `--base-ref-name` (direct detector runs and in-process callers that pass no base ref
   name), the policy config is the invoking checkout's config.
-  The size budget takes `gates.size` and `classify` at the tip of the anchored base ref that its
-  diff uses (not the merge base), with or without `--base-ref-name` (ADR 4693). A base `.devloops`
-  or `.pi/dev-loop/defaults` that cannot be read or does not load gives the size outcome `block`:
-  fix the file on the base branch. A caller that passes a branch name then runs
-  `git fetch origin <base>`. `upsert-checkpoint-verdict.mjs` and `detect-checkpoint-evidence.mjs`
-  pass the base commit id that the PR records, so for them the fix applies only after the PR head
-  has integrated the fixed base.
+  The size budget takes `gates.size` and `classify` at the tip (not the merge base) of the anchored base ref that its diff uses, with or without `--base-ref-name` (ADR 4693). A base `.devloops` or
+  `.pi/dev-loop/defaults` that cannot be read or does not load gives the size outcome `block`: fix the file on the base branch. A caller that passes a branch name then runs `git fetch origin <base>`.
+  `upsert-checkpoint-verdict.mjs` and `detect-checkpoint-evidence.mjs` pass the base commit id that the PR records, so for them the fix applies only after the PR head has integrated the fixed base.
 - To rename or remove a base mandatory angle, use two steps. First, the PR keeps the old angle
   enabled in the head pool (it may drop `mandatory: true`) and its gate round covers the old
   angle. A PR that edits `.devloops` can fire the `config_source_touch` floor (light mode
