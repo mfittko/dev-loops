@@ -38,7 +38,6 @@ Parent umbrella: [#28](https://github.com/mfittko/dev-loops/issues/28).
 |---|---|
 | Core routing evaluator | `packages/core/src/loop/conductor-routing.mjs` |
 | Routing statechart (policy source) | `packages/core/src/loop/conductor-routing-statechart.json` |
-| Core unit tests | `packages/core/test/conductor-routing.test.mjs` |
 | Statechart structure and coverage tests | `packages/core/test/conductor-routing-statechart.test.mjs` |
 | Golden regression test and fixture | `packages/core/test/conductor-routing-golden.test.mjs`, `packages/core/test/fixtures/conductor-routing-golden.json` |
 | Contract table freshness test | `packages/core/test/conductor-routing-contract-table.test.mjs` |
