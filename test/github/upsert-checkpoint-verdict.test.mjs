@@ -18,16 +18,18 @@ import {
   composeBlockedBy,
   composeCheckpointVerdict,
   parseUpsertCheckpointVerdictCliArgs,
-  normalizeStructuredFindings,
-  renderAngleVerdictDigest,
   deriveEffectiveNextAction,
-  renderGateReviewCommentBody,
-  renderStructuredFindings,
-  summarizeCheckpointVerdictText,
   summarizeExistingComment,
   main as mainUnderTest,
   upsertCheckpointVerdict as upsertWithCap,
 } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import {
+  normalizeStructuredFindings,
+  renderAngleVerdictDigest,
+  renderGateReviewCommentBody,
+  renderStructuredFindings,
+  summarizeCheckpointVerdictText,
+} from "../../scripts/github/_verdict-body.mts";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";

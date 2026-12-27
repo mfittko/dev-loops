@@ -8,7 +8,6 @@
  * finding/review markers, the in-diff position walk, the ledger read, and the
  * round number — so the two can never drift apart on a shape they both parse.
  */
-import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -36,7 +35,10 @@ import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
-import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { PROBLEM_CAP, RECOMMENDATION_CAP, buildFindingMarker, cutAtSentence, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, stripHumanLead } from "./_gate-finding-text.mjs";
+import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
+// Moved to the two pure modules; re-exported for the importers of this surface.
+export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
@@ -80,26 +82,6 @@ const VALID_GATES = new Set(GATE_NAMES);
 // Markers
 // ---------------------------------------------------------------------------
 
-// Slugs a marker field to a single safe token: a stray space would split the
-// marker into unparseable garbage, and an over-long value would push it past
-// list-review-threads.mjs's 200-char listing excerpt, silently hiding the
-// thread from disposition and the unresolved-thread gate check.
-const MARKER_FIELD_MAX_CHARS = 40;
-
-function slugForMarker(value) {
-  const slug = String(value).trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  const bounded = slug.length > MARKER_FIELD_MAX_CHARS ? slug.slice(0, MARKER_FIELD_MAX_CHARS) : slug;
-  return bounded.length > 0 ? bounded : "unknown";
-}
-
-// A thread or body-filed finding is deferred (and may be filed on the deferral
-// comment target) only when the judge disposed its cluster `defer`. Severity
-// and round never decide: the medium fix window is a judge input. An
-// unjudged finding, or any other judge disposition, is never deferred here.
-export function isDeferredAtRound(judgeDisposition) {
-  return judgeDisposition === "defer";
-}
-
 // Filing follows the same single rule as deferral: the judge's `defer` carries
 // its own follow-up draft, so a deferred finding is always fileable.
 export const isFileableDeferral = isDeferredAtRound;
@@ -127,47 +109,6 @@ export function isBelowInlineFloor(severity, floor) {
   return si > fi;
 }
 
-// Per-finding suppression + disposition marker. Deliberately carries no `gate`
-// field: the fingerprint dedupe is intentionally cross-gate (a draft-gate
-// deferral suppresses re-raising the same finding at pre-approval too).
-// `disposition` is optional: pass "deferred" only when the finding is disposed
-// as deferred at render time (a body-filed finding, which never gets its own
-// resolvable thread, must be stamped up front). FINDING_MARKER_RE (below)
-// only accepts the literal `deferred` here, so throw at the one place the
-// marker is built rather than let a producer and reader disagree.
-const VALID_MARKER_DISPOSITIONS = new Set(["deferred"]);
-
-// `issue` is the number of the deferral target a `disposition=deferred`
-// finding points at (GATE-EXEC-DEFERRAL-RECORD): the linked spec issue, which
-// gets the batched deferral comment, or the PR, which gets no comment and whose
-// stamped-thread marker plus resolving reply are the record. The marker itself carries
-// the re-attachment pointer.
-//
-// `operatorVisible` is the explicit operator-visibility signal a `low`
-// finding's own producer attaches — rendered as the marker's `ov=1` field
-// only when `operatorVisible === true`; omitted (the default) is NOT
-// operator visible. This is the ONE place the signal is defined: a producer
-// sets `operatorVisible: true` on the finding object fed through the ledger
-// (write-gate-findings-log.mjs's `--findings`/`--findings-file`); nothing
-// infers visibility from a finding's own text. It is a marker annotation only:
-// it never sets a disposition, and a deferral is filed only when the judge
-// disposed `defer`.
-export function buildFindingMarker({ fp, severity, angle, round, operatorVisible, disposition, issue }) {
-  if (operatorVisible !== undefined && typeof operatorVisible !== "boolean") {
-    throw new Error(`buildFindingMarker: operatorVisible must be a boolean (or omitted), got ${JSON.stringify(operatorVisible)}`);
-  }
-  if (disposition !== undefined && !VALID_MARKER_DISPOSITIONS.has(disposition)) {
-    throw new Error(`buildFindingMarker: disposition must be "deferred" (or omitted), got ${JSON.stringify(disposition)}`);
-  }
-  if (issue !== undefined && (!Number.isInteger(issue) || issue <= 0)) {
-    throw new Error(`buildFindingMarker: issue must be a positive integer (or omitted), got ${JSON.stringify(issue)}`);
-  }
-  const operatorVisibleField = operatorVisible === true ? " ov=1" : "";
-  const dispositionField = disposition ? ` disposition=${slugForMarker(disposition)}` : "";
-  const issueField = issue !== undefined ? ` issue=${issue}` : "";
-  return `<!-- dev-loops:finding ${fp} severity=${slugForMarker(severity)} angle=${slugForMarker(angle)} round=${round}${operatorVisibleField}${dispositionField}${issueField} -->`;
-}
-
 // Anchored to the START of a line (multiline `m`): a marker quoted mid-line
 // inside a finding's own free text (e.g. a recommendation that pastes a prior
 // marker as an example) must never be honored as a real marker. Every marker
@@ -190,32 +131,9 @@ export function parseFindingMarker(text) {
   };
 }
 
-// Round is embedded here (an addition beyond the finding marker's own round=,
-// which cannot be reliably attributed back to one gate without a second
-// network round-trip) so the round cross-check can be computed from review
-// bodies alone, correctly scoped to THIS gate.
-export function buildReviewHeaderMarker({ gate, headSha, round }) {
-  return `<!-- dev-loops:gate-findings-review ${gate} ${headSha} round=${round} -->`;
-}
-
-// Line-start anchored (see FINDING_MARKER_RE): the header this module renders
+// Line-start anchored (see FINDING_MARKER_RE): the review header (buildReviewHeaderMarker, _verdict-body.mts)
 // is always on its own line, never quoted mid-line.
 const REVIEW_HEADER_RE = /^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-
-// ---------------------------------------------------------------------------
-// Fingerprint
-// ---------------------------------------------------------------------------
-
-// 16-hex sha256 over path + normalized summary. Line is deliberately excluded
-// (it drifts across heads); angle/severity are excluded (a cross-gate or
-// cross-severity re-raise of the same underlying finding must still dedupe).
-// files[0] is trimmed here too (readGateFindingsLedger also normalizes it)
-// for any other caller of this function.
-export function fingerprintFinding(finding) {
-  const filePath = Array.isArray(finding.files) && finding.files.length > 0 ? String(finding.files[0]).trim() : "";
-  const normalizedSummary = normalizeFindingSummary(finding.summary);
-  return createHash("sha256").update(`${filePath}|${normalizedSummary}`).digest("hex").slice(0, 16);
-}
 
 export function collectFingerprints(text, set) {
   if (typeof text !== "string") return;
@@ -528,25 +446,6 @@ export async function commentDeferredFindings(
 // sanitizeInline. normalizeSeverity alone does not neutralize hostile
 // characters, so it is applied in addition to, never instead of,
 // sanitizeInline.
-// The defer target and judge reason that follow a rendered disposition: ` (follow-up N) - <reason>` (no `#`: the issue-id guard refuses a bare id in a posted body).
-// The reason loses every `judge:` token, so the last ` judge: <word>` on a line stays the genuine disposition
-// (the inline-header parser reads the greedy last match; the legacy suffix parser never matches a detail-bearing line).
-export function renderJudgeDetail({ judgeReason, followUpIssueNumber }) {
-  const target = Number.isInteger(followUpIssueNumber) && followUpIssueNumber > 0 ? ` (follow-up ${followUpIssueNumber})` : "";
-  const reason = typeof judgeReason === "string" && judgeReason.trim().length > 0
-    ? ` - ${escapeProse(neutralizeBareIssuePrIds(judgeReason)).replace(/judge:/gi, "judge -")}`
-    : "";
-  return `${target}${reason}`;
-}
-
-export function renderFindingLine({ severity, angle, summary, judgeDisposition, judgeReason, followUpIssueNumber, remedyKind }) {
-  const safeSeverity = sanitizeInline(normalizeSeverity(severity));
-  const judgeSuffix = typeof judgeDisposition === "string" && judgeDisposition.trim().length > 0
-    ? ` — judge: ${sanitizeInline(judgeDisposition)}${renderJudgeDetail({ judgeReason, followUpIssueNumber })}${renderEvidenceOnlyLabel({ judgeDisposition, remedyKind })}`
-    : "";
-  return `**${safeSeverity}** (\`${sanitizeCodeSpan(angle)}\`): ${escapeProse(summary).replace(/judge:/gi, "judge -")}${judgeSuffix}`;
-}
-
 function hasRecommendation(finding) {
   return typeof finding.recommendation === "string" && finding.recommendation.trim().length > 0;
 }
@@ -624,27 +523,6 @@ function fenceCode(text) {
   const fence = "`".repeat(Math.max(3, longestRun + 1));
   return [`  ${fence}`, ...text.trim().split(LINE_BREAK_RE).map((line) => `  ${encodeCommentDelimiters(line)}`), `  ${fence}`];
 }
-
-// The severity dot: the label of a human-mode text and the collapsed block both use it. An unknown severity has none.
-export const SEVERITY_EMOJI = Object.freeze({
-  high: "🔴",
-  medium: "🟠",
-  low: "🟡",
-  nit: "⚪",
-  question: "🔵",
-});
-
-const HUMAN_LEADS = { high: "High (blocking):", medium: "Medium:", low: "Low:", nit: "Nit:", question: "Question:" };
-
-// The label a human-mode text opens with: the severity dot and the bold severity word, or null for a severity with no lead.
-export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `${SEVERITY_EMOJI[severity]} **${HUMAN_LEADS[severity]}**` : null);
-export const stripHumanLead = (summary) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
-
-// Prose of one human-mode sentence: the text cut at its cap (a cut remainder stays in the ledger), ended with a full stop and prose-escaped.
-export const humanSentence = (text, cap) => {
-  const cut = cutAtSentence(String(text).replace(/\s+/g, " "), cap).text;
-  return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
-};
 
 // A fix sentence, or null when the cap leaves only the ellipsis (an oversized fenced block collapses to one code span with no cut point).
 const humanFixSentence = (text) => {
@@ -804,26 +682,7 @@ export function renderInlineCommentBody(finding, { round, humanLead = false, jud
 // disposition=deferred only when the judge disposed its cluster `defer`;
 // severity and round never stamp it.
 //
-// buildNonLocatableFindingMarker is factored out on its own (GATE-COMMENT-SINGLE-SURFACE):
-// upsert-checkpoint-verdict.mjs's grouped findings table is now the sole
-// VISIBLE carrier of a body-filed finding's text, but this invisible
-// marker's fingerprint+disposition=deferred stamp is still load-bearing for
-// GATE-EXEC-FINDING-THREADS (collectSuppressedFingerprints, and
-// isFileableDeferral/isDeferredAtRound's follow-up-issue tracking, all read
-// it back off the posted review body) — removing the now-redundant
-// human-readable duplicate must never also drop this marker.
-export function buildNonLocatableFindingMarker(finding, { round, issue }) {
-  const fp = fingerprintFinding(finding);
-  const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-  // A nit or high member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
-  const stamp = isDeferredAtRound(finding.judgeDisposition) ? "deferred" : undefined;
-  const disposition = severity === "nit" || severity === "high" ? undefined : stamp;
-  // Carry the operator-visibility signal onto the marker (ov=1 only when
-  // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
-  // can decide fileability without re-reading the ephemeral ledger. Backward
-  // compatible: omitted when false/absent, exactly like renderInlineCommentBody.
-  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue });
-}
+// The marker of such a finding (GATE-COMMENT-SINGLE-SURFACE) is buildNonLocatableFindingMarker in _verdict-body.mts.
 
 // Verdict-body visibility (GATE-COMMENT-INLINE-SEVERITY-FLOOR): a finding the
 // judge disposed `act`, a `question`, an unrecognized severity, one at a blocking severity, a deferred `medium`, or
@@ -840,49 +699,6 @@ export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (finding.judgeDisposition === "defer" && severity === "medium") return true;
   if (finding.judgeDisposition === "reject" && SAFETY_FLOOR_ANGLES.includes(baseAngleName(String(finding.angle ?? "")).toLowerCase())) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);
-}
-
-const FOLD_GROUPS = ["Deferred", "Rejected", "Not judged"];
-function foldGroupOf(finding) {
-  if (finding.judgeDisposition === "defer") return "Deferred";
-  if (finding.judgeDisposition === "reject") return "Rejected";
-  return "Not judged";
-}
-
-// The verdict body's ONE collapsed Details block: the folded findings grouped
-// by judge disposition, then the clean-angle roster line. Each folded entry
-// pairs an invisible marker (buildNonLocatableFindingMarker, the same shape a
-// body-filed finding renders) with a `file:line + summary` bullet, so
-// GATE-EXEC-FINDING-THREADS' cross-round fingerprint suppression
-// (collectSuppressedFingerprints, which reads own review bodies) still
-// renders a folded finding exactly once across rounds. Markers stay at
-// column 0 (FINDING_MARKER_RE/collectFingerprints are line-start anchored).
-// Returns "" when there is nothing to fold and no roster.
-export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine = null, round, pr }) {
-  const lines = [];
-  for (const group of FOLD_GROUPS) {
-    const members = foldedFindings.filter((f) => foldGroupOf(f) === group);
-    if (members.length === 0) continue;
-    lines.push(`**${group} (${members.length})**`);
-    for (const finding of members) {
-      const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-      // A deferred entry links its deferral target: the recorded followUpIssueNumber, else the PR.
-      const target = Number.isInteger(finding.followUpIssueNumber) && finding.followUpIssueNumber > 0 ? finding.followUpIssueNumber : pr;
-      const issue = group === "Deferred" && severity !== "nit" && Number.isInteger(target) && target > 0 ? target : undefined;
-      lines.push(buildNonLocatableFindingMarker(finding, { round, issue }));
-      // Location prefix: files[0] gets the :line ref, absent files renders no prefix.
-      const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
-      const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";
-      const locationPrefix = hasFile ? `\`${sanitizeCodeSpan(finding.files[0])}${lineRef}\` ` : "";
-      lines.push(`- ${locationPrefix}${renderFindingLine({ ...finding, severity })}`);
-    }
-    lines.push("");
-  }
-  if (cleanRosterLine) lines.push(cleanRosterLine);
-  if (lines.length === 0) return "";
-  lines.unshift("<details>", "<summary>Details</summary>", "");
-  lines.push("</details>");
-  return sanitizeCopilotSummonTokens(lines.join("\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -934,8 +750,6 @@ export function isLocatableFinding(finding, commentableSet) {
 // ---------------------------------------------------------------------------
 
 export const PRIOR_ITEM_STATUSES = Object.freeze(["addressed", "not_addressed", "not_checked"]);
-// The words a posted review shows for an earlier item (ADR 4162); the ledger and the JSON output keep the raw status.
-export const PRIOR_ITEM_STATUS_LABELS = Object.freeze({ addressed: "addressed", not_addressed: "still open", not_checked: "not checked" });
 
 /**
  * The `priorItems` of a ledger (the earlier items of a `review` round and their status). Tolerant by design: no content refuses a round,
@@ -1527,22 +1341,6 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
 // GATE_REVIEW_COMMENT_HEADER_RE (core) is scoped to draft_gate/
 // pre_approval_gate only, so `review`'s own header is matched locally here.
 const REVIEW_GATE_PENDING_HEADER_RE = /^###[ \t]+Gate review:[ \t]*`review`[ \t]*(?:\r?\n|$)/;
-
-// The human-style wrapper of ADR 0335: the opener, then the mechanical review body in a collapsed block.
-export const REVIEW_DETAILS_OPEN = "<details>\n<summary>dev-loops review details</summary>\n\n";
-export const REVIEW_DETAILS_CLOSE = "\n\n</details>";
-// The mechanical body inside the wrapper; a body without the wrapper is returned as it is. The opener cannot hold `<details>` (ADR 3905), so the first wrapper and the last close are the wrapper's own.
-export function unwrapReviewDetails(body) {
-  // Only a body that ends with the close marker is wrapped, so a manual draft that quotes a wrapped review and adds text after it stays foreign (GATE-REVIEW-SUBMIT-MODES).
-  const trimmed = body.trimEnd();
-  if (!trimmed.endsWith(REVIEW_DETAILS_CLOSE)) return body;
-  const start = body.indexOf(REVIEW_DETAILS_OPEN);
-  const end = trimmed.length - REVIEW_DETAILS_CLOSE.length;
-  return start >= 0 && end >= start + REVIEW_DETAILS_OPEN.length ? body.slice(start + REVIEW_DETAILS_OPEN.length, end) : body;
-}
-
-// The hidden line that opens the human part of a human-mode review body. The opener refusal rejects `<!`, so it marks where the opener ends.
-export const HUMAN_REVIEW_BOUNDARY = "<!-- dev-loops:human-review -->";
 
 const GATE_TERMS_RE = /\b(?:judge|act|defer|reject|cluster|round|floor|unjudged|ledger|gate)\b/iu;
 const RULE_ID_TOKEN_RE = /[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+/g;

@@ -23,6 +23,18 @@ function ghWireDist() {
 }
 afterAll(() => ghWire && fs.rmSync(ghWire.root, { recursive: true, force: true }));
 
+// Built once: dev-loops and core as the publish workflow packs them, with each `.mts` source as `.mjs`.
+let built;
+function builtPackages() {
+  if (!built) {
+    built = fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
+    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), built], { encoding: "utf8", timeout: 300_000 });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  return built;
+}
+afterAll(() => built && fs.rmSync(built, { recursive: true, force: true }));
+
 async function installedFixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hook-installed-")));
   const plugin = path.join(root, "plugin"), consumer = path.join(root, "consumer");
@@ -30,9 +42,10 @@ async function installedFixture() {
   fs.mkdirSync(consumer); fs.mkdirSync(bin);
   fs.cpSync(path.join(source, ".claude/hooks"), path.join(plugin, "hooks"), { recursive: true });
   fs.cpSync(path.join(source, ".claude/bin"), path.join(plugin, "bin"), { recursive: true });
-  for (const rel of ["cli", "scripts", "lib", "package.json", "packages/core/src", "packages/core/package.json"]) {
-    fs.mkdirSync(path.dirname(path.join(pkg, rel)), { recursive: true });
-    fs.cpSync(path.join(source, rel), path.join(pkg, rel), { recursive: true });
+  for (const [from, rel] of [["dev-loops", "cli"], ["dev-loops", "scripts"], ["dev-loops", "lib"], ["dev-loops", "package.json"], ["core", "src"], ["core", "package.json"]]) {
+    const to = path.join(pkg, from === "core" ? "packages/core" : "", rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.cpSync(path.join(builtPackages(), from, rel), to, { recursive: true });
   }
   fs.mkdirSync(path.join(pkg, "node_modules/@dev-loops"), { recursive: true });
   fs.symlinkSync(path.join(pkg, "packages/core"), path.join(pkg, "node_modules/@dev-loops/core"));
