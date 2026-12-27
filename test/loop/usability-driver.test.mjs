@@ -205,6 +205,26 @@ test("capture shoots the second tab that the caller passes, and the first tab wh
   assert.equal(readFileSync(first.ariaPath, "utf8"), "- main\n");
 });
 
+test("an aria snapshot that hits the 5000 ms limit writes the fallback text and the capture completes", async () => {
+  const { launch } = fakeBrowser();
+  const tester = await open({ worktreePath: tempDir() }, { launch });
+  const passed = [];
+  // Rejects only when a timeout is passed, so a missing timeout fails this test.
+  tester.page.locator = () => ({
+    ariaSnapshot: (options) => {
+      passed.push(options);
+      return new Promise((_, reject) => {
+        if (options?.timeout) reject(new Error(`Timeout ${options.timeout}ms exceeded.`));
+      });
+    },
+  });
+  const shot = await tester.capture("no body");
+  await tester.close();
+  // The first call belongs to the state capture, the last one writes aria.txt.
+  assert.deepEqual(passed.at(-1), { timeout: 5000 });
+  assert.equal(readFileSync(shot.ariaPath, "utf8"), "aria snapshot unavailable: Timeout 5000ms exceeded.\n");
+});
+
 test("launchWebkit with a userDataDir launches a persistent headless context", async () => {
   const calls = [];
   const context = {};
