@@ -48,7 +48,6 @@ function comparePrereleaseIdentifiers(a, b) {
 }
 
 // -1/0/1 per SemVer 2.0.0 precedence rules (build metadata ignored).
-// Exported for direct unit testing (prerelease ordering, malformed input).
 export function compareSemver(a, b) {
   const va = splitVersion(a);
   const vb = splitVersion(b);

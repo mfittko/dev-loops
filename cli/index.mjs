@@ -566,7 +566,7 @@ export async function runCli({
       // shared executor); every other top-level action (help/status/doctor) is
       // core-independent and must keep working in a deps-less checkout.
       // `inspect` is in the same class: its lifecycle manager reaches
-      // `@dev-loops/core` transitively (viewer CLI parsing -> repo-slug/gh).
+      // `@dev-loops/core` transitively (viewer listener leaf -> repo-slug).
       if ((fromTop.action === "gates" || fromTop.action === "inspect") && !isCoreResolvable()) {
         return writeCoreUnresolvableError(stderr);
       }
