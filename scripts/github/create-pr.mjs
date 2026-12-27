@@ -98,7 +98,7 @@ Behavior:
   - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
 Examples:
   node scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
-  node <resolved-skill-scripts>/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
+  node <dev-loops-package-root>/scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
 Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
   - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.

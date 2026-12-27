@@ -261,7 +261,7 @@ async function knownFindingsParagraph() {
 test("Phase 2 routes known-findings reads to the full-body helper and disposition owner", async () => {
   const step = await knownFindingsParagraph();
   const owner = "gate-fixer-contract.md#finding-threads-and-disposition";
-  const command = "node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
+  const command = "node <dev-loops-package-root>/scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
   const assertRead = (text) => {
     assert.ok([...text.matchAll(/`([^`]+)`/g)].some((match) => match[1] === command));
     assert.ok(extractRelativeMarkdownLinks(text).some(({ rawTarget }) => rawTarget === owner));

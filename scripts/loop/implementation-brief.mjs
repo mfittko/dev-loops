@@ -19,7 +19,7 @@ const INVENTORY_CHAR_LIMIT = 2000;
 const IMPORTERS_LIMIT = 50;
 
 
-const SOURCE_FILE_RE = /\.(?:mjs|cjs|js|ts)$/u;
+const SOURCE_FILE_RE = /\.(?:mjs|mts|cjs|js|ts)$/u;
 const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
 const EXPORT_DECL_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|var|class|interface|type|enum|abstract\s+class)\s+([A-Za-z_$][\w$]*)/gmu;
 const EXPORT_LIST_RE = /^export\s*(?:type\s*)?\{([^}]*)\}/gmu;
@@ -339,7 +339,8 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
     // A string-path reader names the module by its repo-relative path (registry, workflow step).
-    for (const [target, hit] of found) if (file !== target && namesRepoPath(source, target, WORKFLOW_FILE_RE.test(file)) && !hit.includes(file)) hit.push(file);
+    // A `.mts` file keeps its `.mjs` command name in registries and workflows.
+    for (const [target, hit] of found) if (file !== target && [target, target.replace(/\.mts$/, ".mjs")].some((name) => namesRepoPath(source, name, WORKFLOW_FILE_RE.test(file))) && !hit.includes(file)) hit.push(file);
     if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
       const resolvedSpecifier = path.posix.join(path.posix.dirname(file), specifier);

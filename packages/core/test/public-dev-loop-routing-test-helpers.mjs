@@ -28,7 +28,6 @@ import {
   INTERNAL_DEV_LOOP_STRATEGY,
   PUBLIC_DEV_LOOP_GATE_CONTRACT,
   PUBLIC_DEV_LOOP_ENTRYPOINT,
-  evaluatePublicDevLoopRouting,
   resolveAuthoritativeStartupResumeBundle,
 } from "../src/loop/public-dev-loop-routing.mjs";
 import {
@@ -57,8 +56,28 @@ function buildVisibleAsyncRun(runId = "run-123") {
   };
 }
 
+// The startup command's bundle for a routing case, with the authoritative facts its state implies.
+function resolveBundle(input) {
+  const state = input.currentState;
+  const kind = state?.target?.kind;
+  const linkedPr = state?.target?.linkedPr;
+  const localIntent = input.intent?.startsWith("start_issue_locally");
+  return resolveAuthoritativeStartupResumeBundle({
+    artifactState: kind === "pr" || linkedPr ? (state.status === "done" ? "merged" : "open") : "not_applicable",
+    issueLinkageResolution: kind === "issue" || (!state && !localIntent)
+      ? (linkedPr ? "resolved_linked_pr" : "resolved_no_open_pr")
+      : undefined,
+    issueReadiness: "ready",
+    issueAssignmentState: "unassigned",
+    loopState: "active",
+    asyncRun: buildVisibleAsyncRun(),
+    ...input,
+  });
+}
+
 export {
   assert,
+  resolveBundle,
   buildCleanPreApprovalGateEvidence,
   buildVisibleAsyncRun,
   DEV_LOOP_ACTOR,
@@ -79,7 +98,6 @@ export {
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
   DEV_LOOP_WAIT_SEMANTICS,
-  evaluatePublicDevLoopRouting,
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   INTERNAL_DEV_LOOP_STRATEGY,
   PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,

@@ -491,7 +491,7 @@ Review roles stay on the high tier.
 
 | Operation | Verdict |
 |---|---|
-| `node scripts/github/create-issue.mjs ...` | Allowed: orchestrator-owned issue creation. It mutates GitHub, not files tracked by the repository. |
+| `node <dev-loops-package-root>/scripts/github/create-issue.mjs ...` | Allowed: orchestrator-owned issue creation. It mutates GitHub, not files tracked by the repository. |
 | Write to `/tmp/issue-body.md` | Allowed — outside the repo |
 | Write to `packages/core/src/foo.mjs` | **BREACH** — must delegate to `dev-loop` |
 | `git status` | Allowed — read-only |

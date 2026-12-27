@@ -85,7 +85,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 // after ~30s total instead of hanging indefinitely.
 const VERIFICATION_RETRY_DELAYS_MS = [5000, 10000, 15000];
 
-const USAGE = `Usage: node scripts/github/withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
+const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
 
 Withdraw a STRANDED Copilot review request so the loop can re-evaluate on the
 evidence it already has. For the case where Copilot was asked to re-review a

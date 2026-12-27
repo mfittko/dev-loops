@@ -16,7 +16,7 @@ import { parseEditPrCliArgs } from "../../scripts/github/edit-pr.mjs";
 // The intake PR edit example must run the sanctioned edit-pr.mjs wrapper with the
 // resolved repo and PR identity, and must not fall back to a raw `gh pr edit`.
 function assertIntakePrEditUsesWrapper(intake) {
-  const line = intake.match(/^node <resolved-skill-scripts>\/github\/edit-pr\.mjs (.+)$/m);
+  const line = intake.match(/^node <dev-loops-package-root>\/scripts\/github\/edit-pr\.mjs (.+)$/m);
   assert.ok(line, "intake must edit the PR through the edit-pr.mjs wrapper");
   const args = line[1].replaceAll("<resolved-repo>", "owner/repo").replaceAll("<pr-number>", "42").split(/\s+/);
   const parsed = parseEditPrCliArgs(args);
@@ -124,7 +124,7 @@ test("issue-intake surface requires unattended resume-from-state behavior when a
   assert.match(content, /automatically resume\/restart follow-up when continuation is feasible/i);
   assertRuleOwned("OPS-DRAFT-FIRST-PR", "skills/docs/copilot-loop-operations.md");
   assert.match(content, /OPS-DRAFT-FIRST-PR/);
-  assert.match(content, /node <resolved-skill-scripts>\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
+  assert.match(content, /node <dev-loops-package-root>\/scripts\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assert.doesNotMatch(content, /gh pr create --draft --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assert.match(content, /pre-existing PR.*not.*stop-by-default condition/is);
   assert.match(content, /continue unattended until the human approval checkpoint/i);
@@ -218,7 +218,7 @@ test("issue-intake surface keeps issue refinement separate from the phase-scoped
 test("issue-intake normalization docs require issue state checks and avoid the stale top-level-workflow roadmap question", async () => {
   const skillContent = await readIssueIntakeSurface();
 
-  assert.match(skillContent, /node scripts\/github\/view-issue\.mjs --repo <(?:owner\/name|resolved-repo)> --issue <number> --json number,title,body,state,labels,assignees,milestone/);
+  assert.match(skillContent, /node <dev-loops-package-root>\/scripts\/github\/view-issue\.mjs --repo <(?:owner\/name|resolved-repo)> --issue <number> --json number,title,body,state,labels,assignees,milestone/);
   assert.match(skillContent, /If a matching issue exists:[\s\S]*if the matching issue is closed, stop for a user decision[\s\S]*if a PR already exists, classify bootstrap-wait versus follow-up/i);
 });
 
@@ -226,7 +226,7 @@ test("issue-intake docs cover issue URLs, state-all issue search, and abstract i
   const skillContent = await readIssueIntakeSurface();
 
   assert.match(skillContent, /if the input is a full GitHub issue URL, parse `<owner\/name>` and `<number>`/i);
-  assert.match(skillContent, /node scripts\/github\/view-issue\.mjs --repo <owner\/name> --issue <number> --json number,title,body,state,labels,assignees,milestone/);
+  assert.match(skillContent, /node <dev-loops-package-root>\/scripts\/github\/view-issue\.mjs --repo <owner\/name> --issue <number> --json number,title,body,state,labels,assignees,milestone/);
   assert.match(skillContent, /gh-read\.mjs search-issues --repo <resolved-repo>/);
   assert.match(skillContent, /if a governing plan doc or roadmap section actually applies, follow the plan-doc normalization path above/i);
   assert.match(skillContent, /otherwise search existing issues directly/i);
@@ -239,15 +239,15 @@ test("issue-intake flow carries the resolved repo slug through later GitHub issu
   assert.match(skillContent, /Carry that resolved repo slug through every later GitHub issue\/PR command/i);
   assert.match(skillContent, /issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me/);
   assert.match(skillContent, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <resolved-repo> --issue <number> --body-file <updated-body-file>/);
-  assert.match(skillContent, /node <resolved-skill-scripts>\/github\/manage-sub-issues\.mjs add/);
+  assert.match(skillContent, /node <dev-loops-package-root>\/scripts\/github\/manage-sub-issues\.mjs add/);
   const claudeIntake = await readRepo(".claude/skills/docs/issue-intake-procedure.md");
   assert.match(claudeIntake, /dev-loops-run scripts\/github\/manage-sub-issues\.mjs add/);
-  assert.doesNotMatch(claudeIntake, /node <resolved-skill-scripts>\/github\/manage-sub-issues\.mjs/);
+  assert.doesNotMatch(claudeIntake, /node <dev-loops-package-root>\/scripts\/github\/manage-sub-issues\.mjs/);
   assert.match(skillContent, /loop startup --issue <number> --claim/);
   assert.match(skillContent, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <resolved-repo> --issue <number> --add-assignee copilot-swe-agent/);
   const intake = await readRepo("skills/docs/issue-intake-procedure.md");
   assertIntakePrEditUsesWrapper(intake);
-  const ready = intake.match(/^node <resolved-skill-scripts>\/github\/ready-for-review\.mjs (.+)$/m);
+  const ready = intake.match(/^node <dev-loops-package-root>\/scripts\/github\/ready-for-review\.mjs (.+)$/m);
   assert.ok(ready, "intake must use the guarded ready wrapper");
   const args = ready[1].replaceAll("<resolved-repo>", "owner/repo").replaceAll("<pr-number>", "42").split(/\s+/);
   const parsed = parseReadyForReviewCliArgs(args);
@@ -337,7 +337,7 @@ test("issue-intake overlay delegates linked-PR detection mechanics to determinis
   assert.match(skillContent, /deterministic linked-PR helper/i);
   assertRuleOwned("INTAKE-LINKED-PR-HELPER-DELEGATION", "skills/docs/issue-intake-procedure.md");
   assert.match(skillContent, /INTAKE-LINKED-PR-HELPER-DELEGATION/);
-  assert.match(skillContent, /<resolved-skill-scripts>\/github\/detect-linked-issue-pr\.mjs/i);
+  assert.match(skillContent, /<dev-loops-package-root>\/scripts\/github\/detect-linked-issue-pr\.mjs/i);
   assert.match(skillContent, /treat an open linked PR(?: reported by the helper)? as the active implementation for this issue/i);
 });
 
@@ -430,7 +430,7 @@ test("mutation-pass and plan-doc closed-stop checks reject a dropped input, outp
 
 test("intake PR edit check rejects a raw gh pr edit or a wrapper call without repo identity", async () => {
   const intake = await readRepo("skills/docs/issue-intake-procedure.md");
-  const wrapper = "node <resolved-skill-scripts>/github/edit-pr.mjs --repo <resolved-repo> --pr <pr-number>";
+  const wrapper = "node <dev-loops-package-root>/scripts/github/edit-pr.mjs --repo <resolved-repo> --pr <pr-number>";
   assertIntakePrEditUsesWrapper(intake.replace(`${wrapper} --title "..."`, `${wrapper} --title Refined`));
   assert.throws(() => assertIntakePrEditUsesWrapper(intake.replace(wrapper, "gh pr edit <pr-number> --repo <resolved-repo>")),
     /must edit the PR through the edit-pr\.mjs wrapper/);
@@ -440,6 +440,6 @@ test("intake PR edit check rejects a raw gh pr edit or a wrapper call without re
     /must not prescribe a raw gh pr edit/);
   assert.throws(() => assertIntakePrEditUsesWrapper(`${intake}\nThen run \`gh pr edit <pr-number> --title x\` to rename it.\n`),
     /must not prescribe a raw gh pr edit/);
-  assert.throws(() => assertIntakePrEditUsesWrapper(intake.replace(`${wrapper} --title`, "node <resolved-skill-scripts>/github/edit-pr.mjs --pr <pr-number> --title")),
+  assert.throws(() => assertIntakePrEditUsesWrapper(intake.replace(`${wrapper} --title`, "node <dev-loops-package-root>/scripts/github/edit-pr.mjs --pr <pr-number> --title")),
     /requires both --repo <owner\/name> and --pr <number>/);
 });

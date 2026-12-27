@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
@@ -79,7 +79,7 @@ function runbookCommands(text = runbook.split("\n## Dispatch")[0]) {
 
 const commandOf = (name, predicate = () => true) => runbookCommands().find((c) => c.name === name && c.span.startsWith(LAUNCHER) && predicate(c.span));
 const usageOf = (script) => {
-  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [resolveScriptPath(script, ROOT), "--help"], { encoding: "utf8" });
   return { status: result.status, text: `${result.stdout}${result.stderr}` };
 };
 // Whether a shell line leaves an expansion outside double quotes, where a spaced path or a JSON array would split.
@@ -101,7 +101,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "run-second-model-review", "wait-for-units", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
-  for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
+  for (const { name, script } of runbookCommands()) assert.ok(existsSync(resolveScriptPath(script, ROOT)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
     assert.ok(docsText.includes(contractText), `the contract no longer holds: ${contractText}`);
     assert.ok(runbook.includes(runbookText), `the runbook no longer projects: ${runbookText}`);

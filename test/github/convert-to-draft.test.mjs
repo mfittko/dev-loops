@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { makeGhMock, runIdFreeEnv, runNode as runNodeHelper, writeGhStub } from "../_helpers.mjs";
+import { makeGhMock, runIdFreeEnv, runNode as runNodeHelper, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 import { convertToDraft, parseConvertToDraftCliArgs } from "../../scripts/github/convert-to-draft.mjs";
 
@@ -60,7 +60,7 @@ test("converts a ready PR to draft", async () => {
     },
   ]);
 
-  const result = await convertToDraft({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild });
+  const result = await withTempDir((root) => convertToDraft({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild, coordinationSnapshotRoot: root }));
 
   assert.deepEqual(result, { ok: true, action: "converted", alreadyDraft: false, repo: "owner/repo", pr: 17, isDraft: true });
   const ghCalls = calls.filter((c) => c.command === "gh");

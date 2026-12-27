@@ -109,20 +109,20 @@ Preflight verdicts:
 ### From a GitHub issue number or URL
 
 - if the input is a full GitHub issue URL, parse `<owner/name>` and `<number>`
-- fetch with `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,state,labels,assignees,milestone`
+- fetch with `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,state,labels,assignees,milestone`
 - If the issue is closed, stop for a user decision before proceeding
 - detect an existing linked PR with the deterministic linked-PR helper:
-  `node <resolved-skill-scripts>/github/detect-linked-issue-pr.mjs --repo <resolved-repo> --issue <number>`
+  `node <dev-loops-package-root>/scripts/github/detect-linked-issue-pr.mjs --repo <resolved-repo> --issue <number>`
 - treat the helper output as authoritative for linked-PR detection/selection
 - <!-- rule: INTAKE-LINKED-PR-HELPER-DELEGATION --> `INTAKE-LINKED-PR-HELPER-DELEGATION`: Agents MUST NOT re-implement linked-event query behavior, pagination, repo filtering, or tie-break logic, and MUST NOT rely only on PR title/body containing a literal issue number.
 - treat an open linked PR as the active implementation for this issue
 - once an open linked PR exists, attach follow-up work to it per `FACADE-LINKED-PR-SINGLE-ARTIFACT` (owned in [Public Dev Loop Contract](public-dev-loop-contract.md)) for the `issue_intake` strategy
 - follow-up-capture rule: a follow-up discovered while working a PR or loop goes as a comment on the originating issue, in the PR body, or as a comment on an existing issue or epic. A standalone issue is filed only under `MAIN-AGENT-FILING-BLOCKER-ONLY` in [Main Agent Contract](./main-agent-contract.md#filing-from-runner-findings). See [Sub-Issue Tree Contract](./sub-issue-tree-contract.md).
 - if a PR already exists, classify bootstrap-wait versus follow-up:
-  `node <resolved-skill-scripts>/loop/detect-initial-copilot-pr-state.mjs --repo <resolved-repo> --issue <number>`
+  `node <dev-loops-package-root>/scripts/loop/detect-initial-copilot-pr-state.mjs --repo <resolved-repo> --issue <number>`
 - `waiting_for_initial_copilot_implementation`: keep waiting; in durable-auto mode use:
   ```sh
-  node <resolved-skill-scripts>/loop/watch-initial-copilot-pr.mjs --repo <resolved-repo> --issue <number>
+  node <dev-loops-package-root>/scripts/loop/watch-initial-copilot-pr.mjs --repo <resolved-repo> --issue <number>
   ```
   - durable-auto ownership of this seam (the dedicated watcher + its default 1-hour watch budget) is owned by [FACADE-BOOTSTRAP-WATCH-ROUTE](public-dev-loop-contract.md); this procedure does not restate that rule
   - quiet/no-activity watch observations alone are non-terminal
@@ -144,7 +144,7 @@ Preflight verdicts:
 - if the plan-doc reference explicitly points at another GitHub repository, resolve `<resolved-repo>` first
 - search existing issues with:
   ```sh
-  node scripts/github/gh-read.mjs search-issues --repo <resolved-repo> --query "<title keywords>"
+  node <dev-loops-package-root>/scripts/github/gh-read.mjs search-issues --repo <resolved-repo> --query "<title keywords>"
   ```
 - If a matching issue exists:
   - if the matching issue is closed, stop for a user decision before proceeding
@@ -177,13 +177,13 @@ When an umbrella/epic issue must be decomposed into bounded, independently closa
 Follow the "Default decomposition flow" in [Sub-Issue Tree Contract](./sub-issue-tree-contract.md), which owns the full `manage-sub-issues.mjs` contract and `SUBISSUE-NO-ADHOC-BYPASS`. Create each child with `node <dev-loops-package-root>/cli/index.mjs issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me`, then:
 
 ```sh
-node <resolved-skill-scripts>/github/manage-sub-issues.mjs add \
+node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs add \
   --repo <resolved-repo> --issue <parent-number> --child <child-number>
-node <resolved-skill-scripts>/github/manage-sub-issues.mjs reorder \
+node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs reorder \
   --repo <resolved-repo> --issue <parent-number> --order <n1,n2,...>
-node <resolved-skill-scripts>/github/manage-sub-issues.mjs verify \
+node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs verify \
   --repo <resolved-repo> --issue <parent-number> --expected <n1,n2,...> [--ordered]
-node <resolved-skill-scripts>/github/manage-sub-issues.mjs list \
+node <dev-loops-package-root>/scripts/github/manage-sub-issues.mjs list \
   --repo <resolved-repo> --issue <parent-number>
 ```
 
@@ -196,18 +196,18 @@ Before updating the GitHub issue body, show the diff and get explicit confirmati
 node <dev-loops-package-root>/cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --body-file <updated-body-file>
 node <dev-loops-package-root>/cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --add-assignee copilot-swe-agent
 ```
-(source-repo fallback: `node scripts/github/edit-issue.mjs ...`)
+(source-repo fallback: `node <dev-loops-package-root>/scripts/github/edit-issue.mjs ...`)
 Verify assignment with:
 ```sh
-node scripts/github/view-issue.mjs --repo <resolved-repo> --issue <number> --json assignees
+node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <resolved-repo> --issue <number> --json assignees
 ```
 
 When the linked PR becomes substantive, keep the shared loop scoped to the resolved repo, for example:
 ```sh
-node <resolved-skill-scripts>/loop/copilot-pr-handoff.mjs --repo <resolved-repo> --pr <number>
-node <resolved-skill-scripts>/github/edit-pr.mjs --repo <resolved-repo> --pr <pr-number> --title "..." --body-file <body-file>
-node <resolved-skill-scripts>/github/ready-for-review.mjs --repo <resolved-repo> --pr <pr-number>
-node <resolved-skill-scripts>/github/detect-checkpoint-evidence.mjs --repo <resolved-repo> --pr <pr-number>
+node <dev-loops-package-root>/scripts/loop/copilot-pr-handoff.mjs --repo <resolved-repo> --pr <number>
+node <dev-loops-package-root>/scripts/github/edit-pr.mjs --repo <resolved-repo> --pr <pr-number> --title "..." --body-file <body-file>
+node <dev-loops-package-root>/scripts/github/ready-for-review.mjs --repo <resolved-repo> --pr <pr-number>
+node <dev-loops-package-root>/scripts/github/detect-checkpoint-evidence.mjs --repo <resolved-repo> --pr <pr-number>
 ```
 
 The ready transition uses `RAW-GH-PR-READY-BYPASS`'s mandatory wrapper in
@@ -218,7 +218,7 @@ interactive-confirmation boundary. Gate verdicts remain COMMENT reviews.
 
 The merge is gated by [Merge Preconditions](./merge-preconditions.md) through the sanctioned wrapper `scripts/github/merge-pr.mjs`; a raw `gh pr merge` is forbidden (`RAW-GH-PR-MERGE-BYPASS`). The coordinator reports merge-ready evidence to the orchestrator. With `autonomy.humanMergeOnly: true`, the operator uses the manual path defined in Merge Preconditions. Otherwise the orchestrator runs the sanctioned wrapper with explicit authorization, including recorded standing authorization for an eligible drain (`--standing-authorization`):
 ```sh
-node scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login> [--operator-focus-file <path>]
+node <dev-loops-package-root>/scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login> [--operator-focus-file <path>]
 ```
 
 Pass the operator focus file of the PR's gate rounds, when one exists, to both the `--check` run and the merge. The deferral follow-up then skips each finding the operator rejected (ADR 4242).

@@ -295,7 +295,6 @@ function buildContractTrace({
   waitTimeoutPolicy,
   canonicalState,
   reason,
-  watchRequested = false,
   boundary = null,
 }) {
   const effectiveTimeoutMs = waitTimeoutPolicy?.defaultTimeoutMs ?? null;
@@ -306,7 +305,6 @@ function buildContractTrace({
       routeKind,
       selectedStrategy,
       executionMode,
-      watchRequested,
       contractClassification: resolveStopClassification({ selectedGate, routeKind, canonicalState }),
       contractJustification: reason,
     },
@@ -327,17 +325,6 @@ function buildContractTrace({
   };
 }
 
-function withContractTrace(result, { watchRequested = false, boundary = null } = {}) {
-  return {
-    ...result,
-    contractTrace: buildContractTrace({
-      ...result,
-      watchRequested,
-      boundary,
-    }),
-  };
-}
-
 function buildResult({
   selectedGate,
   routeKind,
@@ -349,11 +336,8 @@ function buildResult({
   waitSemantics = DEV_LOOP_WAIT_SEMANTICS.DEFAULT,
   waitTimeoutPolicy = null,
   issueAssignmentSeam = DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.NOT_APPLICABLE,
-  watchRequested = false,
-  contractTraceBoundary = null,
 }) {
   return {
-    publicEntrypoint: PUBLIC_DEV_LOOP_ENTRYPOINT,
     selectedGate,
     routeKind,
     selectedStrategy,
@@ -364,18 +348,6 @@ function buildResult({
     issueAssignmentSeam,
     nextAction,
     reason,
-    contractTrace: buildContractTrace({
-      selectedGate,
-      routeKind,
-      selectedStrategy,
-      executionMode,
-      waitSemantics,
-      waitTimeoutPolicy,
-      canonicalState,
-      reason,
-      watchRequested,
-      boundary: contractTraceBoundary,
-    }),
   };
 }
 
@@ -383,7 +355,6 @@ function buildReconcile(
   reason,
   canonicalState = null,
   executionMode = DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF,
-  { watchRequested = false, contractTraceBoundary = null } = {},
 ) {
   return buildResult({
     selectedGate: DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE,
@@ -393,44 +364,7 @@ function buildReconcile(
     canonicalState,
     nextAction: "Stop and reconcile the canonical current state before choosing an internal strategy.",
     reason,
-    watchRequested,
-    contractTraceBoundary,
   });
-}
-
-/**
- * Post-routing validation for the `watch` variation parameter.
- * If watch was explicitly requested, the routed result must be wait/watch-capable
- * before watch semantics can be added.
- * Existing stop and needs_reconcile results are preserved; only otherwise-successful
- * non-wait routed results fail closed.
- */
-function applyWatchValidation(result, watchRequested) {
-  const refreshBoundary = watchRequested
-    ? {
-        boundaryKind: "post_watch_or_probe",
-        refreshRequired: true,
-        refreshReason: result.routeKind === DEV_LOOP_ROUTE_KIND.WAIT
-          ? "Wait/watch boundaries are observational only; refresh authoritative state before treating a healthy wait boundary as completion or exit."
-          : "Requested watch/probe boundaries still require an authoritative state refresh before classifying the outcome as completion or re-entry.",
-      }
-    : null;
-
-  if (!watchRequested) return result;
-  if (result.routeKind === DEV_LOOP_ROUTE_KIND.WAIT) {
-    return withContractTrace(result, { watchRequested, boundary: refreshBoundary });
-  }
-  if (result.routeKind === DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE) return withContractTrace(result, { watchRequested });
-  if (result.routeKind === DEV_LOOP_ROUTE_KIND.STOP) return withContractTrace(result, { watchRequested });
-  if (result.selectedGate === DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE) return withContractTrace(result, { watchRequested });
-  if (result.selectedGate === DEV_LOOP_GATE.STOP_BLOCKED_OR_NOT_AUTHORIZED) return withContractTrace(result, { watchRequested });
-  if (result.selectedGate === DEV_LOOP_GATE.STOP_DONE_TERMINAL) return withContractTrace(result, { watchRequested });
-  return buildReconcile(
-    "watch requested but the routed result is not eligible for wait/watch semantics.",
-    result.canonicalState,
-    result.executionMode,
-    { watchRequested, contractTraceBoundary: refreshBoundary },
-  );
 }
 
 function toRoutableCanonicalState(canonicalState) {
@@ -534,14 +468,6 @@ function isCopilotFirstIssueFlow(canonicalState) {
   return canonicalState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE && canonicalState.ownership === DEV_LOOP_ACTOR.COPILOT;
 }
 
-function shouldAcceptIssueAssignmentFacts({ intent, explicitTarget, explicitState }) {
-  if (explicitState) {
-    return isCopilotFirstIssueFlow(explicitState) && explicitState.target.linkedPr === null;
-  }
-
-  return intent === DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE && explicitTarget?.kind === DEV_LOOP_TARGET_KIND.ISSUE;
-}
-
 function buildIssueClarificationStopNextAction(issueNumber) {
   return `Issue #${issueNumber} is not ready yet; ask focused clarification questions and stop before assigning ${COPILOT_ISSUE_ASSIGNEE}.`;
 }
@@ -611,8 +537,7 @@ function routeForState(
   // with a non-PR authoritative canonical target must fail closed rather than
   // silently selecting a write-capable strategy (issue_intake /
   // local_implementation). The check is against the authoritative target
-  // (pre-normalization) so an issue-with-linked-PR target reconciles too,
-  // mirroring `evaluatePublicDevLoopRouting`'s REVIEW_PR validation.
+  // (pre-normalization) so an issue-with-linked-PR target reconciles too.
   if ((reviewRequested || uiReviewRequested) && canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
     return buildReconcile(
       `\`${uiReviewRequested ? "review_pr_ui" : "review_pr"}\` requires a valid canonical PR state; a non-PR canonical target must reconcile rather than route to a write-capable strategy.`,
@@ -1054,7 +979,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   let canonicalState = normalizeState(input.currentState);
   const intent = normalizeIntent(input.intent);
   const loopState = normalizeOptionalLoopState(input.loopState);
-  if (!canonicalState) {
+  // The shorthand stands in only for an absent state; a given invalid state reconciles.
+  if (input.currentState === undefined) {
     canonicalState = synthesizeCanonicalStateFromShorthand(input, intent);
   }
   const variationMode = enumOrNull(VARIATION_MODE_SET, input.mode);
@@ -1402,378 +1328,4 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       },
     }),
   };
-}
-
-
-const BUILT_IN_DEFAULT_TARGET_PREFERENCE = DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL;
-
-// DEFAULT_TARGET_PREFERENCE uses the built-in default (local-first).
-// Config-based target preference is resolved by the startup resolver
-// (resolveTargetPreference in scripts/loop/resolve-dev-loop-startup.mjs)
-// and passed explicitly via input.targetPreference.
-// This module must not read the live config file at import time
-// because test suites run from the repo root and would pick up the
-// repo's own .devloops, making tests depend on live config.
-const DEFAULT_TARGET_PREFERENCE = BUILT_IN_DEFAULT_TARGET_PREFERENCE;
-
-export function evaluatePublicDevLoopRouting(input = {}) {
-  const intent = normalizeIntent(input.intent);
-  const explicitTarget = normalizeTarget(input.target);
-  const explicitState = normalizeState(input.currentState);
-
-  // ── Variation parameters (first-slice bounded contract) ──────────────────
-  const variationMode = enumOrNull(VARIATION_MODE_SET, input.mode);
-  const watchProvided = input.watch !== undefined;
-  const watchRequested = input.watch === true;
-  const targetPreference = input.targetPreference !== undefined
-    ? enumOrNull(TARGET_PREFERENCE_SET, input.targetPreference)
-    : DEFAULT_TARGET_PREFERENCE;
-
-  // These are authoritative issue-state facts for the Copilot-first
-  // unassigned-issue seam, not bounded public variation parameters.
-  const issueReadiness = enumOrNull(ISSUE_READINESS_SET, input.issueReadiness);
-  const issueAssignmentState = enumOrNull(ISSUE_ASSIGNMENT_STATE_SET, input.issueAssignmentState);
-  const gateReviewEvidence = normalizeGateReviewEvidence(input.gateReviewEvidence);
-  const acceptsIssueAssignmentFacts = shouldAcceptIssueAssignmentFacts({ intent, explicitTarget, explicitState });
-  const retrospectiveCheckpointState = input.retrospectiveCheckpointState !== undefined
-    ? normalizeRetrospectiveCheckpointState(input.retrospectiveCheckpointState)
-    : null;
-  const retrospectiveCheckpointStateProvided =
-    input.retrospectiveCheckpointState !== undefined && input.retrospectiveCheckpointState !== null;
-  const requestedExecutionMode =
-    variationMode
-    ?? (intent === DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT
-      ? DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO
-      : DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF);
-  const buildInputReconcile = (reason, canonicalState = null, executionMode = requestedExecutionMode) => buildReconcile(
-    reason,
-    canonicalState,
-    executionMode,
-    { watchRequested },
-  );
-
-  // Fail closed on unrecognized variation parameter values
-  if (input.mode !== undefined && variationMode === null) {
-    return buildInputReconcile(`Unrecognized \`mode\` parameter; allowed values: ${ALLOWED_MODE_VALUES_TEXT}.`, null, requestedExecutionMode);
-  }
-  if (input.targetPreference !== undefined && targetPreference === null) {
-    return buildInputReconcile(`Unrecognized \`targetPreference\` parameter; allowed values: ${ALLOWED_TARGET_PREFERENCE_VALUES_TEXT}.`, null, requestedExecutionMode);
-  }
-  if (watchProvided && typeof input.watch !== "boolean") {
-    return buildInputReconcile("Unrecognized `watch` parameter; allowed values: true or false.", null, requestedExecutionMode);
-  }
-  if (acceptsIssueAssignmentFacts && input.issueReadiness !== undefined && issueReadiness === null) {
-    return buildInputReconcile(
-      `Unrecognized \`issueReadiness\` input; allowed values: ${Object.values(DEV_LOOP_ISSUE_READINESS).join(", ")}.`,
-      null,
-      requestedExecutionMode,
-    );
-  }
-  if (acceptsIssueAssignmentFacts && input.issueAssignmentState !== undefined && issueAssignmentState === null) {
-    return buildInputReconcile(
-      `Unrecognized \`issueAssignmentState\` input; allowed values: ${Object.values(DEV_LOOP_ISSUE_ASSIGNMENT_STATE).join(", ")}.`,
-      null,
-      requestedExecutionMode,
-    );
-  }
-
-  if (retrospectiveCheckpointStateProvided && retrospectiveCheckpointState === null) {
-    return buildInputReconcile(
-      "Unrecognized `retrospectiveCheckpointState` input; allowed values: none, complete, skipped, missing.",
-      null,
-      requestedExecutionMode,
-    );
-  }
-
-  const routingOptions = {
-    executionMode: null,
-    issueReadiness: acceptsIssueAssignmentFacts ? issueReadiness : null,
-    issueAssignmentState: acceptsIssueAssignmentFacts ? issueAssignmentState : null,
-    gateReviewEvidence,
-    targetPreference,
-    uiReviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
-    reviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-    uxRefineRequested: intent === DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
-  };
-
-  const finalizeRoutingResult = (result) => {
-    const gated = applyRetrospectiveCheckpointGate(
-      result,
-      retrospectiveCheckpointState,
-      retrospectiveCheckpointStateProvided,
-    );
-
-    return withContractTrace(gated, {
-      watchRequested,
-      boundary: gated.contractTrace?.stateRefresh ?? result.contractTrace?.stateRefresh ?? null,
-    });
-  };
-
-  if (!intent) {
-    return buildInputReconcile("The public dev-loop intent is missing or unrecognized.", null, requestedExecutionMode);
-  }
-
-  // ── Resolve effective execution mode ─────────────────────────────────────
-  // Precedence: authoritative intent (auto_continue_current) > explicit mode > default
-  let effectiveMode;
-  if (intent === DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT) {
-    if (variationMode === DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF) {
-      return buildInputReconcile(
-        "`mode=bounded_handoff` conflicts with the `auto_continue_current` intent; `auto_continue_current` always uses durable auto execution mode.",
-        explicitState,
-        DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-      );
-    }
-    effectiveMode = DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO;
-  } else {
-    effectiveMode = variationMode ?? DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF;
-  }
-
-  if (variationMode === DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO && !explicitState) {
-    return buildInputReconcile(
-      "`mode=durable_auto` requires a valid authoritative current state.",
-      null,
-      DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-    );
-  }
-  // ─────────────────────────────────────────────────────────────────────────
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.INSPECT_STATE) {
-    if (!explicitState) {
-      return buildInputReconcile("`inspect_state` requires a valid canonical current state.", null, effectiveMode);
-    }
-
-    const routed = routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode });
-    return finalizeRoutingResult(applyWatchValidation({
-      ...routed,
-      routeKind: DEV_LOOP_ROUTE_KIND.INSPECT,
-      nextAction: "Describe the canonical state and the routed internal strategy without changing public entrypoints.",
-    }, watchRequested));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE) {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
-      return buildInputReconcile("`start_on_issue` requires an issue target.", null, effectiveMode);
-    }
-
-    if (input.currentState !== undefined && !explicitState) {
-      return buildInputReconcile("`start_on_issue` received an invalid canonical current state.", null, effectiveMode);
-    }
-
-    if (explicitState) {
-      if (explicitState.target.issue !== explicitTarget.issue) {
-        return buildInputReconcile("`start_on_issue` target conflicts with the canonical current state.", explicitState, effectiveMode);
-      }
-
-      // targetPreference=prefer_local must not override authoritative linked-PR or PR state
-      if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
-        const isLinkedPrState =
-          explicitState.target.kind === DEV_LOOP_TARGET_KIND.PR ||
-          (explicitState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE && explicitState.target.linkedPr !== null);
-        if (isLinkedPrState) {
-          return buildInputReconcile(
-            "`targetPreference=prefer_local` conflicts with authoritative PR/linked-PR active artifact state; reconcile before overriding the routed path.",
-            explicitState,
-            effectiveMode,
-          );
-        }
-      }
-
-      return finalizeRoutingResult(applyWatchValidation(
-        routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-        watchRequested,
-      ));
-    }
-
-    // No canonical state: steer toward local when prefer_local is requested
-    if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
-      return finalizeRoutingResult(applyWatchValidation(
-        routeForState({
-          target: {
-            kind: DEV_LOOP_TARGET_KIND.LOCAL_PHASE,
-            issue: explicitTarget.issue,
-            pr: null,
-            linkedPr: null,
-            branch: null,
-            phase: `issue-${explicitTarget.issue}`,
-          },
-          ownership: DEV_LOOP_ACTOR.LOCAL,
-          nextActor: DEV_LOOP_ACTOR.LOCAL,
-          status: DEV_LOOP_STATUS.ACTIVE,
-          authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-        }, { ...routingOptions, executionMode: effectiveMode }),
-        watchRequested,
-      ));
-    }
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState({
-        target: explicitTarget,
-        ownership: DEV_LOOP_ACTOR.COPILOT,
-        nextActor: DEV_LOOP_ACTOR.USER,
-        status: DEV_LOOP_STATUS.ACTIVE,
-        authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-      }, { ...routingOptions, executionMode: effectiveMode }),
-      watchRequested,
-    ));
-  }
-
-  if (
-    intent === DEV_LOOP_PUBLIC_INTENT.START_ISSUE_LOCALLY ||
-    intent === DEV_LOOP_PUBLIC_INTENT.START_ISSUE_LOCALLY_THEN_CONTINUE
-  ) {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
-      return buildInputReconcile("Local issue-start intents require an issue target.", null, effectiveMode);
-    }
-
-    if (input.currentState !== undefined && !explicitState) {
-      return buildInputReconcile("Local issue-start intents received an invalid canonical current state.", null, effectiveMode);
-    }
-
-    if (explicitState) {
-      if (
-        explicitState.target.kind !== DEV_LOOP_TARGET_KIND.LOCAL_PHASE ||
-        explicitState.target.issue !== explicitTarget.issue
-      ) {
-        return buildInputReconcile("Local issue-start target conflicts with the canonical current state.", explicitState, effectiveMode);
-      }
-      return finalizeRoutingResult(applyWatchValidation(
-        routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-        watchRequested,
-      ));
-    }
-
-    const routed = routeForState({
-      target: {
-        kind: DEV_LOOP_TARGET_KIND.LOCAL_PHASE,
-        issue: explicitTarget.issue,
-        pr: null,
-        linkedPr: null,
-        branch: null,
-        phase: `issue-${explicitTarget.issue}`,
-      },
-      ownership: DEV_LOOP_ACTOR.LOCAL,
-      nextActor: DEV_LOOP_ACTOR.LOCAL,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    }, { ...routingOptions, executionMode: effectiveMode });
-
-    const routedWithContinueAction = intent === DEV_LOOP_PUBLIC_INTENT.START_ISSUE_LOCALLY_THEN_CONTINUE
-      ? {
-          ...routed,
-          nextAction:
-            "Start with the local implementation strategy now, then re-enter the same public `dev-loop` entrypoint against the updated canonical state.",
-        }
-      : routed;
-
-    return finalizeRoutingResult(applyWatchValidation(routedWithContinueAction, watchRequested));
-  }
-
-  // The reconcile for a PR-only intent whose target or canonical state is not the same PR, else null.
-  const requirePrTarget = (intentName) => {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile(`\`${intentName}\` requires a PR target.`, null, effectiveMode);
-    }
-    if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile(`\`${intentName}\` requires a valid canonical PR state.`, explicitState, effectiveMode);
-    }
-    if (explicitState.target.pr !== explicitTarget.pr) {
-      return buildInputReconcile(`\`${intentName}\` target conflicts with the canonical current PR state.`, explicitState, effectiveMode);
-    }
-    return null;
-  };
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR) {
-    const prTargetReconcile = requirePrTarget("continue_on_pr");
-    if (prTargetReconcile) return prTargetReconcile;
-
-    // targetPreference=prefer_local must not override an active PR artifact
-    if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
-      return buildInputReconcile(
-        "`targetPreference=prefer_local` conflicts with authoritative PR/linked-PR active artifact state; reconcile before overriding the routed path.",
-        explicitState,
-        effectiveMode,
-      );
-    }
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-      watchRequested,
-    ));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR) {
-    const prTargetReconcile = requirePrTarget("review_pr");
-    if (prTargetReconcile) return prTargetReconcile;
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode, reviewRequested: true }),
-      watchRequested,
-    ));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI) {
-    const prTargetReconcile = requirePrTarget("review_pr_ui");
-    if (prTargetReconcile) return prTargetReconcile;
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode, uiReviewRequested: true }),
-      watchRequested,
-    ));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX) {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
-      return buildInputReconcile("`refine_issue_ux` requires an issue target.", null, effectiveMode);
-    }
-    if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE || explicitState.target.issue !== explicitTarget.issue) {
-      return buildInputReconcile("`refine_issue_ux` requires a valid canonical state for the same issue.", explicitState, effectiveMode);
-    }
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-      watchRequested,
-    ));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT) {
-    if (!explicitState) {
-      return buildInputReconcile("`continue_current` requires a valid canonical current state.", null, effectiveMode);
-    }
-
-    // targetPreference=prefer_local must not override an active PR artifact or linked-PR state
-    if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
-      const isLinkedPrState =
-        explicitState.target.kind === DEV_LOOP_TARGET_KIND.PR ||
-        (explicitState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE && explicitState.target.linkedPr !== null);
-      if (isLinkedPrState) {
-        return buildInputReconcile(
-          "`targetPreference=prefer_local` conflicts with authoritative PR/linked-PR active artifact state; reconcile before overriding the routed path.",
-          explicitState,
-          effectiveMode,
-        );
-      }
-    }
-
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-      watchRequested,
-    ));
-  }
-
-  if (intent === DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT) {
-    if (!explicitState) {
-      return buildInputReconcile(
-        "`auto_continue_current` requires a valid canonical current state.",
-        null,
-        DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-      );
-    }
-    return finalizeRoutingResult(applyWatchValidation(
-      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
-      watchRequested,
-    ));
-  }
-
-  return buildInputReconcile("The public dev-loop intent is recognized but not implemented in this first slice.", null, effectiveMode);
 }

@@ -84,14 +84,14 @@ An **absent** checkpoint file or an explicit `{ "state": "none" }` resolves to `
 
 The enforcement seam is the pure function `evaluateRetrospectiveGate` in `packages/core/src/loop/retrospective-checkpoint.mjs`. The checkpoint artifact may still exist even when enforcement is disabled; callers must first consult `workflow.requireRetrospective` to decide whether the checkpoint is evaluated at all. A `missing` state never blocks routed start/resume; `merge-pr` enforces it at merge time.
 
-The public routing helpers in `packages/core/src/loop/public-dev-loop-routing.mjs` also accept an optional `retrospectiveCheckpointState` input and apply the same gate internally before returning routed start/resume/status results. Callers should only pass that input when `workflow.requireRetrospective` is enabled for the active repo/workflow posture.
+`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mjs` also accepts an optional `retrospectiveCheckpointState` input and applies the same gate internally before it returns routed start/resume/status results. Callers should only pass that input when `workflow.requireRetrospective` is enabled for the active repo/workflow posture.
 
 ### Inputs
 
 ```js
 evaluateRetrospectiveGate({
   checkpointState,  // one of RETROSPECTIVE_CHECKPOINT_STATE
-  proposedRouting,  // result from evaluatePublicDevLoopRouting()
+  proposedRouting,  // routed result that resolveAuthoritativeStartupResumeBundle() passes in before it builds the bundle
 })
 ```
 
@@ -105,24 +105,12 @@ evaluateRetrospectiveGate({
 
 ### Caller contract
 
-Callers have two supported integration options:
-
-#### Option A — direct public-routing helper integration (preferred)
+Callers integrate through the public routing helper:
 
 1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
 2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Pass that value as `retrospectiveCheckpointState` to one of:
-   - `evaluatePublicDevLoopRouting(...)`
-   - `resolveAuthoritativeStartupResumeBundle(...)`
+3. Pass that value as `retrospectiveCheckpointState` to `resolveAuthoritativeStartupResumeBundle(...)`.
 4. Use the returned result directly. A missing checkpoint does not change the routing; report it as `pendingRetrospectives` (see [Pending retrospectives and the merge precondition](#pending-retrospectives-and-the-merge-precondition)).
-
-#### Option B — explicit manual gate composition
-
-1. Read `.pi/dev-loop-retrospective-checkpoint.json` (if it exists).
-2. Map the file contents to a `RETROSPECTIVE_CHECKPOINT_STATE` value.
-3. Call `evaluatePublicDevLoopRouting(...)` to get the proposed routing.
-4. Call `evaluateRetrospectiveGate({ checkpointState, proposedRouting })`.
-5. Use the gate result as the effective routing decision. A `missing` state passes through unchanged and an unrecognized state returns `needs_reconcile`.
 
 <!-- rule: RETRO-GATE-FAIL-CLOSED -->
 If the gate result is `needs_reconcile` (an unrecognized checkpoint state or an invalid routing input), the caller MUST NOT proceed with the proposed routing. A `missing` checkpoint does not stop startup. It is enforced fail-closed at merge: `merge-pr` refuses while an earlier qualifying merge has no `complete` or `skipped` checkpoint (ADR 0125).
@@ -142,7 +130,7 @@ One shared evaluator, `resolvePendingRetrospectives` in `scripts/loop/resolve-de
 When a retrospective has run, record it with the `complete` command under [Cycle scoping](#cycle-scoping--a-checkpoint-discharges-exactly-one-qualifying-completion). When the obligation for a cycle is discharged without a retrospective pass, record that fact with factual wording:
 
 ```sh
-node scripts/loop/checkpoint-contract.mjs --state skipped \
+node <dev-loops-package-root>/scripts/loop/checkpoint-contract.mjs --state skipped \
   --reason "Retrospective obligation for PR <number> discharged without a pass: <factual reason>" \
   --repo <owner/name> --pr <number> --merge-commit <full merge commit oid>
 ```
@@ -185,7 +173,7 @@ are reported as advisory findings via the envelope + PR comment.
 
 **Flagged as raw-call violations:** `gh ...` (including `gh api`, `gh ... --jq`),
 `python` / `python3`, and inline `node` (`-e` / `--eval` / `-p`, stdin `-`, heredoc). **Allowed (NOT
-violations):** dev-loops subcommands and `node scripts/*.mjs` invocations — those
+violations):** dev-loops subcommands and `node <dev-loops-package-root>/scripts/*.mjs` invocations — those
 scripts legitimately call `gh`/GraphQL internally; that is the tooling. The rule
 targets the agent's own top-level shell calls, not a script's internals.
 
@@ -205,7 +193,7 @@ inline `node` (`-e`/`--eval`/`-p`, stdin `-`, heredoc)/`python3 -c`/heredoc call
 
 ### Deterministic verifier (findings-producer)
 
-`node scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json]` reads a
+`node <dev-loops-package-root>/scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json]` reads a
 newline-delimited transcript of the shell commands the agent ran (one top-level
 command per line, via `--transcript` or stdin), or one or more Claude Code session
 transcripts (JSONL): pass each session file as `--transcript <path>` and the verifier
@@ -233,7 +221,7 @@ single-line, single-purpose commands in transcripts.
 - **The question is PR-merge recency.** Has a newer PR merged into the configured base branch since the checkpoint's recorded discharge point? Direct commits, release commits, tags, open or closed-unmerged PRs, and PRs merged into another base do not open a retrospective cycle.
 - **Derivation, at read time, on every evaluation of a discharge record.** Recency needs no write-time re-arming of an existing `complete`/`skipped` record; the extension's independent best-effort `required` writer remains supported. Before inspecting ancestry, the checkpoint identity's `repo` MUST exactly match the current repository auto-detected from the checkout whose base history will be inspected; a foreign or unresolvable repository identity fails closed. `resolveHasNewerMergeSinceCheckpoint` (`scripts/loop/resolve-dev-loop-startup.mjs`) runs a best-effort `git fetch origin <baseBranch>`, uses `git rev-list <mergeCommit>..origin/<baseBranch>` to bound candidate commits, and queries the GraphQL `Commit.associatedPullRequests` connection as merge authority. A candidate qualifies only when GraphQL reports a `MERGED` PR whose merge commit is that candidate and whose base ref equals the configured base. This covers non-default configured bases and one-parent squash merges.
 - **Unverifiable ancestry or association fails closed.** When the checkpoint commit cannot be resolved against `origin/<baseBranch>`, or a required GitHub association lookup fails or returns malformed facts, the check resolves to `MISSING`. The GraphQL authority query MUST validate `pageInfo`, follow cursors, and stop at its fixed page bound; malformed responses, missing cursors, and exhausted pagination all fail closed.
-- **Completion / skip.** Recording `complete` or `skipped` (via `checkpoint-contract.mjs --state <state> --repo <owner/name> --pr <n> --merge-commit <sha>`, alongside `--notes`/`--reason`) MUST carry the cycle `identity`; the CLI rejects `complete`/`skipped` with no identity. A `complete` record additionally MUST carry the fresh-context provenance that `RETRO-FRESH-CONTEXT-MANDATORY` point 2 states (`--retro-context fresh --record-source <path>`); the CLI rejects `complete` with no provenance flags. `--merge-commit` MUST be the full 40-hex merge commit oid (`node scripts/github/view-pr.mjs --repo <owner/name> --pr <n> --json mergeCommit --jq .pr.mergeCommit.oid`); the CLI rejects a short sha. `--repo` MUST be `owner/name` shape. `skipped` is scoped exactly like `complete`: an explicit, reasoned escape hatch for one cycle, not a standing exemption.
+- **Completion / skip.** Recording `complete` or `skipped` (via `checkpoint-contract.mjs --state <state> --repo <owner/name> --pr <n> --merge-commit <sha>`, alongside `--notes`/`--reason`) MUST carry the cycle `identity`; the CLI rejects `complete`/`skipped` with no identity. A `complete` record additionally MUST carry the fresh-context provenance that `RETRO-FRESH-CONTEXT-MANDATORY` point 2 states (`--retro-context fresh --record-source <path>`); the CLI rejects `complete` with no provenance flags. `--merge-commit` MUST be the full 40-hex merge commit oid (`node <dev-loops-package-root>/scripts/github/view-pr.mjs --repo <owner/name> --pr <n> --json mergeCommit --jq .pr.mergeCommit.oid`); the CLI rejects a short sha. `--repo` MUST be `owner/name` shape. `skipped` is scoped exactly like `complete`: an explicit, reasoned escape hatch for one cycle, not a standing exemption.
 - **Fail-closed backstop.** The pure resolver (`resolveCheckpointStateFromArtifact` in `packages/core/src/loop/retrospective-checkpoint.mjs`) takes the caller-derived ancestry result as a boolean (`hasNewerMergeSinceCheckpoint`) and treats a `complete`/`skipped` checkpoint as `MISSING` whenever it is set. It also treats a present-but-malformed artifact as `MISSING` (see [Checkpoint states](#checkpoint-states) and `RETRO-ABSENT-NEVER-BLOCKS`).
 - **Unaffected repos.** A repo with `workflow.requireRetrospective` unset or `false` never reads or applies the checkpoint file and never runs the ancestry fetch or log. Repo-root path resolution still runs one local `git worktree list` on every resolve.
 

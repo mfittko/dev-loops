@@ -4,6 +4,8 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isSourceModule, withFiles } from "../_helpers.mjs";
+
 // CA1 (#770) import boundary. The seam this slice introduces covers the *neutral extension
 // runtime* (`extension/`) and the *core harness* (`packages/core/src/harness`): within those
 // trees only the dedicated Pi adapter module (`extension/pi-extension-adapter.ts`) may import
@@ -32,8 +34,8 @@ function importsPiHarness(content) {
   return PI_STATIC_OR_SIDE_EFFECT_RE.test(content) || PI_DYNAMIC_RE.test(content);
 }
 
-async function collectSourceFiles(dir) {
-  const abs = path.join(repoRoot, dir);
+async function collectSourceFiles(dir, root = repoRoot) {
+  const abs = path.join(root, dir);
   const out = [];
   let entries;
   try {
@@ -44,8 +46,8 @@ async function collectSourceFiles(dir) {
   for (const entry of entries) {
     const rel = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      out.push(...(await collectSourceFiles(rel)));
-    } else if (/\.(ts|mjs|js)$/.test(entry.name)) {
+      out.push(...(await collectSourceFiles(rel, root)));
+    } else if (/\.(ts|js)$/.test(entry.name) || isSourceModule(entry.name)) {
       out.push(rel);
     }
   }
@@ -53,7 +55,7 @@ async function collectSourceFiles(dir) {
 }
 
 test("within the neutral extension runtime + core harness, only pi-extension-adapter.ts imports @earendil-works/pi-*", async () => {
-  const files = (await Promise.all(SCAN_DIRS.map(collectSourceFiles))).flat();
+  const files = (await Promise.all(SCAN_DIRS.map((dir) => collectSourceFiles(dir)))).flat();
   assert.ok(files.length > 0, "expected to scan some source files");
 
   const offenders = [];
@@ -82,6 +84,11 @@ test("importsPiHarness detects static, side-effect, and dynamic Pi imports witho
   assert.equal(importsPiHarness("// No `@earendil-works/pi-*` import lives here."), false);
   assert.equal(importsPiHarness("a string with @earendil-works/pi-coding-agent in it"), false);
 });
+
+test("the scan reads .mts and .mjs sources and skips other files", () =>
+  withFiles({ "h/noop-adapter.mts": "", "h/noop-adapter.mjs": "", "h/README.md": "" }, async (root) => {
+    assert.deepEqual((await collectSourceFiles("h", root)).sort(), [path.join("h", "noop-adapter.mjs"), path.join("h", "noop-adapter.mts")]);
+  }));
 
 test("the dedicated Pi adapter module still owns the Pi import", async () => {
   const content = await readFile(path.join(repoRoot, "extension/pi-extension-adapter.ts"), "utf8");

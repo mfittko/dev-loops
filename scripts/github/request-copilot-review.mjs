@@ -608,19 +608,17 @@ async function performRequest(
       detail: "PR is in draft state; review requests are blocked until the PR is marked ready for review.",
     };
   }
-  if (!env.GH_SEQUENCE_PATH) {
-    const copilotCommentCheck = await checkForCopilotComments(options, runtime);
-    if (copilotCommentCheck.blocked) {
-      return {
-        ok: true,
-        status: BLOCKED_BY_COPILOT_COMMENT_STATUS,
-        repo: options.repo,
-        pr: options.pr,
-        reviewer: "Copilot",
-        detail: "Non-Copilot PR comment(s) detected containing @copilot or /copilot. Delete the violating comment(s) and re-run this helper instead.",
-        violationCommentIds: copilotCommentCheck.violationCommentIds,
-      };
-    }
+  const copilotCommentCheck = await checkForCopilotComments(options, runtime);
+  if (copilotCommentCheck.blocked) {
+    return {
+      ok: true,
+      status: BLOCKED_BY_COPILOT_COMMENT_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "Non-Copilot PR comment(s) detected containing @copilot or /copilot. Delete the violating comment(s) and re-run this helper instead.",
+      violationCommentIds: copilotCommentCheck.violationCommentIds,
+    };
   }
   // The one config load of this request; a config load error throws config_load_failed
   // and the round cap never falls back to a default.

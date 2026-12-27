@@ -7,10 +7,41 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { resolveScriptPath } from "../cli/index.mjs";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
+import { formatCliError } from "../scripts/_core-helpers.mjs";
+
+// The spawned result shape without a child process, for a case that reads only the exit code, output and files.
+// `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
+export async function runInProcess(entry, { cwd = process.cwd(), env } = {}) {
+  const previousCwd = process.cwd();
+  const previousEnv = { ...process.env };
+  const useEnv = (next) => {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
+  };
+  const stdoutWrite = process.stdout.write;
+  const stderrWrite = process.stderr.write;
+  let stdout = "";
+  let stderr = "";
+  try {
+    process.chdir(cwd);
+    if (env) useEnv(env);
+    process.stdout.write = (chunk) => ((stdout += chunk), true);
+    process.stderr.write = (chunk) => ((stderr += chunk), true);
+    let status;
+    try { status = await entry(); } catch (error) { stderr += `${formatCliError(error)}\n`; status = 2; }
+    return { status, stdout, stderr };
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    if (env) useEnv(previousEnv);
+    process.chdir(previousCwd);
+  }
+}
 
 /** Builds a copy of packages/gh-wire in `dir` and returns its publishable `dist`; the checkout's own dist stays untouched. */
 export function buildGhWireDist(dir) {
@@ -258,6 +289,47 @@ export function makeGhMock(entries = [], {
     };
   };
   return { runChild, calls };
+}
+
+// Runs a real CLI entry in this process and reports what a subprocess run would: the process
+// streams are captured too, for writes that do not take the runtime's stdout/stderr.
+export async function runMain(main, argv, runtime = {}) {
+  let out = "";
+  let err = "";
+  const write = (append) => (chunk, encoding, cb) => {
+    append(String(chunk));
+    (typeof encoding === "function" ? encoding : cb)?.();
+    return true;
+  };
+  const stdout = { write: write((text) => { out += text; }) };
+  const stderr = { write: write((text) => { err += text; }) };
+  const original = { out: process.stdout.write, err: process.stderr.write, exitCode: process.exitCode };
+  process.stdout.write = stdout.write;
+  process.stderr.write = stderr.write;
+  process.exitCode = 0;
+  try {
+    const returned = await main(argv, { stdout, stderr, ...runtime });
+    const code = typeof returned === "number" ? returned : Number(process.exitCode ?? 0);
+    return { code, stdout: out, stderr: err };
+  } finally {
+    process.stdout.write = original.out;
+    process.stderr.write = original.err;
+    process.exitCode = original.exitCode ?? 0;
+  }
+}
+
+// Answers, for a fixture that does not declare them, the two reads a review request makes:
+// the PR comment check (no comments) and internal-only detection (no changed files).
+export function withReviewRequestDefaults(entries, runChild) {
+  const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
+  return async (cmd, args = [], ...rest) => {
+    const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
+    const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
+    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return runChild(cmd, args, ...rest);
+  };
 }
 
 // In-memory stdout/stderr sink for CLI-level tests that pass a `{ write, get }`
@@ -512,7 +584,8 @@ export function ensureOriginHead(cwd) {
  * resolvable offline: a non-git dir becomes a repo, and a repo with a commit but no `origin` gets a local one.
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(scriptPath) && cacheFs.readFileSync(scriptPath, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && cacheFs.readFileSync(source, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });
@@ -829,6 +902,23 @@ export async function withLaneRunContext(fn) {
     process.chdir(previous);
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+/** A source module under either extension. */
+export const isSourceModule = (name) => /\.m[jt]s$/.test(name);
+
+/** The `.mjs` command name of a source path, as allowlists and doc rows name it. */
+export const commandName = (file) => file.replace(/\.mts$/, ".mjs");
+
+/** Runs `fn` on a temp tree that holds `files` (relative path to text). */
+export function withFiles(files, fn) {
+  return withTempDir(async (dir) => {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return fn(dir);
+  });
 }
 
 /** `spawnSync` for a fixture cwd: makes the cwd's default-branch trust-config read resolvable first. */

@@ -11,7 +11,7 @@ import { runCli } from "../../scripts/loop/gh-calls.mjs";
 import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
 import { postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { readdirSync, statSync } from "node:fs";
-import { withTempDir } from "../_helpers.mjs";
+import { commandName, isSourceModule, withFiles, withTempDir } from "../_helpers.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const MODULE_URL = new URL("../../packages/core/src/github/gh-call-log.mjs", import.meta.url).href;
@@ -144,7 +144,7 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mjs"]);
+const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mjs"].map(commandName));
 
 function sourceFiles(dir, root = REPO_ROOT) {
   return readdirSync(path.join(root, dir)).flatMap((name) => {
@@ -152,7 +152,7 @@ function sourceFiles(dir, root = REPO_ROOT) {
     // dist is the build output of gh-wire.
     if (name === "node_modules" || name === "test" || name === "tests" || name === "dist") return [];
     if (statSync(path.join(root, rel)).isDirectory()) return sourceFiles(rel, root);
-    return /\.(?:mjs|ts)$/u.test(name) && !/\.(?:test\.mjs|test\.ts|d\.ts)$/u.test(name) ? [rel] : [];
+    return (isSourceModule(name) || name.endsWith(".ts")) && !/\.(?:test\.mjs|test\.ts|d\.ts)$/u.test(name) ? [rel] : [];
   });
 }
 
@@ -166,10 +166,15 @@ test("the file walk reports a direct gh start in a .ts file", async () => {
   assert.ok(sourceFiles("packages").includes("packages/gh-wire/src/gh-call-log.ts"));
 });
 
+test("the gh call-site scan reads .mts files", () =>
+  withFiles({ "scripts/loop/x.mts": "" }, (root) => {
+    assert.deepEqual(sourceFiles("scripts", root), ["scripts/loop/x.mts"]);
+  }));
+
 test("no non-test source spawns gh outside the recording helpers", () => {
   const offenders = ["scripts", "packages", "skills", "cli"]
     .flatMap((dir) => (dir === "cli" ? ["cli/index.mjs"] : sourceFiles(dir)))
-    .filter((file) => !ALLOWED_SPAWNERS.has(file) && hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
+    .filter((file) => !ALLOWED_SPAWNERS.has(commandName(file)) && hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
 
