@@ -111,12 +111,35 @@ export function recordGhCall(args: string[], { durationMs, status, stderr = "", 
       status,
       rateLimited: stderr === null ? (status === 0 ? false : null) : status !== 0 && RATE_LIMIT_PATTERN.test(String(stderr)),
     };
-    const file = logPath ?? resolveGhCallLogPath();
-    if (file === null) return;
-    mkdirSync(path.dirname(file), { recursive: true });
-    // One appendFileSync per line: O_APPEND keeps concurrent writers' lines whole.
-    appendFileSync(file, `${JSON.stringify(record)}\n`);
+    appendRecord(logPath ?? resolveGhCallLogPath(), record);
   } catch { /* swallow */ }
+}
+
+function appendRecord(file: string | null, record: object) {
+  if (file === null) return;
+  mkdirSync(path.dirname(file), { recursive: true });
+  // One appendFileSync per line: O_APPEND keeps concurrent writers' lines whole.
+  appendFileSync(file, `${JSON.stringify(record)}\n`);
+}
+
+/** The line of one HTTP request: method and route stand in place of the gh arguments; origin and query are dropped. */
+export function recordGhRequest(
+  { method, url, pr, durationMs, status, rateLimited }: { method: string; url: string; pr?: unknown; durationMs: number; status: number; rateLimited: boolean },
+  { cwd, env, script = process.argv[1] }: { cwd?: string; env?: NodeJS.ProcessEnv; script?: string } = {},
+): void {
+  try {
+    const route = url.replace(/^https?:\/\/[^/]+/u, "").replace(/\?.*$/su, "");
+    appendRecord(resolveGhCallLogPath(cwd, env), {
+      timestamp: new Date().toISOString(),
+      script: script ? path.basename(script) : null,
+      pr: Number.isInteger(Number(pr)) ? Number(pr) : null,
+      kind: route.endsWith("/graphql") ? "graphql" : "rest",
+      subcommand: `${method} ${route}`,
+      durationMs,
+      status,
+      rateLimited,
+    });
+  } catch { /* logging must never affect the request */ }
 }
 
 // The spawn itself: one `execFileSync("gh")` per attempt, recorded with its own outcome.

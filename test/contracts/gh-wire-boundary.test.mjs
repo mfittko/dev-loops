@@ -165,11 +165,12 @@ const networkImports = (file, source) => referencesOf(source, file)
   .filter(({ target }) => /^(?:node:)?(?:dgram|dns|http|http2|https|net|tls)(?:\/|$)/u.test(target ?? ""))
   .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`);
 
-test("the moved sources in the package import only Node modules and each other", () => {
+test("the package sources import only Node modules, each other and the declared dependencies", () => {
   const src = path.join(PACKAGE_DIR, "src");
   const files = sourceFiles(["packages/gh-wire/src"], /\.ts$/u);
+  const declared = Object.keys(JSON.parse(readFileSync(path.join(PACKAGE_DIR, "package.json"), "utf8")).dependencies);
   const outside = files.flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
-    .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
+    .filter(({ target }) => target === null || !(isBuiltin(target) || declared.includes(target) || (target.startsWith(".") &&path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
     .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
   assert.deepEqual(outside, []);
   assert.deepEqual(files.flatMap((file) => networkImports(file, readFileSync(file, "utf8"))), []);

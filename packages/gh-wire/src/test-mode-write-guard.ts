@@ -49,6 +49,18 @@ export function isLiveExecutor(run: unknown): boolean {
 }
 
 /**
+ * The same guard for the Octokit client, which sends reads and writes on one path: under a test, only a
+ * local server or a stubbed `fetch` may receive a request. A gh stub attests nothing about HTTP.
+ */
+export function assertGithubRequestStubbedInTestMode(url: URL, stubbed: boolean, processEnv: NodeJS.ProcessEnv = process.env): void {
+  if (processEnv.NODE_ENV !== "test" || stubbed || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
+  throw Object.assign(
+    new Error(`A GitHub request to ${url.host} was made in test mode. Pass a local \`baseUrl\` or a stubbed \`fetch\` to createGitHubClient.`),
+    { code: "GH_REQUEST_UNSTUBBED_IN_TEST" },
+  );
+}
+
+/**
  * Assert a GitHub write is stubbed when running under a test. No-op unless the
  * EXECUTING PROCESS is in test mode (`processEnv.NODE_ENV === "test"`) — never
  * decided by the caller-supplied write-target `env`, so a sparse `env` (e.g.
