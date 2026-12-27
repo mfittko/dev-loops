@@ -74,7 +74,9 @@ The pure exported helper `detectGrillProvenance(comments)` returns `{ provenance
 
 ## Detector CLI Contract
 
-`node scripts/loop/detect-refinement-grill-state.mjs` supports:
+Resolve `<dev-loops-package-root>` in the command below per the CLI invocation section of [dev-loop SKILL](../skills/dev-loop/SKILL.md).
+
+`node <dev-loops-package-root>/scripts/loop/detect-refinement-grill-state.mjs` supports:
 
 - `--input <path>` (snapshot interpretation only)
 - `--body-file <path> [--surface issue|pr|plan] [--comments-file <path>] [--repo <owner/name> --number <n>]` (deterministic already-refined / zero-iteration seed)
