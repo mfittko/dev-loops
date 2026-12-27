@@ -292,7 +292,7 @@ passes.
 (`@dev-loops/core/loop/execution-record` `buildExecutionUnitRecord`, covering
 `coordinator_phase`/`reviewer_unit`/`judge_round`/`fixer_pass`/`watch_cycle`)
 MUST be built via `buildExecutionUnitRecord`, which FAILS CLOSED (throws) when
-an input is missing/malformed, or when a provider-token dimension
+a required input is missing or an input is malformed, or when a provider-token dimension
 (input/output/cache-read tokens) is reported for a harness whose
 telemetry-capability profile marks it unavailable. This is progressive/optional telemetry, not yet a mandatory fan-in input: a cycle/round that records no artifact is not
 newly blocked.
