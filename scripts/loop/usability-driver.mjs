@@ -170,7 +170,8 @@ export async function openUsabilityTester(
     const ariaPath = path.join(paths.artifactDir, "aria.txt");
     let aria;
     try {
-      aria = await target.locator("body").ariaSnapshot();
+      // Same limit as captureNamedUiState; Playwright's default is 30 s.
+      aria = await target.locator("body").ariaSnapshot({ timeout: 5000 });
     } catch (err) {
       aria = `aria snapshot unavailable: ${err.message}`;
     }
