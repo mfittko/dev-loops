@@ -1627,14 +1627,14 @@
       "properties": {
         "maxParallel": {
           "default": 3,
-          "description": "Maximum queue items worked in parallel.",
+          "description": "Accepted; no command reads it.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10
         },
         "reDispatchMaxRetries": {
           "default": 1,
-          "description": "Retries when re-dispatching a failed queue item.",
+          "description": "Accepted; no command reads it.",
           "type": "integer",
           "minimum": 0,
           "maximum": 10
@@ -1694,11 +1694,11 @@
               "done"
             ]
           },
-          "description": "Loop-state -> known logical column overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
+          "description": "Accepted; no command reads it."
         }
       },
       "additionalProperties": false,
-      "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
+      "description": "Queue mode: status columns and Projects board opt-in."
     },
     "priorities": {
       "type": "object",

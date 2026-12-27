@@ -137,7 +137,7 @@ test("a gate doc that loses a contract pin makes the emitter refuse contract_dri
 });
 
 test("a gate doc that loses a pinned phrase the template also holds makes the emitter refuse contract_drift", async () => {
-  await assertPinDrift("planDispatchRetry");
+  await assertPinDrift("each later repeat waits 120s");
 });
 
 async function assertPinDrift(pin) {

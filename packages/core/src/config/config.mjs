@@ -782,8 +782,8 @@ const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review",
 
 /** Queue mode config */
 const QueueConfig = z.strictObject({
-  maxParallel: z.number().int().min(1).max(10).default(3).describe("Maximum queue items worked in parallel."),
-  reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Retries when re-dispatching a failed queue item."),
+  maxParallel: z.number().int().min(1).max(10).default(3).describe("Accepted; no command reads it."),
+  reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Accepted; no command reads it."),
   ghMinIntervalMs: z.number().int().min(0).max(10000).default(500).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
   statusColumns: z
@@ -798,7 +798,7 @@ const QueueConfig = z.strictObject({
     .optional(),
   stateColumnMap: z
     .record(z.string().trim().min(1), QueueLogicalColumn)
-    .describe("Loop-state -> known logical column overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
+    .describe("Accepted; no command reads it.")
     .optional(),
 });
 
@@ -1284,7 +1284,7 @@ export const FileConfigSchema = z.strictObject({
   approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
   workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
-  queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
+  queue: QueueConfig.partial().describe("Queue mode: status columns and Projects board opt-in.").optional(),
   priorities: PrioritiesConfig.describe("Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
   tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The GitHub board's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),

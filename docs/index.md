@@ -64,4 +64,4 @@ Start here for repository documentation.
 ## Queue mode
 
 - [Projects Queue Contract](../skills/docs/projects-queue-contract.md) — board contract, one-time board setup, and day-to-day usage for GitHub Projects V2 queue tooling
-- [Queue Mode SPEC](./specs/queue-mode/SPEC.md) — queue mode specification
+- [Queue Mode SPEC](./specs/queue-mode/SPEC.md) — retired queue mode specification
