@@ -29,7 +29,7 @@
  * The render budget applies ONLY to "findingsJson"/--out — never to
  * "findings"/--ledger-out (the durable disposition ledger, unbounded). Fit is
  * measured by actually rendering a candidate through
- * upsert-checkpoint-verdict.mjs's own normalizeStructuredFindings/
+ * the verdict body's own (_verdict-body.mts) normalizeStructuredFindings/
  * renderStructuredFindings and catching the length-exceeded throw, never an
  * approximated size. An over-budget round is hard-truncated (every finding's
  * summary shrunk evenly to a 16-char floor) when --ledger-out was given;
@@ -58,7 +58,7 @@ import { writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { lintFillerPhrases } from "../github/_gate-finding-text.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray, requireAbsolutePlanFilePath, validateCarryForwardPlanEntries, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "../github/_carried-angles.mjs";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructuredFindings } from "../github/upsert-checkpoint-verdict.mjs";
+import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructuredFindings } from "../github/_verdict-body.mts";
 import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mjs";
 import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mjs";
 import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
@@ -297,7 +297,7 @@ Output (stdout, JSON):
   A "carriedFromHead" field appears ONLY on an angle --carried-angles declares (an upserted entry, or an existing
   artifact whose own headSha is not the current head; the prior head SHA it was carried from, taken from the carry-forward plan) — every freshly reviewed angle's entry omits it,
   so a consumer can distinguish a carried verdict from a fresh review without reading the ledger's
-  provenance. upsert-checkpoint-verdict.mjs's renderer ignores unrecognized per-angle fields, so this
+  provenance. The renderer in _verdict-body.mts ignores unrecognized per-angle fields, so this
   never affects the rendered gate comment.
   "findingsJson" is the nested per-angle shape (one section per source artifact, including clean
   angles with an empty findings array) — pass --out's file straight to
@@ -314,7 +314,7 @@ Output (stdout, JSON):
   or "file" longer than 300 chars, is truncated with a plain " …" suffix (never a "[truncated N
   chars]" marker), and "findingsJson"
   (--out) alone is bounded against upsert-checkpoint-verdict.mjs's OWN rendered-block limit — fit is
-  measured by actually rendering a candidate through that CLI's normalizeStructuredFindings/
+  measured by actually rendering a candidate through _verdict-body.mts's normalizeStructuredFindings/
   renderStructuredFindings and catching the throw, not an approximated size. A round over that
   bound is hard-truncated (every finding's own summary shrunk evenly to a 16-char floor — never
   replaced with a synthetic omitted-count/ledger-pointer marker, #1942) and, if still over budget
@@ -379,8 +379,8 @@ function truncateFindingText(value, limit = MAX_FINDING_TEXT_LENGTH) {
 }
 
 // Does a candidate findingsJson shape fit upsert-checkpoint-verdict.mjs's
-// posted-comment render bound? Measured by RENDERING it through that CLI's own
-// normalizeStructuredFindings/renderStructuredFindings and catching the
+// posted-comment render bound? Measured by RENDERING it through that CLI's
+// renderer (_verdict-body.mts), normalizeStructuredFindings/renderStructuredFindings and catching the
 // length-exceeded throw (isPostedCommentLimitError) — never an approximated
 // size, which would drift from the real renderer. A shape-drift throw
 // (unrecognized items, mixed nested+flat, or an empty angle list) is not a
@@ -1691,7 +1691,7 @@ export async function consolidateGateFanin(options) {
       // findings_present with its findings preserved — not a fresh review at
       // this head) so a reader of --out/the emitted result — not just the
       // ledger's provenance.perAngle — can tell carried from fresh.
-      // upsert-checkpoint-verdict.mjs's buildAngleSectionFromNested only reads
+      // _verdict-body.mts's buildAngleSectionFromNested only reads
       // angle/verdict/findings/unparseable, so this extra field never affects the
       // rendered gate comment.
       ...(typeof a.carriedFromHead === "string" ? { carriedFromHead: a.carriedFromHead } : {}),

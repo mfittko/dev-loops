@@ -18,16 +18,18 @@ import {
   composeBlockedBy,
   composeCheckpointVerdict,
   parseUpsertCheckpointVerdictCliArgs,
-  normalizeStructuredFindings,
-  renderAngleVerdictDigest,
   deriveEffectiveNextAction,
-  renderGateReviewCommentBody,
-  renderStructuredFindings,
-  summarizeCheckpointVerdictText,
   summarizeExistingComment,
   main as mainUnderTest,
   upsertCheckpointVerdict as upsertWithCap,
 } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import {
+  normalizeStructuredFindings,
+  renderAngleVerdictDigest,
+  renderGateReviewCommentBody,
+  renderStructuredFindings,
+  summarizeCheckpointVerdictText,
+} from "../../scripts/github/_verdict-body.mts";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -579,9 +581,9 @@ test("summarizeCheckpointVerdictText renders at-limit content in full with no tr
 });
 
 test("an over-limit posted-comment arg (--inline-reason) fails closed with the usage payload, like every other arg error", () => {
-  // enforcePostedCommentLimit throws via parseError (carrying .usage), not a bare
-  // Error — so formatCliError renders the same { ok:false, error, usage } envelope
-  // as any other argument-validation failure instead of a usage-less one.
+  // enforcePostedCommentLimit throws an Error carrying the caller's `usage` string
+  // (the parser passes its usage text), so formatCliError renders the same
+  // { ok:false, error, usage } envelope as any other argument-validation failure.
   const args = [
     "--repo", "o/n", "--pr", "7", "--head-sha", "abc1234000000000000000000000000000000000",
     "--verdict", "clean", "--findings-summary", "ok", "--next-action", "done",
