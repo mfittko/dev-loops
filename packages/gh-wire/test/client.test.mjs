@@ -9,7 +9,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, test } from "bun:test";
 
-import { configureGhThrottle, createGitHubClient, ghAsync, rateLimitedResult, resetThrottleCache, sendWrite } from "../src/index.ts";
+import { configureGhThrottle, createGitHubClient, ghAsync, rateLimitedResult, readThreadPages, resetThrottleCache, sendWrite } from "../src/index.ts";
 
 const INDEX = pathToFileURL(path.resolve(import.meta.dirname, "..", "src", "index.ts")).href;
 const tmp = mkdtempSync(path.join(tmpdir(), "gh-wire-client-"));
@@ -226,16 +226,11 @@ test("one thread read with two pages repeats a failed read", async () => {
   const page = (after) => ({ body: { data: { repository: { pullRequest: { reviewThreads: { nodes: [after ?? "first"], pageInfo: { hasNextPage: !after, endCursor: "c1" } } } } } } });
   const { requests, baseUrl } = await serve((request, count) => (count === 2 ? { status: 502 } : page(request.body.variables.after)));
   const octokit = await client({ baseUrl });
-  const nodes = [];
-  let after = null;
-  do {
-    const data = await octokit.graphql("query($after:String){ repository { pullRequest { reviewThreads(after:$after) { nodes pageInfo { hasNextPage endCursor } } } } }", { after });
-    const threads = data.repository.pullRequest.reviewThreads;
-    nodes.push(...threads.nodes);
-    after = threads.pageInfo.hasNextPage ? threads.pageInfo.endCursor : null;
-  } while (after);
-  assert.deepEqual(nodes, ["first", "c1"]);
+  const read = async (after) => (await octokit.graphql("query($after:String){ repository { pullRequest { reviewThreads(after:$after) { nodes pageInfo { hasNextPage endCursor } } } } }", { after })).repository.pullRequest.reviewThreads;
+  assert.deepEqual(await readThreadPages(read, 2), ["first", "c1"]);
   assert.equal(requests.length, 3);
+  // A later page without `nodes` refuses the whole read.
+  await assert.rejects(readThreadPages(async (after) => (after ? { nodes: null } : read(null)), 2), { recovery: "Run the command again." });
 });
 
 test("a REST list follows the next page", async () => {
@@ -443,9 +438,17 @@ test("www.github.com and api.github.com in GH_HOST mean github.com", async () =>
 test("GH_HOST sends REST and GraphQL to that host with its enterprise token", async () => {
   const { requests, baseUrl } = await serve(() => ({ body: { data: {} } }));
   const urls = [];
-  const local = (url, options) => { urls.push(url); return fetch(`${baseUrl}${new URL(url).pathname}`, options); };
+  const other = await serve(() => ({ body: {} }));
+  // Only the GHES host is rewritten, so a request to another origin would reach its server.
+  const local = (url, options) => {
+    if (new URL(url).host !== "github.example.com") return fetch(url, options);
+    urls.push(url);
+    return fetch(`${baseUrl}${new URL(url).pathname}`, options);
+  };
   env = { ...env, GH_HOST: "github.example.com", GH_ENTERPRISE_TOKEN: "enterprise-token" };
   const octokit = await client({ fetch: local });
+  await assert.rejects(octokit.request(`GET ${other.baseUrl}/a`), (error) => error.message.includes(new URL(other.baseUrl).host) && /GH_HOST/u.test(error.recovery));
+  assert.equal(other.requests.length, 0);
   await octokit.request(PULL, pull);
   await octokit.graphql("query{ x }");
   assert.deepEqual(urls, ["https://github.example.com/api/v3/repos/o/r/pulls/7", "https://github.example.com/api/graphql"]);

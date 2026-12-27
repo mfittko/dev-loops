@@ -19,6 +19,8 @@ export interface PacingOptions {
   sleep?: (ms: number) => Promise<unknown>;
   /** `fetch` is a stub, so no request reaches a network. */
   stubbed?: boolean;
+  /** The API root of the client. The token goes with every request, so no other origin gets one. */
+  root: string;
 }
 
 const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
@@ -49,7 +51,8 @@ function usedUp(headers: Record<string, string>) {
 }
 
 export function pacing(octokit: Octokit, options: OctokitOptions): void {
-  const { env, cwd, stubbed = false } = options.pacing as PacingOptions;
+  const { env, cwd, stubbed = false, root } = options.pacing as PacingOptions;
+  const origin = new URL(root).origin;
 
   // Registration order is nesting order: the log is innermost, inside the slot.
   octokit.hook.wrap("request", async (request, sent: any) => {
@@ -83,6 +86,10 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
   });
   octokit.hook.before("request", async (sent) => {
     const url = new URL(sent.url, sent.baseUrl);
+    if (url.origin !== origin) {
+      const recovery = "Set GH_HOST to the host of the repository, then run the command again.";
+      throw Object.assign(new Error(`A request to ${url.host} is refused: this client sends its token only to ${new URL(root).host}. ${recovery}`), { code: "GH_API_ERROR", recovery });
+    }
     assertGithubRequestStubbedInTestMode(url, stubbed);
     // A gh stub attests no HTTP traffic: it skips the slot only for a request that reaches no network.
     await takeGhSlot({ env, cwd, ignoreStub: !(stubbed || isLocalHost(url)) });

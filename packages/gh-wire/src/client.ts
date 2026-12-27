@@ -50,6 +50,6 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
     baseUrl: root,
     request: { fetch: send },
     retry: { doNotRetry: DO_NOT_RETRY, ...(retryBaseMs !== undefined && { retryAfterBaseValue: retryBaseMs }) },
-    pacing: { env, cwd, sleep, stubbed: Boolean(fetch) },
+    pacing: { env, cwd, sleep, stubbed: Boolean(fetch), root },
   });
 }
