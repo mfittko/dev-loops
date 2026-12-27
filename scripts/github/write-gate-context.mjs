@@ -910,14 +910,11 @@ function pickFence(text) {
 }
 
 /**
- * Split a unified diff into per-file blocks: `{ path, header, hunks }`, where
- * `header` is the file's own preamble (`diff --git`/`index`/`---`/`+++`, and
- * any rename/mode/binary lines) verbatim, and `hunks` is each `@@ ... @@`
- * section's raw text (header line + body), also verbatim. A file with no `@@`
- * section (binary diff, pure rename) yields `hunks: []`; its whole text is
- * carried in `header` so callers can still pass it through untouched.
+ * Split a unified diff into per-file blocks: `{ path, hunks }`, where `hunks`
+ * is each `@@ ... @@` section's raw text (header line + body), verbatim. A file
+ * with no `@@` section (binary diff, pure rename) yields `hunks: []`.
  * @param {string} diffOutput
- * @returns {Array<{ path: string|null, header: string, hunks: string[] }>}
+ * @returns {Array<{ path: string|null, hunks: string[] }>}
  */
 export function parseDiffFileBlocks(diffOutput) {
   if (typeof diffOutput !== "string" || diffOutput.length === 0) return [];
@@ -933,7 +930,7 @@ export function parseDiffFileBlocks(diffOutput) {
   };
   const closeBlock = () => {
     closeHunk();
-    if (current) blocks.push({ path: current.path, header: current.headerLines.join("\n"), hunks: current.hunks });
+    if (current) blocks.push(current);
     current = null;
   };
   for (const line of lines) {
@@ -944,7 +941,7 @@ export function parseDiffFileBlocks(diffOutput) {
       // space alone) falls back to splitting on the literal " b/" separator.
       const m = /^diff --git (".*"|\S+) (".*"|\S+)$/.exec(line)
         ?? /^diff --git a\/(.*) (b\/.*)$/.exec(line);
-      current = { path: m ? decodeGitDiffPathToken(m[2]).replace(/^.\//, "") : null, headerLines: [line], hunks: [] };
+      current = { path: m ? decodeGitDiffPathToken(m[2]).replace(/^.\//, "") : null, hunks: [] };
       continue;
     }
     if (!current) continue; // no leading preamble is expected in a `git diff` output
@@ -964,7 +961,6 @@ export function parseDiffFileBlocks(diffOutput) {
       // generically rather than hard-coded to `b/`.
       current.path = decodeGitDiffPathToken(line.slice(4)).replace(/^.\//, "");
     }
-    current.headerLines.push(line);
   }
   closeBlock();
   return blocks;

@@ -5314,7 +5314,7 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
   }
 });
 
-test("parseDiffFileBlocks: path, header and hunks for header-only, rename, deletion and quoted paths", () => {
+test("parseDiffFileBlocks: path and hunks for header-only, rename, deletion and quoted paths", () => {
   const cases = [
     ["header-only mode change", ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755"], "run.sh", []],
     ["header-only binary", ["diff --git a/r.bin b/r.bin", "index 111..222 100644", "Binary files a/r.bin and b/r.bin differ"], "r.bin", []],
@@ -5327,7 +5327,7 @@ test("parseDiffFileBlocks: path, header and hunks for header-only, rename, delet
   ];
   for (const [name, header, expectedPath, hunks] of cases) {
     const diff = [...header, ...hunks].join("\n");
-    assert.deepEqual(parseDiffFileBlocks(diff), [{ path: expectedPath, header: header.join("\n"), hunks }], name);
+    assert.deepEqual(parseDiffFileBlocks(diff), [{ path: expectedPath, hunks }], name);
   }
 });
 
@@ -5436,7 +5436,7 @@ test("renderBriefingEvidence: an excluded path with a control character is withh
   ]);
 });
 
-test("renderScopedBriefingVariant: the pointer line discloses the uncollapsed filtered diff size", () => {
+test("renderScopedBriefingVariant: the pointer line discloses the filtered diff size", () => {
   const diffOutput = ["diff --git a/docs/a.md b/docs/a.md", "@@ -1 +1 @@", "-old", "+new", ""].join("\n");
   const { text } = renderScopedBriefingVariant("docs-only", {
     repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
