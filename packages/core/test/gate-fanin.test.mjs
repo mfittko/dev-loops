@@ -82,36 +82,19 @@ function findingAngle(angle, severity, summary = "issue", extra = {}) {
 }
 
 describe("normalizeSeverity (trim, case-sensitive, before alias lookup)", () => {
-  test("trims incidental whitespace around a canonical value", () => {
-    assert.equal(normalizeSeverity("high "), "high");
-    assert.equal(normalizeSeverity(" high"), "high");
-    assert.equal(normalizeSeverity(" high \t"), "high");
-  });
-
-  test("trims whitespace around a legacy spelling before the alias lookup", () => {
-    assert.equal(normalizeSeverity(" must-fix "), "high");
-    assert.equal(normalizeSeverity("worth-fixing-now\n"), "medium");
-  });
-
-  // Deliberately case-SENSITIVE: every sanctioned writer already emits
-  // lowercase, so a mixed-case value is a forged/malformed input, not a
-  // legitimate variant. Case-folding it here would let a forged
-  // "severity=NIT"/"Low" marker silently pass VALID_SEVERITIES and
-  // auto-defer-close instead of failing closed as an unrecognized severity.
-  test("does NOT lowercase — a mixed-case value stays mixed-case (and so fails VALID_SEVERITIES downstream)", () => {
-    assert.equal(normalizeSeverity("HIGH"), "HIGH");
-    assert.equal(normalizeSeverity("Must-Fix"), "Must-Fix");
-  });
-
-  test("a non-string passes through unchanged (caller's validation rejects it)", () => {
-    assert.equal(normalizeSeverity(undefined), undefined);
-    assert.equal(normalizeSeverity(null), null);
-    assert.equal(normalizeSeverity(42), 42);
-  });
-
-  test("an unrecognized value still normalizes (trim only) so every caller sees the same rejected form", () => {
-    assert.equal(normalizeSeverity(" Bogus "), "Bogus");
-  });
+  // Deliberately case-SENSITIVE: a mixed-case value is a forged/malformed input. Case-folding it
+  // would let a forged "severity=NIT" marker pass VALID_SEVERITIES and auto-defer-close.
+  // A non-string passes through so that the caller's validation rejects it.
+  for (const [input, expected] of [
+    ["high ", "high"], [" high", "high"], [" high \t", "high"],
+    [" must-fix ", "high"], ["worth-fixing-now\n", "medium"],
+    ["HIGH", "HIGH"], ["Must-Fix", "Must-Fix"], [" Bogus ", "Bogus"],
+    [undefined, undefined], [null, null], [42, 42],
+  ]) {
+    test(`${JSON.stringify(input)} normalizes to ${JSON.stringify(expected)}`, () => {
+      assert.equal(normalizeSeverity(input), expected);
+    });
+  }
 });
 
 describe("zeroSeverityCounts", () => {
@@ -218,47 +201,21 @@ describe("consolidateFanin — verdict", () => {
     assert.equal(result.findings[0].disposition, "unjudged");
   });
 
-  test("severity gating: medium blocks only when listed", () => {
-    const angleResults = [findingAngle("kiss", "medium")];
-    assert.equal(consolidateFanin({ angleResults }).verdict, "clean");
-    assert.equal(
-      consolidateFanin({
-        angleResults,
-        blockCleanOnFindingSeverities: ["high", "medium"],
-      }).verdict,
-      "findings_present",
-    );
-  });
-
-  test("severity gating normalizes legacy blocking-list and finding spellings", () => {
-    // Legacy-spelled blocking list against a canonical finding…
-    assert.equal(
-      consolidateFanin({
-        angleResults: [findingAngle("kiss", "low")],
-        blockCleanOnFindingSeverities: ["defer"],
-      }).verdict,
-      "findings_present",
-    );
-    // …and the mirror: canonical blocking list against a legacy finding.
-    assert.equal(
-      consolidateFanin({
-        angleResults: [findingAngle("kiss", "defer")],
-        blockCleanOnFindingSeverities: ["low"],
-      }).verdict,
-      "findings_present",
-    );
-    // Every pre-rename severity spelling still normalizes to its canonical
-    // replacement and behaves identically.
-    assert.equal(consolidateFanin({ angleResults: [findingAngle("kiss", "must-fix")] }).verdict, "findings_present");
-    assert.equal(
-      consolidateFanin({
-        angleResults: [findingAngle("kiss", "worth-fixing-now")],
-        blockCleanOnFindingSeverities: ["must-fix", "worth-fixing-now"],
-      }).verdict,
-      "findings_present",
-    );
-    assert.equal(consolidateFanin({ angleResults: [findingAngle("kiss", "nice-to-have")] }).verdict, "clean");
-  });
+  // [finding severity, blocking list (undefined: default), verdict]; legacy spellings on either side normalize.
+  for (const [severity, blockCleanOnFindingSeverities, verdict] of [
+    ["medium", undefined, "clean"],
+    ["medium", ["high", "medium"], "findings_present"],
+    ["low", ["defer"], "findings_present"],
+    ["defer", ["low"], "findings_present"],
+    ["must-fix", undefined, "findings_present"],
+    ["worth-fixing-now", ["must-fix", "worth-fixing-now"], "findings_present"],
+    ["nice-to-have", undefined, "clean"],
+  ]) {
+    test(`severity gating: a ${severity} finding under blocking list ${JSON.stringify(blockCleanOnFindingSeverities) ?? "default"} is ${verdict}`, () => {
+      const result = consolidateFanin({ angleResults: [findingAngle("kiss", severity)], blockCleanOnFindingSeverities });
+      assert.equal(result.verdict, verdict);
+    });
+  }
 
   test("a severity with incidental whitespace validates and blocks identically to its trimmed form", () => {
     // consolidate-fanin.mjs's own artifact-shape floor trims before validating
@@ -455,48 +412,20 @@ describe("toFindingsLogShape", () => {
 });
 
 describe("planFanoutBatches", () => {
-  test("no degradation when angles <= cap (single parallel batch)", () => {
-    const angles = ["a", "b", "c"];
-    const result = planFanoutBatches(angles, 8);
-    assert.equal(result.degraded, false);
-    assert.deepEqual(result.batches, [["a", "b", "c"]]);
-  });
-
-  test("exactly at the cap is a single batch (no degrade)", () => {
-    const angles = Array.from({ length: 8 }, (_, i) => `a${i}`);
-    const result = planFanoutBatches(angles, 8);
-    assert.equal(result.degraded, false);
-    assert.equal(result.batches.length, 1);
-    assert.equal(result.batches[0].length, 8);
-  });
-
-  test("degrades into sequential batches when angles > cap", () => {
-    const angles = Array.from({ length: 10 }, (_, i) => `a${i}`);
-    const result = planFanoutBatches(angles, 8);
-    assert.equal(result.degraded, true);
-    assert.equal(result.batches.length, 2);
-    assert.equal(result.batches[0].length, 8);
-    assert.equal(result.batches[1].length, 2);
-    assert.deepEqual(result.batches.flat(), angles);
-  });
-
-  test("default cap is 8", () => {
-    assert.equal(DEFAULT_MAX_FANOUT_REVIEWERS, 8);
-    const angles = Array.from({ length: 9 }, (_, i) => `a${i}`);
-    const result = planFanoutBatches(angles);
-    assert.equal(result.degraded, true);
-    assert.equal(result.batches.length, 2);
-  });
-
-  test("empty angle set yields no batches and no degradation", () => {
-    assert.deepEqual(planFanoutBatches([]), { batches: [], degraded: false });
-  });
-
-  test("invalid cap falls back to default", () => {
-    const angles = Array.from({ length: 9 }, (_, i) => `a${i}`);
-    assert.equal(planFanoutBatches(angles, 0).batches.length, 2);
-    assert.equal(planFanoutBatches(angles, -1).degraded, true);
-  });
+  // [angle count, cap (undefined: default 8, invalid: default), batch sizes]
+  for (const [count, cap, sizes] of [
+    [0, undefined, []], [3, 8, [3]], [8, 8, [8]], [10, 8, [8, 2]],
+    [9, undefined, [8, 1]], [9, 0, [8, 1]], [9, -1, [8, 1]],
+  ]) {
+    test(`${count} angles at cap ${cap ?? "default"} give batches of ${JSON.stringify(sizes)}`, () => {
+      assert.equal(DEFAULT_MAX_FANOUT_REVIEWERS, 8);
+      const angles = Array.from({ length: count }, (_, i) => `a${i}`);
+      const result = planFanoutBatches(angles, cap);
+      assert.equal(result.degraded, sizes.length > 1);
+      assert.deepEqual(result.batches.map((batch) => batch.length), sizes);
+      assert.deepEqual(result.batches.flat(), angles);
+    });
+  }
 });
 
 describe("fanoutUnavailableError / route-to-conductor contract (AC4)", () => {
@@ -543,53 +472,23 @@ describe("provenance consistency (closes the self-produced loophole)", () => {
 });
 
 describe("countFreshDispatchUnits (AC7 — grouped-dispatch-aware provenance floor)", () => {
-  test("identical to the distinct fresh-angle-name count when no entry declares a group", () => {
-    const perAngle = [{ angle: "a" }, { angle: "b" }, { angle: "c" }];
-    assert.equal(countFreshDispatchUnits(perAngle), freshAngleNames(perAngle).length);
-    assert.equal(countFreshDispatchUnits(perAngle), 3);
+  const grouped = (spec) => spec.split(" ").map((entry) => {
+    const [angle, group] = entry.split(":");
+    return group ? { angle, group } : { angle };
   });
-
-  test("a group of N fresh angles counts as ONE dispatch unit", () => {
-    assert.equal(
-      countFreshDispatchUnits([
-        { angle: "a", group: "g1" }, { angle: "b", group: "g1" }, { angle: "c", group: "g1" },
-      ]),
-      1,
-    );
-  });
-
-  test("10 fresh angles across 4 declared groups count as 4 dispatch units", () => {
-    const perAngle = [
-      { angle: "a", group: "g1" }, { angle: "b", group: "g1" }, { angle: "c", group: "g1" },
-      { angle: "d", group: "g2" }, { angle: "e", group: "g2" },
-      { angle: "f", group: "g3" }, { angle: "g", group: "g3" }, { angle: "h", group: "g3" },
-      { angle: "i", group: "g4" }, { angle: "j", group: "g4" },
-    ];
-    assert.equal(freshAngleNames(perAngle).length, 10);
-    assert.equal(countFreshDispatchUnits(perAngle), 4);
-  });
-
-  test("a mix of grouped and ungrouped fresh angles: groups + each ungrouped angle count separately", () => {
-    assert.equal(
-      countFreshDispatchUnits([
-        { angle: "a", group: "g1" }, { angle: "b", group: "g1" },
-        { angle: "c" }, { angle: "d" },
-      ]),
-      3, // g1, c, d
-    );
-  });
-
-  test("carried angles are excluded, same as the fresh-angle-name count", () => {
-    assert.equal(
-      countFreshDispatchUnits([{ angle: "a", group: "g1" }, { angle: "b", group: "g1", carriedFromHead: "abc1234" }]),
-      1,
-    );
-  });
-
-  test("malformed input returns 0, same as the fresh-angle-name count", () => {
-    assert.equal(countFreshDispatchUnits(null), 0);
-    assert.equal(countFreshDispatchUnits("nope"), 0);
-  });
+  for (const [label, perAngle, units] of [
+    ["ungrouped angles count one each", grouped("a b c"), 3],
+    ["a group of N counts once", grouped("a:g1 b:g1 c:g1"), 1],
+    ["10 angles in 4 groups", grouped("a:g1 b:g1 c:g1 d:g2 e:g2 f:g3 g:g3 h:g3 i:g4 j:g4"), 4],
+    ["groups plus ungrouped angles", grouped("a:g1 b:g1 c d"), 3],
+    ["a carried angle is excluded", [{ angle: "a", group: "g1" }, { angle: "b", group: "g1", carriedFromHead: "abc1234" }], 1],
+    ["null input", null, 0],
+    ["string input", "nope", 0],
+  ]) {
+    test(`${label}: ${units} dispatch units`, () => {
+      assert.equal(countFreshDispatchUnits(perAngle), units);
+    });
+  }
 });
 
 describe("freshAngleNames", () => {
@@ -646,23 +545,38 @@ describe("fanoutReviewerPairingError fails closed on empty membership", () => {
 });
 
 describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh angle)", () => {
-  test("accepts one distinct reviewer identity per fresh angle", () => {
-    assert.equal(fanoutReviewerPairingError([]), null);
-    assert.equal(fanoutReviewerPairingError([{ angle: "a", reviewer: "x" }]), null);
-    assert.equal(
-      fanoutReviewerPairingError([{ angle: "a", reviewer: "x" }, { angle: "b", reviewer: "y" }]),
-      null,
-    );
-    assert.equal(fanoutReviewerPairingError(null), null);
-    assert.equal(fanoutReviewerPairingError("nope"), null);
-  });
+  const by = (angle, reviewer, extra = {}) => ({ angle, reviewer, ...extra });
+  const carried = { carriedFromHead: "abc1234" };
+  for (const [label, perAngle] of [
+    ["an empty ledger", []],
+    ["a null ledger", null],
+    ["a string ledger", "nope"],
+    ["one reviewer for one angle", [by("a", "x")]],
+    ["distinct reviewers", [by("a", "x"), by("b", "y")]],
+    ["distinct dispatchIds", [{ angle: "a", dispatchId: "d1" }, { angle: "b", dispatchId: "d2" }]],
+    ["a carried angle sharing a fresh angle's reviewer", [by("a", "x"), by("b", "x", carried)]],
+    ["two carried angles sharing a reviewer", [by("a", "x", carried), by("b", "x", carried)]],
+    ["a shared reviewer under one declared group", [by("a", "x", { group: "docs-surface" }), by("b", "x", { group: "docs-surface" })]],
+  ]) {
+    test(`accepts ${label}`, () => {
+      assert.equal(fanoutReviewerPairingError(perAngle), null);
+    });
+  }
 
-  test("identity via dispatchId also satisfies the pairing floor", () => {
-    assert.equal(
-      fanoutReviewerPairingError([{ angle: "a", dispatchId: "d1" }, { angle: "b", dispatchId: "d2" }]),
-      null,
-    );
-  });
+  const shared = /reviewer "x" is recorded for fresh angles: a, b/;
+  for (const [label, perAngle, ...patterns] of [
+    ["one reviewer on two fresh angles", [by("a", "x"), by("b", "x")], shared, /one-scoped-reviewer-per-angle contract/, /inline_single_agent/],
+    // Two identities for two angles would satisfy a cardinality check, but "x" still covers both.
+    ["a padded ledger with duplicate-angle entries", [by("a", "x"), by("b", "x"), by("a", "y")], shared],
+    ["a fresh angle with no reviewer identity", [by("a", "x"), { angle: "b" }], /fresh angle\(s\) with no recorded reviewer identity: b/],
+    ["a shared reviewer under different declared groups", [by("a", "x", { group: "docs-surface" }), by("b", "x", { group: "process" })], shared],
+    ["a shared reviewer with a group on one entry only", [by("a", "x", { group: "docs-surface" }), by("b", "x")], shared],
+  ]) {
+    test(`rejects ${label}`, () => {
+      const error = fanoutReviewerPairingError(perAngle);
+      for (const pattern of patterns) assert.match(error, pattern);
+    });
+  }
 
   test("a dispatchId collision is labeled dispatchId in the error, not reviewer", () => {
     const error = fanoutReviewerPairingError([
@@ -671,81 +585,6 @@ describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh an
     ]);
     assert.match(error, /dispatchId "d1" is recorded for fresh angles: a, b/);
     assert.doesNotMatch(error, /reviewer "d1"/);
-  });
-
-  test("detects one reviewer collapsing two fresh angles (collision)", () => {
-    const error = fanoutReviewerPairingError([
-      { angle: "a", reviewer: "x" },
-      { angle: "b", reviewer: "x" },
-    ]);
-    assert.match(error, /one-scoped-reviewer-per-angle contract/);
-    assert.match(error, /reviewer "x" is recorded for fresh angles: a, b/);
-    assert.match(error, /inline_single_agent/);
-  });
-
-  test("a padded ledger (duplicate-angle entries) cannot mask a reviewer covering two fresh angles", () => {
-    // 2 distinct identities >= 2 distinct angles would satisfy a cardinality
-    // check, but reviewer "x" still covers both fresh angles.
-    const error = fanoutReviewerPairingError([
-      { angle: "a", reviewer: "x" },
-      { angle: "b", reviewer: "x" },
-      { angle: "a", reviewer: "y" },
-    ]);
-    assert.match(error, /reviewer "x" is recorded for fresh angles: a, b/);
-  });
-
-  test("detects a fresh angle recording no reviewer identity at all", () => {
-    const error = fanoutReviewerPairingError([
-      { angle: "a", reviewer: "x" },
-      { angle: "b" },
-    ]);
-    assert.match(error, /fresh angle\(s\) with no recorded reviewer identity: b/);
-  });
-
-  test("a carried angle is EXEMPT — sharing its prior reviewer with a fresh angle is not a collision", () => {
-    assert.equal(
-      fanoutReviewerPairingError([
-        { angle: "a", reviewer: "x" },
-        { angle: "b", reviewer: "x", carriedFromHead: "abc1234" },
-      ]),
-      null,
-    );
-  });
-
-  test("two carried angles sharing the same prior reviewer are both exempt", () => {
-    assert.equal(
-      fanoutReviewerPairingError([
-        { angle: "a", reviewer: "x", carriedFromHead: "abc1234" },
-        { angle: "b", reviewer: "x", carriedFromHead: "abc1234" },
-      ]),
-      null,
-    );
-  });
-
-  test("grouped dispatch (AC7): two fresh angles sharing a reviewer under the SAME declared group are exempt", () => {
-    assert.equal(
-      fanoutReviewerPairingError([
-        { angle: "a", reviewer: "x", group: "docs-surface" },
-        { angle: "b", reviewer: "x", group: "docs-surface" },
-      ]),
-      null,
-    );
-  });
-
-  test("grouped dispatch (AC7): two fresh angles sharing a reviewer under DIFFERENT declared groups still collide", () => {
-    const error = fanoutReviewerPairingError([
-      { angle: "a", reviewer: "x", group: "docs-surface" },
-      { angle: "b", reviewer: "x", group: "process" },
-    ]);
-    assert.match(error, /reviewer "x" is recorded for fresh angles: a, b/);
-  });
-
-  test("grouped dispatch (AC7): one entry declaring a group and the other not still collides (missing group is its own value)", () => {
-    const error = fanoutReviewerPairingError([
-      { angle: "a", reviewer: "x", group: "docs-surface" },
-      { angle: "b", reviewer: "x" },
-    ]);
-    assert.match(error, /reviewer "x" is recorded for fresh angles: a, b/);
   });
 
   describe("resolvedGroups cross-check (closes the self-attested-group loophole)", () => {
@@ -952,205 +791,72 @@ describe("fanoutReviewerPairingError × the shipped preApproval grouping (light-
 });
 
 describe("checkFanoutAngleCoverage (#1196 — mandatory angles + angle-pool membership)", () => {
-  test("passes when every mandatory angle is recorded and every angle is in the pool", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "pr-checklist" }, { angle: "yagni" }],
-      { mandatoryAngles: ["pr-checklist"], pool: ["yagni", "pr-checklist", "dry"] },
-    );
-    assert.deepEqual(result, { missingMandatory: [], foreignAngles: [] });
-  });
-
-  test("reports every mandatory angle absent from the recorded angles", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "yagni" }],
-      { mandatoryAngles: ["pr-checklist", "acceptance-criteria", "yagni"] },
-    );
-    assert.deepEqual(result.missingMandatory, ["pr-checklist", "acceptance-criteria"]);
-  });
-
-  test("reports recorded angles that are outside the configured pool (ad-hoc labels)", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "dry" }, { angle: "made-up-angle" }],
-      { mandatoryAngles: [], pool: ["dry", "kiss"] },
-    );
-    assert.deepEqual(result.foreignAngles, ["made-up-angle"]);
-  });
-
-  test("skips the foreign-angle check when no pool is supplied (null/absent)", () => {
-    assert.deepEqual(
-      checkFanoutAngleCoverage([{ angle: "anything" }], { mandatoryAngles: [] }),
-      { missingMandatory: [], foreignAngles: [] },
-    );
-  });
-
-  test("delta-suffixed angles (<angle>-delta-at-...) count toward their base angle for BOTH checks", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "pr-checklist-delta-at-current-head" }],
-      { mandatoryAngles: ["pr-checklist"], pool: ["pr-checklist"] },
-    );
-    assert.deepEqual(result, { missingMandatory: [], foreignAngles: [] });
-  });
-
-  test("tolerates malformed/missing input (non-array, entries without a usable .angle)", () => {
-    assert.deepEqual(checkFanoutAngleCoverage(undefined, { mandatoryAngles: ["a"] }).missingMandatory, ["a"]);
-    assert.deepEqual(checkFanoutAngleCoverage([null, { angle: "" }, "nope"], { mandatoryAngles: [] }).foreignAngles, []);
-  });
-
-  test("fan-in synthetic angle (pr-checklist) is never foreign, even when absent from the pool", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "pr-checklist" }, { angle: "made-up-angle" }],
-      { mandatoryAngles: [], pool: ["dry", "kiss"] },
-    );
-    assert.deepEqual(result.foreignAngles, ["made-up-angle"]);
-  });
-
-  test("delta-suffixed fan-in synthetic angle is never foreign when the pool omits its base", () => {
-    const result = checkFanoutAngleCoverage(
-      [{ angle: "pr-checklist-delta-at-current-head" }],
-      { mandatoryAngles: [], pool: ["dry", "kiss"] },
-    );
-    assert.deepEqual(result.foreignAngles, []);
-  });
+  const recorded = (...names) => names.map((angle) => ({ angle }));
+  // [label, recorded angles, options, missingMandatory, foreignAngles]
+  for (const [label, perAngle, options, missingMandatory, foreignAngles] of [
+    ["all mandatory recorded and in the pool", recorded("pr-checklist", "yagni"), { mandatoryAngles: ["pr-checklist"], pool: ["yagni", "pr-checklist", "dry"] }, [], []],
+    ["every absent mandatory angle", recorded("yagni"), { mandatoryAngles: ["pr-checklist", "acceptance-criteria", "yagni"] }, ["pr-checklist", "acceptance-criteria"], []],
+    ["an ad-hoc label outside the pool", recorded("dry", "made-up-angle"), { mandatoryAngles: [], pool: ["dry", "kiss"] }, [], ["made-up-angle"]],
+    ["no pool skips the foreign check", recorded("anything"), { mandatoryAngles: [] }, [], []],
+    ["a delta suffix counts for its base angle", recorded("pr-checklist-delta-at-current-head"), { mandatoryAngles: ["pr-checklist"], pool: ["pr-checklist"] }, [], []],
+    ["non-array input", undefined, { mandatoryAngles: ["a"] }, ["a"], []],
+    ["unusable entries", [null, { angle: "" }, "nope"], { mandatoryAngles: [] }, [], []],
+    ["the synthetic pr-checklist angle is never foreign", recorded("pr-checklist", "made-up-angle"), { mandatoryAngles: [], pool: ["dry", "kiss"] }, [], ["made-up-angle"]],
+    ["the delta-suffixed synthetic angle is never foreign", recorded("pr-checklist-delta-at-current-head"), { mandatoryAngles: [], pool: ["dry", "kiss"] }, [], []],
+    ["base name plus lowercase match", recorded("Coverage", "Scope-delta-at-ABC123", "Rogue"), { mandatoryAngles: ["coverage", "scope"], pool: ["coverage", "scope"] }, [], ["Rogue"]],
+  ]) {
+    test(label, () => {
+      assert.deepEqual(checkFanoutAngleCoverage(perAngle, options), { missingMandatory, foreignAngles });
+    });
+  }
 });
 
 describe("checkResolvedAngleEvidence (#1783 — fan-in catch for a resolved angle with neither an artifact nor a proven carry)", () => {
-  test("refuses when a wrongly-carried NON-mandatory angle has neither an artifact nor a proven carry", () => {
-    // "correctness" and "yagni" were both freshly reviewed (real artifacts); "dry" was the
-    // round's resolved set too, but no artifact was written for it and it was never carried —
-    // the exact under-dispatch shape checkFanoutAngleCoverage's own mandatory-only check misses
-    // when "dry" is not a configured mandatory angle.
-    const result = checkResolvedAngleEvidence(
-      ["correctness", "yagni", "dry"],
-      {
-        recordedAngles: [{ angle: "correctness" }, { angle: "yagni" }],
-        carriedAngles: [],
-      },
-    );
-    assert.deepEqual(result.missingAngles, ["dry"]);
-  });
-
-  test("passes when every resolved angle has either a real artifact or a proven carry", () => {
-    const result = checkResolvedAngleEvidence(
-      ["correctness", "yagni", "dry"],
-      {
-        recordedAngles: [{ angle: "correctness" }, { angle: "yagni" }],
-        carriedAngles: ["dry"],
-      },
-    );
-    assert.deepEqual(result.missingAngles, []);
-  });
-
-  test("a grouped-but-ran angle (its own per-angle artifact, written by a shared-group reviewer) counts as covered", () => {
-    // Grouped dispatch still writes one per-angle artifact per angle it covers (never one
-    // merged artifact for the group) — so a grouped angle needs no special-casing here.
-    const result = checkResolvedAngleEvidence(
-      ["correctness", "dry", "kiss"],
-      { recordedAngles: [{ angle: "correctness" }, { angle: "dry" }, { angle: "kiss" }], carriedAngles: [] },
-    );
-    assert.deepEqual(result.missingAngles, []);
-  });
-
-  test("delta-suffixed artifacts and carries count toward their base angle", () => {
-    const result = checkResolvedAngleEvidence(
-      ["correctness", "dry"],
-      { recordedAngles: [{ angle: "correctness-delta-at-abc123" }], carriedAngles: ["dry"] },
-    );
-    assert.deepEqual(result.missingAngles, []);
-  });
-
-  test("matches case-insensitively — a resolved angle differing only in case from its artifact/carry is not falsely missing", () => {
-    // Per-angle artifacts are independently authored, so a resolved "Dry" must still match a
-    // recorded/carried "dry" — same base+lowercase rule consolidate-fanin.mjs applies to its own
-    // angle keys (realAngleKeys/exemptCarriedKeys).
-    const result = checkResolvedAngleEvidence(
-      ["correctness", "Dry", "KISS"],
-      { recordedAngles: [{ angle: "correctness" }, { angle: "dry" }], carriedAngles: ["kiss"] },
-    );
-    assert.deepEqual(result.missingAngles, []);
-  });
-
-  test("tolerates malformed/missing input (non-array resolvedAngles/recordedAngles, entries without a usable .angle)", () => {
-    assert.deepEqual(checkResolvedAngleEvidence(undefined, {}).missingAngles, []);
-    assert.deepEqual(
-      checkResolvedAngleEvidence(["dry"], { recordedAngles: [null, { angle: "" }, "nope"] }).missingAngles,
-      ["dry"],
-    );
-  });
+  const recorded = (...names) => names.map((angle) => ({ angle }));
+  // [label, resolved angles, evidence, missingAngles]. Grouped dispatch still writes one artifact per angle.
+  for (const [label, resolved, evidence, missing] of [
+    ["a non-mandatory angle with no artifact and no carry is missing", ["correctness", "yagni", "dry"], { recordedAngles: recorded("correctness", "yagni"), carriedAngles: [] }, ["dry"]],
+    ["a proven carry covers an angle", ["correctness", "yagni", "dry"], { recordedAngles: recorded("correctness", "yagni"), carriedAngles: ["dry"] }, []],
+    ["one artifact per grouped angle covers all", ["correctness", "dry", "kiss"], { recordedAngles: recorded("correctness", "dry", "kiss"), carriedAngles: [] }, []],
+    ["delta-suffixed artifacts count for their base angle", ["correctness", "dry"], { recordedAngles: recorded("correctness-delta-at-abc123"), carriedAngles: ["dry"] }, []],
+    ["artifacts and carries match case-insensitively", ["correctness", "Dry", "KISS"], { recordedAngles: recorded("correctness", "dry"), carriedAngles: ["kiss"] }, []],
+    ["delta and case together", ["coverage", "scope"], { recordedAngles: recorded("Coverage", "Scope-delta-at-ABC123", "Rogue") }, []],
+    ["non-array resolved angles", undefined, {}, []],
+    ["unusable artifact entries prove nothing", ["dry"], { recordedAngles: [null, { angle: "" }, "nope"] }, ["dry"]],
+  ]) {
+    test(label, () => {
+      assert.deepEqual(checkResolvedAngleEvidence(resolved, evidence).missingAngles, missing);
+    });
+  }
 });
 
 describe("scheduleFanoutWaves (#1601 — bounded-concurrency wave plan via scheduleParallelWaves)", () => {
   const units = (names) => names.map((n) => ({ name: n, angles: [n] }));
 
-  test("empty dispatch groups → no waves", () => {
-    assert.deepEqual(scheduleFanoutWaves([], 4), []);
+  // [unit names, maxConcurrent (undefined or invalid: 5), units of each wave]
+  for (const [names, cap, waves] of [
+    ["", 4, []], ["abcdef", 2, ["ab", "cd", "ef"]], ["abcdefg", 2, ["ab", "cd", "ef", "g"]],
+    ["abcdef", undefined, ["abcde", "f"]], ["abcde", 1, ["a", "b", "c", "d", "e"]], ["a", 4, ["a"]],
+    ["abcdef", 0, ["abcde", "f"]], ["abcdef", -1, ["abcde", "f"]], ["abcdef", 1.5, ["abcde", "f"]],
+  ]) {
+    test(`units "${names}" at cap ${cap ?? "default"} give waves ${JSON.stringify(waves)}`, () => {
+      const plan = scheduleFanoutWaves(units([...names]), cap);
+      assert.deepEqual(plan, waves.map((wave) => units([...wave])));
+    });
+  }
+
+  test("null dispatch groups give no waves", () => {
     assert.deepEqual(scheduleFanoutWaves(null, 4), []);
-  });
-
-  test("respects maxConcurrent: M units per wave", () => {
-    const groups = units(["a", "b", "c", "d", "e", "f"]);
-    const waves = scheduleFanoutWaves(groups, 2);
-    assert.equal(waves.length, 3);
-    assert.deepEqual(waves.map((w) => w.length), [2, 2, 2]);
-    assert.deepEqual(waves[0].map((u) => u.name), ["a", "b"]);
-    assert.deepEqual(waves[2].map((u) => u.name), ["e", "f"]);
-  });
-
-  test("default cap is 5", () => {
-    const groups = units(["a", "b", "c", "d", "e", "f"]);
-    const waves = scheduleFanoutWaves(groups);
-    assert.equal(waves.length, 2);
-    assert.deepEqual(waves[0].map((u) => u.name), ["a", "b", "c", "d", "e"]);
-    assert.deepEqual(waves[1].map((u) => u.name), ["f"]);
-  });
-
-  test("cap 1 serializes heavy reviewers one at a time (#1726)", () => {
-    const groups = units(["a", "b", "c", "d", "e"]);
-    const waves = scheduleFanoutWaves(groups, 1);
-    // every wave holds exactly one dispatch unit → 5 sequential waves.
-    assert.equal(waves.length, 5);
-    assert.ok(waves.every((w) => w.length === 1));
-    assert.deepEqual(waves.map((w) => w[0].name), ["a", "b", "c", "d", "e"]);
-  });
-
-  test("a single unit / light round is one wave of one (not serialized)", () => {
-    const waves = scheduleFanoutWaves(units(["a"]), 4);
-    assert.deepEqual(waves, [[{ name: "a", angles: ["a"] }]]);
-  });
-
-  test("invalid maxConcurrent falls back to 5", () => {
-    const groups = units(["a", "b", "c", "d", "e", "f"]);
-    assert.equal(scheduleFanoutWaves(groups, 0).length, 2);
-    assert.equal(scheduleFanoutWaves(groups, -1).length, 2);
-    assert.equal(scheduleFanoutWaves(groups, 1.5).length, 2);
-  });
-
-  // AC1 wave-plan bound (#1971): under the Claude-clamped effective concurrency
-  // (2), even a worst-case angle pool's wave plan never exceeds 2 dispatch
-  // units per wave.
-  test("wave-plan bound under the Claude-clamped effective concurrency (#1971)", () => {
-    const groups = units(["a", "b", "c", "d", "e", "f", "g"]);
-    const waves = scheduleFanoutWaves(groups, 2);
-    assert.ok(waves.every((w) => w.length <= 2));
-    assert.equal(waves.length, 4);
   });
 });
 
 describe("backoffMaxConcurrent (#1601 — adaptive 429 backoff)", () => {
-  test("halves the active batch", () => {
-    assert.equal(backoffMaxConcurrent(4), 2);
-    assert.equal(backoffMaxConcurrent(8), 4);
-    assert.equal(backoffMaxConcurrent(6), 3);
-    assert.equal(backoffMaxConcurrent(3), 1);
-  });
-  test("never returns 0 — a backoff from 1 stays 1 (foreground fallback owns that path)", () => {
-    assert.equal(backoffMaxConcurrent(1), 1);
-    assert.equal(backoffMaxConcurrent(2), 1);
-  });
-  test("invalid input falls back to 4 then halves", () => {
-    assert.equal(backoffMaxConcurrent(0), 2);
-    assert.equal(backoffMaxConcurrent("4"), 2);
-    assert.equal(backoffMaxConcurrent(-1), 2);
-  });
+  // Halves the active batch, never returns 0, and falls back to 4 on invalid input.
+  for (const [input, expected] of [[4, 2], [8, 4], [6, 3], [3, 1], [1, 1], [2, 1], [0, 2], ["4", 2], [-1, 2]]) {
+    test(`backoff from ${JSON.stringify(input)} is ${expected}`, () => {
+      assert.equal(backoffMaxConcurrent(input), expected);
+    });
+  }
   test("a backoff wave plan is tighter than the original", () => {
     const groups = [{ name: "a", angles: ["a"] }, { name: "b", angles: ["b"] }, { name: "c", angles: ["c"] }, { name: "d", angles: ["d"] }];
     const original = scheduleFanoutWaves(groups, 4);
@@ -1216,245 +922,53 @@ describe("reviewerBudgetPreflight (#1507 — reviewer-budget preflight before fa
     assert.equal(preflight.requiredReviewers, 1);
   });
 
-  test("counts one reviewer per dispatch unit (fresh angles + re-verifications)", () => {
-    // 5 dispatch units → 5 required reviewers, regardless of how many angles
-    // each unit covers (a group of N angles is one reviewer's scoped dispatch).
-    const groups = [
-      { name: "group:a+b", angles: ["a", "b"] },
-      { name: "group:c+d", angles: ["c", "d"] },
-      { name: "e", angles: ["e"] },
-    ];
-    const preflight = reviewerBudgetPreflight(groups, 10);
-    assert.equal(preflight.requiredReviewers, 3);
-    assert.equal(preflight.ok, true);
-    assert.equal(preflight.dispatch, true);
-    assert.equal(preflight.shortfall, null);
-    assert.equal(preflight.reason, "budget_sufficient");
-  });
-
-  test("#1507 DoD1 — insufficient budget: dispatch is false and shortfall is named (zero reviewers dispatched)", () => {
-    // The conductor reads `preflight.dispatch` before spawning any reviewer.
-    // On `false` it records the shortfall and stops — NO reviewer is spawned.
-    const groups = units(["a", "b", "c", "d", "e"]); // 5 required
-    const preflight = reviewerBudgetPreflight(groups, 2); // only 2 available
-    assert.equal(preflight.ok, false);
-    assert.equal(preflight.dispatch, false);
-    assert.equal(preflight.requiredReviewers, 5);
-    assert.equal(preflight.availableReviewers, 2);
-    assert.equal(preflight.shortfall, 3); // 5 - 2 = 3 short, named explicitly
-    assert.equal(preflight.reason, "budget_shortfall");
-  });
-
-  test("#1507 DoD1 — exact budget covers dispatch (no shortfall)", () => {
-    const groups = units(["a", "b", "c"]);
-    assert.equal(reviewerBudgetPreflight(groups, 3).dispatch, true);
-    assert.equal(reviewerBudgetPreflight(groups, 3).shortfall, null);
-  });
-
-  test("#1507 DoD1 — zero budget against a non-empty round is a shortfall", () => {
-    const groups = units(["a", "b"]);
-    const preflight = reviewerBudgetPreflight(groups, 0);
-    assert.equal(preflight.ok, false);
-    assert.equal(preflight.dispatch, false);
-    assert.equal(preflight.shortfall, 2);
-  });
-
-  test("unknown budget (harness does not expose one) proceeds — no shortfall can be proven", () => {
-    const groups = units(["a", "b", "c"]);
-    const preflight = reviewerBudgetPreflight(groups, null);
-    assert.equal(preflight.ok, true);
-    assert.equal(preflight.dispatch, true);
-    assert.equal(preflight.availableReviewers, null);
-    assert.equal(preflight.shortfall, null);
-    assert.equal(preflight.reason, "budget_unknown");
-    // Non-finite values are treated as unknown too (caller bug, not a shortfall).
-    assert.equal(reviewerBudgetPreflight(groups, NaN).dispatch, true);
-    assert.equal(reviewerBudgetPreflight(groups, undefined).dispatch, true);
-  });
-
-  test("empty dispatch plan needs no reviewers", () => {
-    const preflight = reviewerBudgetPreflight([], 0);
-    assert.equal(preflight.ok, true);
-    assert.equal(preflight.dispatch, true);
-    assert.equal(preflight.requiredReviewers, 0);
-    assert.equal(preflight.shortfall, null);
-    assert.equal(preflight.reason, "no_reviewers_needed");
-    // Non-array input is defensive (no groups → nothing to dispatch).
-    assert.equal(reviewerBudgetPreflight(null, 5).requiredReviewers, 0);
-  });
-
-  test("negative/fractional budget clamps to a non-negative integer floor", () => {
-    const groups = units(["a", "b", "c"]);
-    // negative → 0 → shortfall
-    assert.equal(reviewerBudgetPreflight(groups, -5).availableReviewers, 0);
-    assert.equal(reviewerBudgetPreflight(groups, -5).dispatch, false);
-    assert.equal(reviewerBudgetPreflight(groups, -5).shortfall, 3);
-    // fractional → truncates toward zero (2.9 → 2 → shortfall of 1)
-    assert.equal(reviewerBudgetPreflight(groups, 2.9).availableReviewers, 2);
-    assert.equal(reviewerBudgetPreflight(groups, 2.9).shortfall, 1);
-  });
-
-  test("#1507 DoD2 — a shortfall does NOT yield a clean or inline verdict for a non-light-mode PR", () => {
-    // A shortfall is not a verdict: the preflight result carries no clean
-    // verdict and no inline executionMode. buildPreMergeGateCheck /
-    // evaluateInlineFanoutMode reject a gate with no clean current-head
-    // marker and a non-fanout_fanin executionMode, so a shortfall state fails
-    // closed at merge instead of yielding a clean or inline verdict (#1507 AC4:
-    // no new gate-exemption path).
-    const groups = units(["a", "b", "c", "d", "e"]);
-    const preflight = reviewerBudgetPreflight(groups, 1);
-    assert.equal(preflight.ok, false);
-    assert.equal(preflight.dispatch, false);
-    assert.equal(preflight.verdict, null);
-    assert.equal(preflight.executionMode, null);
-    // A sufficient budget also never claims a verdict — the preflight is a
-    // pre-dispatch gate, not a verdict producer.
-    const ok = reviewerBudgetPreflight(groups, 10);
-    assert.equal(ok.verdict, null);
-    assert.equal(ok.executionMode, null);
-  });
-
-  describe("#1507 AC3 — same-head skip-completed resume (resumes instead of restarts)", () => {
-    const units = (names) => names.map((n) => ({ name: n, angles: [n] }));
-
-    test("a group whose angles are ALL complete is excluded from requiredReviewers and pendingGroups", () => {
-      // 3 dispatch units; group:b already has a clean artifact at this head.
-      const groups = units(["a", "b", "c"]);
-      const preflight = reviewerBudgetPreflight(groups, 10, { completedAngles: ["b"] });
-      assert.equal(preflight.requiredReviewers, 2); // only a + c remain
-      assert.deepEqual(
-        preflight.pendingGroups.map((g) => g.name),
-        ["a", "c"],
-      );
-      assert.deepEqual(
-        preflight.skippedGroups.map((g) => g.name),
-        ["b"],
-      );
-      assert.deepEqual(preflight.completedAngles, ["b"]);
-      assert.equal(preflight.dispatch, true);
-      assert.equal(preflight.shortfall, null);
+  const abc = units([..."abc"]);
+  const ab = units(["a", "b"]);
+  const abcde = units([..."abcde"]);
+  const paired = [{ name: "group:a+b", angles: ["a", "b"] }, { name: "c", angles: ["c"] }];
+  const drifted = [{ name: "group:Correctness", angles: ["Correctness"] }, { name: "b", angles: ["b"] }];
+  // A preflight is never a verdict: a shortfall fails closed at merge and yields no clean or inline verdict.
+  const noVerdict = { verdict: null, executionMode: null };
+  const short = (requiredReviewers, shortfall) => ({ ok: false, dispatch: false, requiredReviewers, shortfall, reason: "budget_shortfall" });
+  // [label, groups, available, resume options, expected fields; *Groups compare by name]
+  for (const [label, groups, available, options, expected] of [
+    ["one reviewer per dispatch unit", [...units(["e"]), { name: "group:a+b", angles: ["a", "b"] }, { name: "group:c+d", angles: ["c", "d"] }], 10, undefined, { requiredReviewers: 3, ok: true, dispatch: true, shortfall: null, reason: "budget_sufficient" }],
+    ["a named shortfall", abcde, 2, undefined, { ...short(5, 3), availableReviewers: 2 }],
+    ["an exact budget", abc, 3, undefined, { dispatch: true, shortfall: null }],
+    ["a zero budget", ab, 0, undefined, short(2, 2)],
+    ["a null budget is unknown", abc, null, undefined, { ok: true, dispatch: true, availableReviewers: null, shortfall: null, reason: "budget_unknown" }],
+    ["a NaN budget is unknown", abc, NaN, undefined, { dispatch: true }],
+    ["an undefined budget is unknown", abc, undefined, undefined, { dispatch: true }],
+    ["an empty plan", [], 0, undefined, { ok: true, dispatch: true, requiredReviewers: 0, shortfall: null, reason: "no_reviewers_needed" }],
+    ["a non-array plan", null, 5, undefined, { requiredReviewers: 0 }],
+    ["a negative budget clamps to 0", abc, -5, undefined, { availableReviewers: 0, dispatch: false, shortfall: 3 }],
+    ["a fractional budget truncates", abc, 2.9, undefined, { availableReviewers: 2, shortfall: 1 }],
+    ["a shortfall carries no verdict", abcde, 1, undefined, { ...short(5, 4), ...noVerdict }],
+    ["a sufficient budget carries no verdict", abcde, 10, undefined, noVerdict],
+    ["a completed group is skipped", abc, 10, { completedAngles: ["b"] }, { requiredReviewers: 2, pendingGroups: ["a", "c"], skippedGroups: ["b"], completedAngles: ["b"], dispatch: true, shortfall: null }],
+    ["a partly completed group stays", paired, 10, { completedAngles: ["a"] }, { requiredReviewers: 2, pendingGroups: ["group:a+b", "c"], skippedGroups: [] }],
+    ["a fully completed pair is skipped", paired, 10, { completedAngles: ["a", "b"] }, { requiredReviewers: 1, pendingGroups: ["c"], skippedGroups: ["group:a+b"] }],
+    ["all completed is still no verdict", ab, 0, { completedAngles: ["a", "b"] }, { requiredReviewers: 0, dispatch: true, shortfall: null, reason: "no_reviewers_needed", pendingGroups: [], skippedGroups: ["a", "b"], ...noVerdict }],
+    ["a shortfall over the incomplete groups", abcde, 1, { completedAngles: ["a", "b"] }, { ...short(3, 2), pendingGroups: ["c", "d", "e"] }],
+    ["no options skips nothing", ab, 10, undefined, { requiredReviewers: 2, skippedGroups: [], carriedAngles: [] }],
+    ["empty options skip nothing", ab, 10, {}, { requiredReviewers: 2 }],
+    ["a carried group is skipped", abc, 10, { carriedAngles: ["b"] }, { requiredReviewers: 2, pendingGroups: ["a", "c"], skippedGroups: ["b"], carriedAngles: ["b"], dispatch: true, shortfall: null }],
+    ["a shortfall over groups neither completed nor carried", abcde, 1, { completedAngles: ["a"], carriedAngles: ["b"] }, { ...short(3, 2), pendingGroups: ["c", "d", "e"], skippedGroups: ["a", "b"] }],
+    ["completed and carried mix, partial", paired, 10, { completedAngles: ["a"], carriedAngles: ["c"] }, { requiredReviewers: 1, pendingGroups: ["group:a+b"], skippedGroups: ["c"] }],
+    ["completed and carried mix, full", paired, 10, { completedAngles: ["a"], carriedAngles: ["b", "c"] }, { requiredReviewers: 0, skippedGroups: ["group:a+b", "c"] }],
+    ["completed only", ab, 10, { completedAngles: ["a"] }, { requiredReviewers: 1 }],
+    ["an undefined carried list", ab, 10, { completedAngles: ["a"], carriedAngles: undefined }, { requiredReviewers: 1 }],
+    // Matching is trim plus lowercase; the returned provenance keeps the caller's input.
+    ["a carried name with case and space drift", drifted, 10, { carriedAngles: [" correctness "] }, { requiredReviewers: 1, skippedGroups: ["group:Correctness"], carriedAngles: [" correctness "] }],
+    ["a completed name with case drift", drifted, 10, { completedAngles: ["CORRECTNESS"] }, { requiredReviewers: 1, skippedGroups: ["group:Correctness"] }],
+  ]) {
+    test(label, () => {
+      const preflight = reviewerBudgetPreflight(groups, available, options);
+      for (const [key, value] of Object.entries(expected)) {
+        assert.deepEqual(key.endsWith("Groups") ? preflight[key].map((g) => g.name) : preflight[key], value, key);
+      }
     });
-
-    test("a multi-angle group is skipped only when EVERY angle is complete", () => {
-      // group:a+b is NOT skipped when only one of its angles is complete — the
-      // reviewer still needs to run for the incomplete angle.
-      const groups = [{ name: "group:a+b", angles: ["a", "b"] }, { name: "c", angles: ["c"] }];
-      const partial = reviewerBudgetPreflight(groups, 10, { completedAngles: ["a"] });
-      assert.equal(partial.requiredReviewers, 2); // group:a+b still needs a reviewer (b incomplete) + c
-      assert.deepEqual(partial.pendingGroups.map((g) => g.name), ["group:a+b", "c"]);
-      assert.deepEqual(partial.skippedGroups, []);
-      const full = reviewerBudgetPreflight(groups, 10, { completedAngles: ["a", "b"] });
-      assert.equal(full.requiredReviewers, 1); // only c remains
-      assert.deepEqual(full.pendingGroups.map((g) => g.name), ["c"]);
-      assert.deepEqual(full.skippedGroups.map((g) => g.name), ["group:a+b"]);
-    });
-
-    test("all groups complete at this head → zero reviewers, resume finished, still no clean/inline verdict", () => {
-      const groups = units(["a", "b"]);
-      const preflight = reviewerBudgetPreflight(groups, 0, { completedAngles: ["a", "b"] });
-      assert.equal(preflight.requiredReviewers, 0);
-      assert.equal(preflight.dispatch, true); // proceed to fan-in of existing artifacts
-      assert.equal(preflight.shortfall, null);
-      assert.equal(preflight.reason, "no_reviewers_needed");
-      assert.deepEqual(preflight.pendingGroups, []);
-      assert.deepEqual(preflight.skippedGroups.map((g) => g.name), ["a", "b"]);
-      // AC4 still holds: a resume-finished state is not a verdict.
-      assert.equal(preflight.verdict, null);
-      assert.equal(preflight.executionMode, null);
-    });
-
-    test("shortfall is computed against the REMAINING (incomplete) groups, not the full plan", () => {
-      // 5 units; 2 already complete → only 3 remain. A budget of 1 is short by 2,
-      // not by 4 — the later session resumes by dispatching only the 3 pending.
-      const groups = units(["a", "b", "c", "d", "e"]);
-      const preflight = reviewerBudgetPreflight(groups, 1, { completedAngles: ["a", "b"] });
-      assert.equal(preflight.dispatch, false);
-      assert.equal(preflight.requiredReviewers, 3);
-      assert.equal(preflight.shortfall, 2);
-      assert.equal(preflight.reason, "budget_shortfall");
-      assert.deepEqual(preflight.pendingGroups.map((g) => g.name), ["c", "d", "e"]);
-    });
-
-    test("omitting completedAngles is backward-compatible (full dispatch, nothing skipped)", () => {
-      const groups = units(["a", "b"]);
-      assert.equal(reviewerBudgetPreflight(groups, 10).requiredReviewers, 2);
-      assert.equal(reviewerBudgetPreflight(groups, 10, {}).requiredReviewers, 2);
-      assert.deepEqual(reviewerBudgetPreflight(groups, 10).skippedGroups, []);
-    });
-  });
-
-  describe("#1635 — head-bump carry-forward resume (carriedAngles alongside completedAngles)", () => {
-    const units = (names) => names.map((n) => ({ name: n, angles: [n] }));
-
-    test("a group whose angles are ALL carried forward is excluded from requiredReviewers and pendingGroups", () => {
-      // 3 dispatch units; group:b was proven carried forward by Phase 1.2
-      // (resolve-angle-carry-forward.mjs) from a prior clean head — no
-      // same-head artifact exists for it yet, so completedAngles alone would
-      // not have excluded it.
-      const groups = units(["a", "b", "c"]);
-      const preflight = reviewerBudgetPreflight(groups, 10, { carriedAngles: ["b"] });
-      assert.equal(preflight.requiredReviewers, 2); // only a + c remain
-      assert.deepEqual(preflight.pendingGroups.map((g) => g.name), ["a", "c"]);
-      assert.deepEqual(preflight.skippedGroups.map((g) => g.name), ["b"]);
-      assert.deepEqual(preflight.carriedAngles, ["b"]);
-      assert.equal(preflight.dispatch, true);
-      assert.equal(preflight.shortfall, null);
-    });
-
-    test("a shortfall on a head-bump re-gate is computed over the groups NEITHER completed NOR carried", () => {
-      // 5 units; "a" has a same-head clean artifact, "b" is carried forward —
-      // only c, d, e remain. A budget of 1 is short by 2, matching the plain
-      // completedAngles-only shortfall test above, proving carriedAngles
-      // narrows the count the same way completedAngles does.
-      const groups = units(["a", "b", "c", "d", "e"]);
-      const preflight = reviewerBudgetPreflight(groups, 1, {
-        completedAngles: ["a"],
-        carriedAngles: ["b"],
-      });
-      assert.equal(preflight.dispatch, false);
-      assert.equal(preflight.requiredReviewers, 3);
-      assert.equal(preflight.shortfall, 2);
-      assert.equal(preflight.reason, "budget_shortfall");
-      assert.deepEqual(preflight.pendingGroups.map((g) => g.name), ["c", "d", "e"]);
-      assert.deepEqual(preflight.skippedGroups.map((g) => g.name), ["a", "b"]);
-    });
-
-    test("a multi-angle group is skipped only when every angle is completed-or-carried, mixing both sources", () => {
-      const groups = [{ name: "group:a+b", angles: ["a", "b"] }, { name: "c", angles: ["c"] }];
-      const partial = reviewerBudgetPreflight(groups, 10, { completedAngles: ["a"], carriedAngles: ["c"] });
-      assert.equal(partial.requiredReviewers, 1); // group:a+b still needs b; c is fully resolved
-      assert.deepEqual(partial.pendingGroups.map((g) => g.name), ["group:a+b"]);
-      assert.deepEqual(partial.skippedGroups.map((g) => g.name), ["c"]);
-      const full = reviewerBudgetPreflight(groups, 10, { completedAngles: ["a"], carriedAngles: ["b", "c"] });
-      assert.equal(full.requiredReviewers, 0);
-      assert.deepEqual(full.skippedGroups.map((g) => g.name), ["group:a+b", "c"]);
-    });
-
-    test("omitting carriedAngles is backward-compatible (full count, #1507 completedAngles-only behavior unchanged)", () => {
-      const groups = units(["a", "b"]);
-      assert.equal(reviewerBudgetPreflight(groups, 10, { completedAngles: ["a"] }).requiredReviewers, 1);
-      assert.equal(reviewerBudgetPreflight(groups, 10, { completedAngles: ["a"], carriedAngles: undefined }).requiredReviewers, 1);
-      assert.deepEqual(reviewerBudgetPreflight(groups, 10).carriedAngles, []);
-    });
-
-    test("group/carried-angle membership matches trim+lowercase (mirrors consolidate-fanin.mjs's own carried-key normalization)", () => {
-      // The group's angle name carries case drift ("Correctness") relative to
-      // the carried/completed name the caller supplies — both seams must still
-      // agree this group is resolved, or one seam honors the carried name
-      // while the other silently spends a reviewer on it.
-      const groups = [{ name: "group:Correctness", angles: ["Correctness"] }, { name: "b", angles: ["b"] }];
-      const viaCarried = reviewerBudgetPreflight(groups, 10, { carriedAngles: [" correctness "] });
-      assert.equal(viaCarried.requiredReviewers, 1);
-      assert.deepEqual(viaCarried.skippedGroups.map((g) => g.name), ["group:Correctness"]);
-      const viaCompleted = reviewerBudgetPreflight(groups, 10, { completedAngles: ["CORRECTNESS"] });
-      assert.equal(viaCompleted.requiredReviewers, 1);
-      assert.deepEqual(viaCompleted.skippedGroups.map((g) => g.name), ["group:Correctness"]);
-      // The recorded resume fields still echo the caller's input verbatim —
-      // normalization is for membership matching only, never a silent rewrite
-      // of the returned provenance.
-      assert.deepEqual(viaCarried.carriedAngles, [" correctness "]);
-    });
-  });
+  }
 });
 
 // #1525: the judge agent's relevance-based dispositions (act/defer/reject) are
@@ -1843,24 +1357,19 @@ describe("applyJudgeDispositions (#1525)", () => {
     assert.equal(normalizeScopeDriftVerdict(null), null);
   });
 
-  test("validateJudgeVerdict fails closed on a non-string scopeDrift.verdict that coerces to an alias key", () => {
-    const boxed = new String("none"); // eslint-disable-line no-new-wrappers
-    assert.throws(
-      () => validateJudgeVerdict(judgeVerdict([{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }, { index: 1, disposition: "reject", rationale: "y", criterion: "NG-3" }], { verdict: boxed, rationale: "x", driftedAreas: [] })),
-      /scopeDrift\.verdict must be one of: within_scope, drift_detected/,
-    );
-    assert.throws(
-      () => validateJudgeVerdict(judgeVerdict([{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }, { index: 1, disposition: "reject", rationale: "y", criterion: "NG-3" }], { verdict: { toString: () => "none" }, rationale: "x", driftedAreas: [] })),
-      /scopeDrift\.verdict must be one of: within_scope, drift_detected/,
-    );
-  });
-
-  test("validateJudgeVerdict still fails closed on a scopeDrift.verdict outside the vocabulary", () => {
-    assert.throws(
-      () => validateJudgeVerdict(judgeVerdict([{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }, { index: 1, disposition: "reject", rationale: "y", criterion: "NG-3" }], { verdict: "sideways", rationale: "x", driftedAreas: [] })),
-      /scopeDrift\.verdict must be one of: within_scope, drift_detected/,
-    );
-  });
+  // A boxed or coercing value must not alias to within_scope.
+  for (const [label, scopeVerdict] of [
+    ["a boxed String", new String("none")], // eslint-disable-line no-new-wrappers
+    ["a toString coercer", { toString: () => "none" }],
+    ["a value outside the vocabulary", "sideways"],
+  ]) {
+    test(`validateJudgeVerdict fails closed on ${label} as scopeDrift.verdict`, () => {
+      assert.throws(
+        () => validateJudgeVerdict(judgeVerdict([{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" }, { index: 1, disposition: "reject", rationale: "y", criterion: "NG-3" }], { verdict: scopeVerdict, rationale: "x", driftedAreas: [] })),
+        /scopeDrift\.verdict must be one of: within_scope, drift_detected/,
+      );
+    });
+  }
 
   // Every doc surface that spells the scopeDrift.verdict vocabulary in a
   // schema line is bound to the validator's accepted set, so a producer-facing
@@ -1899,62 +1408,26 @@ describe("applyJudgeDispositions (#1525)", () => {
     assert.equal(logShape[1].followUpDraft.title, "x");
   });
 
-  test("fails closed on an out-of-range disposition index", () => {
-    const verdict = judgeVerdict([
-      { index: 5, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1" },
-    ]);
-    assert.throws(() => applyJudgeDispositions(baseFindings, verdict), /out of range/);
-  });
-
-  test("fails closed on a malformed judge verdict (missing headSha)", () => {
-    assert.throws(() => applyJudgeDispositions(baseFindings, { scopeDrift: { verdict: "within_scope", rationale: "x", driftedAreas: [] }, dispositions: [] }), /headSha/);
-  });
-
-  test("fails closed when a defer disposition lacks a followUpDraft", () => {
-    const verdict = judgeVerdict([
-      { index: 0, disposition: "defer", title: "t", detail: "d", fix: "f", reason: "r", rationale: "deferred", criterion: "NG-2" },
-    ]);
-    assert.throws(() => applyJudgeDispositions(baseFindings, verdict), /followUpDraft.*defer/);
-  });
-
-  test("fails closed on a duplicate disposition index (one-per-finding contract)", () => {
-    const verdict = judgeVerdict([
-      { index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in-scope", criterion: "AC-1" },
-      { index: 0, disposition: "reject", title: "t", detail: "d", fix: "f", reason: "r", rationale: "dup", criterion: "NG-2" },
-    ]);
-    assert.throws(() => applyJudgeDispositions(baseFindings, verdict), /duplicate.*one disposition per cluster/);
-  });
-
-  test("fails closed on a non-string driftedAreas element", () => {
-    const verdict = judgeVerdict(
-      [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in-scope", criterion: "AC-1" }],
-      { verdict: "drift_detected", rationale: "x", driftedAreas: [42] },
-    );
-    assert.throws(() => applyJudgeDispositions(baseFindings, verdict), /driftedAreas.*non-empty string/);
-  });
+  const act = { index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in-scope", criterion: "AC-1" };
+  for (const [label, verdict, error] of [
+    ["an out-of-range disposition index", judgeVerdict([{ ...act, index: 5 }]), /out of range/],
+    ["a missing headSha", { scopeDrift: { verdict: "within_scope", rationale: "x", driftedAreas: [] }, dispositions: [] }, /headSha/],
+    ["a defer without a followUpDraft", judgeVerdict([{ ...act, disposition: "defer" }]), /followUpDraft.*defer/],
+    ["a duplicate disposition index", judgeVerdict([act, { ...act, disposition: "reject" }]), /duplicate.*one disposition per cluster/],
+    ["a non-string driftedAreas element", judgeVerdict([act], { verdict: "drift_detected", rationale: "x", driftedAreas: [42] }), /driftedAreas.*non-empty string/],
+    // Coverage is judged against this verdict, by 0-based array position.
+    ["one uncovered finding", judgeVerdict([act]), /does not dispose 1 cluster\(s\) \(clusterIds: 1\)/],
+    ["two uncovered findings", judgeVerdict([]), /does not dispose 2 cluster\(s\) \(clusterIds: 0, 1\)/],
+  ]) {
+    test(`fails closed on ${label}`, () => {
+      assert.throws(() => applyJudgeDispositions(baseFindings, verdict), error);
+    });
+  }
 
   test("no judge verdict enrichment leaves findings unchanged (toFindingsLogShape is additive)", () => {
     const logShape = toFindingsLogShape(baseFindings);
     assert.equal(logShape[0].judgeDisposition, undefined);
     assert.equal(logShape[0].followUpDraft, undefined);
-  });
-
-  test("fails closed when a disposition leaves a finding uncovered, naming its 0-based array position", () => {
-    const verdict = judgeVerdict([
-      { index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in-scope", criterion: "AC-1" },
-    ]);
-    assert.throws(
-      () => applyJudgeDispositions(baseFindings, verdict),
-      /does not dispose 1 cluster\(s\) \(clusterIds: 1\)/,
-    );
-  });
-
-  test("fails closed when a disposition leaves two findings uncovered, listing both positions", () => {
-    const verdict = judgeVerdict([]);
-    assert.throws(
-      () => applyJudgeDispositions(baseFindings, verdict),
-      /does not dispose 2 cluster\(s\) \(clusterIds: 0, 1\)/,
-    );
   });
 
   test("fails closed on a pre-enriched ledger when the current verdict disposes nothing (coverage is judged against THIS verdict, not field presence)", () => {
@@ -2049,36 +1522,29 @@ describe("consolidateFanin + finding-cluster (issue 2156 — fan-in clustering /
 });
 
 describe("resolveFindingFile (#1900): one shared file resolver for both shapes", () => {
-  test("resolves the singular `file` string", () => {
-    assert.equal(resolveFindingFile({ file: "src/a.mjs", line: 3 }), "src/a.mjs");
-  });
-  test("resolves `files[0]` for the array shape", () => {
-    assert.equal(resolveFindingFile({ files: ["src/a.mjs", "src/b.mjs"], line: 3 }), "src/a.mjs");
-  });
-  test("prefers the singular `file` when both are present", () => {
-    assert.equal(resolveFindingFile({ file: "src/a.mjs", files: ["src/b.mjs"] }), "src/a.mjs");
-  });
-  test("returns undefined when neither shape names a string path", () => {
-    assert.equal(resolveFindingFile({ line: 3 }), undefined);
-    assert.equal(resolveFindingFile({ files: [] }), undefined);
-    assert.equal(resolveFindingFile({ files: [3] }), undefined);
-    assert.equal(resolveFindingFile(null), undefined);
-  });
-  test("trims the resolved path so it matches trimmed lookup keys / is a valid `path`", () => {
-    assert.equal(resolveFindingFile({ file: "src/a.mjs ", line: 2 }), "src/a.mjs");
-    assert.equal(resolveFindingFile({ files: ["  src/a.mjs  "], line: 2 }), "src/a.mjs");
-  });
-  test("a whitespace-only `file` is absent and falls back to `files[0]`, not shadowing it", () => {
-    assert.equal(resolveFindingFile({ file: "   ", files: ["src/a.mjs"], line: 2 }), "src/a.mjs");
-    assert.equal(resolveFindingFile({ file: "   " }), undefined);
-    assert.equal(hasLocatableShape({ file: "   ", files: ["src/a.mjs"], line: 2 }), true);
-  });
-  test("hasLocatableShape accepts a singular-`file` finding via the shared resolver", () => {
-    assert.equal(hasLocatableShape({ file: "src/a.mjs", line: 1 }), true);
-    assert.equal(hasLocatableShape({ files: ["src/a.mjs"], line: 1 }), true);
-    assert.equal(hasLocatableShape({ file: "   ", line: 1 }), false);
-    assert.equal(hasLocatableShape({ file: "src/a.mjs" }), false);
-  });
+  // [finding, resolved path]; the path is trimmed, and a whitespace-only `file` does not shadow `files[0]`.
+  for (const [finding, path] of [
+    [{ file: "src/a.mjs", line: 3 }, "src/a.mjs"],
+    [{ files: ["src/a.mjs", "src/b.mjs"], line: 3 }, "src/a.mjs"],
+    [{ file: "src/a.mjs", files: ["src/b.mjs"] }, "src/a.mjs"],
+    [{ line: 3 }, undefined], [{ files: [] }, undefined], [{ files: [3] }, undefined], [null, undefined],
+    [{ file: "src/a.mjs ", line: 2 }, "src/a.mjs"],
+    [{ files: ["  src/a.mjs  "], line: 2 }, "src/a.mjs"],
+    [{ file: "   ", files: ["src/a.mjs"], line: 2 }, "src/a.mjs"],
+    [{ file: "   " }, undefined],
+  ]) {
+    test(`${JSON.stringify(finding)} resolves to ${path}`, () => {
+      assert.equal(resolveFindingFile(finding), path);
+    });
+  }
+  for (const [finding, locatable] of [
+    [{ file: "src/a.mjs", line: 1 }, true], [{ files: ["src/a.mjs"], line: 1 }, true],
+    [{ file: "   ", files: ["src/a.mjs"], line: 2 }, true], [{ file: "   ", line: 1 }, false], [{ file: "src/a.mjs" }, false],
+  ]) {
+    test(`hasLocatableShape(${JSON.stringify(finding)}) is ${locatable}`, () => {
+      assert.equal(hasLocatableShape(finding), locatable);
+    });
+  }
 });
 
 describe("composeReviewVerdict / listOpenActItems", () => {
@@ -2277,14 +1743,6 @@ describe("recorded reviewer-unit bound in fan-in (missing means 5)", () => {
 });
 
 describe("angle matching and finding lines (issue 3471)", () => {
-  test("checkFanoutAngleCoverage and checkResolvedAngleEvidence match angles by base name plus lowercase", () => {
-    const recorded = [{ angle: "Coverage" }, { angle: "Scope-delta-at-ABC123" }, { angle: "Rogue" }];
-    const coverage = checkFanoutAngleCoverage(recorded, { mandatoryAngles: ["coverage", "scope"], pool: ["coverage", "scope"] });
-    assert.deepEqual(coverage.missingMandatory, []);
-    assert.deepEqual(coverage.foreignAngles, ["Rogue"]);
-    assert.deepEqual(checkResolvedAngleEvidence(["coverage", "scope"], { recordedAngles: recorded }).missingAngles, []);
-  });
-
   test("consolidateFanin and toFindingsLogShape keep a finding line only when it is a positive integer", () => {
     const result = consolidateFanin({
       angleResults: [{
