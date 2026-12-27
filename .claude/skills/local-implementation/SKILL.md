@@ -342,7 +342,7 @@ Ensure the durable phase doc still matches the reviewed plan; update [Phase Plan
 The review must check for:
 - overreach beyond phase scope
 - KISS/SRP/YAGNI violations
-- missing tests
+- missing tests (only those admissible under [VALIDATE-COVERAGE-ADMISSION](../docs/validation-policy.md))
 - weak validation
 - unclear module boundaries
 - hidden coupling to Pi runtime internals

@@ -24,23 +24,25 @@ The shipped default changes for consumers, so the change belongs to v2.0.0.
 
 ### Measurement
 
-Numbers of 2026-12-27, at `f3957db7a`:
+Numbers of 2026-12-27, at `f3957db7a`. The base commit is `8ff7111e8` for the last week and `9121b979e` for the time since 2026-10-01. The `integration/v2` values cover only the work of that branch, which starts on 2026-12-24.
 
 | Number | Last week (2026-12-21 to 2026-12-27) | Since 2026-10-01 |
 |---|---|---|
-| Added test lines for each added production line | 25,007 / 7,842 = 3.19 | not measured |
-| Accepted findings whose only claim is a missing test, all angles | 43 of 1,280 (3.4 percent) | 666 of 11,852 (5.6 percent) |
+| Added test lines for each added production line | 25,007 / 7,842 = 3.19 | 119,517 / 38,043 = 3.14 |
+| The same, `integration/v2` only | 4,279 / 490 = 8.73 | 4,279 / 490 = 8.73 |
+| Accepted findings whose only claim is a missing test, all angles | 43 of 1,280 (3.4 percent) | 666 of 11,851 (5.6 percent) |
+| The same, `integration/v2` only | 5 of 155 (3.2 percent) | 5 of 155 (3.2 percent) |
 
-Line counts are the insertions of `git diff --shortstat <head a week earlier> <head>`. Test paths are `test` and `packages/*/test`. Production paths are `scripts cli lib extension packages/*/src packages/*/bin skills/*/scripts`, without `*.test.mjs`.
+Line counts are the insertions of `git diff --shortstat <base commit> f3957db7a`. The `integration/v2` line count uses the base commit `c134febac`, the last `main` commit merged into the branch. Test paths are `test` and `packages/*/test`. Production paths are `scripts cli lib extension packages/*/src packages/*/bin skills/*/scripts`, without `*.test.mjs`.
 
-The finding count reads the local gate ledgers under `tmp/gate-findings/`. It takes each finding with `judgeDisposition: act` once per PR and fingerprint. It counts a finding as a missing-test claim when its lowercase `summary` matches the pattern below. The count is a keyword match, so compare it only with counts of the same pattern.
+The finding count reads the local gate ledgers under `tmp/gate-findings/`. It takes each finding with `judgeDisposition: act` once per PR and fingerprint, or once per PR and summary when the finding has no fingerprint. The `integration/v2` count takes the PRs with that base branch. A finding is a missing-test claim when its lowercase `summary` matches the pattern below. The keyword match undercounts these claims, so compare a count only with counts of the same pattern.
 
 ```
 no .{0,30}\b(test|case)s? (covers?|reach(es)?|pins?|asserts?|exercises?|proves?|checks?|protects?)\b|\bhas no (direct |unit )?(test|coverage)\b|\buntested\b|\b(is|are) (not|never) (tested|covered|exercised)\b|\bno (direct |unit )?test (for|of)\b|missing (a )?test
 ```
 
-The next counts are on 2027-01-04, 2027-01-10 and 2027-01-24. Each covers the time since the previous count.
+The next counts are on 2027-01-04, 2027-01-10 and 2027-01-24. Each reports both sets of values. The finding counts cover the time since the previous count. The `integration/v2` line count is cumulative from the last `main` commit merged into the branch. The changed texts exist only on `integration/v2`, so the change can move only the `integration/v2` values. Compare the ratio and the percentage, never the raw counts.
 
 ### Next step
 
-If the two numbers do not fall until 2027-01-10, `consolidate-fanin` gets a rule: a finding of any angle whose only claim is a missing test enters the judge as `low`, unless it names an AC row or a check that fails open. That step is code and gets its own issue.
+If the two `integration/v2` values do not fall until 2027-01-10, `consolidate-fanin` gets a rule: a finding of any angle whose only claim is a missing test enters the judge as `low`, unless it names an AC row or a check that fails open. That step is code and gets its own issue. Most counted findings are already `low` (41 of 43 in the last week), so that issue also considers rejection in `consolidate-fanin`.

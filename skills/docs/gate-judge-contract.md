@@ -97,7 +97,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   `lowException` is an optional string, one of `unmet_ac`, `regression` or `security`, that keeps a `defer` on a `low` cluster at the judge's disposition from draft round 2 on; `GATE-EXEC-LOW-ROUND-FLOOR` owns its meaning.
 - `act` — a genuine defect or in-scope gap relevant to this PR's acceptance criteria / definition
   of done (a correctness bug, a fail-open/fail-closed gap, a security regression, or an AC-breaking
-  defect), plus the non-defect `act` cases named below (an admitted coverage-expansion request;
+  defect), plus the non-defect `act` cases named below (an admitted coverage-expansion request that Severity calibration does not reject;
   a `nit` cluster member per `GATE-EXEC-LOW-ROUND-FLOOR`); the fixer addresses it. A medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names is never `act`; it takes `defer` (`DESIGN-SIMPLEST-FIRST`). Severity is an INPUT to the judgment, never an auto-gate:
   the judge adjudicates EVERY finding on its merits, and `GATE-EXEC-LOW-ROUND-FLOOR` bounds a cluster of only `low` and `nit` members.
 - `defer` — real but belongs in a follow-up, which includes a medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names (`DESIGN-SIMPLEST-FIRST`); MUST carry a `followUpDraft` (soft-cap contract):
@@ -267,7 +267,7 @@ A `valid_compliant` decision with `remedyKind: "evidence_only"` (the remedy chan
 enters the fixer act list. A `valid_compliant` decision with `remedyKind: "pr_body"` (the only remedy is a PR-body edit) also needs neither field; it stays an open act item, and `isDeltaBodyItem` treats it as a PR-body item even when the item names a file, so `delta_body_only_act_set`, the gate-coordination body-only branch and `composeBodyOnlyConvergedDraftGate` (`body_item_locatable`) all route it. The judge runs `dev-loops-run scripts/loop/check-judge-decision.mjs --file <spec-authority-verdict path>`
 before it hands back. For a matcher or guard defect (`defectKind: "matcher"`), the decision also lists
 the accepted and rejected input forms (`acceptedForms[]`, `rejectedForms[]`) alongside its
-`siteQuery`, and the fix adds one test per form. For doc, comment or fragment lag (`defectKind: "doc_lag"`), `statedSurfaces[]`
+`siteQuery`, and the fix adds one row per form in one test table. For doc, comment or fragment lag (`defectKind: "doc_lag"`), `statedSurfaces[]`
 lists every stated surface of the changed rule: PR body scope, changes fragment, JSDoc, hook
 header and doc comment. A decision that supplies those lists under another `defectKind` is rejected. Before the judge authorizes a remediation, it checks the remedy against
 the repo's registered rules (`skills/docs/required-rules.json`). A clustered act item may carry `siblingRemediations[]`, one entry per sibling with differing remediation text

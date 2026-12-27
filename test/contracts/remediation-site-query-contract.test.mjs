@@ -22,7 +22,7 @@ function ruleText(file, id) {
 test("the remediation site query rule lives in the gate contract and names its input-form and surface lists", () => {
   assertRuleOwned("GATE-EXEC-REMEDIATION-SITE-QUERY", GATE_CONTRACT);
   const rule = ruleText(GATE_CONTRACT, "GATE-EXEC-REMEDIATION-SITE-QUERY");
-  for (const needle of ["defectClass", "siteQuery", "git grep", "acceptedForms", "rejectedForms", "one test per form", "PR body scope", "changes fragment", "JSDoc", "hook header", "doc comment", "skip reason", "ruleCitations", "registered rules"]) {
+  for (const needle of ["defectClass", "siteQuery", "git grep", "acceptedForms", "rejectedForms", "one row per form in one test table", "PR body scope", "changes fragment", "JSDoc", "hook header", "doc comment", "skip reason", "ruleCitations", "registered rules"]) {
     assert.ok(rule.includes(needle), `rule text names ${needle}`);
   }
 });
@@ -36,7 +36,7 @@ test("the judge and fixer role templates name the rule and their halves of it", 
   for (const needle of ["returnedSites[]", "residue", "never close it with a rationale alone"]) assert.ok(fixer.includes(needle), `fixer names ${needle}`);
   // The rule block under Rules carries the shared half (the template points to it).
   const rule = ruleText(GATE_CONTRACT, "GATE-EXEC-REMEDIATION-SITE-QUERY");
-  for (const needle of ["one test per form", "skip reason", "ruleCitations"]) assert.ok(rule.includes(needle), `rule names ${needle}`);
+  for (const needle of ["one row per form in one test table", "skip reason", "ruleCitations"]) assert.ok(rule.includes(needle), `rule names ${needle}`);
 });
 
 test("the spec-authority conflict-evidence rule names the remedy fields", () => {
