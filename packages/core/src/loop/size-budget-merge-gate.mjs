@@ -11,8 +11,8 @@
  * either a head-pinned `APPROVED` review OR a head-pinned
  * `approve merge <headSha>` comment by the named approver, both excluding
  * bot/agent authors and stale (non-head) commits. `reviewDecision ===
- * "APPROVED"` is kept only as a compatibility-only fallback for callers with
- * no comment context.
+ * "APPROVED"` is kept only as a compatibility-only fallback that has no
+ * production caller.
  *
  * This gate is consulted IN ADDITION TO resolveEffectiveMergeAuthorized /
  * humanMergeOnly (@dev-loops/core/config) — never instead of, and never as a
@@ -41,8 +41,9 @@ const VALID_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
  *
  * `humanApprovalSatisfied` is the PRODUCTION approval signal (the shared
  * resolver's boolean output — see the paragraph below); `reviewDecision ===
- * "APPROVED"` is kept only as a fallback that has no production caller. A caller wiring this gate MUST feed `humanApprovalSatisfied`
- * when it has one; do not reimplement approval from `reviewDecision` alone.
+ * "APPROVED"` is kept only as a fallback that has no production caller. A
+ * caller wiring this gate MUST feed `humanApprovalSatisfied` when it has one;
+ * do not reimplement approval from `reviewDecision` alone.
  *
  * `sizeOutcome === "block"` is treated at least as strictly as `"escalate"`:
  * the issue's own wording names only "escalated or T1", but a block outcome

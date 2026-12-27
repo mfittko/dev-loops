@@ -1694,7 +1694,7 @@
               "done"
             ]
           },
-          "description": "Loop-state -> known logical column overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs)."
+          "description": "Accepted; no command reads it."
         }
       },
       "additionalProperties": false,

@@ -798,7 +798,7 @@ const QueueConfig = z.strictObject({
     .optional(),
   stateColumnMap: z
     .record(z.string().trim().min(1), QueueLogicalColumn)
-    .describe("Loop-state -> known logical column overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
+    .describe("Accepted; no command reads it.")
     .optional(),
 });
 

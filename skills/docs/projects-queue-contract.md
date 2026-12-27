@@ -112,7 +112,7 @@ board validates preconditions first:
 | Board not found by title | Operation fails; no fallback to creation | 3 |
 | Board exists but Status field missing | Operation fails; manual reconciliation needed | 3 |
 | Board exists but Status field missing expected column | Operation fails; manual reconciliation needed | 3 |
-| GitHub API returns error | Operation fails; queue continues with next item | 2 |
+| GitHub API returns error | Operation fails; no fallback to Backlog | 2 |
 | Item not found on board (move/add operation) | Operation fails; no silent creation | 3 |
 
 ### Idempotent bootstrap exception
@@ -192,7 +192,7 @@ The conductor **MUST** perform every board read and column mutation through the 
 ## Queue pickup ordering
 
 <!-- rule: QUEUE-NEXTUP-SOURCE -->
-When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The pickup path **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance. The pickup layer keys off the literal `Next Up`, `In Progress` and `Done` names, so a `queue.statusColumns` override is not honored there (#1098).
+When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The pickup path **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance. The pickup path resolves the `Next Up` and `In Progress` names through `queue.statusColumns` and uses the default names when no override is set.
 
 ### Behavior (board configured)
 
@@ -347,32 +347,14 @@ To create the board manually via GitHub UI:
 
 After manual creation, the wrapper's idempotent re-run detects the existing board and Status field and emits the same machine-readable JSON payload.
 
-### Loop state to column mapping
+### Column names
 
-A pure mapping (`boardColumnForLoopState(loopState, mapping)` in
-`packages/core/src/loop/queue-board-sync.mjs`) resolves a loop/lifecycle state
-to a logical column, then to a configured display name. No command applies this
-mapping now; the lifecycle commands name their target column directly.
-
-#### State → logical column (defaults)
-
-| Loop / lifecycle state | Logical column | Default display name |
-| --- | --- | --- |
-| `issue_opened`, `issue_intake`, `refinement`, `no_pr` | `next_up` | **Next Up** |
-| `pr_draft`, `implementation`, `local_implementation_active`, `pr_ready_no_feedback`, `waiting_for_copilot_review`, `ready_to_rerequest_review`, `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`, `waiting_for_ci`, `blocked_needs_user_decision`, other in-flight states | `in_progress` | **In Progress** |
-| `final_approval_ready`, `pre_approval_gate` | `ready_for_review` | **In Progress** (unless overridden, see below) |
-| `merged`, `issue_closed`, `done`, `merge` | `done` | **Done** |
-| _any unmapped state_ | `in_progress` | **In Progress** (safe default) |
-
-The mapping is **stateless**: it depends only on the current state, so a reverted state
-moves the column backward (a reopened merged PR maps back from **Done** to **In Progress**).
-An open draft PR (`pr_draft`) stays **In Progress**; the item returns to **Next Up** only
-when it reverts to a pre-PR state (`no_pr`). An explicit `queue reconcile` run also moves an
-In Progress item with an open PR and no live runner claim to **Next Up**. No "furthest reached" column is persisted.
+The lifecycle commands name their target column directly. An explicit `queue reconcile` run
+also moves an In Progress item with an open PR and no live runner claim to **Next Up**.
 
 #### Configuring column names (opt-in)
 
-Both overrides live under the opt-in `queue` section in `.devloops`; board sync itself is
+The override lives under the opt-in `queue` section in `.devloops`; board sync itself is
 enabled by a configured board (`tracker.board`). When no board is configured or sync is
 disabled, status sync is a **no-op** with **no GitHub API calls and no board mutations**.
 
@@ -386,22 +368,12 @@ queue:
   statusColumns:
     next_up: "Todo"
     in_progress: "Doing"
-    ready_for_review: "Ready for Review"   # opt-in column; otherwise final_approval_ready stays "In Progress"
+    ready_for_review: "Ready for Review"   # opt-in column; unset, it resolves to "In Progress"
     done: "Shipped"
-    on_hold: "Waiting"                     # no default; no loop state maps to it
+    on_hold: "Waiting"                     # no default
 ```
 
-`queue.stateColumnMap` remaps an individual loop state to a different logical
-column. The key is accepted, and no command reads it:
-
-```yaml
-tracker:
-  board:
-    number: 7
-queue:
-  stateColumnMap:
-    blocked_needs_user_decision: next_up
-```
+`queue.stateColumnMap` is an accepted key, and no command reads it.
 
 #### No-op behavior
 
