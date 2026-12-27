@@ -451,16 +451,20 @@ test("parseUpsertCheckpointVerdictCliArgs accepts --findings-file with --finding
 });
 
 test("parseUpsertCheckpointVerdictCliArgs rejects every removed --force form", () => {
-  for (const [refused, flags] of [
+  const forced = ["--force", "--force-reason", "forced"];
+  for (const [refused, flags, gate = "draft_gate", verdict = "clean"] of [
     ["--force", ["--force", "--force-reason", "  CI\ncancelled  "]],
     ["--force", ["--force"]],
     ["--force-reason", ["--force-reason", "CI cancelled due to infra"]],
     ["--force", ["--force", "--force-reason", "\n"]],
+    ["--force", forced, "pre_approval_gate", "clean"],
+    ["--force", forced, "pre_approval_gate", "findings_present"],
+    ["--force", forced, "draft_gate", "findings_present"],
   ]) {
     assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...PARSE_TARGET, "--gate", "draft_gate", "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", ...flags]),
+      () => parseUpsertCheckpointVerdictCliArgs([...PARSE_TARGET, "--gate", gate, "--head-sha", PARSE_SHA, "--verdict", verdict, "--findings-summary", "ok", "--next-action", "merge", ...flags]),
       new RegExp(`${refused} has been removed\\. Force bypass requires separate operator authorization\\. Omit the flag\\.`),
-      JSON.stringify(flags),
+      `${gate} ${verdict} ${JSON.stringify(flags)}`,
     );
   }
 });
@@ -9107,19 +9111,10 @@ test("#2263: --gate review --findings-ledger folds locatable low/nit findings at
 });
 
 // ---------------------------------------------------------------------------
-// #1840 — `--submit <pending|comment|request-changes|approve>` on --gate
-// review only: the create path's GitHub `event`, the review-gate-only
-// scoping refusal, the headless (--auto) approve/request-changes refusal,
-// and the default-comment fallback.
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// #1888 — fail closed on --submit approve/request-changes unless PROVABLY
-// interactive: the absence of --auto is not proof of interactivity (a headless
-// caller can simply omit the flag), so approve/request-changes now require the
-// explicit --interactive-confirm token, both at CLI parse time and in the
-// direct upsertCheckpointVerdict() runtime entry (structural enforcement, not
-// a caller self-identification honor system).
+// #1840 / #1888 — `--submit` on --gate review: the create path's GitHub `event`,
+// the default-comment fallback, and the direct upsertCheckpointVerdict() refusal
+// of approve/request-changes without interactiveConfirm. The parse-time
+// refusals are rows of PARSE_REFUSALS.
 // ---------------------------------------------------------------------------
 
 test("upsertCheckpointVerdict runtime: --gate review --submit approve|request-changes without interactiveConfirm is refused (direct callers cannot bypass)", async () => {
