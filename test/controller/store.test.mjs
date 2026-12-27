@@ -1,13 +1,22 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, test } from "bun:test";
+import { afterAll, afterEach, test } from "bun:test";
 import { claimRule, controllerClaimRule } from "../../scripts/loop/_pr-claim-rules.mts";
+import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
 import { openClaimStore, startController } from "../../scripts/controller/store.mts";
+
+// The live and stale rows must not depend on the shell of the caller.
+const previousMaxAge = process.env.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS;
+process.env.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS = String(STALE_RUNNER_DEFAULT_MAX_AGE_MS);
+afterAll(() => {
+  if (previousMaxAge === undefined) delete process.env.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS;
+  else process.env.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS = previousMaxAge;
+});
 
 const PR = { repo: "o/r", pr: 7 };
 const ISSUE = { repo: "o/r", issue: 5 };
@@ -99,7 +108,7 @@ const claimCases = () => {
     ["controller claim never expires", claimRule, held("controller", "a"), { runId: "b", mode: "takeover", now: LATE }, "ownership_lost", /`status`.*`resume`/],
     ["controller over a live run by hand", controllerClaimRule, held("run", "a"), { runId: "c" }, "active_run_exists"],
     ["controller over a stale run by hand", controllerClaimRule, held("run", "a"), { runId: "c", now: LATE }, "taken_over"],
-    ["controller over corrupt timestamps", controllerClaimRule, corrupt, { runId: "c" }, "active_run_exists"],
+    ["controller over corrupt timestamps", controllerClaimRule, corrupt, { runId: "c" }, "active_run_exists", /^(?!.*takeover).*release its claim with run ID a/s],
     // As in v1, a max age of 0 or NaN means the default, not "every run is stale".
     ["controller, max age 0", controllerClaimRule, held("run", "a"), { runId: "c", maxAgeMs: 0 }, "active_run_exists"],
     ["controller, max age NaN", controllerClaimRule, held("run", "a"), { runId: "c", now: LATE, maxAgeMs: Number.NaN }, "taken_over"],
@@ -116,8 +125,12 @@ function check(name, result, outcome, message) {
 
 test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestamps", () => {
   for (const [name, rule, current, request, outcome, message] of claimCases()) {
-    check(name, rule(current, { target: PR, now: SOON, ...request }).result, outcome, message);
+    const { result } = rule(current, { target: PR, now: SOON, ...request });
+    check(name, result, outcome, message);
+    if (name === "controller over corrupt timestamps") assert.doesNotMatch(result.recovery, /takeover/, name);
   }
+  const hostile = claimRule(held("run", "a"), { target: { repo: "o/r;id", pr: 7 }, runId: "b", now: LATE }).result;
+  assert.match(hostile.recovery, /--repo 'o\/r;id' --pr 7/);
 });
 
 test("store: the same claim cases against stored claims", () => {
@@ -133,7 +146,7 @@ test("store: the same claim cases against stored claims", () => {
 });
 
 test("store: a run by hand claims, takes over, hands back and releases", () => {
-  const { store } = confirmedStore();
+  const { root, store } = confirmedStore();
   const run = (op, runId, extra = {}) => {
     const result = store[op](PR, { runId, now: SOON, ...extra });
     return result.status ?? result.error;
@@ -145,8 +158,22 @@ test("store: a run by hand claims, takes over, hands back and releases", () => {
   assert.equal(run("assertOwner", "a"), "owner_confirmed");
   assert.equal(run("claim", "b"), "active_run_exists");
   assert.equal(run("assertOwner", "b"), "ownership_lost");
-  assert.equal(run("release", "b"), "ownership_lost");
-  assert.equal(run("handoff", "b"), "ownership_lost");
+  // A displaced run is told to stop, also when the owner is stale and a claim would offer a takeover.
+  for (const op of ["release", "handoff"]) {
+    const refused = store[op](PR, { runId: "b", now: LATE });
+    assert.equal(refused.error, "ownership_lost", op);
+    assert.match(refused.message, /owned by run a/, op);
+    assert.equal(refused.recovery, "Stop run b. It has nothing to release.", op);
+  }
+  // Another connection holds the write lock: a read and a read-only assert still answer.
+  const writer = new DatabaseSync(dbFile(root));
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    assert.equal(store.read(PR).activeRun.runId, "a");
+    assert.equal(run("assertOwner", "a", { readOnly: true }), "owner_confirmed");
+  } finally {
+    writer.close();
+  }
   assert.equal(run("claim", "b", { mode: "takeover" }), "taken_over");
   assert.equal(run("handoff", "b"), "handoff_recorded");
   assert.equal(run("handoff", "b"), "handoff_noop");
@@ -166,6 +193,7 @@ test("store: a controller claim outlives its runs and refuses an older run id", 
     assert.equal(refused.error, "ownership_lost", op);
     assert.match(refused.message, /held by the controller.*`status`.*`resume`/, op);
   }
+  assert.equal(store.drop(PR).error, "active_run_exists", "a controller claim with an active run is not dropped");
   assert.equal(store.handoff(PR, at("r2")).status, "handoff_recorded");
   assert.equal(store.claim(PR, at("hand")).error, "ownership_lost", "the claim is kept after a hand-back");
   assert.equal(store.drop(PR).status, "dropped");
@@ -187,8 +215,19 @@ test("store: a claim for an issue also covers the pull request that its run open
   assert.match(refused.message, /`status`.*`resume`/);
   const second = store.bindPr(ISSUE, 9, { runId: "a" });
   assert.equal(second.error, "active_run_exists");
-  assert.match(second.message, /PR 7.*PR 9.*[Dd]rop/);
+  assert.match(second.message, /PR 7.*PR 9.*Release run a, drop/);
+  assert.match(second.recovery, /^operator: release run a, drop/);
   assert.equal(store.read(PR).activeRun.runId, "a", "PR 7 stays covered");
+  for (const runId of ["", " "]) assert.equal(store.bindPr(ISSUE, 7, { runId }).error, "run_id_required", JSON.stringify(runId));
+  assert.equal(store.bindPr(ISSUE, 7, { runId: " a " }).status, "bound");
+  // The row of PR 7 holds issue 5, so a bind from issue 6 must not remove it.
+  const next = { repo: "o/r", issue: 6 };
+  store.controllerClaim(next, { runId: "a", now: T0 });
+  const taken = store.bindPr(next, 7, { runId: "a" });
+  assert.equal(taken.error, "active_run_exists");
+  assert.match(taken.message, /already bound to Issue o\/r#5/);
+  assert.match(taken.recovery, /^operator: .*release run a/);
+  assert.equal(store.read(ISSUE).activeRun.runId, "a", "the claim of issue 5 is still there");
 });
 
 test("store: a run binds the pull request that it already claimed itself", () => {
@@ -203,11 +242,26 @@ test("store: a failed write reports the file and the first error", () => {
   const { root, store } = confirmedStore();
   sql(dbFile(root), "CREATE TRIGGER t BEFORE INSERT ON claims BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END");
   assert.throws(() => store.claim(PR, { runId: "a" }), /controller\.db.*disk full.*run the command again/s);
+
+  // bindPr deletes the row of the pull request and updates the row of the issue: both or neither.
+  sql(dbFile(root), "DROP TRIGGER t");
+  store.claim(ISSUE, { runId: "a", now: T0 });
+  store.claim(PR, { runId: "a", now: T0 });
+  sql(dbFile(root), "CREATE TRIGGER u BEFORE UPDATE OF pr ON claims BEGIN SELECT RAISE(ABORT, 'no update'); END");
+  assert.throws(() => store.bindPr(ISSUE, 7, { runId: "a" }), /no update/);
+  assert.equal(store.read(PR)?.activeRun.runId, "a", "the claim of the pull request is still there");
+
+  // The creation of the database fails the same way: the path links into a folder that does not exist.
+  const broken = tempRoot();
+  mkdirSync(path.dirname(dbFile(broken)), { recursive: true });
+  symlinkSync(path.join(broken, "missing", "controller.db"), dbFile(broken));
+  assert.throws(() => startController(broken), { message: /controller\.db cannot be used.*run the command again/s, recovery: /^operator: / });
 });
 
 test("store: an index that disagrees with its table is damage, also when only integrity_check sees it", () => {
   const { root, controller, store } = confirmedStore();
   store.controllerClaim(PR, { runId: "a", now: T0 });
+  store.handoff(PR, { runId: "a", now: T0 }); // drop refuses an active run before it deletes
   controller.release();
   const db = new DatabaseSync(dbFile(root));
   const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_claims_2'").get();
@@ -218,7 +272,7 @@ test("store: an index that disagrees with its table is damage, also when only in
   bytes[rootpage * size - 1] = 8;
   writeFileSync(dbFile(root), bytes);
   // SQLite reports this with the extended code SQLITE_CORRUPT_INDEX.
-  assert.throws(() => store.drop({ repo: "o/r", pr: 8 }), /damaged.*Start the controller/s);
+  assert.throws(() => store.drop({ repo: "o/r", pr: 8 }), /damaged.*Stop a running controller\. Start the controller/s);
   assert.match(start(root).notice, /damaged/);
 });
 
@@ -298,6 +352,7 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
     if (reason === "damaged") assert.throws(() => store.assertOwner(PR, { runId: "a" }), /damaged.*Start the controller/s);
     const next = start(root);
     assert.match(next.notice, new RegExp(`${reason}.*confirm with \`resume\``, "s"));
+    assert.match(next.notice, reason === "lost" ? /^There was no claim database \(lost or never created\)/ : /^The claim database was damaged/, name);
     assert.equal(next.store.read(PR), null, "resumes nothing");
     // A coordinator that still runs from before is refused too.
     for (const op of ["claim", "assertOwner", "controllerClaim"]) {
@@ -314,15 +369,11 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
   }
 });
 
-test("a rebuild restores nothing from the database, at the same head or a new one", () => {
-  const { root, controller, store } = confirmedStore();
-  store.claim(PR, { runId: "a", now: T0 });
+test("the claims table holds no head, phase, next action or verdict", () => {
+  const { root } = confirmedStore();
   const db = new DatabaseSync(dbFile(root));
   const columns = db.prepare("SELECT name FROM pragma_table_info('claims')").all().map((row) => row.name);
   db.close();
   // No head, phase, next action or verdict: GitHub and the gate files own them.
   assert.deepEqual(columns, ["id", "repo", "issue", "pr", "kind", "active_run", "previous_run"]);
-  controller.release();
-  rmSync(dbFile(root));
-  assert.equal(start(root).store.read(PR), null);
 });

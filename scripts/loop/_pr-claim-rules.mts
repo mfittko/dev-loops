@@ -39,7 +39,7 @@ const trimmed = (runId: unknown): string => (typeof runId === "string" ? runId.t
 
 /** The v1 command on the claim of a pull request. */
 const command = (verb: string, { repo, pr }: Target, runId?: string): string =>
-  `dev-loops-run scripts/loop/pr-runner-coordination.mjs ${verb} --repo ${repo} --pr ${pr}${runId ? ` --run-id ${shellQuote(runId)}` : ""}`;
+  `dev-loops-run scripts/loop/pr-runner-coordination.mjs ${verb} --repo ${shellQuote(repo)} --pr ${pr}${runId ? ` --run-id ${shellQuote(runId)}` : ""}`;
 
 function refuse(error: string, message: string, recovery: string, claim: Claim | null = null): Decision {
   return { result: { ok: false, error, message, recovery, activeRun: claim?.activeRun ?? null } };
@@ -80,11 +80,13 @@ const replaced = (claim: Claim | null, runId: string | null, now: string): Previ
   ? { runId: claim.activeRun.runId, replacedAt: now, replacedByRunId: runId }
   : claim?.previousRun ?? null);
 
+const noRunId = (claim: Claim | null): Decision => refuse(ERROR.RUN_ID_REQUIRED, "A claim command requires a non-empty run id.", "Run the command again with a non-empty run id.", claim);
+
 /** Every rule needs a run id. */
 function withRunId(rule: (claim: Claim | null, request: Request, runId: string) => Decision) {
   return (claim: Claim | null, request: Request): Decision => {
     const runId = trimmed(request.runId);
-    return runId ? rule(claim, request, runId) : refuse(ERROR.RUN_ID_REQUIRED, "A claim command requires a non-empty run id.", "Run the command again with a non-empty run id.", claim);
+    return runId ? rule(claim, request, runId) : noRunId(claim);
   };
 }
 
@@ -117,9 +119,12 @@ export const controllerClaimRule = withRunId((claim, request, runId) => {
   if (claim && claim.kind === "run" && active) {
     // As in v1, a corrupt timestamp is no evidence that the owner is dead.
     const dated = Number.isFinite(Date.parse(active.claimedAt)) && Number.isFinite(Date.parse(active.updatedAt));
-    if (!dated || !liveness(claim, request).stale) {
-      return foreign(ERROR.ACTIVE_RUN_EXISTS, claim, request, runId);
+    if (!dated) {
+      // A takeover would write a live claim by hand that this rule refuses again, so only a release frees it.
+      const free = `Check that run ${active.runId} has ended, release its claim with run ID ${active.runId}, then retry.`;
+      return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label(request.target)} is claimed by run ${active.runId} with a corrupt timestamp, so run ${runId} is refused. ${free}`, `operator: ${free}`, claim);
     }
+    if (!liveness(claim, request).stale) return foreign(ERROR.ACTIVE_RUN_EXISTS, claim, request, runId);
   }
   const status = claim?.kind === "controller" ? "run_started" : active ? "taken_over" : "claimed_new";
   return write(status, { kind: "controller", activeRun: fresh(runId, now), previousRun: replaced(claim, runId, now) });
@@ -138,7 +143,11 @@ export const assertRule = withRunId((claim, request, runId) => {
 
 /** Ends the run of the owner. A controller claim stays held. */
 function endRun(status: "released" | "handoff_recorded", claim: Claim, request: Request, runId: string): Decision {
-  if (claim.activeRun?.runId !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, request, runId);
+  const owner = claim.activeRun?.runId;
+  if (claim.kind === "run" && owner && owner !== runId) {
+    return refuse(ERROR.OWNERSHIP_LOST, `${label(request.target)} is owned by run ${owner}, so run ${runId} is refused.`, `Stop run ${runId}. It has nothing to release.`, claim);
+  }
+  if (owner !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, request, runId);
   return write(status, { ...claim, activeRun: null, previousRun: replaced(claim, null, request.now) });
 }
 export const releaseRule = withRunId((claim, request, runId) => (claim
@@ -150,28 +159,35 @@ export const handoffRule = withRunId((claim, request, runId) => (claim && (claim
 
 /** The controller removes its claim when the target leaves it. */
 export function dropRule(claim: Claim | null, target: Target): Decision {
-  if (claim?.kind === "run" && claim.activeRun) {
-    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label(target)} is claimed by run ${claim.activeRun.runId} by hand, which the controller does not drop.`, `operator: wait until run ${claim.activeRun.runId} releases the claim, or stop it and release the claim.`, claim);
+  if (claim?.activeRun) {
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label(target)} is claimed by run ${claim.activeRun.runId}, so the controller does not drop it.`, `operator: wait until run ${claim.activeRun.runId} releases the claim, or stop it and release the claim.`, claim);
   }
   return { result: { ok: true, status: "dropped", activeRun: null }, next: null };
 }
 
 /**
  * The claim of an issue covers the pull request that its owner opens. `other` is the claim that holds that PR now,
- * and `boundPr` the PR that the issue claim covers already.
+ * `boundPr` the PR that the issue claim covers already, and `otherIssue` the issue that `other` also holds.
  */
-export function bindPrRule(claim: Claim | null, other: Claim | null, request: Request, boundPr: number | null): Decision {
+export function bindPrRule(claim: Claim | null, other: Claim | null, request: Request, boundPr: number | null, otherIssue: number | null): Decision {
   const runId = trimmed(request.runId);
+  if (!runId) return noRunId(claim);
   if (!claim) return refuse(ERROR.OWNERSHIP_MISSING, `${label(request.target)} has no claim. Claim the issue before the pull request.`, "Claim the issue with this run, then bind the pull request.");
   if (claim.activeRun?.runId !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, request, runId);
   if (boundPr !== null && boundPr !== request.target.pr) {
     const { repo, issue, pr } = request.target;
-    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label({ repo, issue })} already covers PR ${boundPr}, so PR ${pr} is refused. Drop the claim first.`, `operator: drop the claim of ${label({ repo, issue })}, claim it again, then bind PR ${pr}.`, claim);
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label({ repo, issue })} already covers PR ${boundPr}, so PR ${pr} is refused. Release run ${runId}, drop the claim of the issue, claim it again, then bind the pull request.`, `operator: release run ${runId}, drop the claim of ${label({ repo, issue })}, claim it again, then bind PR ${pr}.`, claim);
   }
   // The claim of the same run is no refusal, except a controller claim that would become a claim by hand.
   const own = other?.activeRun?.runId === runId && (other.kind === "run" || claim.kind === "controller");
   if (other && !own && (other.kind === "controller" || other.activeRun)) {
     return foreign(ERROR.ACTIVE_RUN_EXISTS, other, { ...request, target: { repo: request.target.repo, pr: request.target.pr } }, runId);
+  }
+  // The bind removes the other row, so it must not take a live claim of a second issue with it.
+  if (own && otherIssue !== null) {
+    const { repo, issue, pr } = request.target;
+    const bound = label({ repo, issue: otherIssue });
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `PR ${repo}#${pr} is already bound to ${bound} by run ${runId}, so ${label({ repo, issue })} is refused.`, `operator: keep PR ${pr} bound to ${bound}, or release run ${runId} there and drop that claim, then bind PR ${pr} again.`, claim);
   }
   return keep("bound", claim);
 }

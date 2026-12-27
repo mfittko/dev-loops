@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
+import { normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRepoCoordinationRoot } from "../loop/_pr-runner-coordination.mjs";
 import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
@@ -20,11 +20,13 @@ const SCHEMA = `
   INSERT INTO meta VALUES ('runs_confirmed', '0');
   PRAGMA user_version = ${SCHEMA_VERSION};`;
 const DAMAGE_CODES = [11, 26]; // SQLITE_CORRUPT, SQLITE_NOTADB
-const START = "Start the controller, which creates a new one.";
+const START = "Stop a running controller. Start the controller, which creates a new one.";
 const CONFIRM = "Check that no command of an earlier run is left, and confirm with `resume`.";
 
 type Options = Omit<Request, "target" | "now"> & { now?: string };
-type Row = { id: number; pr: number | null; claim: Claim };
+type Row = { id: number; issue: number | null; pr: number | null; claim: Claim };
+/** DEFERRED takes no write lock, for an operation that never writes. */
+type Lock = "IMMEDIATE" | "DEFERRED";
 
 const databasePath = (cwd: string): string => path.join(resolveRepoCoordinationRoot(cwd), ".pi", "controller", "controller.db");
 
@@ -33,10 +35,10 @@ function versionError(file: string, version: number): Error {
 }
 
 /** Runs `fn` in one transaction. A crash before the commit leaves the last complete state. */
-function transaction<T>(file: string, fn: (db: DatabaseSync) => T): T {
+function transaction<T>(file: string, fn: (db: DatabaseSync) => T, lock: Lock = "IMMEDIATE"): T {
   const db = new DatabaseSync(file, { timeout: 5000 });
   try {
-    db.exec("BEGIN IMMEDIATE");
+    db.exec(`BEGIN ${lock}`);
     try {
       const result = fn(db);
       db.exec("COMMIT");
@@ -59,7 +61,7 @@ function userVersion(db: DatabaseSync): number {
 }
 
 /** A command reads and writes an existing database of the known schema version only. */
-function withDatabase<T>(file: string, fn: (db: DatabaseSync) => T): T {
+function withDatabase<T>(file: string, fn: (db: DatabaseSync) => T, lock?: Lock): T {
   if (!existsSync(file)) throw operatorRefusal(`There is no claim database at ${file}.`, START);
   try {
     return transaction(file, (db) => {
@@ -67,7 +69,7 @@ function withDatabase<T>(file: string, fn: (db: DatabaseSync) => T): T {
       if (version === 0) throw operatorRefusal(`There is no claim database in ${file}.`, START);
       if (version !== SCHEMA_VERSION) throw versionError(file, version);
       return fn(db);
-    });
+    }, lock);
   } catch (error) {
     if (DAMAGE_CODES.includes(sqliteCode(error))) throw operatorRefusal(`The claim database ${file} is damaged (${(error as Error).message}).`, START);
     throw sqliteCode(error) ? unusableError(file, error) : error;
@@ -88,23 +90,23 @@ function setMeta(db: DatabaseSync, key: string, value: string): void {
 }
 
 function normalizeTarget({ repo, issue, pr }: Target): Target {
-  const { owner, name } = parseRepoSlugParts(repo, { errorMessage: `Invalid repo slug for a claim: ${JSON.stringify(repo)}`, lowercase: true }) as { owner: string; name: string };
+  const slug = normalizeRepoSlug(repo, { errorMessage: `Invalid repo slug for a claim: ${JSON.stringify(repo)}` });
   const number = pr ?? issue;
   if ((pr === undefined) === (issue === undefined) || !Number.isInteger(number) || (number as number) <= 0) {
     throw new Error(`A claim target needs one positive issue or pr number, got ${JSON.stringify({ issue, pr })}.`);
   }
-  return { repo: `${owner}/${name}`, ...(pr === undefined ? { issue } : { pr }) };
+  return { repo: slug, ...(pr === undefined ? { issue } : { pr }) };
 }
 
 function find(db: DatabaseSync, file: string, { repo, issue, pr }: Target): Row | null {
   const column = pr === undefined ? "issue" : "pr";
-  const row = db.prepare(`SELECT id, pr, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
-    .get(repo, (pr ?? issue) as number) as { id: number; pr: number | null; kind: string; active_run: string | null; previous_run: string | null } | undefined;
+  const row = db.prepare(`SELECT id, issue, pr, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
+    .get(repo, (pr ?? issue) as number) as { id: number; issue: number | null; pr: number | null; kind: string; active_run: string | null; previous_run: string | null } | undefined;
   if (!row) return null;
   try {
     const activeRun = JSON.parse(row.active_run ?? "null") as Claim["activeRun"];
     if ((row.kind !== "run" && row.kind !== "controller") || (activeRun !== null && !activeRun.runId)) throw new Error("unknown claim content");
-    return { id: row.id, pr: row.pr, claim:{ kind: row.kind, activeRun, previousRun: JSON.parse(row.previous_run ?? "null") as Claim["previousRun"] } };
+    return { id: row.id, issue: row.issue, pr: row.pr, claim:{ kind: row.kind, activeRun, previousRun: JSON.parse(row.previous_run ?? "null") as Claim["previousRun"] } };
   } catch (error) {
     throw operatorRefusal(`The claim of ${repo} ${column} ${pr ?? issue} is corrupt (${(error as Error).message}).`, `Stop the controller and move ${file} away. The controller then creates a new database and asks you to confirm that no run is left.`);
   }
@@ -125,20 +127,20 @@ export function openClaimStore(cwd: string = process.cwd()) {
   const file = databasePath(cwd);
 
   /** Runs one operation on the current claim. Nothing is claimed before the operator confirmed the earlier runs. */
-  function update(target: Target, options: Options, fn: (db: DatabaseSync, row: Row | null, request: Request) => Decision): Result {
+  function update(target: Target, options: Options, fn: (db: DatabaseSync, row: Row | null, request: Request) => Decision, lock?: Lock): Result {
     const request: Request = { ...options, target: normalizeTarget(target), now: options.now ?? new Date().toISOString() };
     return withDatabase(file, (db) => {
       if (meta(db, "runs_confirmed") !== "1") {
         return { ok: false, error: "unconfirmed_runs", message: `The claim database is new, so runs from before it can still work. ${CONFIRM}`, recovery: `operator: ${CONFIRM}` };
       }
       return fn(db, find(db, file, request.target), request).result;
-    });
+    }, lock);
   }
   const apply = (rule: (claim: Claim | null, request: Request) => Decision) => (target: Target, options: Options): Result => update(target, options, (db, row, request) => {
     const decision = rule(row?.claim ?? null, request);
     if (decision.next !== undefined) save(db, request.target, row, decision.next);
     return decision;
-  });
+  }, rule === assertRule && options.readOnly ? "DEFERRED" : "IMMEDIATE");
 
   return {
     claim: apply(claimRule),
@@ -152,14 +154,14 @@ export function openClaimStore(cwd: string = process.cwd()) {
       const prTarget = normalizeTarget({ repo: issue.repo, pr });
       const other = find(db, file, prTarget);
       const foreignClaim = other && other.id !== row?.id ? other : null;
-      const decision = bindPrRule(row?.claim ?? null, foreignClaim?.claim ?? null, { ...request, target: { ...request.target, pr } }, row?.pr ?? null);
+      const decision = bindPrRule(row?.claim ?? null, foreignClaim?.claim ?? null, { ...request, target: { ...request.target, pr } }, row?.pr ?? null, foreignClaim?.issue ?? null);
       if (decision.result.ok && row) {
         if (foreignClaim) save(db, prTarget, foreignClaim, null);
         db.prepare("UPDATE claims SET pr = ? WHERE id = ?").run(pr, row.id);
       }
       return decision;
     }),
-    read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null),
+    read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null, "DEFERRED"),
     confirmNoEarlierRuns: (): void => withDatabase(file, (db) => setMeta(db, "runs_confirmed", "1")),
   };
 }
@@ -188,7 +190,7 @@ function unusable(file: string): "lost" | "damaged" | null {
 /** The recorded controller. It is only a hint, so an unreadable database gives none. */
 function holderHint(file: string): string {
   try {
-    const holder = withDatabase(file, (db) => meta(db, "controller"));
+    const holder = withDatabase(file, (db) => meta(db, "controller"), "DEFERRED");
     if (!holder) return "";
     const { pid, host, startedAt } = JSON.parse(holder) as { pid: number; host: string; startedAt: string };
     return ` The database names pid ${pid} on ${host}, started ${startedAt}.`;
@@ -213,10 +215,15 @@ export function startController(cwd: string = process.cwd(), { now = new Date().
       for (const suffix of ["", "-journal", "-wal", "-shm"]) {
         if (existsSync(file + suffix)) renameSync(file + suffix, `${file}.damaged-${Date.parse(now)}${suffix}`);
       }
-      transaction(file, (db) => db.exec(SCHEMA));
+      try {
+        transaction(file, (db) => db.exec(SCHEMA));
+      } catch (error) {
+        throw sqliteCode(error) ? unusableError(file, error) : error;
+      }
     }
     withDatabase(file, (db) => setMeta(db, "controller", JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: now })));
-    const notice = reason && `The claim database was ${reason}. The new one resumes nothing, and no pull request starts yet. ${CONFIRM}`;
+    const cause = reason === "lost" ? "There was no claim database (lost or never created)." : `The claim database was ${reason}.`;
+    const notice = reason && `${cause} The new one resumes nothing, and no pull request starts yet. ${CONFIRM}`;
     return { store: openClaimStore(cwd), notice, release };
   } catch (error) {
     release();
