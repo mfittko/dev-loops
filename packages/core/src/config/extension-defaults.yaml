@@ -51,12 +51,11 @@ gates:
           section of the PR description is the contract.
       - name: coverage
         developer-checklist:
-          - "C1: For every new if, throw, catch, early return or refusal in your diff, add one test that reaches it."
+          - "C1: Prove each changed behavior and AC/DoD row at the outer command. Extend an existing case or table first, and name the test that a new one replaces. List unproved items in the hand-back."
           - "C2: For each new or renamed test, revert the code line its title names and rerun it; if it still passes, rename or tighten it."
-          - "C3: In the hand-back, map every AC/DoD row and each item it enumerates to a test that calls the real entry point; list unmapped items."
-          - "C4: New state: test recovery after crash, same-head rebuild, later-step replacement. Refusal: assert its `recovery` (REFINE-STATE-RECOVERY-ROWS). Documented recovery: one test per trigger it names."
+          - "C4: New state: test recovery after crash, same-head rebuild, later-step replacement. Refusal: assert its `recovery` (REFINE-STATE-RECOVERY-ROWS)."
         persona: review
-        prompt: "Check whether tests cover the changed behavior adequately. Look for missing edge cases, untested error paths, and acceptance-criteria gaps. Also flag test-name quality issues: test names that misrepresent what is actually asserted, overly broad names that hide gaps, and names that don't match the behavior under test. Flag missing negative-case coverage: malformed-argument tests, error-contract tests, and edge-case coverage for boundary conditions, empty inputs, and unexpected states. Do not accept happy-path-only test suites."
+        prompt: "Check whether tests cover the changed behavior, applying `VALIDATE-COVERAGE-ADMISSION`. Report a coverage gap only for a defect that a user or an agent notices. Report a repeated test as a finding of the same weight as a missing one. Also flag test-name quality issues: test names that misrepresent what is actually asserted, overly broad names that hide gaps, names that don't match the behavior under test, and tests that pass for the wrong reason."
       - name: correctness
         developer-checklist:
           - "K1: Before editing a function, list its guards, preconditions and returned-state guarantees; confirm every new early return still honors each."
@@ -141,9 +140,9 @@ gates:
       - name: input-validation
         developer-checklist:
           - "I1: For each new catch or gh/git call, rethrow or return a typed error, not a default. Pass a timeout to every spawned child; run dev-loops-run scripts/loop/check-spawn-timeout.mjs --base <base>."
-          - "I2: For a matcher, tokenizer or shell parser, list each form the consumer accepts (quoting, operators, continuations, substitutions, abbreviations, nesting, case); test one accept and reject each."
+          - "I2: For a matcher, tokenizer or shell parser, list each form the consumer accepts (quoting, operators, continuations, substitutions, abbreviations, nesting, case) in one test table, one row per form."
         persona: review
-        prompt: Review this change for input-validation drift. Check repo slug, issue number, host, SHA, whitespace, and sentinel normalization. Prefer shared parsers/helpers over ad hoc validation. Flag malformed inputs that slip through, confusing errors, path traversal-like segments, and inconsistent trimming/normalization across CLI/API entrypoints. Recommend minimal tests for accepted and rejected forms.
+        prompt: Review this change for input-validation drift. Check repo slug, issue number, host, SHA, whitespace, and sentinel normalization. Prefer shared parsers/helpers over ad hoc validation. Flag malformed inputs that slip through, confusing errors, path traversal-like segments, and inconsistent trimming/normalization across CLI/API entrypoints. Recommend one test table with a row for each accepted or refused form.
       - name: threat-model
         developer-checklist:
           - "T1: When reading PR reviews, comments or sealed records, filter through isTrustedCommentAuthor or filterTrustedRoundInputs, and check repo, PR, head and gate match."
