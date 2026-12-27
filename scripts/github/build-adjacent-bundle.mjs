@@ -23,9 +23,10 @@
  * not contamination. Output shape and role/relatedTo semantics are documented
  * on {@link buildAdjacentBundle} below.
  */
-import { lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitCommand } from "../lib/git-delta.mjs";
 
 /**
@@ -54,7 +55,7 @@ const GENERATED_DIR_PREFIXES = [
  * @returns {"lockfile"|"generated"|"binary"|"minified"|null}
  */
 export function classifyStripReason(relPath) {
-  const posix = String(relPath).replace(/\\/g, "/");
+  const posix = String(relPath);
   const base = posix.split("/").pop() ?? posix;
 
   if (base === "bun.lock" || base === "package-lock.json" || base === "npm-shrinkwrap.json" || /-lock\.ya?ml$/.test(base) || base === "yarn.lock" || base === "pnpm-lock.yaml") {
@@ -149,7 +150,7 @@ export function extractImportSpecifiers(source) {
  */
 export function resolveRelativeImport(fromRelPath, specifier, existing) {
   if (typeof specifier !== "string" || !specifier.startsWith(".")) return null;
-  const fromDir = path.posix.dirname(String(fromRelPath).replace(/\\/g, "/"));
+  const fromDir = path.posix.dirname(String(fromRelPath));
   const base = path.posix.normalize(path.posix.join(fromDir, specifier));
   if (base.startsWith("..")) return null; // escaped the repo root
   const candidates = [base];
@@ -162,7 +163,7 @@ export function resolveRelativeImport(fromRelPath, specifier, existing) {
 }
 
 function isSourceFile(relPath) {
-  const ext = path.posix.extname(String(relPath).replace(/\\/g, "/")).toLowerCase();
+  const ext = path.posix.extname(String(relPath)).toLowerCase();
   return SOURCE_EXTENSIONS.includes(ext);
 }
 
@@ -245,12 +246,13 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
  * @returns {{ ok: true, abs: string } | { ok: false }}
  */
 export function resolveSafeRepoPath(repoRoot, relPath) {
+  // The checks read a backslash as a separator; the lookup keeps the exact name.
   const posix = String(relPath).replace(/\\/g, "/");
   if (posix.length === 0) return { ok: false };
   if (path.posix.isAbsolute(posix) || path.win32.isAbsolute(posix)) return { ok: false };
   if (posix.split("/").includes("..")) return { ok: false };
   const root = path.resolve(repoRoot);
-  const abs = path.resolve(root, posix);
+  const abs = path.resolve(root, String(relPath));
   if (abs !== root && !abs.startsWith(root + path.sep)) return { ok: false };
   return { ok: true, abs };
 }
@@ -280,13 +282,12 @@ async function readGuardedFile(repoRoot, relPath) {
   const abs = safe.abs;
   let handle;
   try {
-    const link = await lstat(abs);
-    // Never read through a symlink leaf or a symlinked ancestor; only a real path inside the repo is read.
-    if (
-      link.isSymbolicLink() ||
-      (await realpath(abs)) !== path.join(await realpath(repoRoot), path.relative(path.resolve(repoRoot), abs))
-    ) {
-      return { relPath, bytes: 0, missing: false, strip: "symlink" };
+    // Never read through a symlink leaf or a symlinked ancestor. lstat per segment,
+    // because Bun realpath fails on a backslash in a file or directory name.
+    let walked = path.resolve(repoRoot);
+    for (const segment of path.relative(walked, abs).split(path.sep)) {
+      walked = path.join(walked, segment);
+      if ((await lstat(walked)).isSymbolicLink()) return { relPath, bytes: 0, missing: false, strip: "symlink" };
     }
     const info = await stat(abs);
     if (!info.isFile()) {
@@ -306,43 +307,6 @@ async function readGuardedFile(repoRoot, relPath) {
   } finally {
     if (handle) await handle.close().catch(() => {});
   }
-}
-
-/**
- * Decode a path token straight out of a unified diff header line. Git quotes a
- * path (wraps it in `"..."`) whenever it carries a `"`, a `\`, a control
- * character, or (under the default `core.quotePath`) a non-ASCII byte, and
- * C-escapes the quoted content: `\"`, `\\`, `\t`, `\n`, and `\ooo` octal
- * per raw byte. A raw string-slice of a quoted token (e.g. `"b/a b.txt"`
- * sliced at a fixed offset) still carries the quotes and escapes verbatim,
- * so a downstream consumer that classifies or displays that string sees the
- * wrong path. Unquoted tokens (the common case) pass through unchanged.
- * @param {string} raw
- * @returns {string}
- */
-export function decodeGitDiffPathToken(raw) {
-  const trimmed = typeof raw === "string" ? raw.trim() : "";
-  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
-  const inner = trimmed.slice(1, -1);
-  const bytes = [];
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch !== "\\") {
-      const code = ch.codePointAt(0);
-      if (code > 255) bytes.push(...Buffer.from(ch, "utf8"));
-      else bytes.push(code);
-      continue;
-    }
-    const next = inner[i + 1];
-    if (next === "n") { bytes.push(10); i++; continue; }
-    if (next === "t") { bytes.push(9); i++; continue; }
-    if (next === '"') { bytes.push(34); i++; continue; }
-    if (next === "\\") { bytes.push(92); i++; continue; }
-    const octal = inner.slice(i + 1, i + 4);
-    if (/^[0-7]{3}$/.test(octal)) { bytes.push(parseInt(octal, 8)); i += 3; continue; }
-    bytes.push(ch.charCodeAt(0)); // unrecognized escape — keep the backslash's own byte, fail open
-  }
-  return Buffer.from(bytes).toString("utf8");
 }
 
 /** Default per-round caps for the adaptive context expansion (gates.contextExpansion). */
@@ -397,7 +361,8 @@ function changedLinesByFile(diffText) {
     if (inHunk && file) flush(line.startsWith("@@") || line.startsWith("diff --git ") ? "" : line);
     if (line.startsWith("diff --git ")) { inHunk = false; file = null; continue; }
     if (!inHunk && line.startsWith("+++ ")) {
-      file = line.includes("/dev/null") ? null : decodeGitDiffPathToken(line.slice(4)).replace(/^.\//, "");
+      const target = decodeGitDiffPathToken(line.slice(4));
+      file = target === "/dev/null" ? null : target.replace(/^.\//, "");
       if (file) out.set(file, { lines: new Set(), removed: [] });
       continue;
     }
@@ -622,7 +587,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  * caps) → identical bundle.
  *
  * @param {object} input
- * @param {string[]} input.changedFiles — repo-relative paths from the diff; a C-quoted `--name-status` path is decoded
+ * @param {string[]} input.changedFiles — literal repo-relative paths, already decoded from git output
  * @param {string} [input.repoRoot]
  * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion` and `references`
  * @param {{ maxFiles?: number, maxBytes?: number }} [input.expansion] — per-round caps (gates.contextExpansion)
@@ -631,9 +596,9 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  */
 export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }) {
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
-  // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
+  // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
-    new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/"))).filter((f) => f.length > 0)),
+    new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).filter((f) => f.length > 0)),
   ).sort();
 
   // No changed files → empty bundle. Return early so the empty case is O(1) and

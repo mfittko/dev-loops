@@ -87,6 +87,8 @@ test("resolveRelativeImport resolves extensions and index files, ignores bare sp
   assert.equal(resolveRelativeImport("src/main.mjs", "./util", existing), "src/util/index.mjs");
   assert.equal(resolveRelativeImport("src/main.mjs", "react", existing), null);
   assert.equal(resolveRelativeImport("src/main.mjs", "../../../etc/passwd", existing), null);
+  // A backslash is part of the importing file's name, not a separator.
+  assert.equal(resolveRelativeImport("src/a\\b.mjs", "./c.mjs", new Set(["src/c.mjs"])), "src/c.mjs");
 });
 
 // ---------------------------------------------------------------------------
@@ -212,6 +214,7 @@ test("resolveSafeRepoPath rejects absolute, parent-escaping, and out-of-root pat
   assert.equal(resolveSafeRepoPath(root, "/etc/passwd").ok, false);
   assert.equal(resolveSafeRepoPath(root, "../escape.mjs").ok, false);
   assert.equal(resolveSafeRepoPath(root, "src/../../escape.mjs").ok, false);
+  assert.equal(resolveSafeRepoPath(root, "..\\escape.mjs").ok, false);
   assert.equal(resolveSafeRepoPath(root, "").ok, false);
 });
 
@@ -312,10 +315,10 @@ test("buildAdjacentBundle strips a changed symlink, a path under a symlinked dir
 test("buildAdjacentBundle keeps a regular file reached through a backslash relPath", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "bundle-backslash-"));
   try {
-    await mkdir(path.join(root, "dir"));
-    await writeFile(path.join(root, "dir", "a.mjs"), "export const a = 1;\n");
+    await writeFile(path.join(root, "dir\\a.mjs"), "export const a = 1;\n");
     const bundle = await buildAdjacentBundle({ changedFiles: ["dir\\a.mjs"], repoRoot: root });
     assert.equal(bundle.stripped.length, 0);
+    assert.deepEqual(bundle.missing, []);
     assert.equal(bundle.files.length, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -454,13 +457,13 @@ test("references: an identifier re-added in a code file is dropped, a prose or J
   });
 });
 
-test("references: a C-quoted changed path is searched and is not listed as a reference to itself", async () => {
+test("references: a changed path under a C-quoted diff header is searched and is not listed as a reference to itself", async () => {
   const wide = "app/models/größe.rb";
   const escaped = "app/models/gr\\303\\266\\303\\237e.rb";
   await withGitRepo({ [wide]: "size_of\n", "v.erb": "full_name\n" }, async (root) => {
     const wideDiff = diffOf(wide, { removed: ["def full_name"] }).replaceAll(`a/${wide}`, `"a/${escaped}"`).replaceAll(`b/${wide}`, `"b/${escaped}"`);
     const diffText = wideDiff + diffOf(USER, { removed: ["def size_of"] });
-    const bundle = await buildAdjacentBundle({ changedFiles: [`"${escaped}"`, USER], repoRoot: root, diffText });
+    const bundle = await buildAdjacentBundle({ changedFiles: [wide, USER], repoRoot: root, diffText });
     assert.deepEqual(refs(bundle), [["v.erb", [wide]]]);
   });
 });

@@ -9,7 +9,7 @@
  * this module never claims a verified cache hit it cannot prove.
  */
 import { createHash } from "node:crypto";
-import { isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { diffBlockPaths, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 
 /* ------------------------------------------------------------------ *
  * 1. Harness capability model
@@ -648,7 +648,9 @@ function isProtectedConfigPath(path) {
  * @returns {"default"|"configured"|null}
  */
 export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
-  const posix = String(relPath).replace(/\\/g, "/");
+  const posix = String(relPath);
+  // git emits "/" separators, so a backslash is a filename character and must not widen an exclusion (fail closed).
+  if (posix.includes("\\")) return null;
   for (const pattern of DEFAULT_DIFF_EXCLUDE_GLOBS) {
     if (matchesGlob(posix, pattern)) return "default";
   }
@@ -657,66 +659,6 @@ export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
     if (matchesGlob(posix, pattern)) return "configured";
   }
   return null;
-}
-
-/**
- * Extract a diff file-block's resulting path. Prefers the `+++ b/<path>`
- * line (present for every non-deletion block), falls back to `--- a/<path>`
- * (deletions), then to the `diff --git a/X b/Y` header's second token. This
- * is a best-effort extraction for FILTERING purposes only (unlike a
- * content-fidelity transform, a path this misses just fails open to
- * "kept" — never mis-drops a file), so it does not attempt full
- * git-quoted-path decoding (rare: a path containing a quote/control
- * byte/non-ASCII byte under core.quotePath) — see
- * `scripts/github/write-gate-context.mjs`'s `decodeGitDiffPathToken` for
- * that fuller decode if this ever needs it.
- * @param {string[]} blockLines
- * @returns {string|null}
- */
-function extractDiffBlockPath(blockLines) {
-  for (const line of blockLines) {
-    if (line.startsWith("+++ ") && !line.includes("/dev/null")) {
-      return line.slice(4).trim().replace(/^[abiwco]\//, "");
-    }
-  }
-  for (const line of blockLines) {
-    if (line.startsWith("--- ") && !line.includes("/dev/null")) {
-      return line.slice(4).trim().replace(/^[abiwco]\//, "");
-    }
-  }
-  const header = blockLines[0] ?? "";
-  const m = /^diff --git \S+ (\S+)$/.exec(header);
-  return m ? m[1].replace(/^[abiwco]\//, "") : null;
-}
-
-/**
- * Every path a diff file-block touches, read from its header lines only
- * (before the first `@@` hunk): the `diff --git a/X b/Y` tokens,
- * `rename from`/`rename to`, `copy from`/`copy to`, and `---`/`+++`. A
- * configured exclusion drops a block only when every one of these paths
- * matches a configured glob (a default-excluded or protected partner keeps
- * the block), so a rename or copy across the boundary of a configured tree
- * stays in the filtered diff (same rule as ADR 0108's scope count).
- * @param {string[]} blockLines
- * @returns {string[]}
- */
-function extractDiffBlockTouchedPaths(blockLines) {
-  const paths = new Set();
-  const strip = (p) => p.trim().replace(/^[abiwco]\//, "");
-  const header = /^diff --git (\S+) (\S+)$/.exec(blockLines[0] ?? "");
-  if (header) {
-    paths.add(strip(header[1]));
-    paths.add(strip(header[2]));
-  }
-  for (const line of blockLines.slice(1)) {
-    if (line.startsWith("@@")) break;
-    const renameOrCopy = /^(?:rename|copy) (?:from|to) (.+)$/.exec(line);
-    if (renameOrCopy) paths.add(renameOrCopy[1].trim());
-    else if ((line.startsWith("--- ") || line.startsWith("+++ ")) && !line.includes("/dev/null")) {
-      paths.add(strip(line.slice(4)));
-    }
-  }
-  return [...paths];
 }
 
 /**
@@ -760,10 +702,13 @@ export function filterDiffForInline(diffText, { excludeGlobs = [] } = {}) {
     const start = blockStarts[b];
     const end = b + 1 < blockStarts.length ? blockStarts[b + 1] : lines.length;
     const blockLines = lines.slice(start, end);
-    const relPath = extractDiffBlockPath(blockLines);
+    const { oldPath, newPath } = diffBlockPaths(blockLines);
+    const relPath = newPath ?? oldPath;
     let reason = relPath ? classifyDiffFileExclusion(relPath, { excludeGlobs }) : null;
+    // A configured glob drops a block only when both ends match it, so a rename or
+    // copy across the boundary of a configured tree stays in the filtered diff (ADR 0108).
     if (reason === "configured"
-      && !extractDiffBlockTouchedPaths(blockLines).every((p) => classifyDiffFileExclusion(p, { excludeGlobs }) === "configured")) {
+      && ![oldPath, newPath].every((p) => p === null || classifyDiffFileExclusion(p, { excludeGlobs }) === "configured")) {
       reason = null;
     }
     if (reason) {

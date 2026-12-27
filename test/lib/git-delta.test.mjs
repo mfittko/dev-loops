@@ -356,6 +356,24 @@ test("isBaseOnlyMergeSince: a merge of a base that made the same change to a PR 
   }
 });
 
+test("isBaseOnlyMergeSince: a merge that discards only the file whose name ends in a space is not base-only", async () => {
+  const { root, prevHead } = await makeBaseMoveRepo();
+  try {
+    git(root, ["reset", "-q", "--hard", prevHead]);
+    await write(root, "src/a.mjs", "export const a = 1;\n");
+    await write(root, "src/a.mjs ", "export const spaced = 1;\n");
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-q", "-m", "pr adds both names"]);
+    const prHead = git(root, ["rev-parse", "HEAD"]).trim();
+    await mainCommit(root, "src/a.mjs ", "export const spaced = 2;\n");
+    git(root, ["merge", "-q", "--no-edit", "-X", "theirs", "origin/main"]);
+    assert.equal(git(root, ["show", "HEAD:src/a.mjs "]), "export const spaced = 2;\n");
+    assert.equal(await baseOnly(root, prHead), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("isBaseOnlyMergeSince: a non-ancestor fromHead and an unresolved mainRef are not base-only", async () => {
   const { root, prevHead } = await makeBaseMoveRepo();
   try {
