@@ -101,6 +101,7 @@ export function parseCliArgs(argv) {
 export async function readRecordFromStdin(stream = process.stdin) {
   let input = "";
 
+  stream.setEncoding?.("utf8");
   for await (const chunk of stream) {
     input += chunk;
   }
