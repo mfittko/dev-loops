@@ -570,8 +570,12 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
   try {
     const repoDir = path.resolve(import.meta.dirname, "..", "..");
     const pkg = path.join(fx.base, "node_modules", "dev-loops");
-    cpSync(path.join(repoDir, "scripts"), path.join(pkg, "scripts"), { recursive: true });
-    cpSync(path.join(repoDir, "packages", "core"), path.join(fx.base, "node_modules", "@dev-loops", "core"), { recursive: true });
+    const built = path.join(fx.base, "built");
+    execFileSync("node", [path.join(repoDir, "scripts", "release", "build-packages.mjs"), built], { timeout: 300_000 });
+    cpSync(path.join(built, "dev-loops", "scripts"), path.join(pkg, "scripts"), { recursive: true });
+    const core = path.join(fx.base, "node_modules", "@dev-loops", "core");
+    cpSync(path.join(built, "core"), core, { recursive: true });
+    symlinkSync(path.join(repoDir, "packages", "core", "node_modules"), path.join(core, "node_modules"));
     mkdirSync(path.join(pkg, "agents"));
     writeFileSync(path.join(pkg, "agents", "x.agent.md"), "---\nname: x\ndescription: x\ntools: read, search, execute\n---\nbody\n");
     const wt = fx.worktreePath;
@@ -584,7 +588,7 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
   } finally {
     fx.cleanup();
   }
-});
+}, 300_000);
 
 // #2854 slice 3: provisioning threads the repo's config into the Pi render.
 test("provisionWorktree: the .pi/agents render pins the model the repo config resolves for the agent's role", async () => {

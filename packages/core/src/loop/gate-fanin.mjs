@@ -231,6 +231,7 @@ export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval
 export function resolveGateAngleCatalogKey(gate) {
   return gate === "review" ? "draft" : GATE_CONFIG_KEY[gate] ?? gate;
 }
+
 /**
  * A zero-initialized severity→count map, one key per SEVERITY_ORDER entry in
  * order. Single source so a severity added to SEVERITY_ORDER is zero-initialized

@@ -4,7 +4,10 @@
 /** What an act item changes when it is not code: no file at all, or only the PR body. */
 export type RemedyKind = "evidence_only" | "pr_body";
 
-/** One finding, from the reviewer artifact to the ledger. A judge adds the `judge*` fields. */
+/**
+ * One finding, from fan-in to the ledger. A judge adds the `judge*` fields. The field list is not complete until
+ * the field table exists.
+ */
 export type Finding = {
   severity: string;
   angle: string;
@@ -27,7 +30,7 @@ export type Finding = {
   failOpen?: boolean;
   remedyKind?: RemedyKind;
   resurfaces?: string;
-  pendingHumanDecision?: unknown;
+  pendingHumanDecision?: boolean;
   clusterId?: number;
   fingerprint?: string;
 };

@@ -437,6 +437,7 @@ export const convergedActItemKey = (item) => `${normalizeSeverity(item?.severity
 
 // An allowlist: a missing, blank or unknown severity blocks.
 export const isBlockedActItem = (item) => !["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
+
 /** A finding the low-only draft exit may take: every severity (cluster severities included) is low or nit, and it is not fail-open. */
 export const isLowOnlyActItem = (item) => item?.failOpen !== true
   && [item?.severity, ...(Array.isArray(item?.clusterSeverities) ? item.clusterSeverities : [])].every((s) => ["low", "nit"].includes(String(normalizeSeverity(s))));
