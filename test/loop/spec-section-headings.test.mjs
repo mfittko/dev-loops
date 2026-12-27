@@ -177,3 +177,24 @@ test("a table that is no matrix counts as Non-goals text", () => {
   assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
   assert.equal(missingNonGoals(body), false);
 });
+
+test("a document title that starts with an alias does not read the document as Non-goals", () => {
+  const body = `# Out of scope label handling\n## Problem\ntext\n## AC / DoD matrix\n${MATRIX}\n`;
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, false);
+  assert.equal(missingNonGoals(body), true);
+  assert.equal(prBodyRefusesNonGoals(body), true);
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, []);
+});
+
+test("a document title that starts with an alias does not read the document as Definition of done", () => {
+  const body = "# Done badge for queue cards\n## Acceptance criteria\n- [ ] the feature works\n## Tasks\n- [ ] draw the badge\n";
+  assert.deepEqual(detectIssueRefinementArtifact({ body }).dodItems, []);
+  assert.deepEqual(extractSpecFromBody(body).definitionOfDone, []);
+});
+
+test("a level-1 section keeps its direct lines, and an exact or deeper name keeps its sub-headings", () => {
+  for (const body of ["# Out of scope\n- no UI", "# Non-goals\n## Later\n- no UI", "## Out of scope\n### Later\n- no UI"]) {
+    assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no UI"], body);
+    assertHasNonGoals(body);
+  }
+});

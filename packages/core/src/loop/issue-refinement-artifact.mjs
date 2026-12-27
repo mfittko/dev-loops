@@ -1421,7 +1421,9 @@ export function hasNonGoalsContent(body) {
  * is never counted twice. Non-goals has two differences: with a valid matrix,
  * only a sub-section with an exact AC or DoD name leaves its text; and a
  * section or sub-section that holds a matrix table loses the lines of that
- * table (list items stay). A missing section is null. Pure.
+ * table (list items stay). A level-1 section whose name is not an exact name of
+ * its family is not flattened: only its direct lines count, because such a
+ * heading is often the document title. A missing section is null. Pure.
  *
  * @param {string} body
  * @returns {{ acceptanceCriteria: string|null, definitionOfDone: string|null, nonGoals: string|null }}
@@ -1444,12 +1446,17 @@ export function readSpecSectionBodies(body) {
       /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/u.test(line) || !tables.some((t) => i + 1 >= t.start && i + 1 < t.end));
     return { ...section, bodyLines };
   });
-  const read = (index, list = sections, skip = (i) => selected.has(i)) =>
-    index === -1 ? null : flattenSectionDeep(list, index, skip);
+  const read = (family, list = sections, skip = (i) => selected.has(i)) => {
+    const index = indices[family];
+    if (index === -1) return null;
+    const { level, name, bodyLines } = list[index];
+    const title = level === 1 && !SPEC_SECTION_NAME_PATTERNS[family].some((pattern) => pattern.test(name));
+    return title ? bodyLines.join("\n") : flattenSectionDeep(list, index, skip);
+  };
   return {
-    acceptanceCriteria: read(indices.acceptanceCriteria),
-    definitionOfDone: read(indices.definitionOfDone),
-    nonGoals: read(indices.nonGoals, withoutMatrix, (i) => nonGoalsSkip.has(i)),
+    acceptanceCriteria: read("acceptanceCriteria"),
+    definitionOfDone: read("definitionOfDone"),
+    nonGoals: read("nonGoals", withoutMatrix, (i) => nonGoalsSkip.has(i)),
   };
 }
 
