@@ -20,6 +20,8 @@
  * invoking the poster) lives in the thin CLI. This module reads only its inputs.
  */
 
+import path from "node:path";
+
 import { isClaudeHarness } from "./run-context.mjs";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mjs";
 import { trimmedOrNull } from "./normalize.mjs";
@@ -161,15 +163,22 @@ function nonAnchorableBodyMessage(finding) {
   return `${reproducedLine(finding)}${reason}`;
 }
 
+function missingSnapshotLine(unsnapped, total) {
+  const names = unsnapped.map((s) => path.basename(path.dirname(s.screenshotPath)));
+  const reasons = [...new Set(unsnapped.map((s) => s.snapshotSkipReason))];
+  return `No accessibility snapshot for ${unsnapped.length} of ${total} states: ${names.join(", ")}. Reason: ${reasons.join("; ")}`;
+}
+
 /**
  * Map Stage-3 findings + hosting status into the merged-result input that the
  * shared buildDraftReviewPayload consumes. Anchorable findings become inline
  * comments on their exact {path,line,side:RIGHT} anchors; the artifact line and
  * every non-anchorable finding are retained as summary (body) findings.
  *
- * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string, driveIncomplete?: string|null}} input
+ * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string, driveIncomplete?: string|null, states?: {screenshotPath:string,snapshotSkipReason?:string}[]}} input
  */
-export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null } = {}) {
+export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null, states = [] } = {}) {
+  const unsnapped = states.filter((s) => s?.snapshotSkipReason);
   const list = Array.isArray(findings) ? findings : [];
   const anchorable = list.filter(hasValidAnchor);
   const nonAnchorable = list.filter((f) => !hasValidAnchor(f));
@@ -189,6 +198,9 @@ export function buildReviewInput({ findings = [], headSha = null, hosting = null
       ? [{ message: sanitizeCopilotSummonTokens(`UI drive incomplete: ${driveIncomplete}. This review is not a clean result.`), severity: "note" }]
       : []),
     { message: sanitizeCopilotSummonTokens(artifactBodyLine({ hosting, hostedUrl })), severity: "note" },
+    ...(unsnapped.length > 0
+      ? [{ message: sanitizeCopilotSummonTokens(missingSnapshotLine(unsnapped, states.length)), severity: "note" }]
+      : []),
     ...nonAnchorable.map((f) => ({ message: sanitizeCopilotSummonTokens(nonAnchorableBodyMessage(f)), severity: f.severity ?? "note" })),
   ];
 

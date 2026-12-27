@@ -148,7 +148,9 @@ decisions in `packages/core/src/loop/ui-review-report.mjs`). It reuses the
 shared pending-review poster (`scripts/github/stage-reviewer-draft.mjs` +
 `buildDraftReviewPayload`). Each anchorable finding becomes an inline comment on
 its exact `{path,line,side:RIGHT}` anchor with the reproduced exception and a fix
-direction. Non-anchorable findings stay in the review body. The HTML artifact
+direction. Non-anchorable findings stay in the review body. When a state has no
+accessibility snapshot, the body holds one note with the count, the state
+directories and each distinct reason once. The note does not change the verdict. The HTML artifact
 embeds one labeled screenshot per named state (also with 0 findings), within the
 existing data-URI size cap. The stage fails
 closed when the diagnosed head is missing or the live head from `loop info` has
