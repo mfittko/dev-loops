@@ -67,7 +67,6 @@ import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
-import { enforceCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 
@@ -244,15 +243,6 @@ Optional:
                                  head whose gate round was retired with archived dispatch records
                                  (GATE-EXEC-ROUND-RETIREMENT) and except the --emit-plan
                                  records-floor (a plan with a fresh unit needs this gate's dispatch records).
-  --cache-telemetry <path>       The optional before/after cache-telemetry evidence artifact
-                                 (<gate>-<headSha>.cache-telemetry.json) as JSON.
-                                 When given, the fan-in validates it via enforceCacheTelemetryEvidence
-                                 (GATE-EXEC-CACHE-TELEMETRY) and FAILS CLOSED (exit 1) when the
-                                 artifact is missing, when verified provider reuse is claimed for an
-                                 opaque/unavailable-telemetry harness, when a verified result lacks a
-                                 measured create-then-read sequence, or when the aggregate/token
-                                 report contradicts the recorded events. Absent the flag, the fan-in
-                                 proceeds unchanged (recording telemetry is progressive/optional).
   --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact
                                  (<gate>-<headSha>.emit-plan.json, GATE-EXEC-FANOUT-DISPATCH-EMIT) as a
                                  path. Required once the head has dispatch-prompt records, and also (with --gate and
@@ -460,8 +450,7 @@ function normalizeHeadShaValue(value) {
 // consolidateGateFanin — not only in the parser — so a direct programmatic
 // caller cannot bypass the check. Unreadable/invalid-JSON/missing-key errors
 // all carry the "cannot verify emit-plan key" prefix; a mismatch carries the
-// "is stamped for ... but this round consolidates ..." family the
-// --cache-telemetry guard uses. The plan units feed the ledger provenance and
+// "is stamped for ... but this round consolidates ..." family. The plan units feed the ledger provenance and
 // plan.repo/plan.pr key the fan-in ledger path; nothing else flows from it.
 
 // Count the dispatch-prompt records of ONE gate at a head (the other gate's
@@ -609,7 +598,6 @@ export function parseConsolidateFaninCliArgs(argv) {
     resolvedAngles: undefined,
     repoRoot: undefined,
     expectedDispatchUnits: undefined,
-    cacheTelemetry: undefined,
     emitPlan: undefined,
     tmpRoot: undefined,
     specAuthority: undefined,
@@ -631,7 +619,6 @@ export function parseConsolidateFaninCliArgs(argv) {
       "resolved-angles": { type: "string" },
       "repo-root": { type: "string" },
       "expected-dispatch-units": { type: "string" },
-      "cache-telemetry": { type: "string" },
       "emit-plan": { type: "string" },
       "tmp-root": { type: "string" },
       "spec-authority": { type: "string" },
@@ -784,14 +771,6 @@ export function parseConsolidateFaninCliArgs(argv) {
         throw parseError("--spec-authority requires a non-empty path");
       }
       options.specAuthority = p;
-      continue;
-    }
-    if (token.name === "cache-telemetry") {
-      const p = requireTokenValue(token, parseError).trim();
-      if (p.length === 0) {
-        throw parseError("--cache-telemetry requires a non-empty path");
-      }
-      options.cacheTelemetry = p;
       continue;
     }
     if (token.name === "emit-plan") {
@@ -1368,55 +1347,6 @@ export async function consolidateGateFanin(options) {
     // a plan with fresh units must leave this gate's dispatch-prompt records at this head.
     if (emitPlan !== undefined && Array.isArray(emitPlan.units) && emitPlan.units.length > 0 && (await countGateDispatchRecords(tmpRoot, options.gate, options.headSha)) === 0) {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: --emit-plan has ${emitPlan.units.length} fresh unit(s) but head ${options.headSha} has zero ${options.gate} dispatch-prompt records, so the layout check would pass vacuously; re-dispatch every unit's compact dispatchPrompt via the sanctioned emitter, then re-consolidate (fail-closed)`);
-    }
-  }
-
-  // GATE-EXEC-CACHE-TELEMETRY: enforces the before/after cache-telemetry
-  // evidence as a fail-closed input to consolidation. The cache-telemetry
-  // artifact (`<gate>-<headSha>.cache-telemetry.json`) is passed as a single
-  // JSON path; when present the fan-in re-validates it via
-  // enforceCacheTelemetryEvidence and fails closed when the artifact is
-  // missing, when verified provider reuse is claimed for an
-  // opaque/unavailable-telemetry harness, when a verified result lacks a
-  // measured create-then-read sequence, when the aggregate/token report
-  // contradicts the recorded events, or when the capability record is
-  // missing. Absent the flag the fan-in proceeds unchanged: recording
-  // telemetry is progressive/optional, so older rounds that never recorded it
-  // are not newly blocked.
-  if (options.cacheTelemetry !== undefined) {
-    let text;
-    try {
-      text = await readFile(options.cacheTelemetry, "utf8");
-    } catch (err) {
-      throw new Error(`--cache-telemetry "${options.cacheTelemetry}" could not be read: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    let evidence;
-    try {
-      evidence = JSON.parse(text);
-    } catch {
-      throw new Error(`--cache-telemetry "${options.cacheTelemetry}" is not valid JSON`);
-    }
-    // Bind the artifact to this round's --head-sha/--gate when provided: a
-    // cache-telemetry artifact is <gate>-<headSha>-scoped evidence, so a
-    // stale or mismatched artifact for a different head or gate must fail
-    // closed rather than pass as this round's telemetry.
-    if (
-      options.headSha !== undefined &&
-      String(evidence?.headSha ?? "").trim().toLowerCase() !== options.headSha
-    ) {
-      throw new Error(`--cache-telemetry "${options.cacheTelemetry}" is stamped for head ${JSON.stringify(
-        evidence?.headSha,
-      )} but this round consolidates head ${options.headSha} — a stale/mismatched cache-telemetry artifact must not be accepted for a different head`);
-    }
-    if (options.gate !== undefined && String(evidence?.gate ?? "").trim() !== options.gate) {
-      throw new Error(`--cache-telemetry "${options.cacheTelemetry}" is stamped for gate ${JSON.stringify(
-        evidence?.gate,
-      )} but this round consolidates gate ${options.gate} — a mismatched cache-telemetry artifact must not be accepted`);
-    }
-    try {
-      enforceCacheTelemetryEvidence({ evidence });
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
     }
   }
 
