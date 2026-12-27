@@ -8,7 +8,9 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { compareSemver, createCliRuntime, fetchLatestPublishedVersion, isPlausibleDistTagVersion, runCli } from "../cli/index.mjs";
+import { createCliRuntime, runCli } from "../cli/index.mjs";
+import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mjs";
+import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mjs";
 import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
 import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
@@ -72,6 +74,10 @@ test("package CLI entrypoint prints help and rejects hide as unsupported", () =>
   assert.match(help.stdout, /dev-loops help/);
   assert.match(help.stdout, /dev-loops status/);
   assert.equal(help.stderr, "");
+  const withoutText = Object.values(SUBCOMMAND_ROUTES).flatMap((rows) => Object.keys(rows))
+    .filter((subcommand) => !new RegExp(`^ {4}${subcommand} +\\S`, "m").test(help.stdout));
+  assert.deepEqual(withoutText, []);
+  assert.doesNotMatch(help.stdout, / undefined$/m);
 
   const hide = spawnSync("node", ["./cli/index.mjs", "hide"], {
     cwd: repoRoot,

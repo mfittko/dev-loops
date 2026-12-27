@@ -132,7 +132,7 @@ export const WRAPPER_LAUNCHER = "dev-loops-run";
 
 /**
  * CLI namespaces the routed `dev-loops <ns> <sub>` form recognizes — the real top-level keys of
- * `SUBCOMMAND_ROUTES` in `cli/index.mjs` (locked by
+ * `SUBCOMMAND_ROUTES` in `scripts/lib/command-routes.mjs` (locked by
  * `test/contracts/claude-no-bare-invocation.test.mjs`'s recurrence guard, which reads those keys
  * directly). `release` and `security` are NOT CLI namespaces (no such routes exist); `issue` and
  * `inspect` are and were previously missing here, which left e.g. `dev-loops issue edit …` bare

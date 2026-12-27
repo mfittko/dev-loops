@@ -570,9 +570,7 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
   try {
     const repoDir = path.resolve(import.meta.dirname, "..", "..");
     const pkg = path.join(fx.base, "node_modules", "dev-loops");
-    mkdirSync(path.join(pkg, "extension"), { recursive: true });
     cpSync(path.join(repoDir, "scripts"), path.join(pkg, "scripts"), { recursive: true });
-    cpSync(path.join(repoDir, "extension", "pi-agent-render.mjs"), path.join(pkg, "extension", "pi-agent-render.mjs"));
     cpSync(path.join(repoDir, "packages", "core"), path.join(fx.base, "node_modules", "@dev-loops", "core"), { recursive: true });
     mkdirSync(path.join(pkg, "agents"));
     writeFileSync(path.join(pkg, "agents", "x.agent.md"), "---\nname: x\ndescription: x\ntools: read, search, execute\n---\nbody\n");
