@@ -75,7 +75,8 @@ Status options.
 
 <!-- rule: QUEUE-COLUMN-NO-REMOVE -->
 Operators **MUST NOT remove or rename** the four conventional columns — tooling fails closed
-when expected columns are missing.
+when expected columns are missing. An operator may rename `Next Up`, `In Progress` or `Done`
+when `queue.statusColumns` names the new column.
 The authorized `--repair-rename` path below restores recognized equivalents to the canonical
 names; it does not rename a canonical column away.
 

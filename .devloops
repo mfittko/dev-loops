@@ -33,7 +33,7 @@ gates:
   # all sit in the SAME recorded dispatch unit (a declared group, an
   # auto-chunked leftover bundle, or a `packed:sha256:` bin that merges
   # configured groups for a single wave) — see GATE-EXEC-FANOUT-CAPACITY and
-  # fanoutReviewerPairingError in skills/docs/gate-review-sub-loop-contract.md.
+  # fanoutReviewerPairingError in skills/docs/gate-coordinator-fanout-contract.md.
   requireFanoutProvenance: true
   # Bounded-parallel fan-out concurrency: dispatch up to 5 dispatch units
   # concurrently per wave via blocking joins. write-gate-context.mjs packs
@@ -41,7 +41,7 @@ gates:
   # one wave of at most 5 units x 5 angles. This matches the Claude harness
   # cap (5), so the Claude clamp is a no-op here. A transient (429/5xx)
   # dispatch retries on the same unit with backoff before ever reducing
-  # concurrency (skills/docs/gate-review-sub-loop-contract.md
+  # concurrency (skills/docs/gate-coordinator-fanout-contract.md
   # GATE-EXEC-DISPATCH-RETRY-BACKOFF). If 429s rise, start fewer runners at
   # the same time; keep maxConcurrent at 5 so one round stays one wave
   # (ADR 0095). This is bounded parallelism, not

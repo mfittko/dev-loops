@@ -61,7 +61,7 @@ export function scheduleFanoutWaves(dispatchGroups, maxConcurrent = 5) {
  * drops ONLY after that unit's retries are exhausted. This "retry the unit
  * before reducing concurrency" ordering is owned by
  * GATE-EXEC-DISPATCH-RETRY-BACKOFF in
- * skills/docs/gate-review-sub-loop-contract.md. Pure; never returns 0 (a backoff
+ * skills/docs/gate-coordinator-fanout-contract.md. Pure; never returns 0 (a backoff
  * from 1 stays 1 → foreground fallback owns that path).
  * @param {number} maxConcurrent
  * @returns {number}
