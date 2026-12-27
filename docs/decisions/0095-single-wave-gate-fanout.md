@@ -8,6 +8,8 @@ Amended by [0129](./0129-claude-code-gate-join-is-wait-for-units.md): on Claude 
 
 Amended by [4654](./4654-queue-run-has-no-effect.md): if 429s rise, start fewer runners at the same time, because no command reads `queue.maxParallel`.
 
+Amended by [4659](./4659-cache-telemetry-retired.md): the recorded telemetry and `GATE-EXEC-CACHE-TELEMETRY` are removed.
+
 Amends [0086](0086-gate-fanout-reference-seeded-work-orders.md).
 Amends [0048](0048-gate-full-dispatches-grouped-two-knob-dispatch-bounds.md). <!-- secret-scan:allow ADR file link, not a credential -->
 Amends [0056](0056-bounded-parallel-gate-dispatch.md).

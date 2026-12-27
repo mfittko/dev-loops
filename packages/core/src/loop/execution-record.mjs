@@ -8,9 +8,8 @@
  * compact, honesty-gated telemetry RECORD per execution unit (coordinator
  * phase, reviewer unit, judge round, fixer pass, watch cycle).
  *
- * Modeled on ./cache-telemetry-evidence.mjs: LOCAL/harness-observable
- * metrics (prompt/context bytes, turns, tool calls, local tool time) are
- * always measured — a genuine local zero is a real zero. PROVIDER-owned
+ * LOCAL/harness-observable metrics (prompt/context bytes, turns, tool calls,
+ * local tool time) are always measured — a genuine local zero is a real zero. PROVIDER-owned
  * metrics (input/output/cache-read tokens) are honesty-gated: a harness
  * that cannot observe a dimension must report it `{ available:false,
  * reason }`, NEVER a coerced/estimated zero, and — the core fidelity guard
@@ -43,8 +42,7 @@ export const EXECUTION_UNIT_ROLES = Object.freeze([
  * — we have no ground truth that either exposes per-unit provider token
  * usage, so a record for them must never claim a measured token value (the
  * dev-loop execution-cap telemetry non-goal: never claim telemetry a harness
- * does not expose). Kept separate from review-dispatch-plan's own harness
- * capability map on purpose (different concern: cache reuse vs. per-unit cost).
+ * does not expose).
  */
 export const TELEMETRY_HARNESS_PROFILES = Object.freeze({
   claude: Object.freeze({ providerTokens: "available" }),

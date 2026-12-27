@@ -31,9 +31,8 @@ test("BUILD-ONCE-SEED and FANOUT-DISPATCH-EMIT seed by reference through require
   assert.match(ruleBlock(read(CONTRACT), "GATE-EXEC-BUILD-ONCE-SEED"), /MUST NOT[^.]*clip/);
 });
 
-test("the first-wave release rule is owned and names its telemetry field", () => {
+test("the first-wave release rule is owned", () => {
   assertRuleOwned("GATE-EXEC-FIRST-WAVE-RELEASE", COORD);
-  assert.match(ruleBlock(read(COORD), "GATE-EXEC-FIRST-WAVE-RELEASE"), /`cacheReuseVerified: false`/);
 });
 
 test("the retired primer rules are gone from the contract and the registry; the identity guards stay registered", () => {
@@ -44,7 +43,7 @@ test("the retired primer rules are gone from the contract and the registry; the 
     assert.equal(registry.includes(retired), false, `${retired} retired from required-rules.json`);
   }
   assert.doesNotMatch(contract, /primer-evidence/);
-  for (const guard of ["GATE-EXEC-BRIEFING-PREFIX", "GATE-EXEC-ROUND-RETIREMENT", "GATE-EXEC-RESOLVED-ANGLE-EVIDENCE", "GATE-EXEC-FANOUT-DISPATCH-EMIT", "GATE-EXEC-CACHE-TELEMETRY"]) {
+  for (const guard of ["GATE-EXEC-BRIEFING-PREFIX", "GATE-EXEC-ROUND-RETIREMENT", "GATE-EXEC-RESOLVED-ANGLE-EVIDENCE", "GATE-EXEC-FANOUT-DISPATCH-EMIT"]) {
     assert.ok(registry.includes(guard), `${guard} stays registered`);
     assert.ok(contract.includes(`<!-- rule: ${guard} -->`), `${guard} stays owned by the contract`);
   }

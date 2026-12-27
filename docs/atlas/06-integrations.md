@@ -477,23 +477,6 @@ sequenceDiagram
   H->>H: releaseRunClaimsOnExit(runId)
 ```
 
-<a id="d86"></a>
-
-### Harness capability defaults
-
-Type: `block-beta`
-
-The grid shows the default cache and telemetry posture per harness used by review dispatch planning. Claude is the only harness with automatic breakpoints, a fixed cache TTL and usage telemetry; Pi and Codex default to opaque and unavailable, so the planner does not over-claim. Derived from `HARNESS_DEFAULT_CAPABILITIES` in `packages/core/src/loop/review-dispatch-plan.mjs`.
-
-```mermaid
-block-beta
-  columns 5
-  h0["harness"] h1["breakpoint"] h2["barrier"] h3["cache TTL"] h4["telemetry"]
-  c0["claude"] c1["automatic"] c2["completion_only"] c3["fixed"] c4["available"]
-  p0["pi"] p1["opaque"] p2["completion_only"] p3["opaque"] p4["unavailable"]
-  x0["codex"] x1["opaque"] x2["completion_only"] x3["opaque"] x4["unavailable"]
-```
-
 <a id="d87"></a>
 
 ### Codex execution evidence
