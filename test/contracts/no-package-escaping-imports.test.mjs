@@ -58,6 +58,9 @@ test("packages/*/src relative imports never resolve outside their package root",
 // checkout and ERR_MODULE_NOT_FOUNDs from the tarball. Asserting against the
 // live "files" list rather than a hardcoded set means a future import into an
 // unshipped dir is caught by this same check.
+// The one folder "files" excludes from a shipped dir.
+const UNSHIPPED_DIR = "scripts/loop/inspect-run-viewer/vendor";
+
 // Resolve a "files" entry to a directory name, by what it IS on disk rather than
 // by a trailing slash — npm treats "scripts" and "scripts/" identically, so a
 // suffix heuristic would silently drop a dir from the scan (and misreport
@@ -68,7 +71,7 @@ export async function resolveShippedDirs(files, repoRootUrl) {
   const dirs = new Set();
   for (const entry of files) {
     // This excluded folder holds no first-party code; every other negation still fails below.
-    if (entry === "!scripts/loop/inspect-run-viewer/vendor") continue;
+    if (entry === `!${UNSHIPPED_DIR}`) continue;
     // npm's "files" also accepts globs and negations. Those would stat as ENOENT
     // and be dropped, silently shrinking BOTH the walk list and the allowlist —
     // the guard would degrade toward scanning nothing and pass vacuously. Fail
@@ -188,6 +191,7 @@ export async function findEscapingImports({ repoRootUrl, shippedDirs, allowDirs 
   // workspace package, whose src/ is scanned but whose whole root is fair game.
   const isShipped = (resolvedPath) => {
     const relative = toPosix(path.relative(repoRootPath, resolvedPath));
+    if (relative === UNSHIPPED_DIR || relative.startsWith(`${UNSHIPPED_DIR}/`)) return false;
     return allowDirs.some((dir) => {
       const posixDir = toPosix(dir);
       return relative === posixDir || relative.startsWith(`${posixDir}/`);
@@ -612,6 +616,28 @@ test("findEscapingImports flags a bare specifier into a named top-level dir", as
       "shipped/entry.mjs -> scripts/other.mjs",
       "shipped/entry.mjs -> scripts/projects/move-queue-item.mjs",
     ]);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("findEscapingImports flags an import into the folder the package excludes", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "escaping-unshipped-"));
+  try {
+    const repoRootUrl = pathToFileURL(`${fixture}/`);
+    await mkdir(path.join(fixture, "scripts", "loop"), { recursive: true });
+    await writeFile(
+      path.join(fixture, "scripts", "loop", "entry.mjs"),
+      [
+        'import "./inspect-run-viewer/vendor/mermaid.min.js";', // offender: excluded from the package
+        'import "./inspect-run-viewer.mjs";',                   // legal: shipped sibling
+      ].join("\n"),
+    );
+
+    assert.deepEqual(
+      await findEscapingImports({ repoRootUrl, shippedDirs: ["scripts"], bareEscapeDirNames: [] }),
+      ["scripts/loop/entry.mjs -> ./inspect-run-viewer/vendor/mermaid.min.js"],
+    );
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }
