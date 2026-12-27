@@ -1088,9 +1088,6 @@
       "id": "QUEUE-NEXTUP-SOURCE"
     },
     {
-      "id": "QUEUE-NEXTUP-TARGET-MISSING-FAIL-CLOSED"
-    },
-    {
       "id": "QUEUE-RENAME-CONFLICT-NO-MUTATION"
     },
     {
