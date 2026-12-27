@@ -118,8 +118,9 @@ test("ghSync records a success, and records then rethrows a failure", async () =
 const RAW_SPAWNERS = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync)\(/u;
 const GH_CALL = /(?<![.\w])(\w+)\(\s*(?:"gh"|ghCommand)\s*,/gu;
 const RECORDING_CALLS = new Set(["spawnRecorded", "execFileSyncRecorded"]);
-const GH_COMMAND_SEAM_DEFAULT = /ghCommand[^\n]*\b(?:exec|runChild)\s*=\s*execFileSync\b/u;
-const SPAWN_SEAM_DEFAULT = /\bspawnImpl\s*=\s*spawn\b/u;
+// The optional group skips a TypeScript annotation, which may hold "=>" and commas.
+const GH_COMMAND_SEAM_DEFAULT = /ghCommand[^\n]*\b(?:exec|runChild)\s*(?::(?:=>|[^=\n])*)?=\s*execFileSync\b/u;
+const SPAWN_SEAM_DEFAULT = /\bspawnImpl\s*(?::(?:=>|[^=\n])*)?=\s*spawn\b/u;
 
 /**
  * True when `source` passes the literal "gh" or `ghCommand` as the command to a raw child_process
@@ -143,16 +144,27 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"].map(commandName));
+const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mjs"].map(commandName));
 
 function sourceFiles(dir, root = REPO_ROOT) {
   return readdirSync(path.join(root, dir)).flatMap((name) => {
     const rel = `${dir}/${name}`;
-    if (name === "node_modules" || name === "test" || name === "tests") return [];
+    // dist is the build output of gh-wire.
+    if (name === "node_modules" || name === "test" || name === "tests" || name === "dist") return [];
     if (statSync(path.join(root, rel)).isDirectory()) return sourceFiles(rel, root);
-    return isSourceModule(name) && !/\.test\.mjs$/u.test(name) ? [rel] : [];
+    return (isSourceModule(name) || name.endsWith(".ts")) && !/\.(?:test\.mjs|test\.ts|d\.ts)$/u.test(name) ? [rel] : [];
   });
 }
+
+test("the file walk reports a direct gh start in a .ts file", async () => {
+  await withTempDir(async (dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "x.ts"), 'spawn("gh", args);\n');
+    const offenders = sourceFiles("src", dir).filter((file) => hasUnrecordedGhCall(readFileSync(path.join(dir, file), "utf8")));
+    assert.deepEqual(offenders, ["src/x.ts"]);
+  });
+  assert.ok(sourceFiles("packages").includes("packages/gh-wire/src/gh-call-log.ts"));
+});
 
 test("the gh call-site scan reads .mts files", () =>
   withFiles({ "scripts/loop/x.mts": "" }, (root) => {
@@ -179,6 +191,12 @@ test("the call-site guard flags gh passed to raw spawners and local wrappers, an
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn, ghCommand } = o;'), true);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn } = o; run("gh", a);'), true);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawnRecorded } = o;'), false);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: ExecFile = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: (c: string, a: string[]) => Buffer = execFileSync) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand: string, spawnImpl: typeof spawn = spawn) {}'), true);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand = "gh", exec: ExecFile = execFileSyncRecorded) {}'), false);
+  assert.equal(hasUnrecordedGhCall('function f(ghCommand: string, spawnImpl: typeof spawn = spawnRecorded) {}'), false);
   assert.equal(hasUnrecordedGhCall('const { spawnImpl = spawn } = o;'), false, "a non-gh spawn seam is accepted");
   assert.equal(hasUnrecordedGhCall("ghSync(args)"), false);
   assert.equal(hasUnrecordedGhCall('spawn("git", args)'), false);

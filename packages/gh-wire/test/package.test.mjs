@@ -72,7 +72,9 @@ test("the packed package installs into an empty project, runs under Node and typ
 
   const typeCheck = (literal) => {
     writeFileSync(path.join(project, "consumer.ts"), `import type { WriteResult } from "@dev-loops/gh-wire";\nexport const result: WriteResult = ${JSON.stringify(literal)};\n`);
-    return run("node", [TSC, "--noEmit", "--strict", "--module", "nodenext", "--target", "es2023", "consumer.ts"], project);
+    // The declarations use Node types, which a Node consumer brings itself; this one takes the repository's copy.
+    const nodeTypes = ["--typeRoots", path.resolve(PACKAGE_DIR, "../../node_modules/@types"), "--types", "node"];
+    return run("node", [TSC, "--noEmit", "--strict", "--module", "nodenext", "--target", "es2023", ...nodeTypes, "consumer.ts"], project);
   };
   ok(typeCheck("already satisfied"));
   assert.match(typeCheck("nope").stdout, /TS2322/u);

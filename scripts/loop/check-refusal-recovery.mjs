@@ -3,7 +3,7 @@
  * check-refusal-recovery
  *
  * RECOVERY-COMMAND-REQUIRED: every `ok: false` refusal object in scripts/github,
- * scripts/loop, scripts/lib, cli, lib and packages/core/src must carry a `recovery` field.
+ * scripts/loop, scripts/lib, cli, lib, packages/core/src and packages/gh-wire/src must carry a `recovery` field.
  * Existing sites without one are tolerated through the per-file baseline in
  * docs/refusal-recovery-baseline.json. The baseline is a ratchet: a file whose count of
  * sites without `recovery` rises fails the check; the local run rewrites a fallen count, and CI fails until it is committed.
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectCliRun } from "../lib/direct-run.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
-const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src"];
+const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src", "packages/gh-wire/src"];
 const BASELINE = "docs/refusal-recovery-baseline.json";
 
 function* walk(dir) {
@@ -26,7 +26,7 @@ function* walk(dir) {
     if (e.name === "node_modules" || e.name === "vendor") continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else if (/\.m[jt]s$/.test(e.name) && !e.name.includes(".test.")) yield p;
+    else if (/\.(?:mjs|mts|ts)$/.test(e.name) && !e.name.includes(".test.")) yield p;
   }
 }
 
