@@ -1,4 +1,5 @@
 // Typed coordinator hand-back check (COORDINATOR-ROUND-BOUNDARY-HANDBACK, issue 3069).
+import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 
 const FIELD_CHECKS = {
@@ -9,10 +10,10 @@ const FIELD_CHECKS = {
 };
 
 // A round whose verdict post was refused for red CI hands back the CI route.
-export const CI_ROUTE_NEXT_ACTION = "fix_ci_failure";
+export const CI_ROUTE_NEXT_ACTION = PR_CHECKPOINT_ACTION.FIX_CI_FAILURE;
 
 // Issue 3097 (ADR 0325): a round-boundary packet with one of these nextActions continues in the same run until the cap.
-export const ROUTINE_NEXT_ACTIONS = ["run_draft_gate", "address_review_feedback", "mark_ready_for_review", "run_pre_approval_gate", "wait_for_ci"];
+export const ROUTINE_NEXT_ACTIONS = [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.WAIT_FOR_CI];
 export const ROUTINE_BOUNDARY_CAP = 3;
 const ROUND_BOUNDARY_STATUSES = ["gate_round_end", "fix_pass_end", "gate_verdict_posted"];
 
@@ -22,7 +23,7 @@ export const CI_NOT_GREEN_OBSERVATION = "ci_not_green";
 export function preFanoutCiObservation(ci, headSha) {
   if (ci?.ok === true && ci.headSha === headSha && ci.settled === true && ci.ciStatus === "success") return null;
   const red = ci?.ciStatus === "failure" && ci.headSha === headSha;
-  return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : "wait_for_ci", ciStatus: ci?.ciStatus ?? "unknown" };
+  return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus: ci?.ciStatus ?? "unknown" };
 }
 // The closed scope tokens of MAIN-AGENT-OPERATOR-QUESTION-SCOPE; a hand-back question carries one.
 export const OPERATOR_QUESTION_SCOPES = ["operator_owned_line", "adr_acceptance", "scope_departure", "mechanism_choice", "destructive_action", "denial", "spec_cannot_decide", "conflicting_state"];

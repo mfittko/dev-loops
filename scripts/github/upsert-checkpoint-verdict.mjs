@@ -16,7 +16,7 @@ import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mjs";
-import { declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
+import { buildSharedEvaluatorInput, declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -2449,9 +2449,7 @@ async function postDraftGateViaDraftTransition(options, { env, ghCommand, repoRo
 
 // Builds the exact input object passed to evaluatePrGateCoordination.
 // Exported (and used by upsertCheckpointVerdict below, not duplicated) so a
-// test can assert the real production wiring — e.g. that unresolvedThreadCount
-// is threaded from coordinationContext.snapshot rather than a test
-// re-implementing this object literal.
+// test can assert the real production wiring.
 export function buildCoordinationEvaluatorInput({
   coordinationContext,
   maxCopilotRounds,
@@ -2461,50 +2459,9 @@ export function buildCoordinationEvaluatorInput({
   operatorClosedGateThreadsOnly = false,
 }) {
   return {
-    repo: coordinationContext.repo,
-    pr: coordinationContext.pr,
-    currentHeadSha: coordinationContext.currentHeadSha,
-    prDraft: Boolean(coordinationContext.prData?.isDraft),
-    prClosed: String(coordinationContext.prData?.state || "").toUpperCase() === "CLOSED",
-    prMerged: String(coordinationContext.prData?.state || "").toUpperCase() === "MERGED",
-    lifecycleState: coordinationContext.interpretation.state,
-    loopDisposition: coordinationContext.disposition.loopDisposition,
-    ciStatus: coordinationContext.snapshot?.ciStatus ?? null,
-    copilotReviewRoundCount: coordinationContext.snapshot?.copilotReviewRoundCount ?? 0,
-    maxCopilotRounds,
-    // Lets the evaluator's ROUND_CAP_REACHED handling independently
-    // confirm "zero unresolved threads" (the exhaustion note's own promise)
-    // rather than trusting a stale/compound lifecycleState label alone.
-    unresolvedThreadCount: coordinationContext.snapshot?.unresolvedThreadCount ?? null,
-    sameHeadCleanConverged: coordinationContext.interpretation.sameHeadCleanConverged,
-    copilotConvergenceOk: coordinationContext.copilotBodyConvergence?.ok === true,
-    // Current-head Copilot review evidence, fed alongside sameHeadCleanConverged so
-    // the absent/never-driven entry guard keys on a round driven for THIS head
-    // (never a raw across-PR copilotReviewRoundCount, which counts prior-head rounds).
-    copilotReviewOnCurrentHead: coordinationContext.snapshot?.copilotReviewOnCurrentHead === true,
-    // Blocks the evaluator's absent-review round-cap grant.
-    copilotPriorHeadBodyFeedbackUnresolved: coordinationContext.snapshot?.copilotPriorHeadBodyFeedbackUnresolved ?? null,
-    // Operator-marker suppression or carried convergence: computed and
-    // verified once in loadPrGateCoordinationContext (_copilot-convergence-carry.mjs)
-    // — see detect-pr-gate-coordination-state.mjs.
-    postConvergenceReviewSuppressed: coordinationContext.postConvergenceReviewSuppressed === true,
-    // The detector's flag (GATE-EXEC-THREAD-DISPOSITION): only stale judge-act gate threads are open, so the routed round may post.
-    staleGateRoundThreadsOnly: coordinationContext.staleGateRoundThreadsOnly === true,
+    ...buildSharedEvaluatorInput({ context: coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
     // GATE-EXEC-OPERATOR-FOCUS: computed by the poster from its own focus file; the detector never sets it.
     operatorClosedGateThreadsOnly: operatorClosedGateThreadsOnly === true,
-    // Independent gate-ENTRY re-check: fed alongside (not derived from)
-    // sameHeadCleanConverged, so an outstanding request on the current head refuses
-    // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
-    copilotReviewRequestStatus: coordinationContext.snapshot?.copilotReviewRequestStatus ?? "none",
-    // Without it the evaluator refuses gate entry for an unavailable Copilot that the lifecycle state already reports.
-    copilotRequestNotObservable: coordinationContext.snapshot?.copilotRequestNotObservable === true,
-    draftGateRequireCi: draftGateConfig.requireCi,
-    preApprovalRequireCi: preApprovalGateConfig.requireCi,
-    draftGate: coordinationContext.gateEvidence.draftGate,
-    draftGateMarker: coordinationContext.gateEvidence.draftGateMarker,
-    refinementArtifact: coordinationContext.refinementArtifact,
-    preApprovalGate: coordinationContext.gateEvidence.preApprovalGate,
-    preApprovalGateMarker: coordinationContext.gateEvidence.preApprovalGateMarker,
     ...(reviewMode ? { reviewMode } : {}),
   };
 }

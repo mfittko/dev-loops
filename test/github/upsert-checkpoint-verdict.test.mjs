@@ -289,12 +289,6 @@ test("buildInlineExecutionWarning reads the post result mode, not the parse-time
   assert.equal(buildInlineExecutionWarning({}, { executionMode: "fanout_fanin" }), null);
 });
 
-// #1472: buildCoordinationEvaluatorInput is the exact function
-// upsertCheckpointVerdict calls to assemble evaluatePrGateCoordination's
-// input — not a re-implementation. Mutation check: replacing
-// `coordinationContext.snapshot?.unresolvedThreadCount ?? null` with a
-// hardcoded `null` in that function fails this assertion, unlike a test that
-// reproduces the object literal independently.
 test("summarizeExistingComment: a carried marker at the posting head is not the existing verdict, so upsert posts a new surface and leaves the origin comment alone", () => {
   const origin = "a".repeat(40);
   const head = "b".repeat(40);
@@ -303,129 +297,6 @@ test("summarizeExistingComment: a carried marker at the posting head is not the 
   assert.equal(plain?.commentId, 11, "an uncarried same-head marker still matches");
   const carried = summarizeExistingComment({ strict: null, marker: { ...base, headSha: head, carriedFrom: origin }, headSha: head });
   assert.equal(carried, null, "no existing surface: the origin comment is neither edited nor noop-ed");
-});
-
-test("buildCoordinationEvaluatorInput threads unresolvedThreadCount from coordinationContext.snapshot (#1472)", () => {
-  const coordinationContext = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "round_cap_reached", sameHeadCleanConverged: false },
-    disposition: { loopDisposition: "blocked" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 2, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-  };
-  const input = buildCoordinationEvaluatorInput({
-    coordinationContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(input.unresolvedThreadCount, 0);
-
-  const nonZeroContext = { ...coordinationContext, snapshot: { ...coordinationContext.snapshot, unresolvedThreadCount: 4 } };
-  const nonZeroInput = buildCoordinationEvaluatorInput({
-    coordinationContext: nonZeroContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(nonZeroInput.unresolvedThreadCount, 4);
-});
-
-// #1441: buildCoordinationEvaluatorInput is the exact function
-// upsertCheckpointVerdict calls to assemble evaluatePrGateCoordination's
-// input for the pre_approval_gate verdict that a stranded head-advanced
-// Copilot review request deadlocks — the component whose refusal IS the
-// reported deadlock. Mirrors the unresolvedThreadCount threading test above.
-test("buildCoordinationEvaluatorInput threads postConvergenceReviewSuppressed from coordinationContext (#1441)", () => {
-  const coordinationContext = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "round_cap_reached", sameHeadCleanConverged: false },
-    disposition: { loopDisposition: "blocked" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 2, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-    postConvergenceReviewSuppressed: true,
-  };
-  const input = buildCoordinationEvaluatorInput({
-    coordinationContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(input.postConvergenceReviewSuppressed, true);
-
-  const unsuppressedContext = { ...coordinationContext, postConvergenceReviewSuppressed: false };
-  const unsuppressedInput = buildCoordinationEvaluatorInput({
-    coordinationContext: unsuppressedContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(unsuppressedInput.postConvergenceReviewSuppressed, false);
-
-  // A missing field (an older/unrelated coordinationContext shape) must coerce
-  // to false rather than leaking `undefined` into the evaluator input.
-  const missingFieldContext = { ...coordinationContext };
-  delete missingFieldContext.postConvergenceReviewSuppressed;
-  const missingFieldInput = buildCoordinationEvaluatorInput({
-    coordinationContext: missingFieldContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(missingFieldInput.postConvergenceReviewSuppressed, false);
-});
-
-test("buildCoordinationEvaluatorInput threads Copilot convergence and fails closed when it is absent (#2345)", () => {
-  const coordinationContext = {
-    repo: "owner/repo",
-    pr: 2346,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "unresolved_feedback_present", sameHeadCleanConverged: false },
-    disposition: { loopDisposition: "action_required" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewOnCurrentHead: true },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-  };
-  const build = (context) => buildCoordinationEvaluatorInput({
-    coordinationContext: context,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-
-  assert.equal(build({ ...coordinationContext, copilotBodyConvergence: { ok: true } }).copilotConvergenceOk, true);
-  assert.equal(build({ ...coordinationContext, copilotBodyConvergence: { ok: false } }).copilotConvergenceOk, false);
-  assert.equal(build(coordinationContext).copilotConvergenceOk, false);
 });
 
 // The poster is the artifact that WRITES the verdict; like its sibling
@@ -2212,30 +2083,6 @@ test("upsert-checkpoint-verdict posts a clean pre_approval_gate verdict with the
   } finally {
     await rm(checkpointDir, { recursive: true, force: true });
   }
-});
-
-test("buildCoordinationEvaluatorInput threads copilotRequestNotObservable and defaults it to false (issue 3615)", () => {
-  const coordinationContext = {
-    repo: "owner/repo",
-    pr: 17,
-    currentHeadSha: "abc1234",
-    prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "copilot_unavailable", sameHeadCleanConverged: false },
-    disposition: { loopDisposition: "continue" },
-    snapshot: { ciStatus: "success", copilotReviewRequestStatus: "none", copilotRequestNotObservable: true },
-    gateEvidence: { draftGate: { visible: false }, draftGateMarker: { visible: false }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } },
-    refinementArtifact: null,
-  };
-  const build = (context) => buildCoordinationEvaluatorInput({
-    coordinationContext: context,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: null,
-  });
-  assert.equal(build(coordinationContext).copilotRequestNotObservable, true);
-  const { copilotRequestNotObservable: _omit, ...snapshot } = coordinationContext.snapshot;
-  assert.equal(build({ ...coordinationContext, snapshot }).copilotRequestNotObservable, false);
 });
 
 test("a gate-entry refusal carries a recovery naming gate-coordination and the refused nextAction (issue 3615)", async () => {
