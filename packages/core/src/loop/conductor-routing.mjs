@@ -216,7 +216,7 @@ export const ROUTING_GUARDS = Object.freeze({
   anyWait: (c) => ["review_wait", "wait"].includes(copilotClass(c)) || REVIEWER_WAIT.has(c.reviewerState),
   copilotWeakActive: isCopilotWeakActive,
   copilotWeakActiveAndLiveOwner: (c) => isCopilotWeakActive(c) && isLiveOwner(c),
-  // Last guard: reviewer, wait and owner rules win over a spent round cap.
+  // Last guard: an active or waiting reviewer and a wait come first; a live owner alone does not hold this stop.
   copilotRoundCapped: (c) => copilotClass(c) === "round_capped",
 });
 

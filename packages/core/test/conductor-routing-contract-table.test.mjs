@@ -29,7 +29,7 @@ const chartRows = chart.states.route.always.map((arrow) => ({
 
 test("contract priority table matches the chart arrows in order, outcomes and stop reasons", () => {
   const rows = parseTable(readFileSync(contractPath, "utf8"));
-  assert.equal(rows.length, 20);
+  assert.equal(rows.length, 21);
   assert.deepEqual(rows, chartRows);
 });
 
@@ -51,8 +51,8 @@ test("freshness check fails for a swapped, deleted or malformed table row in the
   assert.throws(() => parseTable(malformed.join("\n")), /cannot read/);
 
   const appended = [...lines];
-  const last = lines.findIndex((line) => line.startsWith("| 17 |"));
-  appended.splice(last + 1, 0, "| 18 | x | needs_reconcile |");
+  const last = lines.findIndex((line) => line.startsWith("| 18 |"));
+  appended.splice(last + 1, 0, "| 19 | x | needs_reconcile |");
   assert.throws(() => parseTable(appended.join("\n")), /cannot read/);
 
   const unknownLabel = [...lines];

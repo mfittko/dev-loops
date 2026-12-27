@@ -2428,6 +2428,8 @@ const MERGEABILITY_ROWS = [
   ["CONFLICTING", "DIRTY", "resolve", true, [true, false], "❌ CONFLICTING (DIRTY)"],
   ["CONFLICTING", "BEHIND", "resolve", true, [true, true], "❌ CONFLICTING (BEHIND)"],
   [null, "CONFLICTING", "resolve", true, [false, false], "❌ CONFLICTING (CONFLICTING)"],
+  ["conflicting", "dirty", "resolve", true, [false, false], "❌ CONFLICTING (DIRTY)"],
+  ["MERGEABLE", " DIRTY ", "resolve", false, [false, false], "✅ MERGEABLE ( DIRTY )"],
 ];
 
 test("each mergeability caller keeps its answer for every value", () => {
