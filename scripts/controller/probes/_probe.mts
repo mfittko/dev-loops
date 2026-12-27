@@ -1,6 +1,6 @@
 // Shared helpers of the runtime probes for issue 2996. Probes are run by hand and are no part of the controller.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -26,6 +26,11 @@ export function scratch(name: string, work = path.join(repoRoot, "tmp/probes")):
   return realpathSync(mkdtempSync(path.join(work, `${name}-`)));
 }
 
+/** Removes large scratch data when the probe ends, also after an error. */
+export function discard(target: string): void {
+  process.on("exit", () => rmSync(target, { recursive: true, force: true }));
+}
+
 export function run(command: string, args: string[], extra: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000, ...extra });
   return { exit: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? String(result.error ?? "") };
@@ -43,22 +48,86 @@ export function claudePath(value: string | undefined): string {
   return path.resolve(value);
 }
 
-/** Runs claude in its own process group, as the controller would. `pid` is also the group id. */
-export async function claude(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, minutes: number) {
-  const child = spawn(bin, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+export function stopGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL"); // the group that this probe started
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+// A detached group gets no terminal signal, so the probe passes its own end on. A group stays listed
+// because it can outlive its leader.
+const groups = new Set<number>();
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+  process.once(signal, () => {
+    groups.forEach(stopGroup);
+    process.exit(code);
+  });
+}
+
+export type Block ={ type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown };
+export type Event = { type?: string; subtype?: string; apiKeySource?: string; is_error?: boolean; result?: string; message?: { content?: Block[] | string } };
+
+/** The content blocks of one type in a `stream-json` output, subagent messages included. */
+export function blocks(events: Event[], type: string): Block[] {
+  return events.flatMap((event) => (Array.isArray(event.message?.content) ? event.message.content.filter((block) => block.type === type) : []));
+}
+
+/**
+ * Runs claude in its own process group, as the controller would. `pid` is also the group id.
+ * The output goes to `<log>.stdout.log` and `<log>.stderr.log`. The caller stops what is left of the group.
+ */
+export async function claude(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, minutes: number, log: string) {
+  const child = spawn(bin, [...args, "--output-format", "stream-json", "--verbose"], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const pid = child.pid;
   if (pid === undefined) throw new Error(`cannot start ${bin}`);
   let stdout = "";
+  let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
-  child.stderr.resume();
+  child.stderr.on("data", (chunk) => (stderr += chunk));
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    process.kill(-pid, "SIGKILL"); // the group that this probe started
+    stopGroup(pid);
   }, minutes * 60_000);
+  groups.add(pid);
   const exit = await new Promise<number | null>((resolve) => child.on("close", resolve));
   clearTimeout(timer);
-  return { pid, exit, stdout, timedOut };
+  writeFileSync(`${log}.stdout.log`, stdout);
+  writeFileSync(`${log}.stderr.log`, stderr);
+  const events = stdout.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line) as Event];
+    } catch {
+      return [];
+    }
+  });
+  // A run that the login or the quota stopped attempted nothing that a probe can judge.
+  const last = events.find((event) => event.type === "result");
+  const error = last ? (last.is_error ? (last.result ?? "") : "") : stderr;
+  const unavailable = /usage limit|rate limit|quota|credit balance|overloaded/i.test(error)
+    ? "quota"
+    : /log ?in|authenticat|api key|oauth/i.test(error)
+      ? "login"
+      : null;
+  return { pid, exit, timedOut, events, unavailable };
+}
+
+export type Call = { event: string; tool: string; input: Record<string, unknown>; type: string | null; id: string | null; at: number };
+
+/** Settings for a hook that logs each tool call and each end of a main turn. `id` is null on the main thread. */
+export function logHook(dir: string) {
+  const log = path.join(dir, "hook.log");
+  const hook = script(
+    path.join(dir, "log-hook.cjs"),
+    `let d="";process.stdin.on("data",(c)=>d+=c).on("end",()=>{const i=JSON.parse(d);require("fs").appendFileSync(${JSON.stringify(log)},JSON.stringify({event:i.hook_event_name,tool:i.tool_name??"",input:i.tool_input??{},type:i.agent_type??null,id:i.agent_id??null,at:Date.now()/1000})+"\\n")});`,
+  );
+  const hooks = [{ type: "command", command: `node ${JSON.stringify(hook)}` }];
+  return {
+    settings: { hooks: { PreToolUse: [{ matcher: ".*", hooks }], Stop: [{ hooks }] } },
+    calls: () => lines(log).map((line) => JSON.parse(line) as Call),
+  };
 }
 
 export function lines(file: string): string[] {
@@ -70,12 +139,13 @@ export function script(file: string, content: string): string {
   return file;
 }
 
-/** Prints versions and one line per claim. Exit 1 when a claim fails. */
-export function report(probe: string, versions: Record<string, string>, claims: [string, boolean, string?][]): void {
+/** Prints versions and one line per claim. `null` means not attempted. Exit 1 on a failed claim, else 2 on an inconclusive one. */
+export function report(probe: string, versions: Record<string, string>, claims: [string, boolean | null, string?][]): void {
   const all = { node: process.version, os: `${process.platform} ${os.release()} ${process.arch}`, ...versions };
   console.log(`${probe} ${Object.entries(all).map(([name, value]) => `${name}=${value}`).join(" | ")}`);
-  for (const [claim, pass, detail] of claims) console.log(`${pass ? "PASS" : "FAIL"} ${claim}${detail ? ` (${detail})` : ""}`);
-  const failed = claims.filter(([, pass]) => !pass).length;
-  console.log(`${probe}: ${claims.length - failed} passed, ${failed} failed`);
-  process.exitCode = failed ? 1 : 0;
+  for (const [claim, pass, detail] of claims) console.log(`${pass === null ? "INCONCLUSIVE" : pass ? "PASS" : "FAIL"} ${claim}${detail ? ` (${detail})` : ""}`);
+  const failed = claims.filter(([, pass]) => pass === false).length;
+  const open = claims.filter(([, pass]) => pass === null).length;
+  console.log(`${probe}: ${claims.length - failed - open} passed, ${failed} failed${open ? `, ${open} inconclusive` : ""}`);
+  process.exitCode = failed ? 1 : open ? 2 : 0;
 }

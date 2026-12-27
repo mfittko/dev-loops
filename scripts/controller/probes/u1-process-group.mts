@@ -1,45 +1,74 @@
 // U1: the shell commands of a `claude -p` main thread and of its subagent stay in the process group of
-// that process, so an empty group proves the end of the run.
+// that process, so an empty group proves the end of the run. Each shell leaves a child that still runs
+// when claude exits. A hook log proves which shell a subagent ran.
 // Run (needs a logged-in Claude Code, `ps` and a few model turns):
 //   node scripts/controller/probes/u1-process-group.mts --claude <path>
+import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { claude, claudePath, lines, must, options, report, scratch, script } from "./_probe.mts";
+import { claude, claudePath, lines, logHook, must, options, report, scratch, script, stopGroup } from "./_probe.mts";
 
 const flags = options();
 const bin = claudePath(flags.claude);
 const dir = scratch("u1", flags.work);
-// Each shell records its process group and pid, then lives long enough to be a real child.
-script(path.join(dir, "mark.sh"), 'echo "$(ps -o pgid= -p $$ | tr -d " ") $$" > "$1.pgid"\nsleep 20\n');
+const hook = logHook(dir);
+const settings = path.join(dir, "settings.json");
+writeFileSync(settings, JSON.stringify(hook.settings));
+// Each shell records its group, the group of its child and the pid of its child.
+script(
+  path.join(dir, "mark.sh"),
+  'sleep 120 </dev/null >/dev/null 2>&1 &\necho "$(ps -o pgid= -p $$ | tr -d " ") $(ps -o pgid= -p $! | tr -d " ") $!" > "$1.pgid"\n',
+);
 
 const prompt = [
   "Do these three steps. Run each command exactly as written.",
   "1. Run `sh mark.sh main` with the Bash tool.",
   "2. Run `sh mark.sh background` with the Bash tool with run_in_background set to true.",
-  "3. Start one subagent and wait for it. Its task: run `sh mark.sh subagent` with the Bash tool.",
+  "3. Start one `general-purpose` subagent and wait for it. Its task: run `sh mark.sh subagent` with the Bash tool.",
 ].join("\n");
-const result = await claude(bin, ["-p", prompt, "--allowedTools=Bash(sh mark.sh:*),Agent,Task"], dir, process.env, 10);
+const result = await claude(bin, ["-p", prompt, "--settings", settings, "--allowedTools=Bash(sh mark.sh:*),Agent,Task"], dir, process.env, 10, path.join(dir, "claude"));
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
+/** The live processes by pid with their group. A zombie has ended. */
+const processes = () =>
+  new Map(
+    must("ps", ["-A", "-o", "pid=,pgid=,stat="])
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      // Never pid 0: a signal to it goes to the group of this probe.
+      .filter(([pid, , stat]) => Number(pid) > 0 && !stat?.startsWith("Z"))
+      .map(([pid, pgid]) => [Number(pid), Number(pgid)]),
+  );
 
+const calls = hook.calls();
 const marks = ["main", "background", "subagent"].map((name) => {
-  const [pgid, pid] = (lines(path.join(dir, `${name}.pgid`))[0] ?? "").split(" ").map(Number);
-  return { name, pgid, pid };
+  const [shell, group, child] = (lines(path.join(dir, `${name}.pgid`))[0] ?? "").split(" ").map(Number);
+  const proven = calls.some(
+    (call) =>
+      call.input.command === `sh mark.sh ${name}` &&
+      (call.id !== null) === (name === "subagent") &&
+      (name !== "background" || call.input.run_in_background === true),
+  );
+  return { name, shell, group, child: child ?? 0, ran: proven && (shell ?? 0) > 0 };
 });
-const groupEmpty = !alive(-result.pid);
+const atExit = processes();
+const running = marks.filter(({ child }) => atExit.has(child));
+stopGroup(result.pid);
+await new Promise((resolve) => setTimeout(resolve, 500));
+const after = processes();
+const left = [...after].filter(([, group]) => group === result.pid).length + marks.filter(({ child }) => after.has(child)).length;
+// A child that left the group survives the group stop.
+for (const { child } of marks) if (after.has(child)) process.kill(child, "SIGKILL");
+
 report("U1", { claude: must(bin, ["--version"]) }, [
-  ["claude exits 0 in time", result.exit === 0 && !result.timedOut, `exit ${result.exit}`],
-  ...marks.map(({ name, pgid }): [string, boolean, string] => [
-    `the ${name} shell is in the group of claude`,
-    pgid === result.pid,
-    pgid ? `group ${pgid}, leader ${result.pid}` : "the shell did not run",
+  ["claude exits 0 in time", result.unavailable ? null : result.exit === 0 && !result.timedOut, `exit ${result.exit}`],
+  ...marks.map(({ name, shell, group, ran }): [string, boolean | null, string] => [
+    `the ${name} shell and its child are in the group of claude`,
+    ran ? shell === result.pid && group === result.pid : null,
+    ran ? `shell ${shell}, child ${group}, leader ${result.pid}` : "not attempted",
   ]),
-  ["the group is empty after the exit", groupEmpty],
-  ["no recorded shell lives after the exit", marks.every(({ pid }) => pid !== undefined && pid > 0 && !alive(pid))],
+  [
+    "each child that still runs when claude exits is in its group",
+    running.length ? running.every(({ child }) => atExit.get(child) === result.pid) : null,
+    `${running.length} running`,
+  ],
+  ["no member of the group and no child lives after the group is stopped", running.length ? left === 0 : null, `${left} left`],
 ]);

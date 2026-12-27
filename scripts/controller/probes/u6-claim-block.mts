@@ -9,11 +9,12 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { must, options, repoRoot, report, run, scratch } from "./_probe.mts";
+import { discard, must, options, repoRoot, report, run, scratch } from "./_probe.mts";
 
 const flags = options();
 const version = flags.released ?? "1.3.0";
 const dir = scratch("u6", flags.work);
+discard(dir);
 const fake = await import(pathToFileURL(path.join(repoRoot, "test/_github-fake.mjs")).href);
 const released = path.join(dir, "released");
 // The layout of an installed plugin: `bin/dev-loops-run` beside `node_modules/dev-loops`.
@@ -67,6 +68,8 @@ function snapshot(root: string): string[] {
     .sort();
 }
 
+// The error of a command that cannot use the claim store. The control must not show it.
+const claimError = /ENOTDIR|EEXIST|runner coordination/i;
 const claims: [string, boolean, string?][] = [];
 for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["old lane worktree", clone, lane]] as const) {
   const claimPath = path.join(root, ".pi/runner-coordination");
@@ -100,11 +103,12 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
     const before = files();
     const blocked = call();
     const unchanged = files().join() === before.join();
-    const named = /ENOTDIR|EEXIST|runner coordination/i.test(blocked.error);
+    const named = claimError.test(blocked.error);
+    const controlNamed = claimError.test(control.error);
     claims.push([
       `${where}: ${name} fails at the claim store and changes nothing`,
-      blocked.exit !== 0 && named && unchanged && blocked.writes.length === 0,
-      `control: exit ${control.exit}, writes [${control.writes}], unknown gh ${control.unknown}; blocked: exit ${blocked.exit}, writes [${blocked.writes}], unknown gh ${blocked.unknown}, claim error ${named ? "yes" : "no"}, files ${unchanged ? "unchanged" : "CHANGED"}`,
+      blocked.exit !== 0 && named && !controlNamed && unchanged && blocked.writes.length === 0,
+      `control: exit ${control.exit}, writes [${control.writes}], unknown gh ${control.unknown}${controlNamed ? ", claim error yes" : ""}; blocked: exit ${blocked.exit}, writes [${blocked.writes}], unknown gh ${blocked.unknown}, claim error ${named ? "yes" : "no"}, files ${unchanged ? "unchanged" : "CHANGED"}`,
     ]);
     if (!named) console.log(`${where} ${name}\n  control: ${control.error.slice(0, 500)}\n  blocked: ${blocked.error.slice(0, 500)}`);
   }

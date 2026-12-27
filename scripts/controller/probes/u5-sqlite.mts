@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import { options, report, scratch } from "./_probe.mts";
+import { discard, options, report, scratch } from "./_probe.mts";
 
 const ROWS = 2000;
 
@@ -27,7 +27,8 @@ function child(role: string, file: string): void {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA cache_size=1"); // pages of an open transaction reach the disk before the commit
   const update = db.prepare("UPDATE state SET generation = ?");
-  for (let generation = 2; ; generation++) {
+  const stored = (db.prepare("SELECT max(generation) AS generation FROM state").get() as { generation: number }).generation;
+  for (let generation = stored + 1; ; generation++) {
     db.exec("BEGIN IMMEDIATE");
     update.run(generation);
     if (role === "mid") {
@@ -81,6 +82,7 @@ function read(file: string): number {
 
 async function parent(): Promise<void> {
   const dir = scratch("u5", options().work);
+  discard(dir);
   const lockFile = path.join(dir, "lock.db");
   const holder = await start("lock", lockFile);
   const second = await start("lock", lockFile);
