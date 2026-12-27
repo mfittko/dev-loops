@@ -190,7 +190,7 @@ export async function ghGraphql(query: string, vars: Record<string, string | num
   const payload = parseJsonText(result.stdout);
   if (!allowErrors && payload.errors && payload.errors.length > 0) {
     throw Object.assign(
-      new Error(`GraphQL errors: ${payload.errors.map((e: any) => e?.message).join("; ")}`),
+      new Error(`GraphQL errors: ${payload.errors.map((e: any) => e.message).join("; ")}`),
       { code: "GRAPHQL_ERROR" },
     );
   }

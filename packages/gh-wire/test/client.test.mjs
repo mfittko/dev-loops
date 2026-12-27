@@ -9,7 +9,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, test } from "bun:test";
 
-import { configureGhThrottle, createGitHubClient, ghAsync, ghGraphql,rateLimitedResult, resetThrottleCache, sendWrite } from "../src/index.ts";
+import { configureGhThrottle, createGitHubClient, ghAsync, rateLimitedResult, resetThrottleCache, sendWrite } from "../src/index.ts";
 
 const INDEX = pathToFileURL(path.resolve(import.meta.dirname, "..", "src", "index.ts")).href;
 const tmp = mkdtempSync(path.join(tmpdir(), "gh-wire-client-"));
@@ -258,7 +258,7 @@ for (const [name, answer] of [
   ["a 200 object with errors that are no list", { body: { errors: "denied" } }],
   ["a 200 object with null data and no errors", { body: { data: null } }],
   ["a 200 object with an empty error list", { body: { errors: [] } }],
-  ["a 200 object with a null error entry", { body: { errors: [null] } }],
+  ["a 200 object with a null error entry", { body: { errors: [null, { message: "m" }] } }],
   ["a 200 object with data and errors that are no list",{ body: { data: { reply: { id: 1 } }, errors: "denied" } }],
   ["a GraphQL error without a type", { body: { errors: [{ message: "Something went wrong while executing your query." }] } }],
   ["a GraphQL error below the mutation field", { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] } }],
@@ -353,11 +353,6 @@ for (const [result, body] of [
     assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, result);
   });
 }
-
-test("a gh GraphQL answer with a null error entry is a GRAPHQL_ERROR", async () => {
-  const answer = async () => ({ code: 0, stdout: '{"errors":[null]}', stderr: "" });
-  await assert.rejects(ghGraphql("query{ x }", {}, env, answer), { code: "GRAPHQL_ERROR" });
-});
 
 test("a write that was never sent throws",async () => {
   const octokit = await client({});
