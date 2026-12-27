@@ -1,19 +1,33 @@
-// A draft gate round through the real commands against one fake GitHub. Each
-// command reads the files that the earlier commands wrote; the test writes only
-// what the reviewer and judge agents would write.
+// Gate rounds through the real commands against one fake GitHub, from a draft
+// round to the merge. Each command reads the files that the earlier commands
+// wrote; the test writes only what the reviewer, judge and fixer agents and the
+// human approver would write.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
-import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, NO_APPROVAL_KEY_ENV, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
+import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
 const TOOL_ROOT = path.resolve(import.meta.dirname, "../..");
 const REPO = "o/r";
 const PR = 7;
 const GATE = "draft_gate";
+
+// No host git config, ssh command, repository override or session marker reaches a command or a fixture git call.
+const CLEAN_ENV = runIdFreeEnv({
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_SSH_COMMAND: undefined, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined,
+  [NATIVE_PI_SESSION_MARKER]: undefined,
+});
+
+function git(cwd, args) {
+  const result = spawnSync("git", args, { cwd, env: CLEAN_ENV, encoding: "utf8", timeout: 30_000 });
+  assert.equal(result.status, 0, `git ${args.join(" ")}\n${result.stderr}`);
+  return result.stdout.trim();
+}
 
 // One repository for all scenarios; each scenario works on its own copy.
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "gate-round-")));
@@ -21,33 +35,47 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const seed = path.join(base, "seed");
 mkdirSync(seed);
 initGitFixture(seed, { branch: "main", commit: null });
-writeFileSync(path.join(seed, ".devloops"), "version: 1\n");
+// No Copilot rounds: the fake has no Copilot reviewer. The merge wrapper runs only when a merge is not human-only.
+writeFileSync(path.join(seed, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\n");
 writeFileSync(path.join(seed, ".gitignore"), "tmp/\n");
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 1;\n");
-runGitFixture(seed, ["add", "-A"]);
-runGitFixture(seed, ["commit", "-qm", "base"]);
+git(seed, ["add", "-A"]);
+git(seed, ["commit", "-qm", "base"]);
 addLocalOrigin(seed);
-runGitFixture(seed, ["checkout", "-qb", "feature"]);
+git(seed, ["checkout", "-qb", "feature"]);
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 2;\n");
-runGitFixture(seed, ["commit", "-qam", "change"]);
-const HEAD = runGitFixture(seed, ["rev-parse", "HEAD"]);
+git(seed, ["commit", "-qam", "change"]);
+git(seed, ["push", "-q", "origin", "feature"]);
+const HEAD = git(seed, ["rev-parse", "HEAD"]);
 
-/** Runs the round from the context to the findings ledger; `findings` maps an angle to its reviewer's findings. */
-function reviewRound(name, findings = {}) {
+/** A work tree and a fake GitHub with one draft pull request; `run` and `json` call the real commands in it. */
+function createWorld(name) {
   const dir = path.join(base, name);
   const work = path.join(dir, "work");
   cpSync(seed, work, { recursive: true });
+  // The copy has its own origin, so a push in one scenario world changes no other. The merge wrapper wants a
+  // GitHub URL for the origin, so an ssh stub serves that URL from the bare repository.
+  const originGitDir = path.join(work, ".git", "fake-origin.git");
+  const ssh = path.join(work, ".git", "fake-ssh.sh");
+  writeFileSync(ssh, `#!/bin/sh\ncase "$*" in *receive-pack*) exec git receive-pack '${originGitDir}';; *) exec git upload-pack '${originGitDir}';; esac\n`, { mode: 0o755 });
+  git(work, ["config", "core.sshCommand", ssh]);
+  git(work, ["remote", "set-url", "origin", `git@github.com:${REPO}.git`]);
+  git(work, ["--git-dir", originGitDir, "symbolic-ref", `refs/pull/${PR}/head`, "refs/heads/feature"]);
   const github = installFakeGh(dir, createGitHubState({
     repo: REPO,
     pr: {
       number: PR, title: "change", body: DEFAULT_TEST_PR_BODY, state: "OPEN", isDraft: true,
-      url: `https://github.com/${REPO}/pull/${PR}`, headRefName: "feature", headRefOid: HEAD, baseRefName: "main",
+      url: `https://github.com/${REPO}/pull/${PR}`, headRefName: "feature", headRefOid: HEAD, baseRefName: "main", isCrossRepository: false,
       labels: [], closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+      // shortcut: the file patches stay as written and do not follow later pushes; derive them from the origin when a command needs them current.
       files: [{ path: "value.mjs", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;" }],
     },
     checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
   }));
-  const env = runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
+  github.update((state) => {
+    state.originGitDir = originGitDir;
+  });
+  const env = { ...CLEAN_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
   const run = (script, args, exit = 0) => {
     const result = spawnSync("node", [path.join(TOOL_ROOT, script), ...args], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
     // A command may swallow a failed gh call, so the fake's own list is checked too.
@@ -57,16 +85,26 @@ function reviewRound(name, findings = {}) {
     return result.stdout || result.stderr;
   };
   const json = (script, args, exit) => JSON.parse(run(script, args, exit));
+  return { work, github, run, json };
+}
 
-  const round = ["--repo", REPO, "--pr", String(PR), "--gate", GATE, "--head-sha", HEAD];
-  const file = (suffix) => path.join(work, "tmp", "gate-context", "o-r", `pr-${PR}`, `${GATE}-${HEAD}.${suffix}`);
+/**
+ * Runs one round at the work tree's head from the context to the fan-in ledger;
+ * `findings` maps an angle to its reviewer's findings. The judge order is emitted
+ * for every gate but `review`, which has no judge.
+ */
+function reviewRound(world, { gate = GATE, findings = {}, contextArgs = [], emitArgs = [], faninArgs = [] } = {}) {
+  const { work, run, json } = world;
+  const head = git(work, ["rev-parse", "HEAD"]);
+  const round = ["--repo", REPO, "--pr", String(PR), "--gate", gate, "--head-sha", head];
+  const file = (suffix) => path.join(work, "tmp", "gate-context", "o-r", `pr-${PR}`, `${gate}-${head}.${suffix}`);
   run("scripts/loop/resolve-validation.mjs", ["--profile", "auto", ...round, "--base", "main"]);
-  run("scripts/github/write-gate-context.mjs", [...round, "--harness", "claude", "--base", "main", "--validation-results", file("validation.json")]);
-  run("scripts/loop/spec-context.mjs", ["--repo", REPO, "--pr", String(PR), "--content-file", file("diff"), "--head-sha", HEAD,
+  run("scripts/github/write-gate-context.mjs", [...round, "--harness", "claude", "--base", "main", "--validation-results", file("validation.json"), ...contextArgs]);
+  run("scripts/loop/spec-context.mjs", ["--repo", REPO, "--pr", String(PR), "--content-file", file("diff"), "--head-sha", head,
     "--spec-out", file("spec.json"), "--identity-out", file("spec-identity.json")]);
-  const emitted = json("scripts/github/emit-fanout-dispatch.mjs", round);
+  const emitted = json("scripts/github/emit-fanout-dispatch.mjs", [...round, ...emitArgs]);
 
-  const reviews = path.join(work, "tmp", "gate-reviews", "o-r", `pr-${PR}`, `${GATE}-${HEAD}`);
+  const reviews = path.join(work, "tmp", "gate-reviews", "o-r", `pr-${PR}`, `${gate}-${head}`);
   mkdirSync(reviews, { recursive: true });
   const reviewed = new Set();
   for (const unit of emitted.units) {
@@ -78,7 +116,7 @@ function reviewRound(name, findings = {}) {
       reviewed.add(angle);
       const found = findings[angle] ?? [];
       writeFileSync(path.join(reviews, `${angle}.json`), JSON.stringify({
-        angle, verdict: found.length > 0 ? "findings_present" : "clean", headSha: HEAD, executionIdentity: unit.executionIdentity, findings: found,
+        angle, verdict: found.length > 0 ? "findings_present" : "clean", headSha: head, executionIdentity: unit.executionIdentity, findings: found,
       }));
     }
   }
@@ -87,16 +125,68 @@ function reviewRound(name, findings = {}) {
     ...emitted.units.flatMap((unit) => ["--unit", unit.scope]), "--timeout", "30"]);
   assert.equal(joined.outcome, "all_done");
 
-  const fanin = path.join(work, "tmp", "fanin");
+  const fanin = path.join(work, "tmp", "fanin", `${gate}-${head}`);
   mkdirSync(fanin, { recursive: true });
   const ledger = path.join(fanin, "ledger.json");
-  const consolidated = json("scripts/loop/consolidate-fanin.mjs", ["--repo", REPO, "--pr", String(PR), "--findings-dir", reviews, "--head-sha", HEAD, "--gate", GATE,
+  const consolidated = json("scripts/loop/consolidate-fanin.mjs", ["--repo", REPO, "--pr", String(PR), "--findings-dir", reviews, "--head-sha", head, "--gate", gate,
     "--expected-dispatch-units", String(emitted.count), "--out", path.join(fanin, "findings.json"), "--ledger-out", ledger,
-    "--spec-authority", file("spec-identity.json"), "--emit-plan", file("emit-plan.json")]);
-  const judgeEmit = json("scripts/loop/emit-judge-work-order.mjs", [...round, "--findings-file", ledger,
+    "--spec-authority", file("spec-identity.json"), "--emit-plan", file("emit-plan.json"), ...faninArgs]);
+  const judgeEmit = gate === "review" ? null : json("scripts/loop/emit-judge-work-order.mjs", [...round, "--findings-file", ledger,
     "--spec-file", file("spec.json"), "--identity-file", file("spec-identity.json"), "--tmp-root", path.join(work, "tmp")]);
-  return { work, github, run, json, round, file, fanin, ledger, consolidated, judgeEmit };
+  return { ...world, gate, head, round, file, fanin, ledger, emitted, reviewed, consolidated, judgeEmit };
 }
+
+/** A later round of a gate: the carry-forward plan decides which angles of the round at `prevHead` run again. */
+function regate(r, gate, prevHead, head) {
+  const carry = r.json("scripts/github/resolve-angle-carry-forward.mjs", ["--repo", REPO, "--pr", String(PR), "--gate", gate, "--prev-head", prevHead, "--head-sha", head]);
+  const carried = JSON.stringify(carry.carried.map((entry) => entry.angle));
+  const plan = ["--carry-forward-plan-file", carry.carryForwardPlanPath];
+  const next = reviewRound(r, {
+    gate, contextArgs: ["--carried-angles", carried], emitArgs: ["--pending", ...plan], faninArgs: ["--carried-angles", carried, ...plan],
+  });
+  return { carry, next };
+}
+
+const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
+
+/** Posts the verdict of a round; an unjudged round posts its fan-in ledger. */
+function postVerdict(r, findingsFile = r.ledger, judgeArgs = []) {
+  const log = r.json("scripts/github/write-gate-findings-log.mjs", [...r.round, "--findings-file", findingsFile, ...judgeArgs, "--spec-authority", r.file("spec-identity.json")]);
+  r.run("scripts/github/upsert-checkpoint-verdict.mjs", [...r.round, "--findings-ledger", log.path]);
+  return log;
+}
+
+/** The judge agent disposes the round's one finding as `act`; then the judge pass and the verdict post. */
+function judgeActAndPost(r) {
+  const judge = r.judgeEmit.executionIdentity;
+  r.run("scripts/github/pull-work-order.mjs", [judge]);
+  r.run("scripts/github/pull-work-order.mjs", ["--role", "judge", judge]);
+  const [verdictPath, authorityPath] = readJson(r.judgeEmit.planPath).workOrder.outputRefs.map((ref) => path.resolve(r.work, ref));
+  const identity = readJson(r.file("spec-identity.json"));
+  mkdirSync(path.dirname(verdictPath), { recursive: true });
+  writeFileSync(verdictPath, JSON.stringify({
+    headSha: r.head,
+    scopeDrift: { verdict: "within_scope", rationale: "the finding is in the changed file" },
+    dispositions: [{
+      index: 0, disposition: "act", rationale: "ac:0", criterion: "ac:0", title: "Wrong value",
+      detail: "value.mjs exports 2.", fix: "Export 1.",
+    }],
+  }));
+  writeFileSync(authorityPath, JSON.stringify({
+    ...identity,
+    decisions: [{ ...identity, index: 0, outcome: "valid_compliant", rationale: "ac:0", authorizedRemediation: "Export 1.", defectClass: "wrong value", siteQuery: "value" }],
+  }));
+  const judged = path.join(r.work, "tmp", "gate-judge", "o-r", `pr-${PR}`, `${r.gate}-${r.head}`);
+  const actList = path.join(judged, "act-list.json");
+  const enriched = path.join(r.fanin, "enriched-ledger.json");
+  const passed = r.json("scripts/loop/judge-pass.mjs", [...r.round, "--findings-file", r.ledger, "--judge-verdict", verdictPath,
+    "--judge-plan", r.judgeEmit.planPath, "--out", actList, "--ledger-out", enriched, "--approvals-out", path.join(judged, "approvals.json"),
+    "--spec-file", r.file("spec.json"), "--content-digest", identity.contentDigest, "--spec-authority-verdict", authorityPath]);
+  const log = postVerdict(r, enriched, ["--judge-verdict", verdictPath]);
+  return { passed, actList, log };
+}
+
+const WRONG_VALUE = [{ severity: "high", summary: "value.mjs exports the wrong value", file: "value.mjs", line: 1, recommendation: "export 1" }];
 
 /** The draft gate state that the merge checks read back from GitHub. Exit 1: no pre_approval_gate verdict yet. */
 const draftGateState = ({ json }) => json("scripts/github/detect-checkpoint-evidence.mjs", ["--repo", REPO, "--pr", String(PR)], 1);
@@ -104,20 +194,35 @@ const draftGateState = ({ json }) => json("scripts/github/detect-checkpoint-evid
 test("the fake answers a review thread query only for its own repository and pull request", () => {
   const state = createGitHubState({ repo: REPO, pr: { number: PR }, checks: [] });
   const ask = (owner, name, pr) => answerGh(state, ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`,
-    "--field", `pr=${pr}`, "--field", "query=query { reviewThreads(first: 1) }"]);
+    "--field", `pr=${pr}`, "--field", "query=query { reviewThreads(first: 1) { nodes { id } } }"]);
   assert.deepEqual(ask("o", "r", PR).data.repository.pullRequest.reviewThreads.nodes, []);
   for (const wrong of [["other", "r", PR], ["o", "other", PR], ["o", "r", undefined]]) {
     assert.throws(() => ask(...wrong), /unknown call/);
   }
 });
 
+/** Commits the work tree and pushes it; the fake takes the pull request head from the origin. */
+function commitAndPush(r, message) {
+  git(r.work, ["add", "-A"]);
+  git(r.work, ["commit", "-qm", message]);
+  git(r.work, ["push", "-q", "origin", "feature"]);
+  return git(r.work, ["rev-parse", "HEAD"]);
+}
+
 describe("gate round through the real commands", () => {
+  // Each later scenario starts where the one before it ended.
+  let acted;
+  let drafted;
+  let approving;
+  let reviewed;
+  let gated;
+  const writeTypes = (r, from) => r.github.read().writes.slice(from).map((write) => write.type);
+
   test("a clean draft round posts a clean verdict", () => {
-    const r = reviewRound("clean");
+    const r = reviewRound(createWorld("clean"));
     assert.equal(r.consolidated.overallVerdict, "clean");
     assert.equal(r.judgeEmit.judgeSkipped?.reason, "no_findings");
-    const log = r.json("scripts/github/write-gate-findings-log.mjs", [...r.round, "--findings-file", r.ledger, "--spec-authority", r.file("spec-identity.json")]);
-    r.run("scripts/github/upsert-checkpoint-verdict.mjs", [...r.round, "--findings-ledger", log.path]);
+    postVerdict(r);
 
     const { writes } = r.github.read();
     assert.deepEqual(writes.map((w) => w.type), ["review"]);
@@ -129,39 +234,10 @@ describe("gate round through the real commands", () => {
   }, 120_000);
 
   test("a draft round with one act finding reaches the fixer order", () => {
-    const r = reviewRound("act", {
-      correctness: [{ severity: "high", summary: "value.mjs exports the wrong value", file: "value.mjs", line: 1, recommendation: "export 1" }],
-    });
+    const r = reviewRound(createWorld("act"), { findings: { correctness: WRONG_VALUE } });
     assert.equal(r.consolidated.severityCounts.high, 1);
-    const judge = r.judgeEmit.executionIdentity;
-    r.run("scripts/github/pull-work-order.mjs", [judge]);
-    r.run("scripts/github/pull-work-order.mjs", ["--role", "judge", judge]);
-    const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
-    const [verdictPath, authorityPath] = readJson(r.judgeEmit.planPath).workOrder.outputRefs.map((ref) => path.resolve(r.work, ref));
-    const identity = readJson(r.file("spec-identity.json"));
-    mkdirSync(path.dirname(verdictPath), { recursive: true });
-    writeFileSync(verdictPath, JSON.stringify({
-      headSha: HEAD,
-      scopeDrift: { verdict: "within_scope", rationale: "the finding is in the changed file" },
-      dispositions: [{
-        index: 0, disposition: "act", rationale: "ac:0", criterion: "ac:0", title: "Wrong value",
-        detail: "value.mjs exports 2.", fix: "Export 1.",
-      }],
-    }));
-    writeFileSync(authorityPath, JSON.stringify({
-      ...identity,
-      decisions: [{ ...identity, index: 0, outcome: "valid_compliant", rationale: "ac:0", authorizedRemediation: "Export 1.", defectClass: "wrong value", siteQuery: "value" }],
-    }));
-    const judged = path.join(r.work, "tmp", "gate-judge", "o-r", `pr-${PR}`, `${GATE}-${HEAD}`);
-    const actList = path.join(judged, "act-list.json");
-    const enriched = path.join(r.fanin, "enriched-ledger.json");
-    const passed = r.json("scripts/loop/judge-pass.mjs", [...r.round, "--findings-file", r.ledger, "--judge-verdict", verdictPath,
-      "--judge-plan", r.judgeEmit.planPath, "--out", actList, "--ledger-out", enriched, "--approvals-out", path.join(judged, "approvals.json"),
-      "--spec-file", r.file("spec.json"), "--content-digest", identity.contentDigest, "--spec-authority-verdict", authorityPath]);
+    const { passed, actList, log } = judgeActAndPost(r);
     assert.equal(passed.counts.act, 1);
-    const log = r.json("scripts/github/write-gate-findings-log.mjs", [...r.round, "--findings-file", enriched, "--judge-verdict", verdictPath,
-      "--spec-authority", r.file("spec-identity.json")]);
-    r.run("scripts/github/upsert-checkpoint-verdict.mjs", [...r.round, "--findings-ledger", log.path]);
     const state = draftGateState(r);
     const fixer = r.json("scripts/loop/emit-fixer-work-order.mjs", ["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD,
       "--phase", "full", "--act-list-file", actList, "--gate", GATE]);
@@ -180,5 +256,114 @@ describe("gate round through the real commands", () => {
     assert.equal(state.error, "Pre-merge gate evidence check failed: missing visible clean draft_gate comment; missing visible clean current-head pre_approval_gate comment; unresolved review threads present (1); must resolve all threads before merge");
     const pinned = order.match(/required act-list: `([^`]+)`/)?.[1];
     assert.match(readFileSync(pinned, "utf8"), /value\.mjs exports the wrong value/);
+    acted = r;
+  }, 120_000);
+
+  test("a new head carries the angles that the fix does not touch", () => {
+    const r = acted;
+    // The fix touches no code, so only the angle with the finding and the always-run angles review it again.
+    writeFileSync(path.join(r.work, "NOTES.md"), "value.mjs exports 2 on purpose.\n");
+    const head = commitAndPush(r, "fix");
+    r.github.update((state) => state.pr.files.push({ path: "NOTES.md", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+value.mjs exports 2 on purpose." }));
+    const { carry, next } = regate(r, GATE, r.head, head);
+    assert.ok(carry.carried.length > 0);
+    assert.deepEqual(carry.carried.filter((entry) => next.reviewed.has(entry.angle)), []);
+    assert.ok(next.reviewed.has("correctness"));
+    assert.equal(next.consolidated.overallVerdict, "clean");
+    const before = next.github.read().writes.length;
+    postVerdict(next);
+
+    // The clean post closes the thread of the finding that the round did not raise again.
+    assert.deepEqual(writeTypes(next, before), ["review", "minimize", "reply", "resolve"]);
+    assert.deepEqual(next.github.read().threads.map((thread) => thread.isResolved), [true]);
+    const state = draftGateState(next);
+    assert.equal(state.draftGate.verdict, "clean");
+    assert.equal(state.draftGate.headSha, head);
+    assert.equal(state.error, "Pre-merge gate evidence check failed: missing visible clean current-head pre_approval_gate comment");
+    drafted = next;
+  }, 120_000);
+
+  test("a base merge and the ready flip keep the clean draft verdict", () => {
+    const r = drafted;
+    git(r.work, ["checkout", "-q", "main"]);
+    writeFileSync(path.join(r.work, "other.mjs"), "export const other = 1;\n");
+    git(r.work, ["add", "-A"]);
+    git(r.work, ["commit", "-qm", "other work"]);
+    git(r.work, ["push", "-q", "origin", "main"]);
+    git(r.work, ["checkout", "-q", "feature"]);
+    const before = r.github.read().writes.length;
+    const refreshed = r.json("scripts/loop/refresh-pr-base.mjs", ["--repo", REPO, "--pr", String(PR)]);
+    assert.equal(refreshed.pushed, true);
+    assert.equal(refreshed.preMergeHead, r.head);
+    assert.equal(refreshed.headSha, git(r.work, ["rev-parse", "HEAD"]));
+    assert.notEqual(refreshed.headSha, r.head);
+
+    r.run("scripts/github/ready-for-review.mjs", ["--repo", REPO, "--pr", String(PR)]);
+    // The refresh records the carried head; then the flip.
+    assert.deepEqual(writeTypes(r, before), ["comment", "ready"]);
+    assert.ok(r.github.read().writes[before].body.includes(refreshed.headSha));
+    assert.equal(r.github.read().pr.isDraft, false);
+  }, 120_000);
+
+  test("a pre_approval_gate round posts its act finding", () => {
+    // Another finding than the draft one, which the poster would not post again.
+    const r = reviewRound(drafted, { gate: "pre_approval_gate", findings: { holistic: [{ ...WRONG_VALUE[0], summary: "value.mjs has no doc comment", recommendation: "add one" }] } });
+    const before = r.github.read().writes.length;
+    const { passed } = judgeActAndPost(r);
+    assert.equal(passed.counts.act, 1);
+    assert.deepEqual(writeTypes(r, before), ["review"]);
+    assert.deepEqual(r.github.read().threads.map((thread) => thread.isResolved), [true, false]);
+    approving = r;
+  }, 120_000);
+
+  test("a standalone review round lets the pre-approval check close the fixed finding", () => {
+    const r = approving;
+    r.run("scripts/github/convert-to-draft.mjs", ["--repo", REPO, "--pr", String(PR)]);
+    writeFileSync(path.join(r.work, "value.mjs"), "export const value = 3;\n");
+    const head = commitAndPush(r, "fix the value");
+    // The ready flip needs a clean draft verdict at the current head.
+    postVerdict(regate(r, GATE, drafted.head, head).next);
+    const verify = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", head];
+    const planned = r.json("scripts/github/close-gate-findings.mjs", verify);
+    const review = reviewRound(r, { gate: "review", contextArgs: ["--verify-pre-approval", "--angles", JSON.stringify(planned.angles)] });
+    const log = review.json("scripts/github/write-gate-findings-log.mjs", [...review.round, "--findings-file", review.ledger]);
+    const before = r.github.read().writes.length;
+    const closed = r.json("scripts/github/close-gate-findings.mjs", [...verify, "--ledger", log.path]);
+    assert.deepEqual(closed, { ok: true, repo: REPO, pr: PR, headSha: head, angles: planned.angles, fixedActClosed: 1, unresolvedGateThreadCount: 0, unverified: [] });
+    assert.deepEqual(writeTypes(r, before), ["reply", "resolve"]);
+    assert.deepEqual(r.github.read().threads.map((thread) => thread.isResolved), [true, true]);
+    reviewed = r;
+  }, 120_000);
+
+  const humanApproval = (id, commitId) => (state) => state.reviews.push({
+    id, node_id: `PRR_${id}`, body: "", commit_id: commitId, state: "APPROVED", submitted_at: "2027-01-01T00:00:00Z",
+    html_url: `${state.pr.url}#pullrequestreview-${id}`, user: { login: "human", type: "User" }, author_association: "OWNER",
+  });
+  const merge = (r, exit) => JSON.parse(r.run("scripts/github/merge-pr.mjs", ["--repo", REPO, "--pr", String(PR), "--human-approved-by", "human"], exit));
+
+  test("a merge without a fresh human approval is refused", () => {
+    const r = reviewed;
+    r.run("scripts/github/ready-for-review.mjs", ["--repo", REPO, "--pr", String(PR)]);
+    postVerdict(regate(r, "pre_approval_gate", approving.head, git(r.work, ["rev-parse", "HEAD"])).next);
+    // An approval of an older head does not count.
+    r.github.update(humanApproval(98, approving.head));
+    const before = r.github.read().writes.length;
+    const refused = merge(r, 1);
+    assert.equal(refused.merged, false);
+    assert.deepEqual(refused.failures.map((failure) => failure.precondition), ["merge_approval"]);
+    assert.deepEqual(writeTypes(r, before), []);
+    gated = r;
+  }, 120_000);
+
+  test("a merge with a human approval of the head is done", () => {
+    const r = gated;
+    const head = git(r.work, ["rev-parse", "HEAD"]);
+    r.github.update(humanApproval(99, head));
+    const before = r.github.read().writes.length;
+    const merged = merge(r, 0);
+    assert.deepEqual([merged.merged, merged.approvalVia, merged.headSha], [true, "approved_review", head]);
+    // The merge itself and the record comment that follows it.
+    assert.deepEqual(writeTypes(r, before), ["merge", "comment"]);
+    assert.equal(r.github.read().pr.state, "MERGED");
   }, 120_000);
 });
