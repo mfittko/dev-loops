@@ -37,7 +37,7 @@ import {
   actFingerprintSet,
   refusesPastScopedRound,
   resolveScopedFinalRound,
-  collapsePureSubstitutionRuns,
+  parseDiffFileBlocks,
   prematureGateOrderingRefusal,
   ISSUE_BODY_ABSENT_SENTINEL,
   main as mainImpl,
@@ -95,7 +95,7 @@ const SKIP_UNDER_ROOT = typeof process.getuid === "function" && process.getuid()
 
 // #1592: a few fixtures below use pre-rename severity spellings
 // ("must-fix"/"worth-fixing-now"/"nice-to-have") as generic example diff text
-// (collapsePureSubstitutionRuns fixtures) or backward-compat INPUT — not
+// or backward-compat INPUT — not
 // stale fixture drift; do not mass-rewrite them to the canonical spelling.
 const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
 const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
@@ -3159,7 +3159,8 @@ test("renderBriefingEvidence: over-cap diff falls back to pointer mode, disclose
   assert.ok(text.includes("pointer"));
   assert.ok(text.includes("tmp/gate-context/owner-repo/pr-9/draft_gate-abc1234567890.diff"));
   assert.ok(!text.includes(bigDiff), "the raw diff body must not be inlined in pointer mode");
-  assert.ok(text.includes(`${diffBytes} bytes`));
+  // The disclosed size is the persisted file's, which adds the final newline.
+  assert.ok(text.includes(`Filtered diff: ${diffBytes + 1} bytes`));
 });
 
 test("renderBriefingEvidence: over-cap diff with no persisted diffPath discloses an explicit unavailable-pointer note (no crash)", () => {
@@ -5313,350 +5314,36 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
   }
 });
 
-test("collapsePureSubstitutionRuns: a lone (length-1) pure single-token substitution run stays below the collapse floor and renders in full", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    " context line",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "a single hunk never collapses, regardless of purity — MIN_COLLAPSE_RUN_LENGTH is 2");
-  assert.ok(!collapsed.includes("[collapsed:"));
+test("parseDiffFileBlocks: path and hunks for header-only, rename, deletion and quoted paths", () => {
+  const cases = [
+    ["header-only mode change", ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755"], "run.sh", []],
+    ["header-only binary", ["diff --git a/r.bin b/r.bin", "index 111..222 100644", "Binary files a/r.bin and b/r.bin differ"], "r.bin", []],
+    ["pure rename", ["diff --git a/old.txt b/new.txt", "similarity index 100%", "rename from old.txt", "rename to new.txt"], "new.txt", []],
+    ["rename with a hunk", ["diff --git a/old.txt b/new.txt", "rename from old.txt", "rename to new.txt", "--- a/old.txt", "+++ b/new.txt"], "new.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+    ["deletion", ["diff --git a/gone.txt b/gone.txt", "deleted file mode 100644", "--- a/gone.txt", "+++ /dev/null"], "gone.txt", ["@@ -1 +0,0 @@\n-a"]],
+    ["quoted non-ASCII path", ['diff --git "a/sp\\303\\244.txt" "b/sp\\303\\244.txt"', '--- "a/sp\\303\\244.txt"', '+++ "b/sp\\303\\244.txt"'], "sp\u00e4.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+    ["quoted path without a +++ line", ['diff --git "a/q\\"t.bin" "b/q\\"t.bin"', 'Binary files "a/q\\"t.bin" and "b/q\\"t.bin" differ'], 'q"t.bin', []],
+    ["unquoted path with a space", ["diff --git a/a b.txt b/a b.txt", "--- a/a b.txt\t", "+++ b/a b.txt\t"], "a b.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+  ];
+  for (const [name, header, expectedPath, hunks] of cases) {
+    const diff = [...header, ...hunks].join("\n");
+    assert.deepEqual(parseDiffFileBlocks(diff), [{ path: expectedPath, hunks }], name);
+  }
 });
 
-test("collapsePureSubstitutionRuns: a run spanning multiple files collapses to one line naming the hunk/file counts and the affected paths", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 333..444 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/c.txt b/c.txt",
-    "index 555..666 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1,2 +1,2 @@",
-    "-defer",
-    "+nice-to-have",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(
-    collapsed,
-    '[collapsed: 3 hunks across 3 files (a.txt, b.txt, c.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  );
-});
-
-test("collapsePureSubstitutionRuns (token-boundary purity): grossAmount->netAmount and grossRate->netRate do NOT collapse together despite sharing the character-level run \"gross\"->\"net\"", () => {
-  const diff = [
-    "diff --git a/pay.mjs b/pay.mjs",
-    "index 111..222 100644",
-    "--- a/pay.mjs",
-    "+++ b/pay.mjs",
-    "@@ -1 +1 @@",
-    "-const grossAmount = 1;",
-    "+const netAmount = 1;",
-    "diff --git a/tax.mjs b/tax.mjs",
-    "index 333..444 100644",
-    "--- a/tax.mjs",
-    "+++ b/tax.mjs",
-    "@@ -1 +1 @@",
-    "-const grossRate = 1;",
-    "+const netRate = 1;",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "neither line is a whole-token substitution (the token butts against a word character), so both hunks fail closed to impure and render unchanged");
-  assert.ok(!collapsed.includes("[collapsed:"));
-});
-
-test("collapsePureSubstitutionRuns: a run of more files than the summary cap truncates the file list with a '+N more' tail", () => {
-  const files = Array.from({ length: 10 }, (_, i) => `f${i}.txt`);
-  const diff = files
-    .map((f) => [
-      `diff --git a/${f} b/${f}`, "index 111..222 100644", `--- a/${f}`, `+++ b/${f}`,
-      "@@ -1 +1 @@", "-defer", "+nice-to-have",
-    ].join("\n"))
-    .join("\n") + "\n";
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.match(collapsed, /^\[collapsed: 10 hunks across 10 files \(f0\.txt, f1\.txt, f2\.txt, f3\.txt, f4\.txt, f5\.txt, f6\.txt, f7\.txt, \+2 more\)/);
-});
-
-test("collapsePureSubstitutionRuns: a hunk with a second, different substitution is not provably pure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    "-defer",
-    "+nice-to-have",
-    "-always",
-    "+alwayz",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "two DIFFERENT substitutions in one hunk fail closed to a full render");
-  assert.ok(!collapsed.includes("[collapsed:"));
-});
-
-test("collapsePureSubstitutionRuns: an unequal add/remove count (a real content addition, not a substitution) is not provably pure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/b.txt b/b.txt",
-    "index 333..444 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1,2 +1,3 @@",
-    " context",
-    "+brand new line",
-    "+another new line",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff);
-});
-
-test("collapsePureSubstitutionRuns: a mixed diff collapses only the qualifying (length >= 2) runs, leaving the impure hunk rendered in full", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/c.txt b/c.txt",
-    "index 333..444 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1,2 +1,3 @@",
-    " context",
-    "+brand new line",
-    "+another new line",
-    "diff --git a/d.txt b/d.txt",
-    "index 444..555 100644",
-    "--- a/d.txt",
-    "+++ b/d.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/e.txt b/e.txt",
-    "index 555..666 100644",
-    "--- a/e.txt",
-    "+++ b/e.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  const lines = collapsed.split("\n");
-  assert.equal(
-    lines[0],
-    '[collapsed: 2 hunks across 2 files (a.txt, b.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  );
-  assert.ok(collapsed.includes("diff --git a/c.txt b/c.txt"), "the impure hunk keeps its file header");
-  assert.ok(collapsed.includes("brand new line"));
-  const summaryCount = (collapsed.match(/\[collapsed:/g) ?? []).length;
-  assert.equal(summaryCount, 2, "two separate qualifying runs, broken by the impure c.txt hunk in between");
-  assert.match(lines.at(-1), /\[collapsed: 2 hunks across 2 files \(d\.txt, e\.txt\)/);
-});
-
-test("collapsePureSubstitutionRuns: a header-only block (no @@ hunk at all) round-trips byte-identically", () => {
-  const diff = "diff --git a/src/a.mjs b/src/a.mjs\n+line\n";
-  assert.equal(collapsePureSubstitutionRuns(diff), diff);
-});
-
-test("collapsePureSubstitutionRuns: a diff carrying a PREAMBLE before its first 'diff --git ' line (e.g. git show/format-patch output) fails open and round-trips byte-identically", () => {
-  const diff = [
-    "commit deadbeef",
-    "Author: x <x@example.com>",
-    "",
-    "    subject line",
-    "",
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  assert.equal(collapsePureSubstitutionRuns(diff), diff, "the preamble is preserved by not collapsing at all, rather than silently dropped");
-});
-
-test("collapsePureSubstitutionRuns: a zero-hunk block (binary/rename) between two pure runs breaks them into two summaries, preserving its own header", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/r.bin b/r.bin",
-    "Binary files a/r.bin and b/r.bin differ",
-    "diff --git a/c.txt b/c.txt",
-    "index 333..444 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/d.txt b/d.txt",
-    "index 444..555 100644",
-    "--- a/d.txt",
-    "+++ b/d.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.ok(collapsed.includes("diff --git a/r.bin b/r.bin"), "the binary block's own header is preserved");
-  assert.ok(collapsed.includes("Binary files a/r.bin and b/r.bin differ"));
-  const summaryCount = (collapsed.match(/\[collapsed:/g) ?? []).length;
-  assert.equal(summaryCount, 2, "the zero-hunk block breaks the run into two separate summaries rather than merging across it");
-});
-
-test("analyzeHunkPurity (via collapsePureSubstitutionRuns): a hunk line with no +/-/space prefix fails closed to impure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    " context",
-    "unrecognized line shape",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "an unrecognized line shape fails the hunk closed to impure, not just the substitution check");
-});
-
-test("renderBriefingEvidence (AC8): a diff over the inline cap raw that collapses under the cap flips prefixMode to inline (measured on the collapsed bytes)", () => {
-  const files = Array.from({ length: 20 }, (_, i) => `f${i}.txt`);
-  const diffOutput = files
-    .map((f) => [
-      `diff --git a/${f} b/${f}`, "index 111..222 100644", `--- a/${f}`, `+++ b/${f}`,
-      "@@ -1 +1 @@", "-defer", "+nice-to-have",
-    ].join("\n"))
-    .join("\n") + "\n";
-  const rawBytes = Buffer.byteLength(diffOutput, "utf8");
-  const collapsedBytes = Buffer.byteLength(collapsePureSubstitutionRuns(diffOutput), "utf8");
-  assert.ok(collapsedBytes < rawBytes, "collapsing must shrink the diff for this fixture to be meaningful");
-  const capBytes = Math.floor((rawBytes + collapsedBytes) / 2); // strictly between raw and collapsed
-  const input = {
-    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
-    diffOutput, diffPath: "tmp/x.diff", diffPaths: ["tmp/x.diff"], filteredDiffPaths: ["tmp/x.diff"], capBytes,
-  };
-  const result = renderBriefingEvidence(input);
-  assert.equal(result.prefixMode, "inline", "the raw diff exceeds capBytes but the collapsed diff does not");
-  assert.equal(result.diffBytes, collapsedBytes, "diffBytes is measured on the collapsed text, not the raw diff");
-});
-
-test("collapsePureSubstitutionRuns (AC8): a qualifying (length >= 2) pure substitution run over TRIVIAL headers collapses, absorbing those headers; twice-collapsed bytes are identical (determinism)", () => {
-  const diffOutput = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const r1 = collapsePureSubstitutionRuns(diffOutput);
-  assert.equal(r1, collapsePureSubstitutionRuns(diffOutput), "deterministic across two collapses");
-  assert.ok(r1.includes(
-    '[collapsed: 2 hunks across 2 files (a.txt, b.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  ));
-  assert.ok(!r1.includes("diff --git a/a.txt"), "a TRIVIAL header (diff --git/index/---/+++ only) is absorbed into the collapsed run");
-});
-
-test("collapsePureSubstitutionRuns: a block whose header carries a mode change or a rename is excluded from collapse — its header and hunk render in full", () => {
-  const diff = [
-    "diff --git a/scripts/deploy.sh b/scripts/deploy.sh",
-    "old mode 100644",
-    "new mode 100755",
-    "index 111..222 100644",
-    "--- a/scripts/deploy.sh",
-    "+++ b/scripts/deploy.sh",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/old-name.txt b/new-name.txt",
-    "similarity index 100%",
-    "rename from old-name.txt",
-    "rename to new-name.txt",
-    "index 333..333 100644",
-    "--- a/old-name.txt",
-    "+++ b/new-name.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "neither block's header is trivial, so nothing about this diff qualifies for collapse");
-  assert.ok(collapsed.includes("old mode 100644") && collapsed.includes("new mode 100755"), "the mode change survives");
-  assert.ok(collapsed.includes("similarity index 100%") && collapsed.includes("rename from old-name.txt") && collapsed.includes("rename to new-name.txt"), "the rename metadata survives");
-  assert.ok(!collapsed.includes("[collapsed:"), "a non-trivial header blocks collapse even though both hunks are pure single-token substitutions");
+test("renderBriefingEvidence: a same-substitution run is measured at its full filtered size", () => {
+  const diffOutput = Array.from({ length: 20 }, (_, i) => [
+    `diff --git a/f${i}.txt b/f${i}.txt`, "@@ -1 +1 @@", "-defer", "+nice-to-have",
+  ].join("\n")).join("\n") + "\n";
+  const bytes = Buffer.byteLength(diffOutput, "utf8");
+  const render = (capBytes) => renderBriefingEvidence({
+    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234", diffOutput, diffPaths: ["tmp/x.diff"], capBytes,
+  });
+  assert.equal(render(bytes).prefixMode, "inline");
+  const over = render(bytes - 1);
+  assert.equal(over.prefixMode, "pointer");
+  assert.equal(over.diffBytes, bytes);
+  assert.ok(over.text.includes(`Filtered diff: ${bytes} bytes, above the ${bytes - 1}-byte inline cap`));
 });
 
 // ---------------------------------------------------------------------------
@@ -5749,7 +5436,7 @@ test("renderBriefingEvidence: an excluded path with a control character is withh
   ]);
 });
 
-test("renderScopedBriefingVariant: the pointer line discloses the uncollapsed filtered diff size", () => {
+test("renderScopedBriefingVariant: the pointer line discloses the filtered diff size", () => {
   const diffOutput = ["diff --git a/docs/a.md b/docs/a.md", "@@ -1 +1 @@", "-old", "+new", ""].join("\n");
   const { text } = renderScopedBriefingVariant("docs-only", {
     repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
@@ -5868,9 +5555,7 @@ test("writeGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
         },
       },
     };
-    // Both hunks are deliberately NOT pure single-token substitutions
-    // (unequal add/remove counts) so AC8 hunk-collapse never engages here —
-    // this fixture isolates AC3's scope-exclusion behavior.
+    // This fixture isolates AC3's scope-exclusion behavior.
     const diff = {
       nameStatusOutput: "M\tdocs/foo.md\nM\tsrc/a.mjs\n",
       diffOutput: [
@@ -5983,8 +5668,7 @@ test("writeGateContext (AC3): a changed-files-scoped angle's companion points at
         },
       },
     };
-    // Unequal add/remove count so AC8 hunk-collapse never engages — this
-    // fixture isolates AC3's changed-files-scope behavior (full diff, no
+    // This fixture isolates AC3's changed-files-scope behavior (full diff, no
     // adjacent-code bundle).
     const diff = {
       nameStatusOutput: "M\tsrc/changed.mjs\n",
