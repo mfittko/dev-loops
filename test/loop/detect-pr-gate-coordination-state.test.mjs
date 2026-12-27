@@ -191,6 +191,10 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     [[{ headRefOid: "aaa", body: "old", mergeable: "UNKNOWN" }, clean("bbb"), clean("bbb", { body: "new" })], 5, [FULL_FIELDS, NARROW_FIELDS, FULL_FIELDS], clean("bbb", { body: "new" })],
     // The cap returns the still-UNKNOWN value (fail closed to a recheck).
     [[unknown, unknown, unknown, unknown, unknown], 2, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], unknown],
+    // A second UNKNOWN re-poll before the value settles.
+    [[unknown, unknown, clean("aaa")], 3, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], clean("aaa")],
+    // A narrow payload without mergeable keeps UNKNOWN.
+    [[unknown, { headRefOid: "aaa" }], 1, [FULL_FIELDS, NARROW_FIELDS], unknown],
     // A new head on the last re-poll is marked moved and stale.
     [[{ headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" }, unknown, unknown, clean("bbb")], 3,
       [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS], { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }],
@@ -221,28 +225,6 @@ test("fetchPrFactsWithSettledMergeable never exceeds 1 + maxPolls gh calls when 
     assert.ok(fieldLists.length <= 1 + maxPolls, `maxPolls ${maxPolls}: ${fieldLists.length} calls`);
     assert.equal(result.mergeable, "UNKNOWN");
   }
-});
-
-test("fetchPrFactsWithSettledMergeable keeps UNKNOWN when the narrow payload lacks mergeable", async () => {
-  const { fieldLists, runChild } = stubPrViewGh([
-    { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "aaa" },
-  ]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 1 });
-  assert.equal(fieldLists.length, 2);
-  assert.equal(result.mergeable, "UNKNOWN");
-  assert.equal(result.mergeStateStatus, "UNKNOWN");
-});
-
-test("fetchPrFactsWithSettledMergeable settles after UNKNOWN (full), UNKNOWN (narrow), MERGEABLE (narrow)", async () => {
-  const { fieldLists, runChild } = stubPrViewGh([
-    { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "aaa", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
-  ]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 3 });
-  assert.deepEqual(fieldLists, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS]);
-  assert.equal(result.mergeable, "MERGEABLE");
 });
 
 test("detect-pr-gate-coordination-state allows post-draft flow for non-draft PRs with clean draft_gate on a different head (one-time boundary)", async () => {
@@ -1644,22 +1626,15 @@ test("detect-pr-gate-coordination-state ALLOWS pre_approval for an at-cap curren
   assert.notEqual(parsed.copilotBodyJudgeFinding, null);
 });
 
-test("detect-pr-gate-coordination-state ALLOWS pre_approval for an at-cap earlier-head 🟡 when the judge file is written (#2937)", async () => {
-  const env = writeGhStub(null, pathAGhEntries({ reviewBody: "### 🟡 Changes recommended\n\nActionable feedback in the body.", bodyOnEarlierHead: true }));
-  const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-  assert.equal(result.code, 0);
-  const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.copilotBodyJudgeFileError, null);
-  assert.ok(parsed.allowedNextActions.includes("run_pre_approval_gate"));
-});
-
-test("detect-pr-gate-coordination-state ALLOWS pre_approval for a clean current-head review plus a later earlier-head 🟡 at the cap when the judge file is written (#2937)", async () => {
-  const env = writeGhStub(null, pathAGhEntries({ reviewBody: "### 🟡 Changes recommended\n\nActionable feedback in the body.", cleanCurrentThenEarlierBody: true }));
-  const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-  assert.equal(result.code, 0);
-  const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.copilotBodyJudgeFileError, null);
-  assert.ok(parsed.allowedNextActions.includes("run_pre_approval_gate"));
+test("detect-pr-gate-coordination-state ALLOWS pre_approval for an earlier-head 🟡 at the cap, alone or after a clean current-head review, when the judge file is written (#2937)", async () => {
+  for (const shape of [{ bodyOnEarlierHead: true }, { cleanCurrentThenEarlierBody: true }]) {
+    const env = writeGhStub(null, pathAGhEntries({ reviewBody: "### 🟡 Changes recommended\n\nActionable feedback in the body.", ...shape }));
+    const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
+    assert.equal(result.code, 0);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.copilotBodyJudgeFileError, null);
+    assert.ok(parsed.allowedNextActions.includes("run_pre_approval_gate"));
+  }
 });
 
 test("detect-pr-gate-coordination-state still BLOCKS pre_approval for a 🔵 with an unresolved thread (#2345 no regression)", async () => {
@@ -4830,26 +4805,17 @@ test("3749: one loadPrGateCoordinationContext run resolves the authenticated log
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
-test("3652: the detector with a real focus file that defers the only act item names the clean-verdict poster, not the fixer", async () => {
-  const fixture = await actListFixture({ "": { findings: [ACT] } });
-  try {
-    const focusFile = path.join(fixture.tempDir, "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "Defer" }] }), "utf8");
-    const result = await fixture.detect({ operatorFocusFile: focusFile });
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-    assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
-  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
-});
-
-test("3577: the detector with a focus file that rejects the only act item names the clean-verdict poster, not the fixer", async () => {
-  const fixture = await actListFixture({ "": { findings: [ACT] } });
-  try {
-    const focusFile = path.join(fixture.tempDir, "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "reject: keep Closes" }] }), "utf8");
-    const result = await fixture.detect({ operatorFocusFile: focusFile });
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-    assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
-  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+test("3652, 3577: a focus file that defers or rejects the only act item names the clean-verdict poster, not the fixer", async () => {
+  for (const decision of ["Defer", "reject: keep Closes"]) {
+    const fixture = await actListFixture({ "": { findings: [ACT] } });
+    try {
+      const focusFile = path.join(fixture.tempDir, "focus.json");
+      await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision }] }), "utf8");
+      const result = await fixture.detect({ operatorFocusFile: focusFile });
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+      assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
+    } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+  }
 });
 
 test("3652: a deferred locatable act item with its own open gate thread still names the clean-verdict poster", async () => {
@@ -5249,14 +5215,14 @@ test("3105 AC15: a security high act item past the cap round reports blocked on 
 });
 
 // Pins the round offset: the cap round is the one at which a high without judgeFix blocks.
-test("3105 AC15: a cap-round high act item with judgeFix goes to the fixer", async () => {
-  const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { severity: "high", summary: "fix the auth check", judgeFix: "add the check" } });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
-});
-
-test("3105 AC15: a high act item without judgeFix one round below the cap goes to the fixer", async () => {
-  const result = await detectCapFixture({ cap: 3, priorRounds: 1, finding: { severity: "high", summary: "decide the auth model" } });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
+test("3105 AC15: a high act item goes to the fixer at the cap round with judgeFix and one round below the cap without it", async () => {
+  for (const { cap, finding } of [
+    { cap: 2, finding: { severity: "high", summary: "fix the auth check", judgeFix: "add the check" } },
+    { cap: 3, finding: { severity: "high", summary: "decide the auth model" } },
+  ]) {
+    const result = await detectCapFixture({ cap, priorRounds: 1, finding });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
+  }
 });
 
 // The two scoped rounds route to the fixer; the emitter refuses every act list past the ceiling (round_cap_reached), so no fixer route follows it.
