@@ -26,9 +26,17 @@ test("readIssueList reads a second page, and listIssues drops an entry without a
 
 test("readIssueList searches when a label or a search term is given", async () => {
   let sent;
-  const graphql = (_url, { variables }) => { sent = variables; return { data: { search: page([node(1)]) } }; };
+  let text;
+  const graphql = (_url, { query, variables }) => { sent = variables; text = query; return { data: { search: page([node(1)]) } }; };
   await readIssueList({ repo: "o/r", state: "closed", search: "slug", labels: ['a "b"'], limit: 5 }, await runtime(graphql));
   assert.deepEqual(sent, { q: '( slug ) label:"a \\"b\\"" repo:o/r state:closed type:issue', first: 5, after: null });
+  assert.equal(text, "query($q:String!,$first:Int!,$after:String){search(type:ISSUE_ADVANCED,query:$q,first:$first,after:$after){pageInfo{hasNextPage endCursor} nodes{... on Issue{number title state labels(first:100){nodes{id name description color}}}}}}");
+});
+
+test("readIssueList lists the open issues of the repository, newest first", async () => {
+  let text;
+  await readIssueList({ repo: "o/r" }, await runtime((_url, { query }) => { text = query; return listed([]); }));
+  assert.equal(text, "query($owner:String!,$name:String!,$first:Int!,$after:String,$states:[IssueState!]){repository(owner:$owner,name:$name){issues(first:$first,after:$after,states:$states,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title state labels(first:100){nodes{id name description color}}}}}}");
 });
 
 test("viewIssue reads all comment pages in the shape of gh", async () => {

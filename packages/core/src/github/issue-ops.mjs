@@ -16,8 +16,8 @@ export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, up
  * `scripts/github/*.mjs` (view/create/edit/comment/list-issue,
  * detect-linked-issue-pr) so the CLI scripts and core callers share one
  * implementation of the reads and of gh-command construction. The CLI scripts keep their own
- * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list reads
- * and`./issue-writes.mjs` the create, edit and comment writes; this
+ * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list reads and
+ * `./issue-writes.mjs` the create, edit and comment writes; this
  * module re-exports the create, edit and comment-edit writes, wraps the comment
  * post in `commentIssue` with the reference guard, normalizes the list, and owns
  * the linked-PR and ownership reads. Mirrors the

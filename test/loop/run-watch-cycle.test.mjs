@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, test } from "bun:test";
-import { runIdFreeEnv, useGhBridge, withLaneRunContext,runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runIdFreeEnv, useGhBridge, withLaneRunContext, runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -373,6 +373,17 @@ test("runWatchCycle preserves unresolved_feedback loopDisposition for fix states
   assert.equal(result.cycleDisposition, "needs_followup");
   assert.equal(result.terminal, false);
   assert.equal(result.watchStatus, undefined);
+});
+
+test("execution-record telemetry: toolCalls counts the reads of the real CI watch", async () => {
+  makeWatchCycleGhRunner();
+  const result = await runWatchCycle(
+    { repo: "owner/repo", pr: 17 },
+    { env: SINGLE_RUNNER_ENV, runHandoffImpl: ciWaitHandoff({ currentHeadSha: "b".repeat(40) }) },
+  );
+  assert.equal(result.watchStatus, "success");
+  // The baseline head, the head of the one poll, its check runs and its statuses.
+  assert.equal(result.executionRecord.metrics.toolCalls, 4);
 });
 
 test("runWatchCycle routes a waiting_for_ci boundary to the provider-agnostic CI watcher", async () => {

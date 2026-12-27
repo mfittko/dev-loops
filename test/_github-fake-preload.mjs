@@ -15,6 +15,8 @@ const added = (options, flag) => `${(options ?? "").replace(` ${flag}`, "")} ${f
 // shortcut: Bun splits BUN_OPTIONS at spaces; quote the path when a checkout path has one.
 export const githubPreloadEnv = (ghPath, env = process.env) => ({
   ...env,
+  // The client uses a fake `fetch` only in test mode.
+  NODE_ENV: "test",
   [STUB_ENV]: ghPath,
   NODE_OPTIONS: added(env.NODE_OPTIONS, `--import=${import.meta.url}`),
   BUN_OPTIONS: added(env.BUN_OPTIONS, `--preload=${fileURLToPath(import.meta.url)}`),

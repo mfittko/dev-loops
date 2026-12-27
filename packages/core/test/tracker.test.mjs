@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { onTestFinished, test } from "bun:test";
+import { test } from "bun:test";
+import { createGitHubClient } from "@dev-loops/gh-wire";
 
-import { githubReadRoutes, installFakeGitHub } from "../../../test/_github-fake.mjs";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch } from "../../../test/_github-fake.mjs";
 import { createTrackerAdapter } from "../src/tracker/adapter.mjs";
 import { createGithubTrackerAdapter } from "../src/tracker/github-adapter.mjs";
 import { resolveTrackerAdapter } from "../src/tracker/index.mjs";
@@ -24,10 +25,10 @@ test("createTrackerAdapter freezes the result", () => {
 // ── GitHub adapter (fake GitHub) ────────────────────────────────────────
 
 test("github adapter getIssue maps the issue read", async () => {
-  const issues = [{ number: 42, title: "Fix the thing", body: "body text", url: "https://github.com/acme/widgets/issues/42", assignees: [{ login: "alice" }] }];
-  const github = installFakeGitHub(githubReadRoutes({ repo: "acme/widgets", issues }));
-  onTestFinished(github.restore);
-  const adapter = createGithubTrackerAdapter({ env: {} });
+  const found = { number: 42, title: "Fix the thing", body: "body text", url: "https://github.com/acme/widgets/issues/42", state: "OPEN", assignees: { nodes: [{ id: "U", login: "alice", name: "", databaseId: 1 }] } };
+  const github = fakeGitHubFetch({ "POST /graphql": { data: { repository: { issue: found } } } });
+  const client = await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch: github.fetch });
+  const adapter = createGithubTrackerAdapter({ env: FAKE_GITHUB_ENV, client });
   const issue = await adapter.getIssue({ repo: "acme/widgets", id: 42 });
   assert.deepEqual(issue, {
     id: 42,

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
 import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mjs";
 import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { fakeGitHubFetch } from "../_github-fake.mjs";
 
 function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
   const create = { code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr };
@@ -93,6 +94,17 @@ test("runCli: a failed list call still reports the created issue and skips the c
   const listOptions = parseListIssuesCliArgs(command.split(" "));
   assert.deepEqual([listOptions.repo, listOptions.state, listOptions.limit], ["o/n", "open", 500]);
   assert.match(stderr, /^\[create-issue\] Duplicate check skipped: rate limited/m);
+});
+
+test("runCli: finds a duplicate on the second page of the open issues", async () => {
+  const { run } = stubGh();
+  const page = (number, title, endCursor) => ({ data: { repository: { issues: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes: [{ number, title, state: "OPEN", labels: { nodes: [] } }] } } } });
+  const github = fakeGitHubFetch({ "POST /graphql": (_url, { variables }) => (variables.after === null ? page(3, "unrelated thing", "next") : page(4, "alpha bravo", null)) });
+  github.fetch[Symbol.for("dev-loops.fake-github")] = true;
+  globalThis.fetch = github.fetch;
+  const stdout = captureStream();
+  await runCli(["--repo", "o/n", "--title", "alpha bravo", "--body", "b"], { run, stdout, stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
+  assert.deepEqual(JSON.parse(stdout.get()).duplicateCheck.candidates.map((entry) => entry.number), [4]);
 });
 
 test("runCli: a list read past its 15 s deadline is reported as a timeout", async () => {

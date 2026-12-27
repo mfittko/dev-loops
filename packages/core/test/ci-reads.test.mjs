@@ -34,6 +34,15 @@ test("readHeadCi and readHeadCheckSuites return null for a refused read, a page 
   }
 });
 
+test("readHeadCi returns null for a list with fewer rows than its total_count", async () => {
+  assert.deepEqual(await head({ [`${COMMIT}/check-runs`]: { total_count: 2, check_runs: [{ id: 1 }] } }), { checkRuns: null, statuses: [] });
+  assert.deepEqual(await head({ [`${COMMIT}/status`]: { total_count: 1, statuses: [] } }), { checkRuns: [], statuses: null });
+});
+
+test("readPrHead refuses a rollup page without pageInfo", async () => {
+  await assert.rejects(prHead(pull({ nodes: [] })), /no pageInfo for checks/u);
+});
+
 test("readHeadCi throws a used-up rate limit", async () => {
   await assert.rejects(head({ [`${COMMIT}/check-runs`]: LIMITED }), { code: "RATE_LIMITED" });
 });
@@ -43,8 +52,10 @@ const pull = (rollup, extra = {}) => ({ data: { repository: { pullRequest: { hea
 const prHead = async (graphql, rest) => readPrHead({ repo: "o/r", pr: 1 }, await runtime({ "POST /graphql": graphql, ...(rest && { "GET /repos/o/r/pulls/1": rest }) }));
 
 test("readPrHead returns the rollup of all pages, and an empty list for a commit without checks", async () => {
-  const paged = (_url, { variables }) => pull(variables.after === null ? contexts([{ name: "a" }], "next") : contexts([{ context: "b" }]));
+  let sent;
+  const paged = (_url, { query, variables }) => { sent = query; return pull(variables.after === null ? contexts([{ name: "a" }], "next") : contexts([{ context: "b" }])); };
   assert.deepEqual(await prHead(paged), { headSha: "abc", statusCheckRollup: [{ name: "a" }, { context: "b" }] });
+  assert.equal(sent, "query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name} ... on StatusContext{context}}}}}}}}}}");
   assert.deepEqual(await prHead(pull(null)), { headSha: "abc", statusCheckRollup: [] });
 });
 

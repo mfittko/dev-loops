@@ -365,6 +365,18 @@ test("the signal of a client ends a request that does not answer and a rate-limi
   await assert.rejects(limited.request("GET /a"), { name: "AbortError" });
 });
 
+test("the signal of a client ends the wait for a pacing slot", async () => {
+  configureGhThrottle({ loadIntervalMs: () => 1000 });
+  const { requests, baseUrl } = await serve(() => ({ body: {} }));
+  const throttle = path.join(repo, "tmp", "gh-throttle");
+  mkdirSync(throttle, { recursive: true });
+  writeFileSync(path.join(throttle, "next-slot"), String(Date.now() + 20_000));
+  const octokit = await client({ baseUrl, signal: AbortSignal.timeout(100) });
+  await assert.rejects(octokit.request("GET /a"), { name: "AbortError" });
+  assert.equal(requests.length, 0);
+  rmSync(path.join(throttle, "next-slot"));
+});
+
 test("a gh call and an Octokit call of one checkout share the interval", async () => {
   configureGhThrottle({ loadIntervalMs: () => 1000 });
   const bin = path.join(tmp, "mixed");

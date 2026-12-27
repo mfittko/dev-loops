@@ -132,8 +132,9 @@ function parseHeadCommitStatuses(allStatuses) {
 // A workflow run has a `github-actions` check suite before its first job creates a check run.
 // Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
 // A failed or unparseable read counts as unfinished: it must never settle a head green.
-export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
-  const suites = await readHeadCheckSuites({ repo, headSha }, { env, ghCommand, runChild });
+export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, runChild = defaultRunChild }) {
+  runChild?.countCalls?.(1);
+  const suites = await readHeadCheckSuites({ repo, headSha }, { env });
   return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
 }
 
@@ -161,9 +162,11 @@ export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghComm
  */
 export async function observeHeadCiSignals(
   { repo, headSha, prVisibleCheckNames },
-  { env, ghCommand, runChild = defaultRunChild },
+  { env, runChild = defaultRunChild },
 ) {
-  const { checkRuns, statuses } = await readHeadCi({ repo, headSha }, { env, ghCommand, runChild });
+  // The reads start no child. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`.
+  runChild?.countCalls?.(2);
+  const { checkRuns, statuses } = await readHeadCi({ repo, headSha }, { env });
   return {
     checkRuns: parseHeadCheckRuns(checkRuns, prVisibleCheckNames),
     statuses: parseHeadCommitStatuses(statuses),

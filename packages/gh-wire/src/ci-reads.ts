@@ -7,9 +7,9 @@ import { allNodes, allRows, type RepoTarget } from "./rest-reads.ts";
 export type CommitTarget = RepoTarget & { ref: string };
 
 const commitRows = (client: GitHubClient, { owner, repo, ref }: CommitTarget, path: string, key: string) =>
-  allRows(client, `GET /repos/{owner}/{repo}/commits/{ref}/${path}`, { owner, repo, ref }, key);
+  allRows(client, `GET /repos/{owner}/{repo}/commits/{ref}/${path}`, { owner, repo, ref }, key, Infinity, true);
 
-/** Every check run of one commit. A page without the list is an error. */
+/** Every check run of one commit. A page without the list is an error, and so are fewer rows than `total_count`. */
 export const listCommitCheckRuns = (client: GitHubClient, target: CommitTarget) => commitRows(client, target, "check-runs", "check_runs");
 /** Every commit status of one commit. */
 export const listCommitStatuses = (client: GitHubClient, target: CommitTarget) => commitRows(client, target, "status", "statuses");
@@ -34,7 +34,7 @@ export async function getPullRequestCheckRollup(client: GitHubClient, { owner, r
     const commit = needList(need(pull, "commits"), "nodes")[0];
     // A commit without any check or status has no rollup.
     const rollup = commit ? need(need(commit, "commit"), "statusCheckRollup") : null;
-    return rollup ? need(rollup, "contexts") : { nodes: [] };
+    return rollup ? need(rollup, "contexts") : { nodes: [], pageInfo: { hasNextPage: false } };
   }, "checks");
   return { headRefOid, statusCheckRollup };
 }

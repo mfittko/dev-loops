@@ -110,7 +110,9 @@ export async function allNodes(read: (after: string | null, remaining: number) =
   for (let after: string | null = null; ;) {
     const connection: any = await read(after, limit - nodes.length);
     nodes.push(...needList(connection, "nodes"));
-    if (nodes.length >= limit || !connection.pageInfo?.hasNextPage) break;
+    // Without this, a cut list reads as the whole list.
+    if (typeof connection.pageInfo?.hasNextPage !== "boolean") throw new Error(`The answer of GitHub has no pageInfo for ${noun}.`);
+    if (nodes.length >= limit || !connection.pageInfo.hasNextPage) break;
     const next: unknown = connection.pageInfo.endCursor;
     if (typeof next !== "string" || !next || next === after) throw new Error(`GitHub announced another page of ${noun} without a new cursor. Run the command again.`);
     after = next;
@@ -118,17 +120,23 @@ export async function allNodes(read: (after: string | null, remaining: number) =
   return nodes.slice(0, limit);
 }
 
-/** The rows under `key` of all pages of a REST list, until a short page or `limit` rows. */
-export async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity): Promise<any[]> {
+/**
+ * The rows under `key` of all pages of a REST list, until a short page or `limit` rows. With `whole`,
+ * fewer rows than the `total_count` of the answer is an error.
+ */
+export async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity, whole = false): Promise<any[]> {
   const rows: any[] = [];
+  let total: number | undefined;
   for (let page = 1; rows.length < limit; page += 1) {
     const answer = await get(client, route, { ...params, per_page: 100, page });
     // Only the search answers this: GitHub stopped early, so the list is not the whole result.
     if (answer?.incomplete_results === true) throw new Error("GitHub returned an incomplete search result. Run the command again, or narrow the search.");
     const batch = needList(answer, key);
     rows.push(...batch);
+    total = answer.total_count;
     if (batch.length < 100) break;
   }
+  if (whole && total !== undefined && rows.length < total) throw new Error(`GitHub returned ${rows.length} of ${total} ${key}. Run the command again.`);
   return rows.slice(0, limit);
 }
 

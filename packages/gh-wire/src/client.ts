@@ -30,13 +30,13 @@ export interface GitHubClientOptions {
   fetch?: (url: string, options?: any) => Promise<Response>;
   sleep?: (ms: number) => Promise<unknown>;
   retryBaseMs?: number;
-  /** A deadline for all requests and rate-limit waits of this client. */
+  /** A deadline for all requests, pacing waits and rate-limit waits of this client. */
   signal?: AbortSignal;
 }
 
 /**
  * A test that replaces `globalThis.fetch` marks its function with this symbol. The client then sends
- * every request there, reads no login and takes no pacing slot.
+ * every request there, reads no login and takes no pacing slot. The mark counts only under `NODE_ENV=test`.
  */
 export const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
 
@@ -50,7 +50,7 @@ const DO_NOT_RETRY = [400, 401, 403, 404, 410, 422, 429, 451];
 export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetch, sleep, retryBaseMs, signal: deadline }: GitHubClientOptions = {}): Promise<GitHubClient> {
   const host = githubHost(env);
   const root = baseUrl ?? apiRoot(host);
-  const fake = !fetch && FAKE_FETCH in globalThis.fetch;
+  const fake = !fetch && process.env.NODE_ENV === "test" && FAKE_FETCH in globalThis.fetch;
   if (!fetch && !fake) assertProxyUsable(new URL(root));
   const GitHubOctokit = await loadOctokit();
   const { origin, host: rootHost } = new URL(root);
@@ -83,6 +83,6 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
     baseUrl: root,
     request: { fetch: send },
     retry: { doNotRetry: DO_NOT_RETRY, ...(retryBaseMs !== undefined && { retryAfterBaseValue: retryBaseMs }) },
-    pacing: { env, cwd, sleep: sleep ?? (deadline && ((ms: number) => delay(ms, undefined, { signal: deadline }))), stubbed: Boolean(fetch), fake },
+    pacing: { env, cwd, sleep: sleep ?? (deadline && ((ms: number) => delay(ms, undefined, { signal: deadline }))), stubbed: Boolean(fetch), fake, signal: deadline },
   });
 }

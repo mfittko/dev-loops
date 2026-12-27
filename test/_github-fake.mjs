@@ -153,11 +153,13 @@ export function removeGhBridge() {
 export function installGhBridge(runChild) {
   const fetch = async (address, { method, body, signal } = {}) => {
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    // An abort after the race, or on a route without one, is not an unhandled rejection.
+    aborted.catch(() => {});
     const url = new URL(address);
     const command = ghCommandOf(url, body ? JSON.parse(body) : {});
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (!answer) {
-      const result = command ? await Promise.race([runChild("gh", command.args, {}), aborted]) :{ code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
+      const result = command ? await Promise.race([runChild("gh", command.args, {}), aborted]) : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
       // 422 is a status the client neither repeats nor waits for.
       answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message: result.stderr?.trim() || `exit code ${result.code}` }, 422);
     }

@@ -76,9 +76,11 @@ No-checks rule (grace, race-safe):
   before settling success (ciStatus "none"): a genuinely check-less repo still
   settles instead of hanging, while a late first check is awaited. If the PR's
   statusCheckRollup lists EXPECTED checks while the APIs still report zero, that
-  is pending (checks expected, not yet reported), never none. A failed or unusable read
-  failure is never treated as empty — it forces pending so the watch keeps
+  is pending (checks expected, not yet reported), never none. A failed or
+  unusable read is never treated as empty — it forces pending so the watch keeps
   polling, and a persistent error settles as "timeout", never fabricated green.
+  A rate limit on a check, status or check-suite read is no such failure: the
+  command ends with the RATE_LIMITED error (a secondary limit after one wait).
   Exception: when the GraphQL head read is rate limited, the head is read over
   REST, expected checks are unknown, and a check-less head stays pending (no
   grace settle and no --timeout 0 settle).
@@ -211,8 +213,9 @@ function extractPrVisibleCheckNames(statusCheckRollup) {
 
 // A null rollup (REST fallback) keeps prVisibleCheckNames null (expected checks unknown), so
 // every non-loop check-run counts and a check-less head stays pending.
-async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
-  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env, ghCommand, runChild });
+async function fetchPrHeadSha({ repo, pr }, { env, runChild }) {
+  runChild?.countCalls?.(1);
+  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env });
   return { headSha, prVisibleCheckNames: statusCheckRollup === null ? null : extractPrVisibleCheckNames(statusCheckRollup) };
 }
 
