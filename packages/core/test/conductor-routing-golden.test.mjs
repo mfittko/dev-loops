@@ -111,13 +111,14 @@ test("golden: exported constants, reason text per rule, malformed target identit
 
   const target = { repo: "Acme/Widgets", pr: 42 };
   const route = (copilotState, reviewerState, ownershipState) =>
-    evaluateConductorRouting({ target, copilotState, reviewerState, ownershipState }).handoffEnvelope;
+    evaluateConductorRouting({ target, copilotState, reviewerState, ownershipState, unknownField: "noise" }).handoffEnvelope;
   const idle = "waiting_for_review_request";
   const live = (c, r) => `A live owner is already active for this scope; no new handoff issued: copilot_state=${c}, reviewer_state=${r}`;
   const wait = (c, r) => `Outer-loop wait state: copilot_state=${c}, reviewer_state=${r}`;
-  // one row per statechart rule, in rule order after the target pre-check
+  // one row per statechart rule, in rule order after the target pre-check; the first has an empty and a missing state
   const reasons = [
     ["", idle, null, "Copilot state is missing or empty; cannot route without family-local state"],
+    [undefined, idle, null, "Copilot state is missing or empty; cannot route without family-local state"],
     ["pr_draft", "", null, "Reviewer state is missing or empty; cannot route without family-local state"],
     ["pr_draft", idle, "duplicate_local_owners", "Ownership state indicates duplicate local owners; reconcile ownership before routing"],
     ["done", idle, null, "PR is merged or closed; conductor loop is complete"],
