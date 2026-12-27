@@ -1698,7 +1698,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
+      "description": "Queue mode: status columns and Projects board opt-in."
     },
     "priorities": {
       "type": "object",
