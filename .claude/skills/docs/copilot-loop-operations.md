@@ -11,9 +11,7 @@ At each PR-follow-up/watch decision, use `detect-copilot-loop-state.mjs` or revi
 and stop condition. Their mappings are owned by [Copilot Loop State Graph](./copilot-loop-state-graph.md)
 and [Reviewer Loop State Graph](./reviewer-loop-state-graph.md).
 
-Resolve helpers using the main skill's asset layout: `../../scripts/` relative to
-`skills/copilot-pr-followup/SKILL.md` in this source tree, or bundled `scripts/` inside
-normalized installed skills. For MVP `story -> PR -> tracker sync`, follow
+For MVP `story -> PR -> tracker sync`, follow
 [Tracker-First Story-to-PR Contract](./tracker-first-loop-state.md), including its
 inherited `#21` authority/link/reverse-sync rules and post-merge sync verification.
 

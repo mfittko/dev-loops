@@ -517,7 +517,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
       assert.match(delivery, /ordinary command-input error or executed failing test is not automatically a permission\/classifier denial/);
       assert.match(delivery, /supported recovery only if there was no real denial/);
     }
-    assert.match(canonical, /stage the authorized diff, run `node <emitting-root>\/scripts\/security\/scan-staged-diff\.mjs` with the worktree as cwd, then commit\. Run each as a separate call after the previous step succeeds/);
+    assert.match(canonical, /stage the authorized diff, run `node <dev-loops-package-root>\/scripts\/security\/scan-staged-diff\.mjs` with the worktree as cwd, then commit\. Run each as a separate call after the previous step succeeds/);
     assert.doesNotMatch(canonical, /Before staging or committing, run/);
     assert.match(setup(canonical), /stops this actor immediately/);
     assert.match(setup(canonical), /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
@@ -730,7 +730,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
       assert.match(template, /In a dev-loops checkout, test files run only through `node <dev-loops-package-root>\/scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
-      assert.match(template, /In the `<dev-loops-package-root>` forms of this template, the root is the mutation worktree; run each such form from that root\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
+      assert.match(template, /In a `<dev-loops-package-root>` form of this template, the root is the emitting toolchain root \(`<emitting-root>`\), except for `scripts\/run-bun-test\.mjs` and `scripts\/claude\/generate-claude-assets\.mjs`, where it is the mutation worktree\. Run each such form with the mutation worktree as cwd\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with an emitting-root `<path>` kept absolute\./);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }
   });
@@ -2395,7 +2395,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back so the coordinator can join on the completion notification\. `ci_failed` and `ci_unknown` write no success artifact\./);
     assert.match(template, /Omit coauthor trailers/);
     assert.match(template, /check-refusal-recovery\.test\.mjs/);
-    assert.match(template, /`node <emitting-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the emitting-root prefix");
+    assert.match(template, /`node <dev-loops-package-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the package-root prefix");
     assert.doesNotMatch(template, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
     assert.equal((await pullLocal(unit, fx.root)).status, 0);

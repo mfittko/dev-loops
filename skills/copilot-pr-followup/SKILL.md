@@ -120,7 +120,7 @@ node <dev-loops-package-root>/scripts/loop/resolve-verdict-ledger-source.mjs --j
 ```
 
 - When `preferredSource` is `worktree`, run the verdict/ledger tooling (`upsert-checkpoint-verdict.mjs`, `write-gate-findings-log.mjs`, `detect-checkpoint-evidence.mjs`, and their gate helpers) from the worktree/source `scripts/` layout instead of the installed layout.
-- When `preferredSource` is `installed`, run them from the resolved skill-scripts layout (installed) as usual.
+- When `preferredSource` is `installed`, run them from the `scripts/` folder of the installed dev-loops package, as usual.
 - The helper fails soft to the installed layout when a version cannot be read. The selection changes the tooling source, not gate behavior.
 
 `GATE-EXEC-SOURCE-READ-WORKTREE` and its briefing-prefix wiring are owned by [Gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md).
