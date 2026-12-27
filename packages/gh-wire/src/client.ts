@@ -3,6 +3,8 @@
  * made, so the rest of the package runs without it (a hook, a checkout without an install).
  */
 
+import { setTimeout as delay } from "node:timers/promises";
+
 import { apiRoot, assertProxyUsable, githubHost, resolveToken } from "./login.ts";
 import { pacing, rateLimitWait } from "./pacing-plugin.ts";
 
@@ -28,7 +30,15 @@ export interface GitHubClientOptions {
   fetch?: (url: string, options?: any) => Promise<Response>;
   sleep?: (ms: number) => Promise<unknown>;
   retryBaseMs?: number;
+  /** A deadline for all requests, pacing waits and rate-limit waits of this client. */
+  signal?: AbortSignal;
 }
+
+/**
+ * A test that replaces `globalThis.fetch` marks its function with this symbol. The client then sends
+ * every request there, reads no login and takes no pacing slot. The mark counts only under `NODE_ENV=test`.
+ */
+export const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -37,10 +47,11 @@ const MAX_REDIRECTS = 5;
 // The retry plugin's default list and 429, which would repeat the call after the refusal.
 const DO_NOT_RETRY = [400, 401, 403, 404, 410, 422, 429, 451];
 
-export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetch, sleep, retryBaseMs }: GitHubClientOptions = {}): Promise<GitHubClient> {
+export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetch, sleep, retryBaseMs, signal: deadline }: GitHubClientOptions = {}): Promise<GitHubClient> {
   const host = githubHost(env);
   const root = baseUrl ?? apiRoot(host);
-  if (!fetch) assertProxyUsable(new URL(root));
+  const fake = !fetch && process.env.NODE_ENV === "test" && FAKE_FETCH in globalThis.fetch;
+  if (!fetch && !fake) assertProxyUsable(new URL(root));
   const GitHubOctokit = await loadOctokit();
   const { origin, host: rootHost } = new URL(root);
   const refusal = (message: string, recovery: string) => Object.assign(new Error(`${message} ${recovery}`), { code: "GH_API_ERROR", recovery });
@@ -48,7 +59,8 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
   // API root. Octokit returns a text or binary body that was cut off as empty. Reading it here makes the loss
   // a failed fetch: status 500, so the retry plugin repeats a read.
   const send = async (url: string, options?: any) => {
-    const signal = options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const own = options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const signal = deadline ? AbortSignal.any([own, deadline]) : own;
     let target = new URL(url);
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       if (target.origin !== origin) {
@@ -67,10 +79,10 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
     throw refusal("GitHub answered with a redirect that is not followed.", "Run the command with the current name of the repository.");
   };
   return new GitHubOctokit({
-    auth: await resolveToken(host, env),
+    auth: fake ? "fake-token" : await resolveToken(host, env),
     baseUrl: root,
     request: { fetch: send },
     retry: { doNotRetry: DO_NOT_RETRY, ...(retryBaseMs !== undefined && { retryAfterBaseValue: retryBaseMs }) },
-    pacing: { env, cwd, sleep, stubbed: Boolean(fetch) },
+    pacing: { env, cwd, sleep: sleep ?? (deadline && ((ms: number) => delay(ms, undefined, { signal: deadline }))), stubbed: Boolean(fetch), fake, signal: deadline },
   });
 }

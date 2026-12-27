@@ -354,6 +354,38 @@ test("a write that was never sent throws",async () => {
   await assert.rejects(sendWrite((request) => octokit.request("POST /x", { request })), { code: "GH_REQUEST_UNSTUBBED_IN_TEST" });
 });
 
+test("the signal of a client ends a request that does not answer and a rate-limit wait", async () => {
+  let sent = 0;
+  const hang = (_url, { signal }) => new Promise((_, reject) => {
+    sent += 1;
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason));
+  });
+  const stuck = await client({ fetch: hang, signal: AbortSignal.timeout(100) });
+  await assert.rejects(stuck.request("GET /a"), /timed out|aborted/u);
+  assert.equal(sent, 1);
+  // The stub ignores the signal and the abort follows the answer, so the speed of the machine does not matter.
+  const abort = new AbortController();
+  const answer = async () => {
+    setTimeout(() => abort.abort(), 20);
+    return new Response(JSON.stringify(SECONDARY.body), { status: 403, headers: { "content-type": "application/json" } });
+  };
+  const limited = await client({ fetch: answer, signal: abort.signal });
+  await assert.rejects(limited.request("GET /a"), { name: "AbortError" });
+});
+
+test("the signal of a client ends the wait for a pacing slot", async () => {
+  configureGhThrottle({ loadIntervalMs: () => 1000 });
+  const { requests, baseUrl } = await serve(() => ({ body: {} }));
+  const throttle = path.join(repo, "tmp", "gh-throttle");
+  mkdirSync(throttle, { recursive: true });
+  writeFileSync(path.join(throttle, "next-slot"), String(Date.now() + 20_000));
+  const octokit = await client({ baseUrl, signal: AbortSignal.timeout(100) });
+  await assert.rejects(octokit.request("GET /a"), { name: "AbortError" });
+  assert.equal(requests.length, 0);
+  rmSync(path.join(throttle, "next-slot"));
+});
+
 test("a gh call and an Octokit call of one checkout share the interval", async () => {
   configureGhThrottle({ loadIntervalMs: () => 1000 });
   const bin = path.join(tmp, "mixed");

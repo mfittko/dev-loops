@@ -227,7 +227,7 @@ export async function runCli(
     ghCommand = "gh",
     delayImpl = delay,
     now = Date.now,
-    runChild: runChildImpl = defaultRunChild,
+    runChild = defaultRunChild,
     random = Math.random,
     ensureOwnershipImpl: ensureOwnershipBase = ensureAsyncRunnerOwnership,
     headsNeverCheckless = undefined,
@@ -245,13 +245,8 @@ export async function runCli(
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
   const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
   const options = { ...requested, timeoutMs: cappedMs };
-  // Remember the last rate-limit text gh printed: the shared wait helper rethrows its own message, which drops retry-after.
+  // Remember the last rate-limit text of the watch: the shared wait helper rethrows its own message, which drops retry-after.
   let lastLimitText = "";
-  const runChild = async (...args) => {
-    const out = await runChildImpl(...args);
-    if (out?.code !== 0 && isRateLimitError(out?.stderr ?? "")) lastLimitText = String(out.stderr);
-    return out;
-  };
   const startedAt = now();
   const remainingMs = () => options.timeoutMs - (now() - startedAt);
   let result;
@@ -285,7 +280,10 @@ export async function runCli(
             onBaseline: (sha) => { baselineSha = sha; },
             onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; },
           },
-        );
+        ).catch((error) => {
+          if (isRateLimitError(error)) lastLimitText = error.message;
+          throw error;
+        });
       },
       {
         maxWaitMs: remainingMs,
@@ -318,7 +316,7 @@ export async function runCli(
     let resetAt = error.resetAt;
     let resetInMs = Date.parse(resetAt ?? "") - now();
     if (budget === "secondary") {
-      // gh does not print retry-after today, so the plain exponential step applies unless the error text carries one.
+      // The client keeps no retry-after header, so the plain exponential step applies unless the error text carries one.
       const retryAfter = /retry-after:?\s*(\d+)/i.exec(lastLimitText);
       const stepMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** backoffStep);
       resetInMs = Math.max(retryAfter ? Number(retryAfter[1]) * 1000 : 0, stepMs * (0.5 + random() * 0.5));

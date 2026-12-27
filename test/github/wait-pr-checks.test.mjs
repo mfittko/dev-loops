@@ -3,7 +3,8 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mjs";
 import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -42,7 +43,7 @@ async function withGhStub(routes, fn) {
     ].join("\n");
     await writeFile(ghPath, script, "utf8");
     await chmod(ghPath, 0o755);
-    const env = { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
+    const env = githubPreloadEnv(ghPath, { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) });
     return await fn(env);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -63,12 +64,12 @@ async function withPollingGh(routes, fn) {
     ["api", "--paginate", "--slurp", `repos/owner/repo/commits/${sha}/check-suites?per_page=100`],
   ];
   const responses = new Map(args.map((argv, i) => [JSON.stringify(argv), routes[i]]));
-  return fn(async (command, argv) => {
+  return fn(useGhBridge(async (command, argv) => {
     assert.equal(command, "gh", "unexpected executable");
     const route = responses.get(JSON.stringify(argv));
     assert.ok(route, `unexpected gh args: ${JSON.stringify(argv)}`);
     return { code: route.exitCode ?? 0, stdout: route.stdout, stderr: "" };
-  });
+  }));
 }
 
 // headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
@@ -155,6 +156,7 @@ test("wait-pr-checks carries no recovery on a changed result", async () => {
     if (argv.startsWith("pr view")) { views += 1; return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["image"]), stderr: "" }; }
     return { code: 0, stderr: "", stdout: argv.includes("check-runs") ? checkRuns([owned]) : statuses([]) };
   };
+  useGhBridge(runChild);
   await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
   assert.equal(JSON.parse(stdout.text()).status, "changed");
   assert.ok(!Object.hasOwn(JSON.parse(stdout.text()), "recovery"));
@@ -224,6 +226,7 @@ test("wait-pr-checks scopes mixed-state diagnostics to the refreshed head after 
       ? checkRuns([{ name: "new-build", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" }])
       : statuses([]) };
   };
+  useGhBridge(runChild);
   const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
   const result = JSON.parse(stdout.text());
   assert.equal(code, 2);
@@ -588,7 +591,7 @@ function rateLimitedRunChild(resetEpochSeconds, { noChecks = false } = {}) {
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
-  return { runChild, calls };
+  return { runChild: useGhBridge(runChild), calls };
 }
 
 test("wait-pr-checks waits for the GraphQL reset inside its --timeout budget, heartbeating, then settles success", async () => {
@@ -773,6 +776,7 @@ test("wait-pr-checks returns changed (exit 2) when the head advances during the 
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
+  useGhBridge(runChild);
   const originalWrite = process.stderr.write;
   process.stderr.write = () => true;
   const stdout = makeStream();
@@ -850,7 +854,7 @@ function secondaryLimitedRunChild({ failures = 1, message = "GraphQL: You have e
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
-  return runChild;
+  return useGhBridge(runChild);
 }
 
 async function runSecondary(runChild, { timeout = "300", random = () => 0 } = {}) {

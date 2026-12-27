@@ -35,6 +35,146 @@ export function fakeGitHubFetch(routes) {
 export const githubAnswer = (body, status = 200, type = "application/json") =>
   new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": type } });
 
+// --- CI and issue reads ------------------------------------------------------
+
+// The gh-wire client sends every request to a marked `globalThis.fetch`: no login and no pacing.
+const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
+const REAL_FETCH = globalThis.fetch;
+
+// An issue in the shape of `gh issue view --json`, with a value for every field.
+const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => ({
+  author: { login: "viewer" }, body: "", closed: false, closedAt: null, createdAt: "2026-01-01T00:00:00Z", id: `I_${issue.number}`,
+  milestone: null, state: "OPEN", title: "", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/o/r/issues/${issue.number}`,
+  ...issue,
+  labels: { nodes: labels.map((label) => ({ id: `L_${label.name}`, description: "", color: "000000", ...label })) },
+  assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
+  comments: {
+    pageInfo: { hasNextPage: false, endCursor: null },
+    // A comment keeps the fields of the stub, so a case can leave an author or an association out.
+    nodes: comments.map((comment) => ({ reactionGroups: [], ...comment })),
+  },
+});
+
+const pageOf = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+// The names of the top-level fields of the `... on Issue{}` selection.
+function selectedFields(query) {
+  let flat = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{")).replace(/\([^)]*\)/gu, "");
+  while (/\{[^{}]*\}/u.test(flat)) flat = flat.replace(/\{[^{}]*\}/gu, "");
+  return flat.match(/\w+/gu).join(",");
+}
+
+// The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
+function ghCommandOf(url, { query = "", variables = {} }) {
+  const path = url.pathname.slice(1);
+  const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
+  if (commit) {
+    const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
+    // `gh` returns all pages in one output, so a second page is empty.
+    if (url.searchParams.get("page") !== "1") return { body: { [key]: [] } };
+    return {
+      args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
+      answer: (stdout) => {
+        const payload = parsed(stdout);
+        const pages = Array.isArray(payload) ? payload : [payload];
+        return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
+  if (runs) {
+    return {
+      args: ["run", "list", "--repo", runs[1], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "name,status,conclusion"],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return Array.isArray(rows) ? { workflow_runs: rows } : {};
+      },
+    };
+  }
+  if (path !== "graphql") return undefined;
+  const repo = `${variables.owner}/${variables.name}`;
+  if (query.includes("statusCheckRollup")) {
+    return {
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        const contexts = Array.isArray(view?.statusCheckRollup) ? pageOf(view.statusCheckRollup) : null;
+        return { data: { repository: { pullRequest: { headRefOid: view?.headRefOid ?? "", commits: { nodes: [{ commit: { statusCheckRollup: contexts && { contexts } } }] } } } } };
+      },
+    };
+  }
+  if (query.includes("issueOrPullRequest(")) {
+    return {
+      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(query)],
+      answer: (stdout) => {
+        const issue = parsed(stdout);
+        const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);
+        return { data: { repository: { issue: found ? issueNode(issue) : null } } };
+      },
+    };
+  }
+  if (query.includes("search(type:ISSUE_ADVANCED") || query.includes("issues(first:")) {
+    const q = variables.q ?? "";
+    const state = variables.q === undefined ? (variables.states.length > 1 ? "all" : variables.states[0].toLowerCase()) : q.match(/state:(\w+)/u)?.[1] ?? "all";
+    const labels = [...q.matchAll(/label:"([^"]*)"/gu)].flatMap((match) => ["--label", match[1]]);
+    const slug = variables.q === undefined ? repo : q.match(/repo:(\S+)/u)[1];
+    return {
+      // The limit of the caller is not sent above 100.
+      args: ["issue", "list", "--repo", slug, "--state", state, "--limit", String(variables.first), "--json", "number,title,state,labels", ...labels],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        // A missing field stays missing, so the client refuses the entry.
+        const nodes = Array.isArray(rows) ? pageOf(rows.map((row) => ({ ...row, labels: issueNode(row).labels }))) : {};
+        return { data: variables.q === undefined ? { repository: { issues: nodes } } : { search: nodes } };
+      },
+    };
+  }
+  return undefined;
+}
+
+// Restores the real `fetch`, not the one before a bridge: hooks of a test can run in any order.
+export function removeGhBridge() {
+  if (FAKE_FETCH in globalThis.fetch) globalThis.fetch = REAL_FETCH;
+}
+
+/**
+ * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`: `runChild(command, args)`
+ * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
+ */
+export function installGhBridge(runChild) {
+  const fetch = async (address, { method, body, signal } = {}) => {
+    signal?.throwIfAborted();
+    const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    // An abort after the race, or on a route without one, is not an unhandled rejection.
+    aborted.catch(() => {});
+    const url = new URL(address);
+    const command = ghCommandOf(url, body ? JSON.parse(body) : {});
+    let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
+    if (!answer) {
+      // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
+      const run = async () => runChild("gh", command.args, {});
+      const result = command
+        ? await Promise.race([run().catch((error) => { throw Object.assign(error, { code: "GH_API_ERROR" }); }), aborted])
+        : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
+      const message = result.stderr?.trim() || `exit code ${result.code}`;
+      // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
+      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : 422;
+      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message }, status);
+    }
+    return Object.defineProperty(answer, "url", { value: url.href });
+  };
+  fetch[FAKE_FETCH] = true;
+  globalThis.fetch = fetch;
+}
+
 // --- state -----------------------------------------------------------------
 
 export function createGitHubState({ repo, pr, checks }) {
@@ -239,7 +379,8 @@ export function installFakeGh(dir, state) {
   chmodSync(gh, 0o755);
   return {
     binDir,
-    read: () => ({
+    ghPath: gh,
+    read:() => ({
       ...JSON.parse(readFileSync(statePath, "utf8")),
       unknown: readFileSync(unknownPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
     }),

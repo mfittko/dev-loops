@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import * as unobservableRecord from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import {
@@ -328,6 +329,7 @@ test("detect-copilot-loop-state refreshes head-scoped CI probes in parallel for 
     }
     return inner(command, args, ...rest);
   };
+  useGhBridge(env[GH_RUNNER]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 

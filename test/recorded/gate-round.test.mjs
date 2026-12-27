@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
 const TOOL_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -75,7 +76,7 @@ function createWorld(name) {
   github.update((state) => {
     state.originGitDir = originGitDir;
   });
-  const env = { ...CLEAN_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+  const env = githubPreloadEnv(github.ghPath, { ...CLEAN_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
   const run = (script, args, exit = 0) => {
     const result = spawnSync("node", [path.join(TOOL_ROOT, script), ...args], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
     // A command may swallow a failed gh call, so the fake's own list is checked too.

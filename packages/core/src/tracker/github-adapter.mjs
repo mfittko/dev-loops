@@ -3,11 +3,11 @@ import { viewIssue } from "../github/issue-ops.mjs";
 
 /**
  * The v1 built-in GitHub tracker provider: a facade over the
- * `gh issue view` read in `../github/issue-reads.mjs`. Registered as the default
+ * issue view read in `../github/issue-reads.mjs`. Registered as the default
  * provider by `./index.mjs`.
  */
-export function createGithubTrackerAdapter({ env = process.env, ghCommand = "gh", run } = {}) {
-  const deps = { env, ghCommand, ...(run ? { run } : {}) };
+export function createGithubTrackerAdapter(/** @type {{ env?: Record<string, string | undefined>, client?: any }} */ { env = process.env, client } = {}) {
+  const deps = { env, client };
 
   async function getIssue({ repo, id }) {
     const { issue } = await viewIssue({ repo, issue: id, fields: "number,title,body,url,state,assignees" }, deps);

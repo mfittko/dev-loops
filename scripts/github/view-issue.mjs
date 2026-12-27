@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue as coreViewIssue, VIEW_ISSUE_DEFAULT_FIELDS } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
@@ -8,13 +8,13 @@ import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, mat
 
 // Default issue facts a follow-up run reads: body + identity/state for AC
 // checkbox sync and gate angles that need the linked issue. Callers needing a
-// different set pass --json <fields> (a comma list, same vocabulary as
+// different set pass --json <fields> (a comma list with the field names of
 // `gh issue view --json`).
 const DEFAULT_FIELDS = VIEW_ISSUE_DEFAULT_FIELDS;
 
 const USAGE = `Usage: view-issue.mjs --repo <owner/name> --issue <number> [--json <fields>]
-Read issue facts (body/state/author/labels/etc.). Thin wrapper over
-\`gh issue view --json …\` — use this instead of an agent-level raw \`gh issue view\`
+Read issue facts (body/state/author/labels/etc.) under the field names of
+\`gh issue view --json\` — use this instead of an agent-level raw \`gh issue view\`
 so the loop's internal-tooling record stays clean (siblings: list-issues.mjs,
 edit-issue.mjs, comment-issue.mjs, view-pr.mjs). This is the thin field-read
 counterpart for issue bodies that list-issues.mjs does not return.
@@ -22,8 +22,9 @@ Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
   --issue <number>              Issue number
 Optional:
-  --json <fields>               Comma-separated gh issue view field list
+  --json <fields>               Comma-separated field list
                                 (default: ${DEFAULT_FIELDS})
+                                Also: assignees, closed, closedAt, comments, id, milestone
 Output (stdout, JSON):
   { "ok": true, "issue": { <requested fields> } }
 Error output (stderr, JSON):
@@ -32,7 +33,7 @@ ${JQ_OUTPUT_USAGE}
 --jq resolves against the requested fields (.body and .issue.body both work; the requested fields are also addressable at the top level); a path matching no field exits 2 listing the real paths.
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error, unknown field or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -117,8 +118,8 @@ export function parseViewIssueCliArgs(argv) {
   return parseViewCliArgs(argv, "issue", DEFAULT_FIELDS, parseError);
 }
 
-export async function viewIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
-  return coreViewIssue({ ...options, fields: options.ghFields ?? options.fields }, { env, ghCommand, run });
+export async function viewIssue(options, runtime = {}) {
+  return coreViewIssue({ ...options, fields: options.ghFields ?? options.fields }, runtime);
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {

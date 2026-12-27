@@ -76,9 +76,12 @@ No-checks rule (grace, race-safe):
   before settling success (ciStatus "none"): a genuinely check-less repo still
   settles instead of hanging, while a late first check is awaited. If the PR's
   statusCheckRollup lists EXPECTED checks while the APIs still report zero, that
-  is pending (checks expected, not yet reported), never none. A gh-api / parse
-  failure is never treated as empty — it forces pending so the watch keeps
+  is pending (checks expected, not yet reported), never none. A failed or
+  unusable read is never treated as empty — it forces pending so the watch keeps
   polling, and a persistent error settles as "timeout", never fabricated green.
+  A rate limit on a check, status or check-suite read is no such failure: the
+  command ends with an error: \`GitHub rate limit exceeded\` with the reset time for
+  a used-up limit, and the text of GitHub for a secondary limit after one wait.
   Exception: when the GraphQL head read is rate limited, the head is read over
   REST, expected checks are unknown, and a check-less head stays pending (no
   grace settle and no --timeout 0 settle).
@@ -211,8 +214,11 @@ function extractPrVisibleCheckNames(statusCheckRollup) {
 
 // A null rollup (REST fallback) keeps prVisibleCheckNames null (expected checks unknown), so
 // every non-loop check-run counts and a check-less head stays pending.
-async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
-  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env, ghCommand, runChild });
+async function fetchPrHeadSha({ repo, pr }, { env, runChild }) {
+  runChild?.countCalls?.(1);
+  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env });
+  // A null rollup means the REST fallback sent a second request.
+  if (statusCheckRollup === null) runChild?.countCalls?.(1);
   return { headSha, prVisibleCheckNames: statusCheckRollup === null ? null : extractPrVisibleCheckNames(statusCheckRollup) };
 }
 
@@ -221,8 +227,7 @@ async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
  * Provider-agnostic: covers GitHub Actions, CircleCI, and any external
  * commit-status / check-run reported against the commit.
  *
- * `fetchError` is true when a `gh api` call failed (non-zero exit) or returned
- * an unparseable / malformed payload. The caller MUST NOT treat a fetchError as
+ * `fetchError` is true when a read failed or returned an unusable payload. The caller MUST NOT treat a fetchError as
  * a genuine empty (no-checks) state — a transient API error would otherwise
  * fabricate green. On fetchError, ciStatus is forced to "pending" so the watch
  * keeps polling (and a persistent error settles as "timeout", never success).
@@ -238,7 +243,7 @@ async function fetchHeadCiState(
     { env, ghCommand, runChild },
   );
 
-  // A non-zero exit, unparseable payload, or missing array all read as a failed
+  // A failed request and an answer without the list both read as a failed
   // read (checkRuns.ok / statuses.ok === false). The watcher MUST NOT treat that
   // as a genuine empty (no-checks) state — either failed read forces fetchError,
   // which pins ciStatus to "pending" so the watch keeps polling (a persistent
@@ -543,8 +548,8 @@ export async function watchCiStatus(
 // ---------------------------------------------------------------------------
 // Commit-scoped mode (--commit): the post-merge "main jobs green" read. Unlike
 // the PR-scoped path above, a commit is a fixed target (no advancing head, no
-// PR-visible rollup to race against), so this combines `gh run list --commit`
-// (GitHub Actions workflow runs, the provider that gates main pushes) rather
+// PR-visible rollup to race against), so this reads the workflow runs of the
+// commit (GitHub Actions, the provider that gates main pushes) rather
 // than the PR path's check-run/commit-status APIs. Kept separate from the
 // PR-scoped fetch/terminal-state functions above so neither path's semantics
 // leak into the other; only the generic attempt-budget/heartbeat plumbing and

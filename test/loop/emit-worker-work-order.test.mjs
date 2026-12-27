@@ -48,7 +48,8 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     const title = "Retain planned recovery details";
     const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
     addLocalOrigin(cwd);
-    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z" };
+    // `minimizedReason` and `reactionGroups` are on every comment that the read returns.
+    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", reactionGroups: [] };
     const stranger = { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." };
     const comments = [owner, stranger, {}];
     const gh = await writeGhStub(cwd, [
@@ -74,7 +75,8 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     }
     assert.equal(await readFile(specRead.path, "utf8"), body);
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
-      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true },
+      // As with `gh`, a comment without an author reads as an empty login.
+      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "" },
     ]);
     const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));

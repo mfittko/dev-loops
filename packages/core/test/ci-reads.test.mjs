@@ -1,64 +1,78 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { createGitHubClient } from "@dev-loops/gh-wire";
 
-import { listCommitRuns, readHeadCi, readPrHead } from "../src/github/ci-reads.mjs";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
+import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrHead } from "../src/github/ci-reads.mjs";
 
-const ok = (payload) => ({ code: 0, stdout: JSON.stringify(payload), stderr: "" });
-const failed = (stderr = "boom") => ({ code: 1, stdout: "", stderr });
-const head = (checkRuns, statuses) => readHeadCi(
-  { repo: "o/r", headSha: "abc" },
-  { runChild: async (_command, args) => (args.at(-1).includes("check-runs") ? checkRuns : statuses) },
-);
+const COMMIT = "GET /repos/o/r/commits/abc";
+const EMPTY = { [`${COMMIT}/check-runs`]: { check_runs: [] }, [`${COMMIT}/status`]: { statuses: [] } };
+const runtime = async (routes) => {
+  const github = fakeGitHubFetch(routes);
+  return { requests: github.requests, env: FAKE_GITHUB_ENV, client: await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch: github.fetch, retryBaseMs: 1, sleep: async () => {} }) };
+};
+const head = async (routes) => readHeadCi({ repo: "o/r", headSha: "abc" }, await runtime({ ...EMPTY, ...routes }));
+const LIMITED = githubAnswer({ message: "API rate limit exceeded" }, 403);
 
 test("readHeadCi returns every check run and status of all pages", async () => {
-  const runs = [
-    { name: "gate-evidence", conclusion: "failure" },
-    { name: "test", conclusion: "cancelled" },
-    { name: "test", conclusion: "success" },
-  ];
-  const statuses = [{ context: "gate-evidence", state: "failure" }, { context: "ci/circle", state: "success" }];
-  assert.deepEqual(
-    await head(ok([{ check_runs: runs.slice(0, 2) }, { check_runs: runs.slice(2) }]), ok({ statuses })),
-    { checkRuns: runs, statuses },
-  );
+  const first = Array.from({ length: 100 }, (_, id) => ({ id }));
+  const statuses = [{ context: "gate-evidence", state: "failure" }];
+  const read = await head({
+    [`${COMMIT}/check-runs`]: (url) => ({ check_runs: url.searchParams.get("page") === "1" ? first : [{ id: 100 }] }),
+    [`${COMMIT}/status`]: { statuses },
+  });
+  assert.equal(read.checkRuns.length, 101);
+  assert.deepEqual(read.statuses, statuses);
 });
 
-test("readHeadCi returns null for a failed call, invalid JSON and a page without a list", async () => {
-  const good = { checkRuns: ok({ check_runs: [] }), statuses: ok({ statuses: [] }) };
-  for (const bad of [failed(), { code: 0, stdout: "{", stderr: "" }, ok([{}]), ok([]), ok(null)]) {
-    assert.deepEqual(await head(bad, good.statuses), { checkRuns: null, statuses: [] });
-    assert.deepEqual(await head(good.checkRuns, bad), { checkRuns: [], statuses: null });
+test("readHeadCi and readHeadCheckSuites return null for a refused read, a page without a list and an unusable answer", async () => {
+  const bad = [githubAnswer({ message: "Resource not accessible by personal access token" }, 403), githubAnswer({}), githubAnswer("<html></html>", 200, "text/html")];
+  for (const answer of bad) {
+    assert.deepEqual(await head({ [`${COMMIT}/check-runs`]: answer }), { checkRuns: null, statuses: [] });
+    assert.deepEqual(await head({ [`${COMMIT}/status`]: answer }), { checkRuns: [], statuses: null });
+    assert.equal(await readHeadCheckSuites({ repo: "o/r", headSha: "abc" }, await runtime({ [`${COMMIT}/check-suites`]: answer })), null);
   }
 });
 
-const prHead = (graphql, rest = failed()) => readPrHead(
-  { repo: "o/r", pr: 1 },
-  { runChild: async (_command, args) => (args[0] === "pr" ? graphql : rest) },
-);
+test("readHeadCi returns null for a list with fewer rows than its total_count", async () => {
+  assert.deepEqual(await head({ [`${COMMIT}/check-runs`]: { total_count: 2, check_runs: [{ id: 1 }] } }), { checkRuns: null, statuses: [] });
+  assert.deepEqual(await head({ [`${COMMIT}/status`]: { total_count: 1, statuses: [] } }), { checkRuns: [], statuses: null });
+});
 
-test("readPrHead returns the rollup list, or an empty list when GraphQL returned no list", async () => {
-  const rollup = [{ name: "test" }];
-  assert.deepEqual(await prHead(ok({ headRefOid: " abc ", statusCheckRollup: rollup })), { headSha: "abc", statusCheckRollup: rollup });
-  for (const statusCheckRollup of [null, undefined, {}]) {
-    assert.deepEqual(await prHead(ok({ headRefOid: "abc", statusCheckRollup })), { headSha: "abc", statusCheckRollup: [] });
-  }
+test("readPrHead refuses a rollup page without pageInfo", async () => {
+  await assert.rejects(prHead(pull({ nodes: [] })), /no pageInfo for checks/u);
+});
+
+test("readHeadCi throws a used-up rate limit", async () => {
+  await assert.rejects(head({ [`${COMMIT}/check-runs`]: LIMITED }), { code: "RATE_LIMITED" });
+});
+
+const contexts = (nodes, endCursor = null) => ({ pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes });
+const pull = (rollup, extra = {}) => ({ data: { repository: { pullRequest: { headRefOid: " abc ", commits: { nodes: [{ commit: { statusCheckRollup: rollup && { contexts: rollup } } }] }, ...extra } } } });
+const prHead = async (graphql, rest) => readPrHead({ repo: "o/r", pr: 1 }, await runtime({ "POST /graphql": graphql, ...(rest && { "GET /repos/o/r/pulls/1": rest }) }));
+
+test("readPrHead returns the rollup of all pages, and an empty list for a commit without checks", async () => {
+  let sent;
+  const paged = (_url, { query, variables }) => { sent = query; return pull(variables.after === null ? contexts([{ name: "a" }], "next") : contexts([{ context: "b" }])); };
+  assert.deepEqual(await prHead(paged), { headSha: "abc", statusCheckRollup: [{ name: "a" }, { context: "b" }] });
+  assert.equal(sent, "query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name} ... on StatusContext{context}}}}}}}}}}");
+  assert.deepEqual(await prHead(pull(null)), { headSha: "abc", statusCheckRollup: [] });
 });
 
 test("readPrHead returns a null rollup only after the REST fallback", async () => {
-  const limited = failed("API rate limit exceeded");
-  assert.deepEqual(await prHead(limited, ok({ head: { sha: "abc" } })), { headSha: "abc", statusCheckRollup: null });
-  await assert.rejects(prHead(limited), /API rate limit exceeded/u);
+  const limited = githubAnswer({ errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] });
+  assert.deepEqual(await prHead(limited, { head: { sha: "abc" } }), { headSha: "abc", statusCheckRollup: null });
+  await assert.rejects(prHead(limited, LIMITED), { code: "RATE_LIMITED" });
 });
 
-test("readPrHead throws on a failed call and a missing head", async () => {
-  await assert.rejects(prHead(failed()), /boom/u);
-  await assert.rejects(prHead(ok({})), /Missing required PR facts: headRefOid/u);
+test("readPrHead throws on a refused read and on a missing field or head", async () => {
+  await assert.rejects(prHead(githubAnswer({ errors: [{ message: "Resource not accessible" }] })), /Resource not accessible/u);
+  await assert.rejects(prHead({ data: { repository: { pullRequest: {} } } }), /no field headRefOid/u);
+  await assert.rejects(prHead(pull(null, { headRefOid: "" })), /Missing required PR facts: headRefOid/u);
 });
 
-test("listCommitRuns returns the entries as printed and throws on a non-array payload", async () => {
-  const runs = [{ name: "ci", status: "completed", conclusion: "success", extra: 1 }];
-  const read = (result) => listCommitRuns({ repo: "o/r", commit: "abc" }, { runChild: async () => result });
-  assert.deepEqual(await read(ok(runs)), runs);
-  await assert.rejects(read(ok({})), /gh run list did not return a JSON array/u);
-  await assert.rejects(read(failed()), /gh run list failed: boom/u);
+test("listCommitRuns returns name, status and conclusion and refuses a run without one of them", async () => {
+  const read = async (run) => listCommitRuns({ repo: "o/r", commit: "abc" }, await runtime({ "GET /repos/o/r/actions/runs": { workflow_runs: [run] } }));
+  assert.deepEqual(await read({ name: "ci", status: "queued", conclusion: null, id: 1 }), [{ name: "ci", status: "queued", conclusion: "" }]);
+  await assert.rejects(read({ name: "ci", conclusion: null }), /no field status/u);
 });

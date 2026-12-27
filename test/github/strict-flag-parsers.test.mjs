@@ -59,7 +59,8 @@ for (const { script, base, valueless, equals } of CASES) {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "dev-loops-strict-parser-"));
     try {
       const scriptPath = path.resolve("scripts/github", script);
-      const run = (args) => runNode(scriptPath, args, { cwd: tmp });
+      // A token keeps a command that reads GitHub from `gh auth token`; test mode refuses its request.
+      const run = (args) => runNode(scriptPath, args, { cwd: tmp, env: { ...process.env, GH_TOKEN: "fake-token" } });
 
       const bogus = await run([...resolve(base, tmp), "--bogus"]);
       assert.notEqual(bogus.code, 0, bogus.stdout);
