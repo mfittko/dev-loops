@@ -1,4 +1,4 @@
-# 4619. The cache-telemetry option is retired
+# 4659. The cache-telemetry option is retired
 
 ## Status
 
