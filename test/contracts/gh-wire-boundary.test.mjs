@@ -36,7 +36,6 @@ const GH_WIRE_MODULES = [
   "github/gh.mjs",
   "github/gh-call-log.mjs",
   "github/gh-throttle.mjs",
-  "github/gh-throttle-slot.mjs",
   "github/test-mode-write-guard.mjs",
   "github/repo-slug.mjs",
   "projects/board-access.mjs",
@@ -47,7 +46,14 @@ const GH_WIRE_MODULES = [
   "github/issue-writes.mjs",
 ].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 // Members of the group that moved to packages/gh-wire; their old path is one export statement.
-const RE_EXPORTS = ["github/repo-slug.mjs"].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
+const RE_EXPORTS = [
+  "github/repo-slug.mjs",
+  "github/run-child.mjs",
+  "github/gh.mjs",
+  "github/gh-call-log.mjs",
+  "github/gh-throttle.mjs",
+  "github/test-mode-write-guard.mjs",
+].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 const PACKAGE = "@dev-loops/gh-wire";
 const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");
 const SETTINGS = resolveScriptPath("config/gh-settings.mjs", path.join(CORE, "src"));
@@ -109,8 +115,13 @@ test("the importer scans read .mts files and report a direct package import in o
     assert.equal(directImports(file, readFileSync(file, "utf8")).length, 1);
   }));
 
+// The release approval check runs without node_modules, so it starts the slot script by path.
+const startsSlotScript = (file, { form, target }) => form === "url" && target.endsWith("/gh-wire/src/gh-throttle-slot.ts")
+  && file === path.join(ROOT, "scripts", "release", "verify-release-approval.mjs");
+
 // A package import by name, or by a relative path into packages/gh-wire, outside a re-export file.
 const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : referencesOf(source, file)
+  .filter((ref) => !(ref.target && startsSlotScript(file, ref)))
   .filter(({ target }) => target !== null && (target === PACKAGE || target.startsWith(`${PACKAGE}/`)
     || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${PACKAGE_DIR}${path.sep}`))))
   .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
@@ -129,6 +140,9 @@ test("a script with a direct import of the package is reported", () => {
     'export * from "../../packages/gh-wire/src/index.ts";',
   ]) assert.equal(directImports(script, source).length, 1, source);
   assert.equal(directImports(path.join(ROOT, "extension", "x.ts"), 'import type { RepoSlug } from "@dev-loops/gh-wire";').length, 1);
+  // The slot script exemption covers only the `new URL` form in the release approval check.
+  assert.equal(directImports(script, 'const url = new URL("../../packages/gh-wire/src/gh-throttle-slot.ts", import.meta.url);').length, 1);
+  assert.equal(directImports(path.join(ROOT, "scripts", "release", "verify-release-approval.mjs"), 'import "../../packages/gh-wire/src/gh-throttle-slot.ts";').length, 1);
   assert.deepEqual(directImports(script, 'import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";'), []);
 });
 
@@ -147,12 +161,26 @@ test("each re-export file is one export statement from the package and exports t
   ]);
 });
 
+const networkImports = (file, source) => referencesOf(source, file)
+  .filter(({ target }) => /^(?:node:)?(?:dgram|dns|http|http2|https|net|tls)(?:\/|$)/u.test(target ?? ""))
+  .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`);
+
 test("the moved sources in the package import only Node modules and each other", () => {
   const src = path.join(PACKAGE_DIR, "src");
-  const outside = sourceFiles(["packages/gh-wire/src"], /\.ts$/u).flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
+  const files = sourceFiles(["packages/gh-wire/src"], /\.ts$/u);
+  const outside = files.flatMap((file) => referencesOf(readFileSync(file, "utf8"), file)
     .filter(({ target }) => target === null || !(isBuiltin(target) || (target.startsWith(".") && path.resolve(path.dirname(file), target).startsWith(`${src}${path.sep}`))))
     .map(({ target }) => `${path.relative(ROOT, file)} -> ${target}`));
   assert.deepEqual(outside, []);
+  assert.deepEqual(files.flatMap((file) => networkImports(file, readFileSync(file, "utf8"))), []);
+});
+
+test("a network module import in the package sources is reported", () => {
+  const file = path.join(PACKAGE_DIR, "src", "gh.ts");
+  for (const source of ['import https from "node:https";', 'import { lookup } from "dns/promises";']) {
+    assert.equal(networkImports(file, source).length, 1, source);
+  }
+  assert.deepEqual(networkImports(file, 'import { spawn } from "node:child_process";'), []);
 });
 
 test("every importer of a gh transport module loads config/gh-settings.mjs", () => {
@@ -179,6 +207,7 @@ test("every importer of a gh transport module loads config/gh-settings.mjs", () 
 test("runChild has exactly one instance", async () => {
   assert.equal(primitives.runChild, runChild);
   assert.equal(scriptPrimitives.runChild, runChild);
+  assert.equal((await import(PACKAGE)).runChild, runChild);
   assert.ok(isLiveExecutor(runChild));
   const bin = await mkdtemp(path.join(os.tmpdir(), "gh-wire-once-"));
   const savedPath = process.env.PATH;
