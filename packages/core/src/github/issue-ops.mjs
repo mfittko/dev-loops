@@ -14,9 +14,8 @@ export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, up
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
  * `scripts/github/*.mjs` (view/create/edit/comment/list-issue,
- * detect-linked-issue-pr) so both the CLI scripts and the GitHub tracker
- * adapter (`../tracker/github-adapter.mjs`) call one implementation instead
- * of duplicating gh-command construction. The CLI scripts keep their own
+ * detect-linked-issue-pr) so the CLI scripts and core callers share one
+ * implementation of gh-command construction. The CLI scripts keep their own
  * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list `gh`
  * calls and `./issue-writes.mjs` the create, edit and comment writes; this
  * module re-exports the create, edit and comment-edit writes, wraps the comment

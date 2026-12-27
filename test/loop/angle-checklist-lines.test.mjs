@@ -10,7 +10,7 @@ import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
 const A_LINES = {
   K2: ["holistic", "confirm it accepts exactly what the producer now emits"],
   I2: ["input-validation", "shell parser"],
-  C4: ["coverage", "one test per trigger it names"],
+  C4: ["coverage", "later-step replacement"],
   A3: ["state-concurrency", "retained versus live copies, interrupted writes, symlinks and stale remote refs"],
   A4: ["contract-surface", "rebuild its argv"],
   CS1: ["contract-surface", "skills/docs, docs/decisions, exit-code tables and JSDoc"],
