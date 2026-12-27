@@ -1388,11 +1388,14 @@ const ACCEPTED_SECTION_PATTERNS = Object.freeze({
 });
 
 // The section of one family: an exact name first, then the decorated first accepted name, then an alias.
-// A matrix-named heading (`## AC / DoD matrix`) comes after every other decorated or alias match. -1 when none matches.
+// A matrix-named heading (`## AC / DoD matrix`) comes after every other decorated or alias match below level 1.
+// A level-1 heading with a decorated or alias name is often the document title, so it is selected only when no
+// deeper heading without a matrix name matches. -1 when none matches.
 function findAcceptedSectionIndex(sections, family) {
   const patterns = ACCEPTED_SECTION_PATTERNS[family];
   // Blanked names keep the indices aligned with `sections`.
-  const noMatrix = sections.map((s) => (MATRIX_SECTION_PATTERNS.some((p) => p.test(s.name)) ? { ...s, name: "" } : s));
+  const noMatrix = sections.map((s) =>
+    (s.level === 1 || MATRIX_SECTION_PATTERNS.some((p) => p.test(s.name)) ? { ...s, name: "" } : s));
   for (const [list, tier] of [
     [sections, SPEC_SECTION_NAME_PATTERNS[family]],
     [noMatrix, [patterns[0]]],

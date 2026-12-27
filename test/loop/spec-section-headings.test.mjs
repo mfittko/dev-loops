@@ -192,6 +192,36 @@ test("a document title that starts with an alias does not read the document as D
   assert.deepEqual(extractSpecFromBody(body).definitionOfDone, []);
 });
 
+for (const heading of ["Explicit non-goals", "Out of scope"]) {
+  test(`a document title that starts with Non-goals does not hide ## ${heading}`, () => {
+    const body = `# Non-goals check reads the wrong heading\n## AC / DoD matrix\n${MATRIX}\n## ${heading}\n- no UI\n`;
+    assertHasNonGoals(body);
+    assert.equal(prBodyRefusesNonGoals(body), false);
+    assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no UI"]);
+  });
+}
+
+test("a document title that starts with Non-goals does not count without a filled Non-goals section", () => {
+  for (const section of ["## Problem\ntext", "## Explicit non-goals\n"]) {
+    const body = `# Non-goals check reads the wrong heading\n${section}`;
+    assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, false, section);
+    assert.equal(missingNonGoals(body), true, section);
+    assert.equal(prBodyRefusesNonGoals(body), true, section);
+  }
+});
+
+test("a document title that starts with Acceptance criteria does not hide ## AC", () => {
+  const body = "# Acceptance criteria parser\n## AC\n- [ ] the feature works\n";
+  assert.deepEqual(detectIssueRefinementArtifact({ body }).acItems, ["the feature works"]);
+  assert.deepEqual(extractSpecFromBody(body).acceptanceCriteria, ["the feature works"]);
+});
+
+test("a decorated level-1 Non-goals heading is read when no deeper heading matches", () => {
+  const body = "# Non-goals (v2)\n- no UI";
+  assertHasNonGoals(body);
+  assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no UI"]);
+});
+
 test("a level-1 section keeps its direct lines, and an exact or deeper name keeps its sub-headings", () => {
   for (const body of ["# Out of scope\n- no UI", "# Non-goals\n## Later\n- no UI", "## Out of scope\n### Later\n- no UI"]) {
     assert.deepEqual(extractSpecFromBody(body).nonGoals, ["no UI"], body);
