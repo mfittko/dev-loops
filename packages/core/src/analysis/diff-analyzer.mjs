@@ -332,8 +332,7 @@ export function analyzeT0(nameStatusOutput, rules) {
  * @param {string} filePath
  * @param {ClassifyRules|null} [rules] — repository rules: first matching `paths`
  *   entry, then `extensions`, then the built-in tables. `.github/` paths and
- *   dev-loop config sources ignore the rules. A backslash is part of the name,
- *   and no `paths` entry matches such a name.
+ *   dev-loop config sources ignore the rules. A backslash is part of the name.
  * @returns {FileCategory}
  */
 export function classifyFile(filePath, rules) {
@@ -352,8 +351,7 @@ export function classifyFile(filePath, rules) {
   if (rules) {
     // Not isDevLoopConfigSourcePath: it splits on a backslash, and "config" is weaker than "unknown".
     if (DEV_LOOP_CONFIG_SOURCE_RE.test(fp.trim())) return "config";
-    // A name with a backslash must not gain a kind from a repository path rule (fail closed).
-    for (const rule of fp.includes("\\") ? [] : rules.paths) {
+    for (const rule of rules.paths) {
       if (matchesGlob(fp, rule.pattern)) return rule.kind;
     }
     const ruleKind = rules.extensions.get(ext);

@@ -230,6 +230,12 @@ test("classifyFile: a literal backslash in a name is no directory separator", ()
     assert.equal(classifyFile(name, rules), "unknown", name);
   }
   assert.equal(classifyFile("scripts/back\\slash.mjs", rules), "code");
+
+  const codeDocs = compileClassifyRules({ paths: [{ pattern: "docs/app/**", kind: "code" }] });
+  for (const name of ["docs/app/a.html", "docs/app/a\\b.html"]) {
+    assert.equal(classifyFile(name, codeDocs), "code", name);
+  }
+  assert.equal(classifyFile("docs\\app\\run", codeDocs), "unknown");
 });
 
 test("compileClassifyRules: empty or missing config yields no rules", () => {

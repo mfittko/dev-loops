@@ -291,8 +291,7 @@ export function computeSizeBudget({
   for (const file of files) {
     const category = classifyFile(file.path, rules);
     const changedLines = file.added + file.deleted;
-    const segments = file.path.replaceAll("\\", "/").split("/");
-    const excludedFromLogic = RUNTIME_PIN_BASENAMES.has(segments.pop())
+    const excludedFromLogic = RUNTIME_PIN_BASENAMES.has(file.path.split("/").pop())
       || file.path.startsWith(".claude/hooks/_vendor/")
       || HOOK_BUNDLE_TARGETS.includes(file.path);
     if (!excludedFromLogic && category === "unknown") {
