@@ -32,7 +32,7 @@ import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/c
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mjs";
 import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
-import { captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mjs";
+import { buildNamedUiStateArtifactPaths, captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -320,6 +320,8 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
   // names the viewport the page is ACTUALLY at — never a stale `default`. Before
   // any explicit resize the page is at the context default, which slugs as `default`.
   let effectiveViewport;
+  // Directories this run has written: a second step of one name must not overwrite the first.
+  const usedStatePaths = new Set();
   return async ({ appUrl, flow, step, index }) => {
     const sel = step.selector;
     // Apply a declared viewport BEFORE the action so the render (and its capture)
@@ -350,7 +352,7 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
       default:
         throw new Error(`unknown step action: ${step.action}`);
     }
-    const stateName = step.name ?? `${flow.name} ${step.action} ${index + 1}`;
+    let stateName = step.name ?? `${flow.name} ${step.action} ${index + 1}`;
     // Slice the walk-level listener window for THIS state IMMEDIATELY after the step
     // action — BEFORE capturing artifacts — so the attribution cursor advances even if
     // captureNamedUiState later throws (screenshot/file-write failure). Otherwise the
@@ -358,6 +360,10 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
     // clears the buffer, so getCapturedEvents still feeds the whole set to the
     // mechanical fail-closed gate.
     const consolePayload = sliceCapturedEvents ? toPerStateConsolePayload(sliceCapturedEvents()) : undefined;
+    const statePathFor = (name) => buildNamedUiStateArtifactPaths({ outputDir, sliceId: flow.name, stateName: name, viewport: effectiveViewport, interactionState: step.interactionState }).statePath;
+    // A loop, because the extended name can itself be a name an earlier step declared.
+    while (usedStatePaths.has(statePathFor(stateName))) stateName = `${stateName} ${flow.name} ${index + 1}`;
+    usedStatePaths.add(statePathFor(stateName));
     const paths = await captureNamedUiState({
       page,
       sliceId: flow.name,

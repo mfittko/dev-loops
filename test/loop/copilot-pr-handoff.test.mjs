@@ -1181,21 +1181,14 @@ test("copilot-pr-handoff stays at round_cap_reached (no re-request) when the pos
   }
 });
 
-// #1126 fail-closed (integration): if the shared detector's gh compare exits
-// non-zero at the cap, significance is unknown → no re-request, and the state stays round_cap_reached.
-test("copilot-pr-handoff stays at round_cap_reached when the compare call fails (fail closed)", async () => {
+// A failed gh compare at the cap counts as an open change: the cycle reopens.
+test("copilot-pr-handoff reopens the cycle at the cap when the compare call fails", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-compare-fail-"));
+  const prView = JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: UNCONVERGED_CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n";
 
   try {
     const { env, ghLogPath: logPath } = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: UNCONVERGED_CAP_REVIEWS,
-          statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-        }) + "\n",
-      },
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: prView },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
@@ -1204,21 +1197,27 @@ test("copilot-pr-handoff stays at round_cap_reached when the compare call fails 
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
         stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
       },
-      // compare fails → detector returns false → no reopen
       { assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"], stdout: "", stderr: "boom", exitCode: 1 },
+      NO_PR_COMMENTS,
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
+      NO_PR_COMMENTS,
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
+    assert.match(result.stderr, /^Unusable compare answer; .*compare\/oldsha-5\.\.\.newsha` and re-run the command\. If the answer lists 300 or more files, a re-run at this head gives the same result; continue with the result of the command\.\n/);
     const output = JSON.parse(result.stdout);
-    assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_reached");
+    assert.equal(output.action, "watch");
+    assert.equal(output.state, "waiting_for_copilot_review");
     const log = await readFile(logPath, "utf8");
     assert.ok(log.includes("compare/oldsha-5...newsha"), "the failing compare was attempted");
-    assert.ok(!log.split("\n").some(isCopilotRequestPost), "no Copilot request");
+    assert.ok(log.split("\n").some(isCopilotRequestPost), "Copilot request placed");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

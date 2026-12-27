@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
+import { matchGateReviewCommentHeader, SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mjs";
@@ -138,12 +138,20 @@ async function fetchPrView({ repo, pr }, deps) {
     throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
   }
 }
-function isReviewInScope(review, reviewerLogin) {
-  if (!reviewerLogin) return true;
-  const login = typeof review?.user?.login === "string"
+function reviewAuthorLogin(review) {
+  return typeof review?.user?.login === "string"
     ? review.user.login
     : (typeof review?.author?.login === "string" ? review.author.login : "");
-  return login.toLowerCase() === reviewerLogin.toLowerCase();
+}
+function isReviewInScope(review, reviewerLogin) {
+  if (!reviewerLogin) return true;
+  return reviewAuthorLogin(review).toLowerCase() === reviewerLogin.toLowerCase();
+}
+// Copilot reviews, gate verdicts and the empty review of a thread reply are no review by a person.
+function isNonHumanReview(review) {
+  if (isSanctionedCopilotReviewerLogin(reviewAuthorLogin(review))) return true;
+  if (String(review?.state || "").toUpperCase() !== "COMMENTED") return false;
+  return !review.body || matchGateReviewCommentHeader(review.body) !== null;
 }
 function pickLatestById(items) {
   if (!Array.isArray(items) || items.length === 0) return null;
@@ -163,7 +171,7 @@ async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOv
       return login.toLowerCase() === reviewerLogin.toLowerCase();
     });
   }
-  return users.length > 0;
+  return users.some((user) => !isSanctionedCopilotReviewerLogin(user?.login));
 }
 async function fetchReviewState({ repo, pr, reviewerLogin }, deps) {
   const reviews = flattenPaginatedSlurp(await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews`], deps));
@@ -172,7 +180,8 @@ async function fetchReviewState({ repo, pr, reviewerLogin }, deps) {
     scoped.filter((review) => String(review?.state || "").toUpperCase() === "PENDING"),
   );
   const submittedReview = pickLatestById(
-    scoped.filter((review) => SUBMITTED_REVIEW_STATES.has(String(review?.state || "").toUpperCase())),
+    scoped.filter((review) => SUBMITTED_REVIEW_STATES.has(String(review?.state || "").toUpperCase())
+      && (reviewerLogin || !isNonHumanReview(review))),
   );
   return {
     draftReviewPosted: Boolean(pendingReview),
