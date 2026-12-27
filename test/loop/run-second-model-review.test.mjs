@@ -20,6 +20,7 @@ import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { fakeGitHubFetch, githubAnswer } from "../_github-fake.mjs";
 
 const HEAD = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -111,44 +112,60 @@ test("claude 2.1.295 or later runs, and 2.1.169 or 2.1.294 receives no byte", as
   });
 });
 
+// The real `viewPr` against a marked fake `fetch`: no login and no pacing.
+const withFetch = async (fetch, fn) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = Object.assign(fetch, { [Symbol.for("dev-loops.fake-github")]: true });
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = real;
+  }
+};
+const readWith = (dir, opts) => runSecondModelReview(input(), { cwd: dir, env: envFor(dir, "claude"), ...opts });
+const rateLimited = () => fakeGitHubFetch({ "POST /graphql": githubAnswer({ message: "You have exceeded a secondary rate limit" }, 403) });
+
 test("a stalled PR read ends as pr_unreadable at its time limit", async () => {
+  await withRepo((dir) => withFetch(() => new Promise(() => {}), async () => {
+    const started = Date.now();
+    const result = await readWith(dir, { prReadTimeoutMs: 300 });
+    assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+    assert.ok(Date.now() - started < 5000);
+  }));
+});
+
+test("a hung gh login ends as pr_unreadable at the time limit of the read", async () => {
   await withRepo(async (dir) => {
     await mkdir(path.join(dir, "bin"), { recursive: true });
     await writeFile(path.join(dir, "bin", "gh"), "#!/bin/sh\nexec sleep 20\n");
     await chmod(path.join(dir, "bin", "gh"), 0o755);
-    const result = await runSecondModelReview(input(), { cwd: dir, env: envFor(dir, "claude"), prReadTimeoutMs: 300 });
+    const started = Date.now();
+    const result = await readWith(dir, { prReadTimeoutMs: 300 });
     assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+    assert.ok(Date.now() - started < 5000, "the login read has its own 10 s limit");
   });
 });
 
-const stubGh = async (dir, script) => {
-  await mkdir(path.join(dir, "bin"), { recursive: true });
-  await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho sent >> '${dir}/bin/gh.calls'\n${script}\n`);
-  await chmod(path.join(dir, "bin", "gh"), 0o755);
-};
-const rateLimited = "echo 'You have exceeded a secondary rate limit' >&2; exit 1";
-const readWith = (dir, opts) => runSecondModelReview(input(), { cwd: dir, env: { ...envFor(dir, "claude"), DEV_LOOPS_GH_STUB: "1" }, ...opts });
-
 test("a rate-limited PR read gets no retry past its time limit", async () => {
-  await withRepo(async (dir) => {
-    await stubGh(dir, rateLimited);
+  const github = rateLimited();
+  await withRepo((dir) => withFetch(github.fetch, async () => {
     const result = await readWith(dir, { prReadTimeoutMs: 2000 });
     assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
-    assert.equal(await calls(dir, "gh"), 1);
-  });
+    assert.equal(github.requests.length, 1);
+  }));
 });
 
 test("a signal during the PR read ends as interrupted and starts no second attempt", async () => {
-  await withRepo(async (dir) => {
-    await stubGh(dir, `sleep 1; ${rateLimited}`);
+  const github = rateLimited();
+  await withRepo((dir) => withFetch(github.fetch, async () => {
     const controller = new AbortController();
     const running = readWith(dir, { signal: controller.signal });
-    for (let i = 0; i < 500 && !(await calls(dir, "gh")); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let i = 0; i < 500 && !github.requests.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     controller.abort();
     const result = await running;
     assert.deepEqual([result.status, result.reason], ["failed", "interrupted"]);
-    assert.equal(await calls(dir, "gh"), 1);
-  });
+    assert.equal(github.requests.length, 1);
+  }));
 });
 
 test("a run that fails after another run completed keeps the completed result", async () => {

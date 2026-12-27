@@ -201,7 +201,7 @@ export async function tickCheckboxes(
   const readPrBody = async () => {
     const { pr } = await viewPr(
       { repo: options.repo, pr: options.pr, fields: "body" },
-      { env, ghCommand, run },
+      { env },
     );
     return typeof pr.body === "string" ? pr.body : "";
   };

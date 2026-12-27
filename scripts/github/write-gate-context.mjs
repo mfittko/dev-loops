@@ -3842,10 +3842,10 @@ export function reviewedWorktreeRoot(headSha, { repoRoot }) {
  * is that "the caller passed nothing" was rendered as "the PR has nothing".
  *
  * @param {object} options — parsed CLI options shape (mutated in place)
- * @param {{ run?: Function, env?: object, ghCommand?: string }} [deps]
+ * @param {{ env?: object }} [deps]
  * @returns {Promise<object>} the same options object
  */
-export async function resolvePrSpecContext(options, { run = runChild, env = process.env, ghCommand = "gh" } = {}) {
+export async function resolvePrSpecContext(options, { env = process.env } = {}) {
   // `== null` on purpose: an omitted field (undefined) means the caller
   // supplied nothing just as much as an explicit null does. Treating undefined
   // as "provided" would skip resolution and stamp the artifact `provided`
@@ -3866,7 +3866,7 @@ export async function resolvePrSpecContext(options, { run = runChild, env = proc
   try {
     ({ pr } = await viewPr(
       { repo: options.repo, pr: options.pr, fields: "body,closingIssuesReferences" },
-      { env, ghCommand, run },
+      { env },
     ));
   } catch (error) {
     const missing = needsBody && needsIssue
@@ -4103,7 +4103,7 @@ export async function main(
     // that can never reach the record — an orchestrator that already rendered
     // its own prefix must not gain a new hard GitHub dependency for the spec (the baseRefName read still runs).
     if (!options.prefixFile) {
-      await resolvePrSpecContext(options, { run });
+      await resolvePrSpecContext(options);
     }
     // AC3: the CLI only produces the full build-once bundle
     // (scope.diffPath + scope.changedFiles + adjacentCode) when it has a
@@ -4127,7 +4127,7 @@ export async function main(
     // whatever --base is (absent, SHA, revision, remote ref). pre_approval_gate refuses (no artifact) on anything but base_current; draft_gate records base_stale_integrate_first and continues; the review gate records any status and continues; base_unresolved refuses on every gate.
     let prBase;
     try {
-      ({ pr: { baseRefName: prBase } } = await viewPr({ repo: options.repo, pr: options.pr, fields: "baseRefName" }, { env, run }));
+      ({ pr: { baseRefName: prBase } } = await viewPr({ repo: options.repo, pr: options.pr, fields: "baseRefName" }, { env }));
     } catch (error) {
       throw new Error(`base_unresolved: could not read the base branch of PR #${options.pr} in ${options.repo} (${error?.message ?? error}); refusing to dispatch without a base freshness check.`);
     }

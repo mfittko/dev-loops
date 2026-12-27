@@ -139,7 +139,7 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
   const answer = (status, reason, extra = {}) => ({ ok: true, status, reason, findings: 0, elapsedSeconds: null, resultPath: null, ...extra });
   let live;
   try {
-    // One deadline for the whole read, also for its pacing and rate-limit waits.
+    // One deadline for the whole read: viewPr rejects at it, also during the login read, a pacing wait or a retry delay.
     ({ pr: live } = await readPr({ repo, pr, fields: "body,labels" }, { env, signal: AbortSignal.any([signal, AbortSignal.timeout(prReadTimeoutMs)]) }));
   } catch {
     return answer("failed", signal.aborted ? "interrupted" : "pr_unreadable");

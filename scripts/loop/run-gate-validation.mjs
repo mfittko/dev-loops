@@ -302,8 +302,8 @@ function runSuiteWithDeadline(name, { repoRoot, env }, remainingMs) {
 const PR_TITLE_READ_TIMEOUT_MS = 10_000;
 
 // A stalled read maps to null (commit-subject fallback) instead of hanging the
-// run. The signal ends the request, so nothing keeps the event loop (and the CLI
-// process) alive after the artifact prints.
+// run. The signal ends the request. A login read or a retry delay still pending
+// ends on its own time limit, so the CLI process can exit some seconds later.
 // DEVLOOPS_SKIP_PR_TITLE_READ=1 skips the read (hermetic tests).
 export async function defaultReadPrTitle(
   { repo, pr },

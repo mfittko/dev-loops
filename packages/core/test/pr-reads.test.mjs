@@ -38,6 +38,18 @@ test("viewPr reads a second page of the checks in the shape of gh, and refuses a
   await assert.rejects(view("statusCheckRollup", twoPages("def")), /head of pull request #1 moved/u);
 });
 
+test("viewPr refuses a head that moved between the checks and the other fields", async () => {
+  const graphql = (head) => (_url, { query }) => (query.startsWith("query PullRequestView(") ? pullAnswer({ headRefOid: head, body: "b" }) : rollupPage([]));
+  assert.deepEqual(await view("body,statusCheckRollup", graphql("abc")), { body: "b", statusCheckRollup: [] });
+  await assert.rejects(view("body,statusCheckRollup", graphql("def")), /head of pull request #1 moved/u);
+});
+
+test("viewPr rejects when its signal aborts during a read that never answers, and refuses a signal for a gh field", async () => {
+  const client = { graphql: () => new Promise(() => {}) };
+  await assert.rejects(viewPr({ ...TARGET, fields: "body" }, { client, signal: AbortSignal.timeout(50) }), { name: "TimeoutError" });
+  await assert.rejects(viewPr({ ...TARGET, fields: "comments" }, { signal: AbortSignal.timeout(50) }), /no signal for a field that gh reads \(comments\)/u);
+});
+
 test("viewPr refuses a missing field, a refused permission and a cut list of closing issues", async () => {
   await assert.rejects(view("body", () => pullAnswer({})), /no field body/u);
   await assert.rejects(view("statusCheckRollup", () => rollupPage([{ __typename: "CheckRun", name: "ci" }])), /no field completedAt/u);

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mjs";
+import { readFullLabel } from "../../scripts/github/write-gate-context.mjs";
+import { defaultReadCi } from "../../scripts/loop/resolve-validation.mjs";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const PR = {
@@ -44,7 +46,20 @@ test("viewPr: reads the named fields and returns them as gh pr view does", async
   const { run, calls } = stubGh(PR);
   const result = await viewPr({ repo: "o/n", pr: 88, fields: "number,state,mergeStateStatus" }, { run });
   assert.deepEqual(result, { ok: true, pr: { mergeStateStatus: "CLEAN", number: 88, state: "OPEN" } });
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls, [["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]]);
+});
+
+test("readFullLabel and defaultReadCi pass their time limit to the read", async () => {
+  stubGh({ labels: [], headRefOid: "abc123", statusCheckRollup: [] });
+  const timeout = AbortSignal.timeout;
+  // Only the two limits of the callers: 30 s for the label, 10 s for the CI status.
+  AbortSignal.timeout = (ms) => (ms === 30_000 || ms === 10_000 ? AbortSignal.abort(new Error(`limit ${ms}`)) : timeout.call(AbortSignal, ms));
+  try {
+    assert.equal((await readFullLabel({ repo: "o/n", pr: 88 })).error?.message, "limit 30000");
+    await assert.rejects(defaultReadCi({ repo: "o/n", pr: 88 }), /limit 10000/);
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
 });
 
 test("viewPr: a failed read and an answer without the pull request throw", async () => {
