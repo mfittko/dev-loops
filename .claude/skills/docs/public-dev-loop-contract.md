@@ -62,7 +62,7 @@ The public router consumes one canonical current state with these top-level dime
 | `status` | `active` \| `waiting` \| `blocked` \| `approval_ready` \| `merge_ready` \| `done` |
 | `authorization` | `authorized` \| `needs_confirmation` \| `not_authorized` |
 
-The authoritative first-slice evaluator and startup/resume bundle helper (`resolveAuthoritativeStartupResumeBundle()`) all live in `packages/core/src/loop/public-dev-loop-routing.mjs`. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
+`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mjs` evaluates the route and builds the startup/resume bundle. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
 
 ## Authoritative-state-first status reporting contract
 
@@ -237,7 +237,7 @@ First-match-wins routing posture:
 
 ## Required transitions
 
-The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
+The gate graph is stateless per cycle: each `resolveAuthoritativeStartupResumeBundle` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
 
 - `final_approval` -> any dev-loop gate
 - `wait_watch` -> any dev-loop gate
@@ -307,7 +307,7 @@ Main conductor orchestration MUST treat non-terminal follow-up/wait states (for 
 
 ## Bounded variation and the grill pickup check
 
-Variation parameters (`mode`, `watch`, `intent`, `targetPreference`) steer `dev-loop` and never replace authoritative routing. The precedence order, the allow-list and the fail-closed rules live in the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#bounded-variation-parameter-contract). `issueReadinessReason` stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
+Variation parameters (`mode`, `intent`, `targetPreference`) steer `dev-loop` and never replace authoritative routing. The precedence order, the allow-list and the fail-closed rules live in the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#bounded-variation-parameter-contract). `issueReadinessReason` stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
 
 <!-- rule: GRILL-SUBLOOP-SIMPLICITY-REVIEW -->
 `GRILL-SUBLOOP-SIMPLICITY-REVIEW`: an issue pickup in `loop startup` MUST fail closed before any claim write, on every target preference and with `--issue <n> --lightweight`, unless the grill detector (`scripts/loop/detect-refinement-grill-state.mjs`) returns `grill_clean` for the issue. `grill_clean` needs recorded provenance, a `## Simplest design` section in the body and a `simplicity-review: <n> finding(s), <n> corrected, <n> rejected` line in the latest results comment (the latest by `createdAt`, with findings equal to corrected plus rejected). The `## Simplest design` section counts outside code fences. Startup and the grill detector read these facts and the open-gap check through one reader (`buildGrillFactsSnapshot`), so both see the same comments (with `--repo` and `--number` the detector takes the fetched comments over `--comments-file`) and return the same state, except that startup clears the spec-change fact (ADR 4135). The two simplicity facts apply to an issue only. The stop reports `issueReadinessReason` (`provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` or `await_answers`) and prints the grill command. When `spec_changed_since_grill` is the only grill stop, startup proceeds with a `warnings` entry that names the delta re-grill (ADR 4135); the grill detector keeps the reason. A failed read stops with the `loop startup --issue <n>` retry command, which repeats the caller's `--claim` and `--lightweight`. A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal. Four routes keep their behavior: resuming an issue or PR with an open PR, `--lightweight` without an issue, `prefer_local` with the `phase-docs` input source, and local plan files. The grill gives its spec to one fresh `review` agent that did not write it, with the prompts of `refinement.roles` (shipped default `kiss` and `yagni`), corrects or rejects each finding with cited evidence, and records the `simplicity-review:` line only in the results comment of a `grill-clean` verdict. Nothing writes a waiver line. Who wrote a results comment stays outside the check (ADR 0084, amended by ADR 0154).

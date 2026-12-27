@@ -57,9 +57,8 @@ Any conflict that would materially change artifact identity, ownership truth, or
 | Parameter | Allowed values | Behavior |
 |---|---|---|
 | `mode` | `bounded_handoff` (default) \| `durable_auto` | Steers execution mode; `durable_auto` uses the same durable-auto execution-mode semantics as `auto_continue_current`, without replacing the selected intent |
-| `watch` | boolean | Explicitly request wait/watch semantics; fails closed for otherwise-successful non-wait routed results, while preserving authoritative `stop` and `needs_reconcile` outcomes |
 | `intent` | any existing public `dev-loop` intent | Disambiguates the supported public intent; maps to existing contract values |
-| `targetPreference` | `prefer_local` (default) \| `prefer_github_first` | Steers routing preference; must not override authoritative linked-PR or active-artifact truth |
+| `targetPreference` | `prefer_local` \| `prefer_github_first` | `prefer_local` routes an issue target without a linked PR to local implementation. An open linked or active PR keeps its route (`FACADE-LINKED-PR-SINGLE-ARTIFACT`). A call without the value does not steer |
 
 The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
 
@@ -84,20 +83,18 @@ The following parameter/state combinations fail closed to `needs_reconcile` inst
 | `mode=bounded_handoff` + `intent=auto_continue_current` | `auto_continue_current` always requires durable auto execution mode |
 | Unrecognized `mode` value | Value not on the bounded allow-list |
 | Unrecognized `targetPreference` value | Value not on the bounded allow-list |
-| `watch=true` when an otherwise-successful routed result is not wait/watch-eligible | Watch semantics require a routed wait result (`routeKind=wait`), not just `selectedGate=wait_watch`; `stop`/`needs_reconcile` outcomes stay authoritative |
-| Non-boolean `watch` value | Value is outside the bounded boolean allow-list and must fail closed |
-| `targetPreference=prefer_local` when authoritative state has a linked PR or active PR artifact | Preference must not override authoritative PR/linked-PR active artifact truth |
-| `mode=durable_auto` without authoritative current state | Durable auto requires authoritative current state to route from |
+| A given current state that is not valid | `FACADE-STATUS-AUTHORITATIVE-FAIL-CLOSED` |
+| No current state and no issue shorthand (`issue` with `start_on_issue`, `start_issue_locally` or `start_issue_locally_then_continue`) | Routing requires a current state; `mode` does not change this |
 
 ### Representative translations: name-shaped intent → parameterized `dev-loop` form
 
 | Formerly name-shaped or prose-shaped | Parameterized single-entrypoint form |
 |---|---|
 | "auto dev loop" | `dev-loop --intent continue_current --mode durable_auto` |
-| "run dev loop on PR 88 and stay on it" | `dev-loop --intent continue_on_pr --target pr:88 --watch` |
-| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target issue:42 --target-preference prefer_local` |
+| "run dev loop on PR 88" | `dev-loop --intent continue_on_pr` (startup selector: `loop startup --pr 88`) |
+| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target-preference prefer_local` (startup selector: `loop startup --issue 42`, which prefers local when the resolved `strategy` is `local-first`, the shipped default) |
 | "just inspect current state" | `dev-loop --intent inspect_state` |
-| "review PR 88" | `dev-loop --intent review_pr --target pr:88` (deterministic startup selector: `loop startup --pr 88 --review`) |
-| "review PR 88 in a UI loop" | `dev-loop --intent review_pr_ui --target pr:88` |
+| "review PR 88" | `dev-loop --intent review_pr` (startup selector: `loop startup --pr 88 --review`) |
+| "review PR 88 in a UI loop" | `dev-loop --intent review_pr_ui` (startup selector: `loop startup --pr 88 --ui-review`) |
 
 These are parameterized uses of `dev-loop`, not new workflow-facing entrypoints.
