@@ -10158,6 +10158,8 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) test(`a ${gate} direct f
     const workOrder = { gate, headSha, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] } };
     await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
     assert.equal((await run(newHead)).exitCode, 1, "an issued plan alone clears nothing");
+    // The pre_approval_gate row clears the stop with no plan on disk, the draft_gate row with one.
+    if (gate === "pre_approval_gate") await rm(planDir, { recursive: true });
     const focusFile = path.join(repoRoot, "focus.json");
     await writeFile(focusFile, "not json", "utf8");
     const malformed = await run(newHead, "--operator-focus-file", focusFile);
@@ -10166,7 +10168,7 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) test(`a ${gate} direct f
     assert.equal(existsSync(artifactOf(newHead)), false);
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0".repeat(16), decision: "fix it" }] }), "utf8");
     assert.equal((await run(newHead, "--operator-focus-file", focusFile)).exitCode, 1, "a file that decides no act fingerprint keeps the stop");
-    const [{ fingerprint }] = capRoundActList([act], headSha);
+    const fingerprint = fingerprintFinding(act);
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint, decision: "fix it" }] }), "utf8");
     const cleared = await run(newHead, "--operator-focus-file", focusFile);
     assert.notEqual(cleared.exitCode, 1, cleared.text);
