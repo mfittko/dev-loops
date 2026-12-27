@@ -4,7 +4,7 @@ Canonical owner for the gate fix-loop state machine ([ADR 0166](decisions/0166-l
 
 ## Overview
 
-One fix sequence for PR head H is one state machine. Every fail-closed state has a sanctioned exit, and the conformance harness (`scripts/docs/validate-state-machine-conformance.mjs`) proves that every state reaches a terminal state. Evidence binds to the live head whichever role made the commit: a developer commit, a CI fix, a base merge or an amend is the `head_moved` state with a defined exit.
+One fix sequence for PR head H is one state machine. Every fail-closed state has a sanctioned exit, and the conformance harness (`test/docs/_state-machine-conformance.mjs`) proves that every state reaches a terminal state. Evidence binds to the live head whichever role made the commit: a developer commit, a CI fix, a base merge or an amend is the `head_moved` state with a defined exit.
 
 A transition without replay proof is registered as `known_gap` in the harness.
 
