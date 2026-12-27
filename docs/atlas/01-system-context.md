@@ -16,7 +16,7 @@ dev-loops is a workflow toolchain that drives GitHub issues to reviewed, tested 
 
 Type: `C4Context`
 
-The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub reads and writes go through the `gh` CLI that core wraps (`ghJson` in `gh.mjs`). The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/core/src/github/gh.mjs`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
+The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub reads and writes go through the `gh` CLI that gh-wire wraps and core re-exports (`ghJson` in `packages/gh-wire/src/gh.ts`). The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/gh-wire/src/gh.ts`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
 
 ```mermaid
 C4Context
@@ -314,7 +314,7 @@ flowchart LR
 
 Type: `sequenceDiagram`
 
-The path of one routed command from an agent Bash call to GitHub. The insight: the harness asks the PreToolUse hooks first (the approval guard and the Bash gate), and each returns allow or deny before any script runs. The hooks do not start the launcher; the harness runs the command after an allow. The hooks work using core logic vendored into `.claude/hooks/`, because the hook cannot resolve `@dev-loops/core` from the plugin cache. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/bin/dev-loops-run`, `cli/index.mjs` and `packages/core/src/github/gh.mjs`.
+The path of one routed command from an agent Bash call to GitHub. The insight: the harness asks the PreToolUse hooks first (the approval guard and the Bash gate), and each returns allow or deny before any script runs. The hooks do not start the launcher; the harness runs the command after an allow. The hooks work using core logic vendored into `.claude/hooks/`, because the hook cannot resolve `@dev-loops/core` from the plugin cache. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/bin/dev-loops-run`, `cli/index.mjs` and `packages/gh-wire/src/gh.ts`.
 
 ```mermaid
 sequenceDiagram
