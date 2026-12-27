@@ -32,7 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
 import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

@@ -8,9 +8,9 @@
 // for `dev-loops doctor`, the one command meant to diagnose the problem.
 //
 // This test builds the smallest possible reproduction of that layout: a
-// throwaway directory containing ONLY `cli/index.mjs` + `lib/dev-loops-core.mjs`
-// (its one local, always-resolvable dependency) — no `node_modules`, no
-// `packages/`, no `scripts/`. `@dev-loops/core` is therefore genuinely
+// throwaway directory containing ONLY `cli/index.mjs` and its static local
+// imports (`lib/dev-loops-core.mjs`, two `scripts/lib` leaves) — no
+// `node_modules`, no `packages/`, no routed script. `@dev-loops/core` is therefore genuinely
 // unresolvable from that tree, the same as in the real marketplace checkout.
 import { test } from "bun:test";
 import assert from "node:assert/strict";
@@ -36,7 +36,9 @@ function buildDepsLessCheckout() {
   mkdirSync(path.join(dir, "lib"));
   copyFileSync(CLI_SOURCE, path.join(dir, "cli/index.mjs"));
   copyFileSync(path.join(REPO_ROOT, "lib/dev-loops-core.mjs"), path.join(dir, "lib/dev-loops-core.mjs"));
-  // Deliberately no node_modules/, no packages/, no scripts/ — @dev-loops/core
+  mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
+  for (const leaf of ["scripts/lib/command-routes.mjs", "scripts/lib/semver.mjs"]) copyFileSync(path.join(REPO_ROOT, leaf), path.join(dir, leaf));
+  // Deliberately no node_modules/, no packages/, no routed script — @dev-loops/core
   // (and every routed script) is unresolvable from this tree, by construction.
   return dir;
 }

@@ -254,7 +254,7 @@ treemap-beta
 
 Type: `mindmap`
 
-The nine CLI namespaces and the number of subcommands each one routes to a script. The insight: `loop` (34) and `gate` (18) are the main control surfaces, and `project` is `queue` minus the `run` driver, derived in code and not duplicated. Counts come from a Node one-liner that imports `SUBCOMMAND_ROUTES` from `cli/index.mjs` and prints `Object.keys(routes).length` per namespace. Derived from `cli/index.mjs` (`SUBCOMMAND_ROUTES`, `QUEUE_ROUTES`, `TOP_LEVEL_COMMANDS`).
+The nine CLI namespaces and the number of subcommands each one routes to a script. The insight: `loop` (34) and `gate` (18) are the main control surfaces, and `project` is `queue` minus the `run` driver, derived in code and not duplicated. Counts come from a Node one-liner that imports `SUBCOMMAND_ROUTES` from `scripts/lib/command-routes.mjs` and prints `Object.keys(routes).length` per namespace. Derived from `scripts/lib/command-routes.mjs` (`SUBCOMMAND_ROUTES`, `QUEUE_ROWS`) and `cli/index.mjs` (`TOP_LEVEL_COMMANDS`).
 
 ```mermaid
 mindmap
@@ -288,7 +288,7 @@ mindmap
 
 Type: `flowchart`
 
-Which `scripts/` subdirectory each CLI namespace routes into, with the route count on each edge. The insight: the `gate` namespace splits across `scripts/github` (9) and `scripts/loop` (9), so a gate step can live in either directory, and the directory name does not predict the namespace. Counts come from the same Node one-liner over `SUBCOMMAND_ROUTES`, grouped by the second path segment of each route. Derived from `cli/index.mjs`.
+Which `scripts/` subdirectory each CLI namespace routes into, with the route count on each edge. The insight: the `gate` namespace splits across `scripts/github` (9) and `scripts/loop` (9), so a gate step can live in either directory, and the directory name does not predict the namespace. Counts come from the same Node one-liner over `SUBCOMMAND_ROUTES`, grouped by the second path segment of each route. Derived from `scripts/lib/command-routes.mjs`.
 
 ```mermaid
 flowchart LR

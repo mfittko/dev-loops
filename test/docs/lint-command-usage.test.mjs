@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
 import { listHelpScripts, run } from "../../scripts/docs/lint-command-usage.mjs";
 import { commandName, initGitFixture, runGitFixture } from "../_helpers.mjs";
 

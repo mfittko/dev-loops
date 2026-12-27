@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import { renderPiAgent } from "../../extension/pi-agent-render.mjs";
+import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mjs";
 import { loadDevLoopConfig, resolveConductorSettings, resolveGateAngleContract, resolveGateConfig, resolveGateTier, resolveRoleModel } from "@dev-loops/core/config";
 
 // ---------------------------------------------------------------------------

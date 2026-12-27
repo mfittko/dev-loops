@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { parseInspectRunViewerCliArgs, parseInspectRunViewerCliError, USAGE } from "./inspect-run-viewer/cli.mjs";
+import { parseInspectRunViewerCliArgs, USAGE } from "./inspect-run-viewer/cli.mjs";
 import {
-  createInspectRunViewerServer,
   formatInspectRunViewerUrl,
   isMissingLsofError,
   listListeningPidsForPort,
-  restartExistingPortListener,
-} from "./inspect-run-viewer/server.mjs";
+  parseInspectRunViewerCliError,
+} from "./inspect-run-viewer/listener.mjs";
+import { createInspectRunViewerServer, restartExistingPortListener } from "./inspect-run-viewer/server.mjs";
 import { renderInspectRunViewerHtml } from "./inspect-run-viewer/rendering.mjs";
 function normalizeRestartCapabilityError(error) {
   if (!isMissingLsofError(error)) {
