@@ -15,7 +15,7 @@ import {
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mjs";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
@@ -142,7 +142,7 @@ function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
   try {
     return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd,
-      env,
+      env: gitEnvNoDirOverrides(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim() || null;
@@ -156,11 +156,11 @@ function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
 // (2) the ref itself is absent (rev-parse exits 1). Both are probed
 // explicitly below; every other failure (missing git binary, an I/O error, a
 // malformed ref that exits non-1, an evaluator bug) is RETHROWN so the caller
-// fails closed instead of silently skipping. GIT_DIR/GIT_WORK_TREE are
+// fails closed instead of silently skipping. The git directory overrides are
 // stripped from the probe env, mirroring evaluateCommentDiscipline, so an
 // inherited override can never point the probe at the wrong repo.
 function isResolvableRef(ref, { cwd, env }) {
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   let isWorkTree;
   try {
     isWorkTree = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
@@ -431,7 +431,7 @@ export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig }
   } catch {
     config = null;
   }
-  return resolveBaseBranch(config, { cwd });
+  return resolveBaseBranch(config, { cwd, env: gitEnvNoDirOverrides() });
 }
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without

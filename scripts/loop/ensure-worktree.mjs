@@ -638,7 +638,7 @@ export async function ensureWorktree(
   // a config-agnostic primitive — it never loads .devloops itself; a configured
   // workflow.baseBranch reaches here only via an explicit --base the resolver/skill
   // injects (which always wins over this auto-detected default).
-  const effectiveBase = base || `origin/${resolveBaseBranch(undefined, { cwd: root })}`;
+  const effectiveBase = base || `origin/${resolveBaseBranch(undefined, { cwd: root, env: gitEnvNoDirOverrides() })}`;
   // The remote effectiveBase actually names — validated against `git remote`,
   // never guessed from an unqualified first segment (see resolveRemoteAndBranch)
   // — plus "origin" as a fallback candidate when it differs (see

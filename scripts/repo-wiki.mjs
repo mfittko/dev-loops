@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
 // Pinned to the latest published release at the time this slice was opened.
 export const REPO_WIKI_NPM_PACKAGE = "@mfittko/repo-wiki";
@@ -58,7 +59,7 @@ export function buildNpxInvocation({
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? PROJECT_ROOT,
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...gitEnvNoDirOverrides(), ...(options.env ?? {}) },
     stdio: options.stdio ?? "inherit",
     encoding: options.encoding ?? "utf8",
   });

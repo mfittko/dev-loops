@@ -41,7 +41,7 @@ const parseError = buildParseError(USAGE);
 async function defaultBase(cwd) {
   let config = null;
   try { ({ config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })); } catch { config = null; }
-  return `origin/${resolveBaseBranch(config, { cwd })}`;
+  return `origin/${resolveBaseBranch(config, { cwd, env: gitEnvNoDirOverrides() })}`;
 }
 
 // A detached HEAD (`symbolic-ref -q` exits 1) means no branch, so no issue slug. Any other git failure rethrows so the guard never fails open.

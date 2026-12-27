@@ -59,7 +59,7 @@ export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
 function gitStatus(root) {
   // An ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (set inside git hooks) would make git read another repository.
   const env = { ...process.env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete env[key];
   const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS, env });
   if (result.status !== 0) throw new Error(`git status --porcelain failed in ${root}: ${result.error?.message ?? result.stderr.trim()}`);
   return result.stdout;

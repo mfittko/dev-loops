@@ -647,6 +647,7 @@ export function inspectNewerMergeSinceCheckpoint({
   try {
     execFileSync("git", ["fetch", "origin", baseBranch], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       stdio: ["ignore", "pipe", "pipe"],
       timeout: RETROSPECTIVE_FETCH_TIMEOUT_MS,
     });
@@ -660,6 +661,7 @@ export function inspectNewerMergeSinceCheckpoint({
     // unverifiable and must fail closed.
     execFileSync("git", ["merge-base", "--is-ancestor", mergeCommit, `origin/${baseBranch}`], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
@@ -669,6 +671,7 @@ export function inspectNewerMergeSinceCheckpoint({
   try {
     revisionList = execFileSync("git", ["rev-list", "--reverse", `${mergeCommit}..origin/${baseBranch}`], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -782,7 +785,7 @@ export function resolvePendingRetrospectives({ config, cwd, env = process.env, r
       } else {
         const inspected = resolveHasNewerMerge({
           mergeCommit: identity.mergeCommit,
-          baseBranch: resolveBaseBranch(config, { cwd }),
+          baseBranch: resolveBaseBranch(config, { cwd, env: gitEnvNoDirOverrides() }),
           cwd,
           repo: currentRepo,
           env,
@@ -1006,6 +1009,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   try {
     repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
@@ -1497,7 +1501,7 @@ const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, re
  * Returns `{ ref }` or `{ refusal }` (invalid_base, also when git itself fails, so the error names `--base`).
  */
 function resolveBaseBranchRef(cwd, base) {
-  const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+  const git = (args) => execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
   const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
   try {
     const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
@@ -1518,6 +1522,7 @@ function resolveIssuelessMergeBase(cwd, candidates) {
     try {
       return execFileSync("git", ["merge-base", ref, "HEAD"], {
         cwd,
+        env: gitEnvNoDirOverrides(),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
       }).trim();
@@ -1729,7 +1734,7 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   try {
     worktreeOutput = execFileSync("git", ["worktree", "list"], { // spawn-timeout:allow moved call, same behavior as before; a timeout would add a refusal path
       cwd,
-      env,
+      env: gitEnvNoDirOverrides(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1773,7 +1778,7 @@ export function buildResolveDevLoopStartupResult(input, {
   // default itself (see resolveBaseBranch).
   // A `Base branch:` line of the issue wins over the configured value.
   const configuredBase = configuredBaseBranch(config);
-  const hintBase = input?.issueBaseBranch ?? (configuredBase ? resolveBaseBranch(config, { cwd: effectiveCwd }) : null);
+  const hintBase = input?.issueBaseBranch ?? (configuredBase ? resolveBaseBranch(config, { cwd: effectiveCwd, env: gitEnvNoDirOverrides() }) : null);
   const worktreeHintBaseFlag = hintBase ? ` --base origin/${hintBase}` : "";
   // Normalize a non-object input (e.g. `--input null`, which parses to a legal
   // JSON null) to {} so the destructure below cannot throw before routing can
@@ -1939,7 +1944,7 @@ async function withPrRunnerClaim(result, { pr, repo, cwd }) {
 function resolveBoardRoot(cwd) {
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch {
     return cwd;

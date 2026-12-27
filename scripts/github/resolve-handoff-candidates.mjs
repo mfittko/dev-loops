@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   loadDevLoopConfig,
@@ -269,7 +270,7 @@ async function resolveRecentCommittersSource(changedFiles, { repoRoot, prAuthor,
       "-C", repoRoot,
       "log", `-n${RECENT_COMMITTERS_LIMIT}`, "--no-merges", "--pretty=format:%ae",
       "--", ...changedFiles,
-    ]);
+    ], gitEnvNoDirOverrides());
     if (result.code !== 0) {
       return { candidates: [], warnings: [`recent-committers: git log exited ${result.code}`] };
     }
@@ -329,7 +330,7 @@ export async function resolveHandoffCandidates(input, deps = {}) {
     config,
     repoRoot = process.cwd(),
     ghCommand = "gh",
-    run = (cmd, args) => runChild(cmd, args),
+    run = (cmd, args, env) => runChild(cmd, args, env),
     readFile = fsReadFile,
   } = deps;
 

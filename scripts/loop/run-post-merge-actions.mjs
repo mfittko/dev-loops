@@ -26,6 +26,7 @@ import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
@@ -97,7 +98,7 @@ export function parseRunPostMergeActionsCliArgs(argv) {
 /** Resolve the main checkout from a starting checkout path — never trust cwd. */
 function resolveMainCheckout(repoRoot) {
   try {
-    const listing = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const listing = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     return parseMainWorktreePath(listing) ?? repoRoot;
   } catch {
     return repoRoot;
@@ -112,6 +113,7 @@ function resolveChangedPaths(cwd, pr) {
   try {
     const out = ghSync(["pr", "diff", String(pr), "--name-only"], {
       cwd,
+      env: gitEnvNoDirOverrides(),
       encoding: "utf8",
       timeout: GH_PR_DIFF_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "pipe"],
@@ -127,7 +129,7 @@ function resolveChangedPaths(cwd, pr) {
 /** Run `command` in `cwd`, bounded by `timeoutMs`. Never throws. */
 function exec(command, { cwd, timeoutMs }) {
   return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, { cwd, env: gitEnvNoDirOverrides(), shell: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let killed = false;

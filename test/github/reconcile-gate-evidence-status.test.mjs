@@ -151,7 +151,8 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
   // The PR head is fetched too: the detector fails closed on a head commit that is not local.
   assert.equal(fetchArgs.at(-1), "refs/pull/1934/head");
   // runChild(command, args, env, stdinText, options): the timeout is the fifth argument.
-  assert.equal(env, undefined);
+  // A boolean assertion: a failed equality on an environment object would print every variable.
+  assert.ok(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].every((key) => env[key] === undefined), "the fetch drops the git directory overrides");
   assert.equal(stdinText, undefined);
   assert.deepEqual(options, { timeoutMs: 120_000 });
   assert.equal(result.evidenceState, "not_established");

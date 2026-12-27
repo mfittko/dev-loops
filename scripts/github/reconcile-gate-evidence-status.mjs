@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   GATE_EVIDENCE_STATUS_CONTEXT,
@@ -140,7 +141,7 @@ async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process
   // Refresh origin/<base> so the patch-id is not computed against a stale ref, and fetch the PR head: with a base ref name the
   // detector fails on a head commit that is not local. A failed fetch leaves head-only matching.
   if (baseRefName) {
-    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], undefined, undefined, { timeoutMs: 120_000 });
+    const fetched = await runChild("git", ["fetch", "--no-tags", "origin", `+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, `refs/pull/${pr}/head`], gitEnvNoDirOverrides(), undefined, { timeoutMs: 120_000 });
     if (fetched.code !== 0) baseRefName = "";
   }
   const res = await runChild(nodeBin, [

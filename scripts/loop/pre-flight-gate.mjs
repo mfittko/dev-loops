@@ -10,6 +10,7 @@ import {
   classifyWorktreeIsolation,
   detectSubagentAvailability,
 } from "@dev-loops/core/loop/worktree-guard";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 const DEVLOOPS_PREFLIGHT_BYPASS_VAR = "DEVLOOPS_PREFLIGHT_BYPASS";
 const USAGE = `Usage:
@@ -78,7 +79,7 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
   try {
     worktreeListOutput = execFileSync(gitCommand, ["worktree", "list"], {
       cwd,
-      env,
+      env: gitEnvNoDirOverrides(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -137,7 +138,7 @@ function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }) {
   try {
     currentBranch = execFileSync(gitCommand, ["branch", "--show-current"], {
       cwd,
-      env,
+      env: gitEnvNoDirOverrides(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();

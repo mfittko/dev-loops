@@ -317,7 +317,7 @@ export function probe(url) {
 export function assertNotPrimary({ worktreePath, repoRoot }) {
   let listOutput = "";
   try {
-    listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (err) {
     return { ok: false, message: `git worktree list failed${failureDetail(err)}` };
   }

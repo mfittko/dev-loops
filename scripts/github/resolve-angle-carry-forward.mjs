@@ -46,7 +46,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -551,7 +551,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // origin/main could exclude files that still differ from the true base and
     // permit an UNSAFE carry (fail-open). resolveBaseBranch returns a bare branch
     // name, so origin/ is prepended for the remote-tracking ref.
-    const mainRef = `origin/${resolveBaseBranch(config, { cwd: repoRoot })}`;
+    const mainRef = `origin/${resolveBaseBranch(config, { cwd: repoRoot, env: gitEnvNoDirOverrides() })}`;
     // `reduced` is true only when the base-relative exclusion actually ran; it
     // becomes `deltaComplete` below so an EMPTY reduced delta carries (proven
     // "nothing PR-own changed") while an unreduced/unavailable delta still fails

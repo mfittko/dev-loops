@@ -41,7 +41,7 @@ import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-fi
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
-import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveLedgerCheckouts,resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
@@ -948,9 +948,6 @@ export function bindHeadDeclaredKeys(keys, keysSha, currentHeadSha) {
 // here only guards against a runaway/corrupt blob, never a real config.
 const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
-// An inherited GIT_DIR or GIT_WORK_TREE would point the reads at another repository.
-const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
-
 /**
  * Read a commit-ish's committed config file `baseName` (default `.devloops`;
  * bare, then `.yaml`/`.yml`/`.json`, matching loadDevLoopConfig's own disk
@@ -982,7 +979,7 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       // Existence probe FIRST, separate from the content read below, so a
       // read failure on a path that genuinely exists is never confused with
       // the path simply not existing at this extension/ref.
-      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: gitEnvNoDirOverrides(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Absent at this extension for this ref — try the next. cat-file also
       // fails for a listed file whose blob is unreadable, so a file is
@@ -990,7 +987,7 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       // tree check falls through to the content read, which fails closed.
       try {
         const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
-          cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
+          cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
         });
         if (!listed) continue;
       } catch {
@@ -999,7 +996,7 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
-        cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+        cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
         maxBuffer: HEAD_DEVLOOPS_MAX_BUFFER_BYTES,
       });
       return { ok: true, raw, path: relPath };
@@ -1018,7 +1015,7 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
 function commitResolves(repoRoot, sha) {
   try {
     execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
+      cwd: repoRoot, env: gitEnvNoDirOverrides(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
     });
     return true;
   } catch {
