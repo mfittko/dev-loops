@@ -10,7 +10,10 @@ This is a **seam-shape** contract (which artifact type a run is bound to; see
 
 ## Scope
 
-**In scope:** reading the issue that is the spec of record.
+**In scope:** reading the issue that is the spec of record. The seam has two
+callers, `scripts/github/resolve-tracker-local-spec.mjs` and
+`scripts/loop/spec-context.mjs`. Other issue reads call the core `gh` modules
+directly.
 
 **Out of scope:** issue writes, the board/queue, and the PR/VCS-host surface —
 PRs, review threads, CI, Copilot review. Those stay GitHub-coupled.
