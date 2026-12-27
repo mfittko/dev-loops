@@ -578,9 +578,8 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  * `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT` env-var exemption deadlocked such a role under a
  * task-scoped no-commit instruction whenever the orchestrator could not set a per-dispatch env
  * var (the Claude harness): the hook demanded a commit the session then denied, then re-blocked
- * the exit. Disallowing the edit-here/commit-there split at the contract level makes the
- * guard the enforcer and the deadlock structurally impossible while preserving data-loss
- * protection. An orchestrator that wants one consolidated commit performs the edits itself.
+ * the exit. The contract disallows the edit-here/commit-there split.
+ * An orchestrator that wants one consolidated commit performs the edits itself.
  *
  * Pure and side-effect free. The hook script gathers `cwd` and the `git status --porcelain`
  * output and calls this; the block decision is surfaced via exit code 2 + plain-text stderr by the

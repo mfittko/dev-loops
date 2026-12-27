@@ -9,8 +9,7 @@
  * stop (exit code 2 + plain-text stderr naming `LOCAL-COMMIT-BEFORE-EXIT`; a `Dirty paths (N):` header
  * with the full dirty count, up to 50 listed paths, and — when there are more than 50 — a
  * trailing `… and X more` line with the remaining count) so the subagent commits before
- * exiting. Post-merge cleanup that force-removes worktrees can no longer destroy uncommitted
- * work silently.
+ * exiting.
  *
  * Limit, for both dirt sources below: the guard refuses once per stop sequence. A second stop
  * (`stop_hook_active`) is allowed with an advisory that lists the dirty paths.
