@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { createGitHubState, installFakeGh } from "../_github-fake.mjs";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
+import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, NO_APPROVAL_KEY_ENV, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
 const TOOL_ROOT = path.resolve(import.meta.dirname, "../..");
 const REPO = "o/r";
@@ -26,9 +26,7 @@ writeFileSync(path.join(seed, ".gitignore"), "tmp/\n");
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 1;\n");
 runGitFixture(seed, ["add", "-A"]);
 runGitFixture(seed, ["commit", "-qm", "base"]);
-runGitFixture(base, ["clone", "-q", "--bare", seed, path.join(base, "origin.git")]);
-runGitFixture(seed, ["remote", "add", "origin", path.join(base, "origin.git")]);
-runGitFixture(seed, ["fetch", "-q", "origin"]);
+addLocalOrigin(seed);
 runGitFixture(seed, ["checkout", "-qb", "feature"]);
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 2;\n");
 runGitFixture(seed, ["commit", "-qam", "change"]);
@@ -45,11 +43,11 @@ function reviewRound(name, findings = {}) {
       number: PR, title: "change", body: DEFAULT_TEST_PR_BODY, state: "OPEN", isDraft: true,
       url: `https://github.com/${REPO}/pull/${PR}`, headRefName: "feature", headRefOid: HEAD, baseRefName: "main",
       labels: [], closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-      files: [{ path: "value.mjs", additions: 1, deletions: 1 }],
+      files: [{ path: "value.mjs", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;" }],
     },
     checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
   }));
-  const env = runIdFreeEnv({ PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
+  const env = runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
   const run = (script, args, exit = 0) => {
     const result = spawnSync("node", [path.join(TOOL_ROOT, script), ...args], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
     // A command may swallow a failed gh call, so the fake's own list is checked too.
@@ -132,7 +130,7 @@ describe("gate round through the real commands", () => {
     const [verdictPath, authorityPath] = readJson(r.judgeEmit.planPath).workOrder.outputRefs.map((ref) => path.resolve(r.work, ref));
     const identity = readJson(r.file("spec-identity.json"));
     mkdirSync(path.dirname(verdictPath), { recursive: true });
-    writeFileSync(verdictPath,JSON.stringify({
+    writeFileSync(verdictPath, JSON.stringify({
       headSha: HEAD,
       scopeDrift: { verdict: "within_scope", rationale: "the finding is in the changed file" },
       dispositions: [{
@@ -160,10 +158,16 @@ describe("gate round through the real commands", () => {
     const order = r.run("scripts/github/pull-work-order.mjs", [fixer.executionIdentity]);
 
     assert.equal(readJson(log.path).verdict, "findings_present");
-    const { writes } = r.github.read();
+    const { writes, threads } = r.github.read();
     assert.deepEqual(writes.map((w) => w.type), ["review"]);
-    assert.match(writes[0].body, /\*\*Verdict:\*\* findings_present[\s\S]*value\.mjs exports the wrong value[\s\S]*judge: _`act`_/);
+    assert.match(writes[0].body, /\*\*Verdict:\*\* findings_present/);
+    // The finding is on a changed line, so it is an inline comment with its own thread.
+    assert.deepEqual(writes[0].comments.map((c) => [c.path, c.line]), [["value.mjs", 1]]);
+    assert.match(writes[0].comments[0].body, /judge: act[\s\S]*value\.mjs exports the wrong value/);
+    assert.equal(threads.length, 1);
     assert.equal(state.draftGate.verdict, "findings_present");
+    assert.equal(state.draftGate.headSha, HEAD);
+    assert.equal(state.error, "Pre-merge gate evidence check failed: missing visible clean draft_gate comment; missing visible clean current-head pre_approval_gate comment; unresolved review threads present (1); must resolve all threads before merge");
     const pinned = order.match(/required act-list: `([^`]+)`/)?.[1];
     assert.match(readFileSync(pinned, "utf8"), /value\.mjs exports the wrong value/);
   }, 120_000);

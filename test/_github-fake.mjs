@@ -4,13 +4,13 @@
  * call fails. `installFakeGh` puts both behind a `gh` executable on PATH, with
  * the state in a JSON file so that separate command processes share it.
  */
-import { readFileSync, renameSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync,writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 // --- state -----------------------------------------------------------------
 
 export function createGitHubState({ repo, pr, checks }) {
-  return { repo, pr, checks, comments: [], reviews: [], threads: [], writes: [], unknown: [] };
+  return { repo, pr, checks, comments: [], reviews: [], threads: [], writes: [] };
 }
 
 // --- gh argument layer -----------------------------------------------------
@@ -28,12 +28,16 @@ function pickFields(record, args) {
 
 export function answerGh(state, args, stdin) {
   const [group, verb] = args;
-  if (group === "pr" && verb === "view" && flag(args, "--repo") === state.repo && Number(args[2]) === state.pr.number) {
+  // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: a repeated flag or another filter stays unknown.
+  if (group === "pr" && verb === "view" && args.join(" ") === `pr view ${state.pr.number} --repo ${state.repo} --json files --jq .files[].path`) {
+    return state.pr.files.map((file) => `${file.path}\n`).join("");
+  }
+  if (group === "pr" && verb === "view" && args.length === 7 && args.includes("--json") && flag(args, "--repo") === state.repo && Number(args[2]) === state.pr.number) {
     const reviews = state.reviews.map((review) => ({
       id: review.node_id, author: { login: review.user.login }, authorAssociation: review.author_association,
       state: review.state, body: review.body, submittedAt: review.submitted_at, commit: { oid: review.commit_id },
     }));
-    return pickFields({ ...state.pr, reviews, statusCheckRollup:state.checks.map((check) => ({
+    return pickFields({ ...state.pr, reviews, statusCheckRollup: state.checks.map((check) => ({
       __typename: "CheckRun", name: check.name, status: check.status.toUpperCase(), conclusion: check.conclusion.toUpperCase(),
     })) }, args);
   }
@@ -45,14 +49,24 @@ export function answerGh(state, args, stdin) {
   }
   if (group === "api" && args.join(" ") === `api -X POST repos/${state.repo}/pulls/${state.pr.number}/reviews --input -`) {
     const { commit_id, body, event, comments } = JSON.parse(stdin);
-    // Inline comments would open threads; no scenario posts one yet.
-    if (event !== "COMMENT" || commit_id !== state.pr.headRefOid || comments?.length) throw new Error(`fake gh: unsupported review: ${stdin}`);
+    if (event !== "COMMENT" || commit_id !== state.pr.headRefOid) throw new Error(`fake gh: unsupported review: ${stdin}`);
     const id = state.reviews.length + 1;
     const review = {
-      id, node_id: `PRR_${id}`, body, commit_id, state: "COMMENTED", comments, submitted_at: "2026-01-01T00:00:00Z",
+      id, node_id: `PRR_${id}`, body, commit_id, state: "COMMENTED", submitted_at: "2026-01-01T00:00:00Z",
       html_url: `${state.pr.url}#pullrequestreview-${id}`, user: VIEWER, author_association: "OWNER",
     };
     state.reviews.push(review);
+    // Each inline comment opens one thread.
+    for (const comment of comments ?? []) {
+      const n = state.threads.length + 1;
+      state.threads.push({
+        id: `PRRT_${n}`, isResolved: false, isOutdated: false, path: comment.path, line: comment.line,
+        comments: { pageInfo: { hasNextPage: false }, nodes: [{
+          id: `PRRC_${n}`, databaseId: n, body: comment.body, createdAt: review.submitted_at, authorAssociation: "OWNER", viewerDidAuthor: true,
+          pullRequestReview: { id: review.node_id, body, state: review.state }, author: { login: VIEWER.login, __typename: VIEWER.type },
+        }] },
+      });
+    }
     state.writes.push({ type: "review", commit_id, body, comments });
     return review;
   }
@@ -82,15 +96,26 @@ export function installFakeGh(dir, state) {
   const binDir = path.join(dir, "bin");
   mkdirSync(binDir, { recursive: true });
   writeFileSync(statePath, JSON.stringify(state));
+  const unknownPath = unknownCallsPath(statePath);
+  writeFileSync(unknownPath, "");
   const gh = path.join(binDir, "gh");
   writeFileSync(gh, `#!/usr/bin/env node\nimport(${JSON.stringify(import.meta.url)}).then((fake) => fake.runFakeGh(${JSON.stringify(statePath)}));\n`);
   chmodSync(gh, 0o755);
-  return { binDir, read: () => JSON.parse(readFileSync(statePath, "utf8")) };
+  return {
+    binDir,
+    read: () => ({
+      ...JSON.parse(readFileSync(statePath, "utf8")),
+      unknown: readFileSync(unknownPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
+    }),
+  };
 }
+
+// A file of its own, appended to, so that a parallel state write cannot lose an entry.
+const unknownCallsPath = (statePath) => `${statePath}.unknown`;
 
 export function runFakeGh(statePath) {
   const args = process.argv.slice(2);
-  const stdin = args.includes("-") || args.some((arg) => arg.endsWith("=@-")) ? readFileSync(0, "utf8") : "";
+  const stdin = args.includes("-") ? readFileSync(0, "utf8") : "";
   const before = readFileSync(statePath, "utf8");
   const state = JSON.parse(before);
   let code = 0;
@@ -98,7 +123,7 @@ export function runFakeGh(statePath) {
   try {
     out = answerGh(state, args, stdin);
   } catch (error) {
-    state.unknown.push(args.join(" "));
+    appendFileSync(unknownCallsPath(statePath), `${JSON.stringify(args.join(" "))}\n`);
     process.stderr.write(`${error.message}\n`);
     code = 1;
   }
