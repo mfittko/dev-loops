@@ -175,9 +175,9 @@ async function main(argv) {
         const { code, timedOut, cases } = await runCases(copy, testFile, limit, env);
         const failed = [...new Set(cases.filter((entry) => entry.failed && !broken.includes(entry.name)).map((entry) => entry.name))];
         // With cases that fail anyway, a non-zero exit alone proves no detection.
-        // A run with missing case results has ended early, also at exit code 0.
+        // A run without any case result has ended early, also at exit code 0. A run with fewer results keeps its exit code.
         const short = cases.length < baseline.cases.length;
-        results[index] = { change, failed, timedOut, code: short ? code || 1 : code === baseline.code && cases.length === baseline.cases.length ? 0 : code };
+        results[index] = { change, failed, timedOut, code: short ? code || (cases.length ? 0 : 1) : code === baseline.code && cases.length === baseline.cases.length ? 0 : code };
         process.stderr.write(".");
       }
     }));

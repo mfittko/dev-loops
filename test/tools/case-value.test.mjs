@@ -52,11 +52,14 @@ test("finds the one distinct case of a file with two equal cases, over both halv
 }, 120_000);
 
 test("lists a run that exits 0 without results as ended first, and ignores a case that always fails", async () => {
-  await writeFile(path.join(fixture, "end.mjs"), "export function stop(n) { if (n > 5) process.exit(0); return n; }\n");
+  await writeFile(path.join(fixture, "end.mjs"), `export function stop(n) { if (n > 5) process.exit(0); return n; }
+export function count(n) { let i = 0; while (i < n && i >= 0) i++; return i; }
+`);
   await writeFile(path.join(fixture, "end.test.mjs"), `import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stop } from "./end.mjs";
+import { count, stop } from "./end.mjs";
 
+test("counts", () => assert.equal(count(2), 2));
 test("stops", () => assert.equal(stop(1), 1));
 test("always fails", () => assert.fail("broken"));
 `);
@@ -68,6 +71,23 @@ test("always fails", () => assert.fail("broken"));
   assert.ok(!all("Changes that no case detects").includes(ending), halves[0].stdout);
   assert.match(all("Ignored, fail without a change"), /always fails/);
   assert.doesNotMatch(all("Cases that alone detect a change"), /always fails/);
+  // `&&` -> `||` makes the loop of `count` endless, so only the time limit ends that run.
+  assert.match(all("Changes detected by no single case"), /`&&` -> `\|\|` \(time limit\)/);
+}, 120_000);
+
+test("lists a completed run with fewer cases and no failure as detected by no case", async () => {
+  await writeFile(path.join(fixture, "names.mjs"), `export const names = ["a", ...(1 < 2 ? ["b"] : [])];\n`);
+  await writeFile(path.join(fixture, "names.test.mjs"), `import { test } from "node:test";
+import { names } from "./names.mjs";
+
+for (const name of names) test(name, () => {});
+`);
+  const halves = [run("names.test.mjs", "names.mjs"), run("names.test.mjs", "names.mjs", "--report")];
+  for (const half of halves) assert.equal(half.status, 0, half.stderr);
+  const all = (title) => halves.map((half) => section(half.stdout, title)).join("\n");
+  const shorter = "`1 < 2` -> `false`";
+  assert.ok(all("Changes that no case detects").includes(shorter), halves[0].stdout);
+  assert.ok(!all("Changes detected by no single case").includes(shorter), halves[0].stdout);
 }, 120_000);
 
 test("a stopped run leaves the checkout unchanged and removes its temporary copy", async () => {
