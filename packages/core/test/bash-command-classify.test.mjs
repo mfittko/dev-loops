@@ -164,6 +164,12 @@ test("only a verb's flags without a value can precede a clustered -R", () => {
   assert.equal(merge("gh pr merge 5 --repo other/tool -Racme/widgets"), null);
   assert.equal(merge("gh pr merge 5 --repo other/tool -sRacme/widgets"), null);
   assert.equal(create("gh pr create --repo other/tool -fRacme/widgets"), null);
+  // -m and -r take a value in create, so a t after them is that value and no title flag.
+  assert.equal(create("gh pr create --repo other/tool -mt -R acme/widgets --fill"), "acme/widgets");
+  assert.equal(create("GH_REPO=other/tool gh pr create -mt -R acme/widgets --fill"), "acme/widgets");
+  assert.equal(create("gh pr create -rt -R other/tool --fill"), "other/tool");
+  assert.equal(merge("gh pr merge 5 --repo other/tool -mt x -R acme/widgets"), "acme/widgets");
+  assert.equal(merge("gh pr merge 5 -st x -R other/tool"), "other/tool");
 });
 
 test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {

@@ -755,6 +755,7 @@ const REPO_READING_ROWS = [
   ["gh pr merge https://github.com/acme/widgets/pull/5 --repo other/x", undefined, true],
   ["gh pr create --fill -r acme/widgets owner/reviewers", undefined, true],
   ["gh pr create --repo other/tool -R acme/widgets --fill", undefined, true],
+  ["gh pr create --repo other/tool -mt -R acme/widgets --fill", undefined, true],
   [`gh pr merge 5 --repo acme/widgets --body "see --repo other/tool now"`, undefined, true],
   ["gh pr merge 5 --repo other/tool -Racme/widgets", undefined, true],
   [`gh pr merge 5 --repo other/tool --body "a; b" --repo acme/widgets`, undefined, true],

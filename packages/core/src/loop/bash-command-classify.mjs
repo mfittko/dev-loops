@@ -467,9 +467,6 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
   return extractGhRepoEnvAssignment(segment);
 }
 
-/** `gh` flags whose next word is text, so that word is neither a flag nor a pull request argument. */
-const GH_TEXT_VALUE_FLAG = /^(?:-[dfmrsw]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$/;
-
 /**
  * The repository one `gh <subcmd> <verb>` call names: the last `--repo`/`-R`, then an inline `GH_REPO=`.
  * A pull request or issue URL anywhere in a word that is no flag or flag text must name the same repository
@@ -495,13 +492,18 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
   const words = call.filter((w, i) => !w.op && !["<<", "<<<"].includes(call[i - 1]?.op)).map((w) => w.value);
   let flag = null;
   const urlRepos = [];
+  // Only the verb's flags without a value can precede another flag letter in a cluster; other letters start a value.
+  const boolLetters = verb === "merge" ? "[dmrs]*" : "[defw]*";
+  const attachedRepoFlag = new RegExp(`^-${boolLetters}R`);
+  // Flags whose next word is text, so that word is neither a flag nor a pull request argument.
+  const textValueFlag = new RegExp(`^(?:-${boolLetters}[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$`);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
     else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
-    // An attached or clustered -R value. Only the verb's flags without a value can precede R; other letters start a value.
-    else if ((verb === "merge" ? /^-[dmrs]*R/ : /^-[defw]*R/).test(word)) return null;
-    else if (GH_TEXT_VALUE_FLAG.test(word)) i++;
+    // An attached or clustered -R value.
+    else if (attachedRepoFlag.test(word)) return null;
+    else if (textValueFlag.test(word)) i++;
     else if (verb !== "create" && !word.startsWith("-")) {
       for (const url of word.matchAll(/https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/gi)) urlRepos.push(url[1].toLowerCase());
     }
