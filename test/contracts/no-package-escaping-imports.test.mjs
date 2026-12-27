@@ -58,6 +58,9 @@ test("packages/*/src relative imports never resolve outside their package root",
 // checkout and ERR_MODULE_NOT_FOUNDs from the tarball. Asserting against the
 // live "files" list rather than a hardcoded set means a future import into an
 // unshipped dir is caught by this same check.
+// The one folder "files" excludes from a shipped dir.
+const UNSHIPPED_DIR = "scripts/loop/inspect-run-viewer/vendor";
+
 // Resolve a "files" entry to a directory name, by what it IS on disk rather than
 // by a trailing slash — npm treats "scripts" and "scripts/" identically, so a
 // suffix heuristic would silently drop a dir from the scan (and misreport
@@ -67,6 +70,8 @@ export async function resolveShippedDirs(files, repoRootUrl) {
   // twice would double-report every offender it finds.
   const dirs = new Set();
   for (const entry of files) {
+    // This excluded folder holds no first-party code; every other negation still fails below.
+    if (entry === `!${UNSHIPPED_DIR}`) continue;
     // npm's "files" also accepts globs and negations. Those would stat as ENOENT
     // and be dropped, silently shrinking BOTH the walk list and the allowlist —
     // the guard would degrade toward scanning nothing and pass vacuously. Fail
@@ -186,6 +191,7 @@ export async function findEscapingImports({ repoRootUrl, shippedDirs, allowDirs 
   // workspace package, whose src/ is scanned but whose whole root is fair game.
   const isShipped = (resolvedPath) => {
     const relative = toPosix(path.relative(repoRootPath, resolvedPath));
+    if (relative === UNSHIPPED_DIR || relative.startsWith(`${UNSHIPPED_DIR}/`)) return false;
     return allowDirs.some((dir) => {
       const posixDir = toPosix(dir);
       return relative === posixDir || relative.startsWith(`${posixDir}/`);
@@ -274,8 +280,7 @@ function optionalPeersOf(pkg) {
 // convention is re-export shims: `export { webkit } from "@playwright/test"`
 // breaks a consumer module graph identically to a top-level import.
 // `import\s*` (not `\s+`) so the minified no-whitespace form
-// `import{webkit}from"@playwright/test"` is caught too — a shipped dir here
-// contains a minified vendor bundle. `import("x")` still cannot match: the
+// `import{webkit}from"@playwright/test"` is caught too. `import("x")` still cannot match: the
 // optional group requires a literal `from`, and the fallback requires a quote
 // immediately after `import`.
 // The span between the keyword and `from` accepts only BINDING-LIST characters
@@ -293,7 +298,7 @@ function optionalPeersOf(pkg) {
 // the same reason and equally absent here — same fix if it ever appears. The
 // `^`-anchor with `m` also means only the FIRST import on a physical line is
 // seen, so a compact `import{a}from"x";import{b}from"y";` under-reports; the
-// shipped tree has no such line outside the vendored bundle (itself skipped).
+// shipped tree has no such line.
 // The lookahead skips `import type {`/`import type *` and their `export` twins: they are erased at load.
 const STATIC_SPECIFIER_RE = /^[ \t]*(?!(?:import|export)\s+type\s*[{*])(?:import\s*(?:[\w$*,{}\s]*?\bfrom\s*)?|export\s*[\w$*,{}\s]*?\bfrom\s*)["']([^"']+)["']/gm;
 
@@ -494,7 +499,7 @@ test("STATIC_SPECIFIER_RE catches every static form and no dynamic one", () => {
   assert.deepEqual(specifiers('export { webkit } from "@playwright/test";'), ["@playwright/test"]);
   assert.deepEqual(specifiers('export * from "@playwright/test";'), ["@playwright/test"]);
   assert.deepEqual(specifiers('import {\n  webkit,\n} from "@playwright/test";'), ["@playwright/test"]);
-  // The minified form, which a shipped vendor bundle can legitimately contain.
+  // The minified form.
   assert.deepEqual(specifiers('import{webkit}from"@playwright/test";'), ["@playwright/test"]);
 
   // Dynamic forms — the sanctioned way to load an optional peer.
@@ -616,6 +621,28 @@ test("findEscapingImports flags a bare specifier into a named top-level dir", as
   }
 });
 
+test("findEscapingImports flags an import into the folder the package excludes", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "escaping-unshipped-"));
+  try {
+    const repoRootUrl = pathToFileURL(`${fixture}/`);
+    await mkdir(path.join(fixture, "scripts", "loop"), { recursive: true });
+    await writeFile(
+      path.join(fixture, "scripts", "loop", "entry.mjs"),
+      [
+        'import "./inspect-run-viewer/vendor/mermaid.min.js";', // offender: excluded from the package
+        'import "./inspect-run-viewer.mjs";',                   // legal: shipped sibling
+      ].join("\n"),
+    );
+
+    assert.deepEqual(
+      await findEscapingImports({ repoRootUrl, shippedDirs: ["scripts"], bareEscapeDirNames: [] }),
+      ["scripts/loop/entry.mjs -> ./inspect-run-viewer/vendor/mermaid.min.js"],
+    );
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
 // A shipped dir named without npm's optional trailing slash must still be
 // scanned — the suffix heuristic this replaced would have silently skipped it.
 test("resolveShippedDirs classifies a files entry by what it is on disk, not by a trailing slash", async () => {
@@ -688,6 +715,9 @@ test("resolveShippedDirs refuses a glob files entry rather than silently scannin
     () => resolveShippedDirs(["scripts/**/*.mjs"], new URL("../../", import.meta.url)),
     /glob syntax/,
   );
+  await assert.rejects(() => resolveShippedDirs(["!scripts/loop"], new URL("../../", import.meta.url)), /glob syntax/);
+  await assert.rejects(() => resolveShippedDirs(["!scripts/vendor"], new URL("../../", import.meta.url)), /glob syntax/);
+  assert.deepEqual(await resolveShippedDirs(["!scripts/loop/inspect-run-viewer/vendor"], new URL("../../", import.meta.url)), []);
 });
 
 test("findEscapingImports skips a shipped dir that is absent without aborting the scan", async () => {
