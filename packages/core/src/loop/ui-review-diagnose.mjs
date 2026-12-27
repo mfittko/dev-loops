@@ -228,7 +228,7 @@ export function rankFindings(findings) {
  * @param {object[]} [input.failures] - the drive stage's `failures`.
  * @param {object[]} [input.captures] - the drive stage's `captures` (evidence).
  * @param {string} [input.diffOutput] - the PR's unified diff.
- * @returns {{ok:boolean, findings:object[], counts:{total:number,anchorable:number,nonAnchorable:number}}}
+ * @returns {{ok:boolean, findings:object[], states:{flow:string|null,step:string|null,screenshotPath:string,snapshotSkipReason?:string}[], counts:{total:number,anchorable:number,nonAnchorable:number}}}
  */
 export function diagnoseFailures({ failures = [], captures = [], diffOutput = "" } = {}) {
   const anchorsByPath = parseDiffAnchors(diffOutput);
