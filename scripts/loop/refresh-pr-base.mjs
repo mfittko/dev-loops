@@ -31,12 +31,35 @@ const CHILD_TIMEOUT_MS = 120_000;
 const GATE_COORDINATION_TIMEOUT_MS = 300_000;
 
 const RERUN = "run the script again";
+const FIX_ARGS = "fix the arguments and run the script again";
 const REPEAT = `${RERUN}; when the same refusal repeats, dispatch a coordinator`;
 const LOCAL_STATE = "dispatch a coordinator for the lane; its base refresh handles the local state";
 
 const refusal = (error, recovery) => Object.assign(new Error(error), { recovery });
 
-async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconcile }) {
+/** The command's operation: resolves with the payload the command prints, refusals included. */
+export async function refreshPrBase({ repo, pr } = {}, {
+  cwd = process.cwd(),
+  env = gitEnvNoDirOverrides(),
+  runChild = defaultRunChild,
+  resolve = resolvePrConflicts,
+  reconcile = reconcileGateEvidenceStatus,
+} = {}) {
+  let target;
+  try {
+    const { owner, name } = parseRepoSlug(repo);
+    target = { repo: `${owner}/${name}`, pr: parsePrNumber(String(pr)) };
+  } catch (error) {
+    return { ok: false, error: error.message, recovery: FIX_ARGS };
+  }
+  try {
+    return await runBaseRefresh(target, { cwd, env, runChild, resolve, reconcile });
+  } catch (error) {
+    return { ok: false, error: error.message, recovery: error.recovery ?? REPEAT };
+  }
+}
+
+async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, reconcile }) {
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child = (command, args, childEnv = env, stdinText, options) =>
@@ -139,11 +162,7 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
 export async function runCli(argv, {
   stdout = process.stdout,
   stderr = process.stderr,
-  cwd = process.cwd(),
-  env = gitEnvNoDirOverrides(),
-  runChild = defaultRunChild,
-  resolve = resolvePrConflicts,
-  reconcile = reconcileGateEvidenceStatus,
+  ...deps
 } = {}) {
   let jq;
   let silent;
@@ -163,17 +182,11 @@ export async function runCli(argv, {
     const outputError = preflightFieldsSpec(fields, { jq, silent, stderr })
       ?? preflightJqFilter(jq, { stderr });
     if (outputError !== undefined) return outputError;
-    const repo = values.repo?.trim() ?? "";
-    parseRepoSlug(repo);
-    options = { repo, pr: parsePrNumber(values.pr) };
+    options = { repo: values.repo, pr: values.pr };
   } catch (error) {
-    return print({ ok: false, error: error.message, recovery: "fix the arguments and run the script again" });
+    return print({ ok: false, error: error.message, recovery: FIX_ARGS });
   }
-  try {
-    return print(await refreshPrBase(options, { cwd, env, runChild, resolve, reconcile }));
-  } catch (error) {
-    return print({ ok: false, error: error.message, recovery: error.recovery ?? REPEAT });
-  }
+  return print(await refreshPrBase(options, deps));
 }
 
 if (isDirectCliRun(import.meta.url)) {
