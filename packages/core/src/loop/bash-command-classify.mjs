@@ -497,7 +497,7 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
   const attachedRepoFlag = new RegExp(`^-${boolLetters}R`);
   // Every other flag that takes a value: its next word is neither a flag nor a pull request argument.
   const valueLetters = verb === "merge" ? "[AbFt]" : "[aBbFHlmprTt]";
-  const valueFlag = new RegExp(`^(?:-${boolLetters}${valueLetters}|--(?:author-email|body|body-file|match-head-commit|subject|title|assignee|base|head|label|milestone|project|reviewer|template|(?:add|remove)-(?:assignee|label|project|reviewer)))$`);
+  const valueFlag = new RegExp(`^(?:-${boolLetters}${valueLetters}|--(?:author-email|body|body-file|match-head-commit|subject|title|attach|base|head|milestone|parent|recover|template|type|(?:(?:add|remove)-)?(?:assignee|blocked-by|blocking|label|project|reviewer|sub-issue)))$`);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";

@@ -173,6 +173,7 @@ test("only a verb's flags without a value can precede a clustered -R", () => {
   // The value of any value flag is skipped, even when it is spelled like a repository flag.
   assert.equal(create("gh pr create --label '--repo=other/tool' --fill"), null);
   assert.equal(create("gh pr create -R other/tool --base -R --fill"), "other/tool");
+  assert.equal(create("gh pr create --recover '--repo=other/tool'"), null);
 });
 
 test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {
