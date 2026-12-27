@@ -217,7 +217,7 @@ flowchart LR
   <li>work identity and spec</li>
   <li>assignment and queue</li>
   <li>issue ↔ PR linkage</li>
-  <li>provider seam for issue reads</li>
+  <li>provider seam for issues/board</li>
 </ul>
 </div>
 <div class="glass-card">
@@ -240,7 +240,7 @@ flowchart LR
 </div>
 </div>
 
-<div class="soft-note">The tracker seam is provider-pluggable for issue reads. The board, PR, review, CI, and Copilot surface remains GitHub-coupled in v1.</div>
+<div class="soft-note">The tracker seam is provider-pluggable for issues and boards. The PR, review, CI, and Copilot surface remains GitHub-coupled in v1.</div>
 
 ---
 
