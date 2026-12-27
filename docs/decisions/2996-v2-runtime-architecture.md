@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted, 2026-12-27 ([issue 2996](https://github.com/mfittko/dev-loops/issues/2996)); [operator decision of 2026-12-27](https://github.com/mfittko/dev-loops/issues/2996#issuecomment-8127516372).
+Accepted, 2026-12-27 ([issue 2996](https://github.com/mfittko/dev-loops/issues/2996)); [operator decision of 2026-12-27](https://github.com/mfittko/dev-loops/issues/2996#issuecomment-8127516372) with [five corrections](https://github.com/mfittko/dev-loops/issues/2996#issuecomment-8127932557).
 
-Amends [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transitions.md) for sections 9 and 11: in v2, GitHub enforces the expected head of a merge, and the controller checks the claim and the other preconditions itself directly before the call.
+Amends [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transitions.md) for sections 9, 10 and 11: in v2, GitHub enforces the expected head of a merge, and the controller checks the claim and the other preconditions itself directly before the call. After a crash it never observes a coordinator that still runs. It starts a new one after the operator has confirmed the end of the old one (D7).
 
 Amends [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md) for sections 1 and 6: in v2, the coordinator that the controller starts is a `process_owned` process. Its workers stay `harness_agent`.
 
@@ -93,7 +93,7 @@ flowchart TD
     K --> T["Ported CLI commands"]
     S --> T
     T -->|"write"| G[("Gate ledgers, files")]
-    T -->|"check the claim"| DB
+    T -->|"read and write the claim"| DB
     T --> W["gh-wire"]
     C -->|"reads"| G
     C -->|"reads, merge"| W
@@ -115,13 +115,13 @@ Start of a coordinator run:
 
 1. The controller holds the claim on the issue or PR (section 7). It writes a new run ID, the start commit of the worktree and whether the worktree was clean into SQLite.
 2. It emits a coordinator work order with the v1 emitter. The dispatch line of that order is the whole prompt.
-3. It starts `claude -p` as a child in its own process group, with the agent role `dev-loop`, output to a file and the run ID in `DEVLOOPS_RUN_ID`. It does not use bare mode, which skips the hooks. It then stores the process group. The start text says that the coordinator joins its workers only with blocking calls and starts no worker in the background (U2).
+3. It starts `claude -p` as a child in its own process group, with the agent role `dev-loop`, output to a file and the run ID in `DEVLOOPS_RUN_ID`. It does not use bare mode, which skips the hooks. It then stores the process group. The role template of the v2 coordinator, which the coordinator pulls with its work order, says that it joins its workers only with blocking calls and starts no worker in the background (U2).
 
 The output file names the hand-back packet, and the controller validates the packet with the v1 check. A resume is always a new start. The new coordinator derives its state from GitHub and the gate files, as a fresh coordinator does in v1. The controller waits for CI and for approvals between runs, without a model turn.
 
 | Event | What the controller does |
 |---|---|
-| The coordinator ends with a valid packet | It reads GitHub and the gate files, asks the core for the next action and starts a new run for a routine action. For any other action it shows what the operator must do. |
+| The coordinator ends with a valid packet | It reads GitHub and the gate files, asks the core for the next action and starts a new run for a routine action. It waits for CI, refreshes the base and merges itself (section 6). For any other action it shows what the operator must do. |
 | The coordinator ends without a valid packet | This counts as a crash, because shell commands of the run can still work (U1). The PR stops, and `status` shows the run ID and the start commit. |
 | The operator ends the controller | It waits for its coordinators or stops them, as the operator chooses. A run that ended with a valid packet has a recorded end. A stopped run waits for the same confirmation as after a crash. |
 | The controller or the host ends unexpectedly | At the next start, each run without a recorded end is `interrupted`. A controller never adopts a running coordinator. |
@@ -193,9 +193,9 @@ Claude Code is the frontend and the only harness that the controller launches (U
 
 | Record | v2 | Detail |
 |---|---|---|
-| [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transitions.md) | Amend sections 9 and 11, keep the rest that ADR 0341 leaves in force | Section 17 stays: only the operator's order ends a running coordinator, never a timeout. |
+| [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transitions.md) | Amend sections 9, 10 and 11, keep the rest that ADR 0341 leaves in force | Section 17 stays: only the operator's order ends a running coordinator, never a timeout. |
 | [ADR 0341](./0341-adr-0074-delivered-parts-and-withdrawn-sections.md) | Keep | Sections 5 and 19 to 24 of ADR 0074 stay withdrawn. |
-| [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md) | Amend sections 1 and 6 | The coordinator that the controller starts is `process_owned`. Every other agent stays `harness_agent`. |
+| [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md) | Amend sections 1 and 6 | The coordinator that the controller starts is `process_owned`. Every other agent stays `harness_agent`. The single calls of a second model stay `process_owned` ([ADR 4177](./4177-second-model-review-wrapper.md), [ADR 4450](./4450-second-refiner-call.md)). |
 | [ADR 0106](./0106-workers-pull-deterministic-work-orders.md), [ADR 0115](./0115-dispatch-pointer-carries-the-execution-identity-alone.md) | Keep both, with their later amendments | Coordinator and workers pull their work orders. The dispatch line is unchanged. |
 | [ADR 0204](./0204-seal-gate-ledgers-against-out-of-band-writes.md) | Keep | The gate ledgers stay sealed files. The seal finds hand edits and proves no author. |
 

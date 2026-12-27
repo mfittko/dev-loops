@@ -8,7 +8,7 @@ Amended by [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md).
 
 Amended by [ADR 0341](./0341-adr-0074-delivered-parts-and-withdrawn-sections.md): sections 5 and 19 to 24 are withdrawn.
 
-Amended by [ADR 2996](./2996-v2-runtime-architecture.md) for sections 9 and 11: in v2, GitHub enforces the expected head of a merge, and the controller checks the claim and the other preconditions itself directly before the call.
+Amended by [ADR 2996](./2996-v2-runtime-architecture.md) for sections 9, 10 and 11: in v2, GitHub enforces the expected head of a merge, and the controller checks the claim and the other preconditions itself directly before the call. After a crash it never observes a coordinator that still runs, and starts a new one after the operator has confirmed the end of the old one.
 
 ## Context
 
