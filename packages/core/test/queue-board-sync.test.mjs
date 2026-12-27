@@ -8,7 +8,6 @@ import {
   loadBoardConfig,
   syncBoardStatus,
   nonSuccessBoardColumn,
-  boardColumnForLoopState,
   loadStateColumnMap,
   LOGICAL_COLUMN,
   DEFAULT_STATE_COLUMN_NAMES,
@@ -222,94 +221,6 @@ test("loadBoardConfig surfaces config read errors", async () => {
   }
 });
 
-// ── boardColumnForLoopState (AC1, AC3, AC5) ──────────────────────────────
-
-test("boardColumnForLoopState maps issue_opened / issue_intake / no_pr to Next Up (AC1)", () => {
-  assert.equal(boardColumnForLoopState("issue_opened"), "Next Up");
-  assert.equal(boardColumnForLoopState("issue_intake"), "Next Up");
-  assert.equal(boardColumnForLoopState("no_pr"), "Next Up");
-});
-
-test("boardColumnForLoopState maps pr_draft to In Progress (#2029)", () => {
-  // A draft PR exists → a runner is active; the item is no longer pickable.
-  assert.equal(boardColumnForLoopState("pr_draft"), "In Progress");
-});
-
-test("boardColumnForLoopState maps active/feedback states to In Progress (AC1)", () => {
-  for (const state of [
-    "pr_ready_no_feedback",
-    "waiting_for_copilot_review",
-    "ready_to_rerequest_review",
-    "local_implementation_active",
-    "implementation",
-    "feedback_resolution",
-    "unresolved_feedback_present",
-    "already_fixed_needs_reply_resolve",
-    "waiting_for_ci",
-    "blocked_needs_user_decision",
-  ]) {
-    assert.equal(boardColumnForLoopState(state), "In Progress", `state ${state}`);
-  }
-});
-
-test("boardColumnForLoopState maps final_approval_ready to In Progress by default (AC1)", () => {
-  assert.equal(boardColumnForLoopState("final_approval_ready"), "In Progress");
-});
-
-test("boardColumnForLoopState uses configured Ready for Review column for final_approval_ready when present (AC1)", () => {
-  const mapping = {
-    columnNames: { ...DEFAULT_STATE_COLUMN_NAMES, [LOGICAL_COLUMN.READY_FOR_REVIEW]: "Ready for Review" },
-  };
-  assert.equal(boardColumnForLoopState("final_approval_ready", mapping), "Ready for Review");
-});
-
-test("boardColumnForLoopState maps merged / issue_closed / done to Done (AC1)", () => {
-  assert.equal(boardColumnForLoopState("merged"), "Done");
-  assert.equal(boardColumnForLoopState("issue_closed"), "Done");
-  assert.equal(boardColumnForLoopState("done"), "Done");
-});
-
-test("boardColumnForLoopState falls back to In Progress for unknown states (documented default)", () => {
-  assert.equal(boardColumnForLoopState("some_unmapped_state"), "In Progress");
-  assert.equal(boardColumnForLoopState(undefined), "In Progress");
-  assert.equal(boardColumnForLoopState(null), "In Progress");
-});
-
-test("boardColumnForLoopState honors a config-driven column name override (AC3)", () => {
-  const mapping = {
-    columnNames: {
-      ...DEFAULT_STATE_COLUMN_NAMES,
-      [LOGICAL_COLUMN.NEXT_UP]: "Todo",
-      [LOGICAL_COLUMN.IN_PROGRESS]: "Doing",
-      [LOGICAL_COLUMN.DONE]: "Shipped",
-    },
-  };
-  assert.equal(boardColumnForLoopState("issue_opened", mapping), "Todo");
-  assert.equal(boardColumnForLoopState("pr_draft", mapping), "Doing");
-  assert.equal(boardColumnForLoopState("waiting_for_copilot_review", mapping), "Doing");
-  assert.equal(boardColumnForLoopState("merged", mapping), "Shipped");
-});
-
-test("boardColumnForLoopState honors a per-state override via stateColumnMap (AC3)", () => {
-  const mapping = {
-    stateColumnMap: { blocked_needs_user_decision: LOGICAL_COLUMN.NEXT_UP },
-    columnNames: DEFAULT_STATE_COLUMN_NAMES,
-  };
-  // overridden logical column, default name
-  assert.equal(boardColumnForLoopState("blocked_needs_user_decision", mapping), "Next Up");
-});
-
-test("boardColumnForLoopState supports a reverse transition merged->Done then reopened->In Progress (AC5)", () => {
-  // forward: merged sits in Done
-  assert.equal(boardColumnForLoopState("merged"), "Done");
-  // reverted: PR reopened back to ready -> In Progress (moves backward)
-  assert.equal(boardColumnForLoopState("pr_ready_no_feedback"), "In Progress");
-  // ready -> draft still stays In Progress: a runner owns the draft PR (#2029)
-  assert.equal(boardColumnForLoopState("pr_draft"), "In Progress");
-  // reverting all the way to no PR returns the item to Next Up (pickable again)
-  assert.equal(boardColumnForLoopState("no_pr"), "Next Up");
-});
-
 // ── loadStateColumnMap (AC2/AC3/AC6) ─────────────────────────────────────
 
 test("loadStateColumnMap returns defaults when no config present", async () => {
@@ -319,7 +230,6 @@ test("loadStateColumnMap returns defaults when no config present", async () => {
     // Built on null-prototype objects (prototype-pollution hardening), so
     // compare contents rather than prototype identity.
     assert.deepEqual({ ...mapping.columnNames }, { ...DEFAULT_STATE_COLUMN_NAMES });
-    assert.deepEqual({ ...mapping.stateColumnMap }, {});
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -368,18 +278,6 @@ test("loadStateColumnMap returns error:null for a clean/missing config (#1098)",
   }
 });
 
-test("loadStateColumnMap reads queue.stateColumnMap per-state overrides (AC3)", async () => {
-  const dir = await makeRepo(
-    "tracker:\n  board:\n    number: 5\nqueue:\n  stateColumnMap:\n    final_approval_ready: ready_for_review\n  statusColumns:\n    ready_for_review: \"Ready for Review\"\n",
-  );
-  try {
-    const mapping = loadStateColumnMap(dir);
-    assert.equal(boardColumnForLoopState("final_approval_ready", mapping), "Ready for Review");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("loadStateColumnMap ignores unknown statusColumns keys (allow-list)", async () => {
   const dir = await makeRepo(
     "tracker:\n  board:\n    number: 5\nqueue:\n  statusColumns:\n    bogus_column: Nope\n    next_up: Todo\n",
@@ -395,26 +293,9 @@ test("loadStateColumnMap ignores unknown statusColumns keys (allow-list)", async
   }
 });
 
-test("loadStateColumnMap ignores stateColumnMap entries with an unknown logical-column value", async () => {
-  const dir = await makeRepo(
-    "tracker:\n  board:\n    number: 5\nqueue:\n  stateColumnMap:\n    pr_draft: not_a_column\n    blocked_needs_user_decision: next_up\n",
-  );
-  try {
-    const mapping = loadStateColumnMap(dir);
-    // invalid value ignored — pr_draft keeps its default logical column (In Progress, #2029)
-    assert.equal(Object.prototype.hasOwnProperty.call(mapping.stateColumnMap, "pr_draft"), false);
-    assert.equal(boardColumnForLoopState("pr_draft", mapping), "In Progress");
-    // valid value applies
-    assert.equal(mapping.stateColumnMap["blocked_needs_user_decision"], "next_up");
-    assert.equal(boardColumnForLoopState("blocked_needs_user_decision", mapping), "Next Up");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("loadStateColumnMap is not vulnerable to prototype pollution via config keys", async () => {
   const dir = await makeRepo(
-    'tracker:\n  board:\n    number: 5\nqueue:\n  statusColumns:\n    __proto__: { polluted: yes }\n  stateColumnMap:\n    __proto__: { polluted: yes }\n',
+    'tracker:\n  board:\n    number: 5\nqueue:\n  statusColumns:\n    __proto__: { polluted: yes }\n',
   );
   try {
     const mapping = loadStateColumnMap(dir);
@@ -423,7 +304,6 @@ test("loadStateColumnMap is not vulnerable to prototype pollution via config key
     assert.equal(Object.prototype.polluted, undefined);
     // The dangerous key is not copied into the result objects either.
     assert.equal(mapping.columnNames.polluted, undefined);
-    assert.equal(mapping.stateColumnMap.polluted, undefined);
     // Valid defaults still intact.
     assert.equal(mapping.columnNames[LOGICAL_COLUMN.IN_PROGRESS], "In Progress");
   } finally {
@@ -434,7 +314,7 @@ test("loadStateColumnMap is not vulnerable to prototype pollution via config key
 test("syncBoardStatus is a no-op when board config disabled, driven by mapping (AC2/AC6)", async () => {
   const dir = await makeRepo(null);
   try {
-    const column = boardColumnForLoopState("waiting_for_copilot_review", loadStateColumnMap(dir));
+    const column = loadStateColumnMap(dir).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     const result = await syncBoardStatus("owner/repo", dir, 42, column, {});
     assert.equal(result.ok, true);
     assert.equal(result.skipped, true);
