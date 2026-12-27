@@ -41,8 +41,7 @@ const VALID_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
  *
  * `humanApprovalSatisfied` is the PRODUCTION approval signal (the shared
  * resolver's boolean output — see the paragraph below); `reviewDecision ===
- * "APPROVED"` is kept only as a compatibility fallback for callers with no
- * comment context. A caller wiring this gate MUST feed `humanApprovalSatisfied`
+ * "APPROVED"` is kept only as a fallback that has no production caller. A caller wiring this gate MUST feed `humanApprovalSatisfied`
  * when it has one; do not reimplement approval from `reviewDecision` alone.
  *
  * `sizeOutcome === "block"` is treated at least as strictly as `"escalate"`:
@@ -94,9 +93,8 @@ export function resolveSizeBudgetHumanApprovalRequired({
     !sizeEvidenceUsable || sizeOutcome === "escalate" || sizeOutcome === "block" || touchesT1 === true;
   if (!requiresEscalatedReview) return false; // pass, T1 untouched — no size-imposed requirement
 
-  // ponytail: reviewDecision === "APPROVED" is kept only as the back-compat
-  // path for a caller without comment context and the
-  // pure-function unit tests; production wiring feeds humanApprovalSatisfied.
+  // ponytail: the bare reviewDecision === "APPROVED" fallback has no production
+  // caller (only the pure-function unit tests); production feeds humanApprovalSatisfied.
   const approvalPresent = humanApprovalSatisfied === true || reviewDecision === "APPROVED";
   if (!approvalPresent) return true; // absent / CHANGES_REQUESTED / Copilot-only / unknown
   if (typeof unresolvedChangesRequestedCount !== "number" || unresolvedChangesRequestedCount !== 0) return true;

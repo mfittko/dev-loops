@@ -20,8 +20,7 @@ the source of truth.** This contract introduces no new local queue file (see
 
 ## Opt-in posture
 
-GitHub Projects is **optional**. Without a board, queue helpers fall back to positional
-argument ordering. Setting up a board is a one-time operator action, not a startup requirement.
+GitHub Projects is **optional**. Without a board, queue pickup fails closed. Setting up a board is a one-time operator action, not a startup requirement.
 
 Tooling never mutates project/field structure without explicit operator invocation of the
 bootstrap wrapper (`node <dev-loops-package-root>/cli/index.mjs queue ensure`; `node <dev-loops-package-root>/cli/index.mjs project ensure` is a back-compat
@@ -65,8 +64,8 @@ Tooling keys off the option **names**:
 
 | Column | Meaning |
 |---|---|
-| **Backlog** | Unprioritized intake. Default Status for newly added items. Position within Backlog carries **no scheduling meaning** — the driver never picks from Backlog. Promoting an item to Next Up is the deliberate prioritization step. |
-| **Next Up** | The **normative pickup order**. The driver picks **only** from this column, by POSITION ascending. |
+| **Backlog** | Unprioritized intake. Default Status for newly added items. Position within Backlog carries **no scheduling meaning** — the pickup path never picks from Backlog. Promoting an item to Next Up is the deliberate prioritization step. |
+| **Next Up** | The **normative pickup order**. The pickup path picks **only** from this column, by POSITION ascending. |
 | **In Progress** | Currently running through the dev-loop. |
 | **Done** | Completed (merged or explicitly closed). |
 
@@ -109,7 +108,7 @@ board validates preconditions first:
 
 | Situation | Behavior | Exit code |
 |---|---|---|
-| No board configured (not opted in) | Fall back to positional ordering; no board mutations | N/A (normal) |
+| No board configured (not opted in) | Queue pickup fails closed; no board mutations | 1 |
 | Board not found by title | Operation fails; no fallback to creation | 3 |
 | Board exists but Status field missing | Operation fails; manual reconciliation needed | 3 |
 | Board exists but Status field missing expected column | Operation fails; manual reconciliation needed | 3 |
@@ -225,8 +224,8 @@ An unattended start without an operator number **MUST** run `queue reorder by-pr
 
 ## Configuration shape
 
-Queue board configuration lives under `.devloops` at repo root. All keys are optional;
-the queue path works without a board.
+Queue board configuration lives under `.devloops` at repo root. All keys are optional.
+Queue pickup needs a board and fails closed without one.
 
 ```yaml
 tracker:
@@ -250,7 +249,7 @@ queue:
 
 - `tracker.board` is the only board key and the opt-in signal. The former `queue`-section
   board alias was removed at the v1.0.0 cut (ADR 0017). With no `number` and no `title`, the
-  Projects path is inactive: positional ordering applies and no board transitions run.
+  Projects path is inactive: queue pickup fails closed and no board transitions run.
 - `title` looks up the project by exact title under the repo owner. `number` looks it up
   directly and takes precedence when both are set.
 - When a board is set but the project does not exist, queue operations that depend on board
@@ -348,7 +347,7 @@ To create the board manually via GitHub UI:
 
 After manual creation, the wrapper's idempotent re-run detects the existing board and Status field and emits the same machine-readable JSON payload.
 
-### Status sync is driven by the loop state
+### Loop state to column mapping
 
 A pure mapping (`boardColumnForLoopState(loopState, mapping)` in
 `packages/core/src/loop/queue-board-sync.mjs`) resolves a loop/lifecycle state
@@ -393,7 +392,7 @@ queue:
 ```
 
 `queue.stateColumnMap` remaps an individual loop state to a different logical
-column (rarely needed):
+column. The key is accepted, and no command reads it:
 
 ```yaml
 tracker:

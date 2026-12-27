@@ -2,6 +2,7 @@
 
 - `queue run` has no effect: it reads no board or queue file, writes no file and prints a constant no-op result. Its options and exit codes stay (#4619)
 - `queue run` output loses the field `queue` and the empty-queue, empty-Next-Up and board-query-error results; its stderr progress and warning lines are gone (#4619)
+- `queue run` no longer exits 1 for a malformed queue file, because it reads no file (#4619)
 - `queue run --help` says that the command has no effect and lists exit 1 as a wrong option (#4619)
 - The package exports `loop/queue-driver`, `loop/queue-membership` and `loop/queue-state` are removed (#4619)
 - `loop/queue-parallel` no longer exports `computeOverlapGroups` or `computeParallelSchedule` (#4619)

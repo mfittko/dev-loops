@@ -50,12 +50,10 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 // future file under the same convention is covered for free.
 const HISTORICAL_DOC_SUFFIXES = ["-review-notes.md"];
 
-// docs/specs/ documents propose TARGET CLI shapes explicitly marked as not
-// yet built (see docs/specs/queue-mode/SPEC.md's own "Status" line: "the
-// autonomous queue driver described below remains deliberately unwired") — a
-// design proposal, not a shipped-reference claim. Exempt from the
-// subcommand-route check only; an npm-run or anchor drift there would still
-// be a real dangling reference.
+// docs/specs/ documents describe design proposals or retired designs (for
+// example docs/specs/queue-mode/SPEC.md), not shipped-reference claims. Exempt
+// from the subcommand-route check only; an npm-run or anchor drift there would
+// still be a real dangling reference.
 // docs/atlas/ is a dated, unmaintained snapshot whose diagrams cite lifecycle subcommands the route table does not list.
 // docs/decisions/ records are historical: a record cites the commands of its day, and a later slice may remove one.
 const SUBCOMMAND_CHECK_EXCLUDED_PREFIXES = ["docs/specs/", "docs/atlas/", "docs/decisions/"];

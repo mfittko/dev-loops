@@ -11,6 +11,8 @@ to 4, because the retry/backoff policy 0056 introduced and 0069 turned into a te
 expected to absorb the 429 risk that motivated the lower value, backed by the measured round
 below.
 
+Amended by [4619](./4619-queue-run-has-no-effect.md): `planDispatchRetry` is deleted and the repeat delays are contract prose.
+
 ## Context
 
 ADR 0069 set `CLAUDE_MAX_EFFECTIVE_CONCURRENT = 2` to keep a single-driver Claude session's
