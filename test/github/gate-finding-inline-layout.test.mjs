@@ -386,9 +386,8 @@ test("defectKey never changes the fingerprint or the finding marker", () => {
 
 test("normalizeFindingSummary is the one normalization fingerprintFinding and isSameDefect share", () => {
   assert.equal(normalizeFindingSummary("  Cache `lookup()` -- STALE!  "), "cache lookup stale");
-  const surfaceSrc = readFileSync(new URL("../../scripts/github/_gate-finding-surface.mjs", import.meta.url), "utf8");
   const textSrc = readFileSync(new URL("../../scripts/github/_gate-finding-text.mjs", import.meta.url), "utf8");
-  const fingerprintSrc = surfaceSrc.slice(surfaceSrc.indexOf("export function fingerprintFinding"), surfaceSrc.indexOf("export function collectFingerprints"));
+  const fingerprintSrc = textSrc.slice(textSrc.indexOf("export function fingerprintFinding"));
   const sameDefectSrc = textSrc.slice(textSrc.indexOf("export function isSameDefect"), textSrc.indexOf("export const MAX_MERGED_MEMBERS"));
   assert.match(fingerprintSrc, /normalizeFindingSummary\(finding\.summary\)/);
   assert.match(sameDefectSrc, /normalizeFindingSummary\(a\.summary\) === normalizeFindingSummary\(b\.summary\)/);
