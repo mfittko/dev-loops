@@ -10713,6 +10713,28 @@ test("a closure round after a base merge and a PR-own change holds the PR-own ch
   }
 });
 
+test("a closure round diffs every changed file when one name is not valid UTF-8", async () => {
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await writeFile(path.join(repoRoot, "src/caller.mjs"), 'import { changed } from "./changed.mjs";\nchanged();\nchanged();\n', "utf8");
+    git(repoRoot, ["add", "-A"]);
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repoRoot, input: "x\n" }).toString().trim();
+    // The byte 0xff reaches git on stdin: a Node argument string cannot carry it, and some filesystems cannot hold the name.
+    execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: repoRoot, input: Buffer.concat([Buffer.from(`100644 ${blob}\tsrc/odd`), Buffer.from([0xff]), Buffer.from(".mjs\n")]) });
+    git(repoRoot, ["commit", "-q", "-m", "PR-own change with an odd name"]);
+    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    await seedClosedRounds(repoRoot, 76, ["1".repeat(40), headSha], "pre_approval_gate");
+    const built = await runPreApprovalContext(repoRoot, 76, newHead, "origin/main");
+    assert.notEqual(built.exitCode, 1, built.out);
+    const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 76, gate: "pre_approval_gate", headSha: newHead })), "utf8");
+    assert.match(diff, /src\/caller\.mjs/);
+    assert.match(diff, /src\/odd\uFFFD\.mjs/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 for (const gate of ["pre_approval_gate", "draft_gate"]) {
   test(`a ${gate} closure diff holds the PR-own hunk of a file the base merge also changed in another hunk (issue 3668)`, async () => {
     const { repoRoot } = await makeBaseDiffRepo();
