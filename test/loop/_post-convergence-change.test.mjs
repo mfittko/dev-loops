@@ -90,6 +90,9 @@ for (const [name, answer] of [
   ["JSON without a files array", { code: 0, stdout: JSON.stringify({ status: "ahead" }) }],
   ["JSON null", { code: 0, stdout: "null" }],
   ["files that is not an array", { code: 0, stdout: JSON.stringify({ files: {} }) }],
+  ["a file entry without a filename", { code: 0, stdout: JSON.stringify({ files: [{}] }) }],
+  ["a null file entry", { code: 0, stdout: JSON.stringify({ files: [null] }) }],
+  ["an empty filename beside a named one", { code: 0, stdout: JSON.stringify({ files: [{ filename: "docs/guide.md" }, { filename: "" }] }) }],
 ]) {
   test(`an unusable compare answer (${name}) is an open change; a repeated call with a usable answer is normal`, async () => {
     const answers = [answer, { code: 0, stdout: DOCS_ONLY }];

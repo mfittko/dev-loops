@@ -171,7 +171,7 @@ export async function detectPostConvergenceSignificantChange(
       // Not JSON: unusable, handled below.
     }
   }
-  if (!Array.isArray(rawFiles)) {
+  if (!Array.isArray(rawFiles) || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.length > 0)) {
     stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command.\n`);
     return true;
   }

@@ -1459,8 +1459,8 @@ test("detect-pr-gate-coordination-state routes a post-cap clean head to pre_appr
 // guidance. Copilot WAS formally requested in this fixture's timeline (a
 // prior round actually ran) so the separate #613 formal-request guard does
 // not also fire, isolating the #1387 routing behavior under test.
-const POST_CAP_COMPARE_PATH = "repos/owner/repo/compare/555555555555555555555555555555555555555a...def56789abcdef";
-function postCapGhEntries(compare, latestReview = {}) {
+const postCapComparePath = (head) => `repos/owner/repo/compare/555555555555555555555555555555555555555a...${head}`;
+function postCapGhEntries(compare, { head = "def56789abcdef", latestReview = {}, requestedEvents = "copilot-pull-request-reviewer[bot]\n" } = {}) {
   return [
       {
         assertArgs: ["pr", "view", "266", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
@@ -1468,7 +1468,7 @@ function postCapGhEntries(compare, latestReview = {}) {
           number: 266,
           state: "OPEN",
           isDraft: false,
-          headRefOid: "def56789abcdef",
+          headRefOid: head,
           files: [{ path: "scripts/loop/resolve-active-board-item.mjs" }],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
           reviews: [
@@ -1482,38 +1482,49 @@ function postCapGhEntries(compare, latestReview = {}) {
       },
       { assertArgs: ["api", "repos/owner/repo/pulls/266/requested_reviewers"], stdout: jsonLine({ users: [], teams: [] }) },
       { assertArgs: ["api", "graphql", "pr=266"], stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }) },
-      { assertArgs: ["pr", "view", "266", "--repo", "owner/repo", "--json", "headRefOid"], stdout: jsonLine({ headRefOid: "def56789abcdef" }) },
+      { assertArgs: ["pr", "view", "266", "--repo", "owner/repo", "--json", "headRefOid"], stdout: jsonLine({ headRefOid: head }) },
       {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/266/comments?per_page=100"],
         stdout: jsonLine([[
           {
             id: 21,
-            body: ["Gate review: draft_gate", "Reviewed head SHA: def56789abcdef", "Verdict: clean", "Findings summary: no issues found", "Next action: mark ready for review"].join("\n"),
+            body: ["Gate review: draft_gate", `Reviewed head SHA: ${head}`, "Verdict: clean", "Findings summary: no issues found", "Next action: mark ready for review"].join("\n"),
             html_url: "https://example.test/comment/21",
             updated_at: "2026-05-31T19:00:00Z",
           },
         ]]),
       },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/266/reviews?per_page=100"], stdout: '[]\n' },
-      { assertArgs: ["api", POST_CAP_COMPARE_PATH], ...compare },
+      { assertArgs: ["api", postCapComparePath(head)], ...compare },
       {
-        // Copilot WAS formally requested (a prior round actually ran) — the
-        // durable #613 signal must not also gate this scenario.
+        // By default Copilot WAS formally requested (a prior round actually
+        // ran), so the durable #613 signal does not also gate the scenario.
         assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'],
-        stdout: "copilot-pull-request-reviewer[bot]\n",
+        stdout: requestedEvents,
       },
   ];
 }
 
-test("detect-pr-gate-coordination-state treats a failed compare call at the round cap as an open change and names the next command", async () => {
-  // An unconverged latest review, so the compare call runs and can reopen the cycle.
-  const env = await writeGhStub(null, postCapGhEntries({ exitCode: 1, stderr: "gh: HTTP 502\n" }, { body: "### 🟡 Changes recommended\n\nfix the off-by-one." }));
+// A full-hex head and no review_requested event, so the answer of the compare
+// call alone decides between a new Copilot request and pre_approval_gate.
+for (const [name, compare, nextAction, unusable] of [
+  ["a failed compare call at the round cap as an open change and names the next command", { exitCode: 1, stderr: "gh: HTTP 502\n" }, "request_copilot_review", true],
+  ["a usable doc-only compare answer at the round cap as no open change", { stdout: jsonLine({ files: [{ filename: "docs/guide.md", changes: 670 }] }) }, "run_pre_approval_gate", false],
+]) {
+  test(`detect-pr-gate-coordination-state treats ${name}`, async () => {
+    const head = "def456789def456789def456789def456789def4";
+    const env = await writeGhStub(null, postCapGhEntries(compare, {
+      head,
+      latestReview: { body: "### 🟡 Changes recommended\n\nfix the off-by-one." },
+      requestedEvents: "",
+    }));
 
-  const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, `Unusable compare answer; the change is treated as open. Check \`gh api ${POST_CAP_COMPARE_PATH}\` and re-run the command.\n`);
-  assert.equal(JSON.parse(result.stdout).nextAction, "rerequest_copilot_review");
-});
+    const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, unusable ? `Unusable compare answer; the change is treated as open. Check \`gh api ${postCapComparePath(head)}\` and re-run the command.\n` : "");
+    assert.equal(JSON.parse(result.stdout).nextAction, nextAction);
+  });
+}
 
 test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossible rerequest) when significant post-convergence changes land after cap convergence (#1387)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-round-cap-significant-"));
