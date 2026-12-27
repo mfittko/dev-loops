@@ -11,7 +11,8 @@ import { applyJudgeDispositions }from "../../packages/core/src/loop/gate-fanin.m
 import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
 import { copilotBodyJudgePath, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { buildCarryForwardPlanPath, unionMustRerunAngles } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { unionMustRerunAngles } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mjs";

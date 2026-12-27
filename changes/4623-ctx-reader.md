@@ -1,0 +1,1 @@
+- The gate context reader, path builders and git diff capture have their own modules; gate behavior does not change (#4623)

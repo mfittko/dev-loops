@@ -22,7 +22,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter
 import { WorkOrderRefusal, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
-import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs, renderPrBodyRead } from "../github/write-gate-context.mjs";
+import { PR_BODY_ABSENT_SENTINEL, renderPrBodyRead } from "../github/_gate-context-reader.mts";
+import { isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../github/write-gate-context.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";

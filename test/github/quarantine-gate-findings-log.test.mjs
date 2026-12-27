@@ -12,7 +12,7 @@ import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { latestQuarantineMs } from "../../scripts/github/_gate-quarantine-cutoff.mjs";
-import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const REPO = "o/r";
 const PR = 7;

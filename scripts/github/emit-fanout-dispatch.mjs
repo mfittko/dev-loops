@@ -16,7 +16,9 @@ import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.m
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, resultCarriesExecutionStamp, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
-import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readClosedPriorRoundLogs, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
+import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey } from "./_gate-artifact-paths.mjs";
+import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./_gate-context-reader.mts";
+import { parseDiffFileBlocks, readClosedPriorRoundLogs } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";

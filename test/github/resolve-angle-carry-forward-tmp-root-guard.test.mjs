@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { initGitFixture, runNode, writeGhStub } from "../_helpers.mjs";
 

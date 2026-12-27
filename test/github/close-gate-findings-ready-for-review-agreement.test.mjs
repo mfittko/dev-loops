@@ -9,7 +9,7 @@ import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runIdFreeEnv } from "../_helpers.mjs";
 

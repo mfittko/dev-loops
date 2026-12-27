@@ -16,7 +16,7 @@ import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "..
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { EXECUTION_IDENTITY_RE, WORK_ORDER_ROLES, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mjs";
 import { roleTemplateBuilder } from "./_role-template.mjs";
-import { buildGateEmitPlanPath } from "./write-gate-context.mjs";
+import { buildGateEmitPlanPath } from "./_gate-artifact-paths.mjs";
 import { fixerPlanPath } from "../loop/emit-fixer-work-order.mjs"; // also registers the fixer role adapter
 import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mjs";
 import "../loop/emit-judge-work-order.mjs"; // registers the judge role adapter

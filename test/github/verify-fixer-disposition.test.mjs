@@ -26,7 +26,8 @@ import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/
 import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { main as writeGateContextMain, readGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mjs";
 
 // Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
 // The variable is removed for the whole file.

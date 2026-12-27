@@ -23,10 +23,11 @@ import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_rol
 import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
-import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
+import { buildLogPath, mapGateToConfigKey, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mjs";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
-import { closureFromHeadOf, countCapRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
+import { renderRequiredReadLine } from "../github/_gate-context-reader.mts";
+import { closureFromHeadOf, countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";

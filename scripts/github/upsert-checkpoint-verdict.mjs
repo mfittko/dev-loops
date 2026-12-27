@@ -69,7 +69,8 @@ import {
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { checkLowOnlyDraftExit } from "./verify-fixer-disposition.mjs";
-import { checkboxNeutralSha256, closeGateFindings, readReleasedBodyDigest } from "./close-gate-findings.mjs";
+import { closeGateFindings } from "./close-gate-findings.mjs";
+import { checkboxNeutralSha256, ledgerTmpRoot, prBodySha256, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, blockquoteContinuationLines, encodeMachineArtifactMarkerDelimiters, hideCommentDelimiters, mergeSameDefectFindings } from "./_gate-finding-text.mjs";
 import {
@@ -101,11 +102,11 @@ import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeVerdict as n
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { SECOND_MODEL_LABEL, findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
-import { buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildLogPath, buildValidationResultsPath } from "./_gate-artifact-paths.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
-import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readOperatorRoundGrant, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
+import { countCapRounds, latestActFingerprints, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";

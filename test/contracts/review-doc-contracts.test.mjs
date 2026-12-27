@@ -43,7 +43,8 @@ test("behavioral pin: review proceeds on a foreign-owned PR while the write/merg
   const FOREIGN_ASSIGNEE = "foreign-dev";
 
   // ---- Half A: the review pipeline proceeds on the foreign-owned PR ----
-  const { main, readGateContext } = await import("../../scripts/github/write-gate-context.mjs");
+  const { main } = await import("../../scripts/github/write-gate-context.mjs");
+  const { readGateContext } = await import("../../scripts/github/_gate-context-reader.mts");
   const reviewHalfRoot = mkdtempSync(path.join(os.tmpdir(), "review-pin-1893-a-"));
   try {
     const gh = makeGhMock([

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { buildGateContextPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // Issue 2885 slice 2b: a clean draft_gate verdict refuses at a head that lacks origin/<base>.

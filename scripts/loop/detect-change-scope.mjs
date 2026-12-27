@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/config";
 
@@ -114,7 +114,7 @@ function isEligibleForLightMode(scope, threshold) {
  *
  * Isolated from ambient `GIT_DIR`/`GIT_WORK_TREE` (`gitEnvNoDirOverrides`)
  * and diff-config drift (`DIFF_ISOLATION_FLAGS`), matching the worktree-bound
- * reads in write-gate-context.mjs: an inherited `GIT_DIR`/`GIT_WORK_TREE`
+ * reads in scripts/lib/git-delta.mjs: an inherited `GIT_DIR`/`GIT_WORK_TREE`
  * would otherwise resolve this diff against a DIFFERENT repo than `cwd`, so a
  * poisoned env could return a clean path list and fail-OPEN the risk-path
  * floor this function feeds.

@@ -51,7 +51,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
+import { readGateContext } from "../github/_gate-context-reader.mts";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
