@@ -8,7 +8,7 @@
  * agent: identical (head + changed files) input always produces an identical
  * bundle (sorted file list, stable JSON shape) with no editorializing.
  *
- * Bundle contents: for each changed JS/.mjs/.cjs file, the files it imports
+ * Bundle contents: for each changed JS/.mjs/.mts/.cjs file, the files it imports
  * (1-hop out-edges) and the files that import it (1-hop in-edges, via a
  * repo-wide import scan). For identifiers the diff removes from non-JS,
  * non-prose files, a `git grep` adds the tracked files outside the diff that

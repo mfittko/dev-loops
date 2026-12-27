@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { checkRenames, renameFolders, runCli } from "../../scripts/rename-to-ts.mjs";
 import { runGitFixture } from "../_helpers.mjs";
 
@@ -44,6 +45,20 @@ test("renames a folder, rewrites import paths, joined paths and direct calls, an
   assert.deepEqual(renameFolders(root, ["scripts"]), { renamed: [], rewritten: [] });
 }));
 
+test("an inherited GIT_DIR and GIT_WORK_TREE do not redirect the rename to another repository", () => fixture(({ root }) => fixture(async (other) => {
+  const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+  Object.assign(process.env, { GIT_DIR: path.join(other.root, ".git"), GIT_WORK_TREE: other.root });
+  try {
+    runCli(["scripts", "--root", root], { stdout: { write() {} } });
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+  assert.equal(existsSync(path.join(root, "scripts/loop/a.mts")), true);
+  assert.equal(other.git("status", "--porcelain"), "");
+})));
+
 test("a listed file keeps its name and its import path follows; without the entry the next run renames it", () => fixture(async ({ root, read }) => {
   renameFolders(root, ["scripts"]);
   assert.equal(await read("scripts/loop/kept.mjs"), 'export { b } from "./b.mts";\n');
@@ -61,8 +76,10 @@ test("--check accepts added types and reports a renamed file whose JavaScript di
   let stderr = "";
   const code = runCli(["--check", "HEAD", "--root", root], { stdout: { write() {} }, stderr: { write(text) { stderr += text; } } });
   assert.equal(code, 1);
+  const top = await realpath(root);
+  const script = path.resolve(import.meta.dirname, "../../scripts/rename-to-ts.mjs");
   assert.equal(stderr, "scripts/loop/b.mts: its JavaScript differs from HEAD:scripts/loop/b.mjs. Recovery: restore the file from the base and run the script again: "
-    + "git checkout HEAD -- scripts/loop/b.mjs && git rm -f -- scripts/loop/b.mts && node scripts/rename-to-ts.mjs scripts/loop/b.mjs\n");
+    + `git -C ${shellQuote(top)} checkout HEAD -- scripts/loop/b.mjs && git -C ${shellQuote(top)} rm -f -- scripts/loop/b.mts && node ${shellQuote(script)} --root ${shellQuote(top)} ${shellQuote(path.join(top, "scripts/loop/b.mjs"))}\n`);
   git("checkout", "HEAD", "--", "scripts/loop/b.mjs");
   git("rm", "-qf", "--", "scripts/loop/b.mts");
   assert.deepEqual(renameFolders(root, ["scripts"]).renamed, ["scripts/loop/b.mjs"]);

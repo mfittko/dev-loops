@@ -3,6 +3,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { parseArgs } from "node:util";
+import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
   "package.json",
@@ -54,8 +55,7 @@ export function normalizeInspectRunViewerPath(filePath) {
 }
 function isInspectRunViewerRelevantNormalizedPath(normalizedPath) {
   return normalizedPath.length > 0 && (
-    INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.includes(normalizedPath)
-    || INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.includes(normalizedPath.replace(/\.m[jt]s$/u, ".m*s"))
+    INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.some((pattern) => matchesGlob(normalizedPath, pattern))
     || INSPECT_RUN_VIEWER_RELEVANT_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))
   );
 }

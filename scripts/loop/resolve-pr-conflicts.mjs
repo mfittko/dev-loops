@@ -32,8 +32,8 @@ and, with --push, pushes the branch. The selected commands run deduplicated and 
 (as resolveTargetedValidation returns them), not in config order. A failed command or an unreadable base config resets
 the branch to its pre-merge head and fails closed. After every merge commit (clean or
 resolved) and before those commands, it runs \`node --check\` on each \`.mjs\` file the
-merge changed; a parse error (such as a duplicate import binding) rolls the merge back
-the same way. A clean merge runs no other command. --no-verify skips the parse check.
+merge changed and parses each changed \`.mts\` file after it strips the types; a parse
+error (such as a duplicate import binding) rolls the merge back the same way. A clean merge runs no other command. --no-verify skips the parse check.
 
 Options:
   --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`

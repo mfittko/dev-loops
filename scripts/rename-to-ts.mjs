@@ -5,8 +5,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { shellQuote } from "./_cli-primitives.mjs";
 import { isDirectCliRun } from "./lib/direct-run.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
 const EXCEPTIONS_FILE = "scripts/rename-to-ts-exceptions.json";
 const USAGE = `Usage: rename-to-ts.mjs <folder>... [--root <repo>]
@@ -21,7 +24,7 @@ const NEVER_REWRITE_RE = /^\.claude\/|^CHANGELOG\.md$|^changes\/|^\.github\/work
 const COMMAND_FILE_RE = /(?:^|\/)package\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
 
 function git(root, args) {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28, timeout: 60_000 });
+  return execFileSync("git", args, { cwd: root, env: gitEnvNoDirOverrides(), encoding: "utf8",stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28, timeout: 60_000 });
 }
 const lsFiles = (root, ...paths) => git(root, ["ls-files", "-z", "--", ...paths]).split("\0").filter(Boolean);
 const toMts = (file) => file.replace(/\.mjs$/u, ".mts");
@@ -109,13 +112,16 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
     return 0;
   }
   const { checked, changed } = checkRenames(root, values.check);
+  // The printed commands name the compared checkout, so they act on it from any directory.
+  const git$ = `git -C ${shellQuote(root)}`;
+  const script = `node ${shellQuote(fileURLToPath(import.meta.url))}`;
   for (const { file, old } of changed) {
     stderr.write(`${file}: its JavaScript differs from ${values.check}:${old}. Recovery: restore the file from the base and run the script again: `
-      + `git checkout ${values.check} -- ${old} && git rm -f -- ${file} && node scripts/rename-to-ts.mjs ${old}\n`);
+      + `${git$} checkout ${shellQuote(values.check)} -- ${shellQuote(old)} && ${git$} rm -f -- ${shellQuote(file)} && ${script} --root ${shellQuote(root)} ${shellQuote(path.join(root, old))}\n`);
   }
   stdout.write(`checked ${checked} renamed file(s), ${changed.length} differ\n`);
   if (checked === 0) {
-    stderr.write(`no renamed file to compare against ${values.check}. Recovery: pass the commit before the rename: node scripts/rename-to-ts.mjs --check <commit>\n`);
+    stderr.write(`no renamed file to compare against ${values.check}. Recovery: pass the commit before the rename: ${script} --check <commit> --root ${shellQuote(root)}\n`);
   }
   return checked === 0 || changed.length > 0 ? 1 : 0;
 }

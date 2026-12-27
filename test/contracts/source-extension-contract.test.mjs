@@ -61,7 +61,7 @@ async function shippedFiles(dir) {
     .map((entry) => path.relative(REPO, path.join(entry.parentPath, entry.name)));
 }
 
-const DIRECT_CALL = /\b(node|bun)((?:\s+run)?(?:\s+--?[\w=-]+)*)\s+["']?([^\s"'`]*\bscripts\/[^\s"'`)]+)/g;
+const DIRECT_CALL = /\b(node|bun)((?:\s+run)?(?:\s+--?[\w=-]+)*)\s+["']?([^\s"'`]*\bscripts>?\/[^\s"'`)]+)/g;
 
 /** The direct script calls of `text` that are not the one shipped form, or that name no script. */
 function badCalls(text) {
@@ -84,7 +84,7 @@ test("shipped text starts a script only through the package-root form, and each 
 });
 
 test("a repo-relative call, a bun call and a missing script are reported", () => {
-  for (const text of ["node scripts/github/view-pr.mjs", "bun <dev-loops-package-root>/scripts/github/view-pr.mjs", "node <dev-loops-package-root>/scripts/none.mjs", "`node\n  scripts/github/view-pr.mjs`", "bun run scripts/github/view-pr.mjs", "node --no-warnings scripts/github/view-pr.mjs", "node --no-warnings <dev-loops-package-root>/scripts/github/view-pr.mjs"]) {
+  for (const text of ["node scripts/github/view-pr.mjs", "bun <dev-loops-package-root>/scripts/github/view-pr.mjs", "node <dev-loops-package-root>/scripts/none.mjs", "`node\n  scripts/github/view-pr.mjs`", "bun run scripts/github/view-pr.mjs", "node --no-warnings scripts/github/view-pr.mjs", "node --no-warnings <dev-loops-package-root>/scripts/github/view-pr.mjs", "node <resolved-skill-scripts>/github/view-pr.mjs"]) {
     assert.equal(badCalls(text).length, 1, text);
   }
   assert.deepEqual(badCalls("node <dev-loops-package-root>/scripts/github/view-pr.mjs --pr 1"), []);

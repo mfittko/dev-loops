@@ -29,8 +29,6 @@ Route-specific companion docs:
 
 ## Operational cookbook
 
-All commands use the resolved skill scripts directory (see [Skill asset path resolution](#skill-asset-path-resolution) below).
-
 **1. Detect current loop state**
 ```sh
 dev-loops-run scripts/loop/detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
