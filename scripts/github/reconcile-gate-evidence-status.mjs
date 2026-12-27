@@ -237,7 +237,7 @@ export async function reconcileGateEvidenceStatus(options, {
     return { ...base, refired: false, dryRun: dryRun === true };
   }
 
-  const rerun = await runChild("gh", ["run", "rerun", String(decision.runId)]);
+  const rerun = await runChild("gh", ["run", "rerun", String(decision.runId), "--repo", repo]);
   if (rerun.code !== 0) {
     throw new Error(`Failed to re-fire gate-evidence run ${decision.runId}: ${rerun.stderr || rerun.stdout}`.trim());
   }

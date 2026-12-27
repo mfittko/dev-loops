@@ -687,10 +687,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
     const bareBase = baseForDiff.trim().replace(/^origin\//u, "");
     const diffCwd = runtime.cwd ?? process.cwd();
-    const diffEnv = { ...(runtime.env ?? process.env) };
-    delete diffEnv.GIT_DIR;
-    delete diffEnv.GIT_WORK_TREE;
-    delete diffEnv.GIT_COMMON_DIR;
+    const diffEnv = gitEnvNoDirOverrides(runtime.env ?? process.env);
     try {
       const branch = execFileSync("git", ["check-ref-format", "--branch", bareBase], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -858,7 +855,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     let cause = branch ? "" : "the head branch could not be derived";
     if (branch) {
       try {
-        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], runtime.env ?? process.env);
+        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], gitEnvNoDirOverrides(runtime.env ?? process.env));
         if (list.code !== 0) cause = "the open PR list could not be read";
         else {
           found = JSON.parse(list.stdout).filter((pr) => (!wantBase || pr.baseRefName === wantBase)

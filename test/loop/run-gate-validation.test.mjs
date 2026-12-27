@@ -780,7 +780,7 @@ test("buildValidationArtifact: a failed or empty PR title read leaves DEVLOOPS_P
 test("buildValidationArtifact and commandEnv drop inherited git directory variables", async () => {
   const artifact = await runEnvEcho(async () => null, { ...process.env, GIT_DIR: "/elsewhere/.git" });
   assert.match(artifact.suites[0].outputTail, /GIT_DIR=unset/);
-  assert.deepEqual(commandEnv({ GIT_COMMON_DIR: "/elsewhere/.git", KEEP: "1" }), { KEEP: "1" });
+  assert.deepEqual(commandEnv({ GIT_COMMON_DIR: "/elsewhere/.git", GIT_OBJECT_DIRECTORY: "/elsewhere/objects", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/elsewhere/alt", KEEP: "1" }), { KEEP: "1" });
 });
 
 test("defaultReadPrTitle: returns the title, and a never-settling read maps to null within the timeout", async () => {

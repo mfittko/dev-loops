@@ -27,7 +27,7 @@ function stubRunChild({ statusState, targetUrl = RUN_URL, rerunCalls }) {
       return { code: 0, stdout: `${JSON.stringify({ state: statusState, statuses })}\n`, stderr: "" };
     }
     if (args[0] === "run" && args[1] === "rerun") {
-      rerunCalls.push(args[2]);
+      rerunCalls.push(joined);
       return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`Unexpected gh invocation: ${joined}`);
@@ -51,7 +51,7 @@ test("reconcile: re-fires the stuck run when the verdict IS posted but the statu
   assert.equal(result.statusState, "failure");
   assert.equal(result.action, "refire");
   assert.equal(result.refired, true);
-  assert.deepEqual(rerunCalls, ["701"]);
+  assert.deepEqual(rerunCalls, ["run rerun 701 --repo mfittko/dev-loops"]);
 });
 
 test("reconcile: fail-closed — never re-fires when the verdict is genuinely missing (AC #3)", async () => {
