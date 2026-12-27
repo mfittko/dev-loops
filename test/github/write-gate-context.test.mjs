@@ -11690,7 +11690,22 @@ test("review full round: a delta that only merged a base change into a PR-change
   }
 });
 
-for (const [pr, name] of [[110, 'src/a"b.mjs'], [111, "src/trailing-space.mjs "]]) {
+test("review follow-up: a changed file whose name git quotes stays in the PR-own delta", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(110, (root) => commitFiles(root, { "README.md": "docs\n", 'src/a"b.mjs': "export const odd = 1;\n" }));
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 110, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 110, newHead);
+    assert.ok(artifact.scope.followUpRound);
+    assert.ok(artifact.scope.changedFiles.includes('src/a"b.mjs'));
+    const diff = await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-110", `review-${newHead}.filtered.diff`), "utf8");
+    assert.match(diff, /export const odd = 1;/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [pr, name] of [[111, "src/trailing-space.mjs "]]) {
   test(`review full round: a changed file named ${JSON.stringify(name)} runs the full PR diff with the reason delta_not_computable`, async () => {
     const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n", [name]: "export const odd = 1;\n" }));
     try {

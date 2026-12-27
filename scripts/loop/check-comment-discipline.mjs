@@ -25,6 +25,7 @@
  * `evaluateAdrTripwire` in check-adr-tripwire.mjs.
  */
 import { execFileSync } from "node:child_process";
+import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -110,9 +111,9 @@ export function computeCommentDiscipline({
     // (`/dev/null` or a `b/`-prefixed path); an added source line whose content
     // begins with `++ ` also starts with `+++ ` and must fall through to the
     // added-line branch, not reset the current file.
-    if (line.startsWith("+++ ") && (line.slice(4).trim() === "/dev/null" || line.slice(4).trim().startsWith("b/"))) {
+    const p = line.startsWith("+++ ") ? decodeGitDiffPathToken(line.slice(4)) : "";
+    if (p === "/dev/null" || p.startsWith("b/")) {
       flushSpan();
-      const p = line.slice(4).trim();
       currentFile = p === "/dev/null" ? null : p.replace(/^b\//u, "");
       runtimeFile = currentFile !== null && isRuntimeSourceFile(currentFile);
       continue;

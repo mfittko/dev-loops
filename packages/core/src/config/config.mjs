@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, decodeGitDiffPathToken, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -3493,7 +3493,7 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
     const renameSources = diff.nameStatusOutput.split("\n")
       .map((line) => line.split("\t"))
       .filter((parts) => parts.length >= 3 && parts[0].startsWith("R"))
-      .map((parts) => parts[1].replace(/\\/g, "/"))
+      .map((parts) => (parts[1].startsWith('"') ? decodeGitDiffPathToken(parts[1]) : parts[1].replace(/\\/g, "/")))
       .filter((p) => p && !t0.files.includes(p));
     changedFiles = [...t0.files, ...renameSources];
     filesChanged = changedFiles.length;

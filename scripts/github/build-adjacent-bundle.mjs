@@ -26,6 +26,7 @@
 import { lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitCommand } from "../lib/git-delta.mjs";
 
 /**
@@ -308,43 +309,6 @@ async function readGuardedFile(repoRoot, relPath) {
   }
 }
 
-/**
- * Decode a path token straight out of a unified diff header line. Git quotes a
- * path (wraps it in `"..."`) whenever it carries a `"`, a `\`, a control
- * character, or (under the default `core.quotePath`) a non-ASCII byte, and
- * C-escapes the quoted content: `\"`, `\\`, `\t`, `\n`, and `\ooo` octal
- * per raw byte. A raw string-slice of a quoted token (e.g. `"b/a b.txt"`
- * sliced at a fixed offset) still carries the quotes and escapes verbatim,
- * so a downstream consumer that classifies or displays that string sees the
- * wrong path. Unquoted tokens (the common case) pass through unchanged.
- * @param {string} raw
- * @returns {string}
- */
-export function decodeGitDiffPathToken(raw) {
-  const trimmed = typeof raw === "string" ? raw.trim() : "";
-  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
-  const inner = trimmed.slice(1, -1);
-  const bytes = [];
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch !== "\\") {
-      const code = ch.codePointAt(0);
-      if (code > 255) bytes.push(...Buffer.from(ch, "utf8"));
-      else bytes.push(code);
-      continue;
-    }
-    const next = inner[i + 1];
-    if (next === "n") { bytes.push(10); i++; continue; }
-    if (next === "t") { bytes.push(9); i++; continue; }
-    if (next === '"') { bytes.push(34); i++; continue; }
-    if (next === "\\") { bytes.push(92); i++; continue; }
-    const octal = inner.slice(i + 1, i + 4);
-    if (/^[0-7]{3}$/.test(octal)) { bytes.push(parseInt(octal, 8)); i += 3; continue; }
-    bytes.push(ch.charCodeAt(0)); // unrecognized escape — keep the backslash's own byte, fail open
-  }
-  return Buffer.from(bytes).toString("utf8");
-}
-
 /** Default per-round caps for the adaptive context expansion (gates.contextExpansion). */
 export const DEFAULT_EXPANSION_CAPS = { maxFiles: 6, maxBytes: 98304 };
 
@@ -622,7 +586,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  * caps) → identical bundle.
  *
  * @param {object} input
- * @param {string[]} input.changedFiles — repo-relative paths from the diff; a C-quoted `--name-status` path is decoded
+ * @param {string[]} input.changedFiles — literal repo-relative paths from the diff; a C-quoted path is decoded
  * @param {string} [input.repoRoot]
  * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion` and `references`
  * @param {{ maxFiles?: number, maxBytes?: number }} [input.expansion] — per-round caps (gates.contextExpansion)
@@ -631,9 +595,9 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  */
 export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }) {
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
-  // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
+  // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
-    new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/"))).filter((f) => f.length > 0)),
+    new Set((Array.isArray(changedFiles) ? changedFiles : []).map((f) => decodeGitDiffPathToken(String(f))).filter((f) => f.length > 0)),
   ).sort();
 
   // No changed files → empty bundle. Return early so the empty case is O(1) and

@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
-import { decodeGitDiffPathToken } from "../github/build-adjacent-bundle.mjs";
+import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
@@ -22,7 +22,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const TIMEOUT_OPTION = { runChild: /\btimeoutMs\b/u, spawnSync: /\btimeout\b/u, execFileSync: /\btimeout\b/u };
 const CALL_RE = /(?<!\w)(runChild|spawnSync|execFileSync)\(/gu;
 const ALLOW_RE = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u");
-const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)$/u;
+const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)$/su;
 const TEST_FILE_RE = /(^|\/)test\/|\.test\.[^/]*$/u;
 const RECOVERY = `Add the timeout option (timeoutMs for runChild, timeout for spawnSync and execFileSync) to each listed call, or add \`${ESCAPE_MARKER} <reason>\` on the call's first line.`;
 

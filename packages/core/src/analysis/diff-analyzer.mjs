@@ -132,6 +132,60 @@ function normalizeSep(filePath) {
 }
 
 // ---------------------------------------------------------------------------
+// Git path text: the one decoder every reader of a git diff or file list uses
+// ---------------------------------------------------------------------------
+
+const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * Decode a path token from git output. Git quotes a path (`"..."`) that holds a
+ * `"`, a `\`, a control character or, under `core.quotePath`, a non-ASCII byte,
+ * and C-escapes the content. An unquoted token passes through trimmed.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function decodeGitDiffPathToken(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
+  const parts = [];
+  for (const [text, octal, escape] of trimmed.slice(1, -1).matchAll(/\\([0-7]{3})|\\([abtnvfr"\\])|[^\\]+|\\/g)) {
+    if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
+    else if (escape) parts.push(Buffer.from([C_ESCAPES[escape]]));
+    else parts.push(Buffer.from(text, "utf8"));
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
+/** A `diff --git`/`---`/`+++` token without its one-letter prefix (`a/`, `b/`, mnemonic). */
+const headerTokenPath = (token) => decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
+
+/**
+ * The old and new path of one diff file block, read from its header lines (before
+ * the first `@@`). `rename`/`copy` lines and `---`/`+++` override the
+ * `diff --git` line, which is ambiguous for unquoted paths with spaces.
+ * @param {string[]} blockLines — starts with the `diff --git ` line
+ * @returns {{ oldPath: string|null, newPath: string|null }}
+ */
+export function diffBlockPaths(blockLines) {
+  const header = blockLines[0] ?? "";
+  // The `s` flag: an unquoted U+2028 in a name is no line end to git.
+  const same = /^diff --git a\/(.*) b\/\1$/s.exec(header);
+  const tokens = same
+    ? [`a/${same[1]}`, `b/${same[1]}`]
+    : (/^diff --git (".*"|\S+) (".*"|\S+)$/s.exec(header) ?? /^diff --git (a\/.*) (b\/.*)$/s.exec(header))?.slice(1);
+  let [oldPath, newPath] = tokens ? tokens.map(headerTokenPath) : [null, null];
+  for (const line of blockLines.slice(1)) {
+    if (line.startsWith("@@")) break;
+    const moved = /^(?:rename|copy) (from|to) (.+)$/s.exec(line);
+    if (moved?.[1] === "from") oldPath = decodeGitDiffPathToken(moved[2]);
+    else if (moved) newPath = decodeGitDiffPathToken(moved[2]);
+    else if (line.startsWith("--- ") && line.slice(4).trim() !== "/dev/null") oldPath = headerTokenPath(line.slice(4));
+    else if (line.startsWith("+++ ") && line.slice(4).trim() !== "/dev/null") newPath = headerTokenPath(line.slice(4));
+  }
+  return { oldPath, newPath };
+}
+
+// ---------------------------------------------------------------------------
 // Glob-style path-pattern matching (shared by gates.size tier patterns and
 // `classify.paths`). A minimal shell-glob subset: "**/" matches zero-or-more
 // whole path segments, a lone "**" matches any suffix including "/", a single
@@ -234,7 +288,8 @@ export function analyzeT0(nameStatusOutput, rules) {
     const parts = line.split("\t");
     const status = parts[0];
     const rawPath = parts.length >= 3 ? parts[2] : parts[1];
-    const path = normalizeSep(rawPath);
+    // A quoted token is git's literal name, so a backslash in it is no separator.
+    const path = rawPath.startsWith('"') ? decodeGitDiffPathToken(rawPath) : normalizeSep(rawPath);
     if (!path) continue;
 
     files.push(path);
@@ -427,12 +482,12 @@ export function diffHasSecuritySeam(diffOutput, rules) {
     // "---"/"+++" line is content (a removed "-- x" renders as "--- x").
     if (line.startsWith("diff --git ")) { inHunk = false; continue; }
     if (!inHunk && line.startsWith("--- ")) {
-      const p = line.slice(4).trim().replace(/^a\//, "");
+      const p = decodeGitDiffPathToken(line.slice(4)).replace(/^a\//, "");
       fromPath = p === "/dev/null" ? null : p;
       continue;
     }
     if (!inHunk && line.startsWith("+++ ")) {
-      const p = line.slice(4).trim().replace(/^b\//, "");
+      const p = decodeGitDiffPathToken(line.slice(4)).replace(/^b\//, "");
       const effective = p === "/dev/null" ? fromPath : p;
       currentFileIsCode = effective != null && classifyFile(effective, rules) === "code";
       continue;

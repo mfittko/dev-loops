@@ -40,7 +40,7 @@ import { execFileSync } from "node:child_process";
 import { anchorBaseRef } from "../lib/anchor-base-ref.mjs";
 import { parseArgs } from "node:util";
 
-import { analyzeDiff, classifyFile, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
+import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
 
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
@@ -199,13 +199,13 @@ export function countCommentChangedLinesByFile(diffOutput, removedCounts = new M
     // source line whose content itself begins with `++`/`--` also matches and
     // must fall through to the changed-line branch, not be read as a header.
     if (line.startsWith("+++ ")) {
-      const p = line.slice(4).trim();
+      const p = decodeGitDiffPathToken(line.slice(4));
       if (p === "/dev/null" || p.startsWith("b/")) {
         addedFile = p === "/dev/null" ? null : p.replace(/^b\//u, "");
         continue;
       }
     } else if (line.startsWith("--- ")) {
-      const p = line.slice(4).trim();
+      const p = decodeGitDiffPathToken(line.slice(4));
       if (p === "/dev/null" || p.startsWith("a/")) {
         removedFile = p === "/dev/null" ? null : p.replace(/^a\//u, "");
         continue;

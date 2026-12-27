@@ -41,7 +41,7 @@ import { retireGateRound } from "./retire-gate-round.mjs";
 import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mjs";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, normalizeHarnessCapabilities, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
-import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
+import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels, findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
@@ -53,7 +53,7 @@ import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { viewPr } from "./view-pr.mjs";
 import { viewIssue } from "./view-issue.mjs";
-import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bundle.mjs";
+import { buildAdjacentBundle } from "./build-adjacent-bundle.mjs";
 import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
@@ -969,18 +969,16 @@ export function parseDiffFileBlocks(diffOutput) {
   };
   const closeBlock = () => {
     closeHunk();
-    if (current) blocks.push({ path: current.path, header: current.headerLines.join("\n"), hunks: current.hunks });
+    if (current) {
+      const { oldPath, newPath } = diffBlockPaths(current.headerLines);
+      blocks.push({ path: newPath ?? oldPath, header: current.headerLines.join("\n"), hunks: current.hunks });
+    }
     current = null;
   };
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
       closeBlock();
-      // Quoted-or-bare tokens first (handles a git-quoted path); a bare,
-      // unquoted path containing a literal space (git never quotes for a
-      // space alone) falls back to splitting on the literal " b/" separator.
-      const m = /^diff --git (".*"|\S+) (".*"|\S+)$/.exec(line)
-        ?? /^diff --git a\/(.*) (b\/.*)$/.exec(line);
-      current = { path: m ? decodeGitDiffPathToken(m[2]).replace(/^.\//, "") : null, headerLines: [line], hunks: [] };
+      current = { headerLines: [line], hunks: [] };
       continue;
     }
     if (!current) continue; // no leading preamble is expected in a `git diff` output
@@ -992,13 +990,6 @@ export function parseDiffFileBlocks(diffOutput) {
     if (currentHunkLines) {
       currentHunkLines.push(line);
       continue;
-    }
-    if (line.startsWith("+++ ") && !line.includes("/dev/null")) {
-      // The `+++` line is the authoritative path source (present for every
-      // non-deletion block); its single-letter prefix (`b/`, or a mnemonic
-      // prefix like `w/`/`i/` under `diff.mnemonicPrefix`) is stripped
-      // generically rather than hard-coded to `b/`.
-      current.path = decodeGitDiffPathToken(line.slice(4)).replace(/^.\//, "");
     }
     current.headerLines.push(line);
   }
@@ -2438,7 +2429,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
   }
   if (!own.reduced) return { reason: "delta_not_computable" };
   if (own.changedFiles.length === 0) return { reason: "delta_empty" };
-  // A name that git quotes or the parser trims no longer matches its file as a literal pathspec, so the bundle would drop it silently: compare the exact names (-z) and fall back to the full round on a mismatch.
+  // A name that is not valid UTF-8 or that the parser trims no longer matches its file as a literal pathspec, so the bundle would drop it silently: compare the exact names (-z) and fall back to the full round on a mismatch.
   const known = new Set(own.incrementalFiles);
   const exact = await runGitCommand(["diff", "--no-ext-diff", "--ignore-submodules=none", "--no-renames", "--name-only", "-z", fromHead, "HEAD"], { repoRoot, timeout: 30_000 }).catch(() => null);
   if (!exact || exact.code !== 0) return { reason: "delta_not_computable" };
@@ -2917,6 +2908,7 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
 // blob-id length / line endings; diff.renames=true additionally pins rename
 // DETECTION so a moved-and-edited file stays an R### pair in --name-status
 // instead of a D+A pair, keeping the SET of changed names stable across boxes.
+// core.quotePath=false pins non-ASCII names; readers decode the names git still quotes.
 export const DIFF_ISOLATION_FLAGS = [
   "-c", "color.ui=false",
   "-c", "color.diff=false",
@@ -2928,6 +2920,7 @@ export const DIFF_ISOLATION_FLAGS = [
   "-c", "diff.context=3",
   "-c", "core.abbrev=12",
   "-c", "core.autocrlf=false",
+  "-c", "core.quotePath=false",
 ];
 export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }) {
   const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
