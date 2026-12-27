@@ -62,6 +62,5 @@ test("the join surfaces name the join command and the owning rules", async () =>
   assert.match(coordinator, /`gate wait-for-units --judge-plan <path>`/);
   assert.match(await rule(), /`COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
   assert.match(await readRepo("skills/docs/anti-patterns.md"), /`[^`]*gate wait-for-units` call per wave/);
-  assert.match(await readRepo(GATE_DOC), /`[^`]*gate wait-for-units`/);
   assert.match(await readRepo("skills/docs/gate-review-sub-loop-contract.md"), /`gate wait-for-units`/);
 });

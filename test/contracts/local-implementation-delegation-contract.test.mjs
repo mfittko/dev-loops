@@ -38,8 +38,9 @@ test("local-implementation developer loop prescribes no pre-PR gate fan-out (LOC
   const loop = content.match(/## Implementation loop for the phase[\s\S]*?(?=\n## )/)?.[0];
   assert.ok(loop, "SKILL must contain an 'Implementation loop for the phase' section");
 
-  // Gate rule: one literal check of the prohibition.
+  // Gate rules: one literal check each.
   assert.match(loop, /MUST NOT dispatch review subagents/);
+  assert.match(loop, /MUST NOT be summarized as clean/);
   assert.doesNotMatch(loop, /resolveReviewerRole/);
   for (const token of [/`draft_gate`/, /`pre_approval_gate`/, /gate-review-comment-contract\.md/]) {
     assert.match(loop, token);

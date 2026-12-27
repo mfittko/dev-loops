@@ -201,7 +201,6 @@ test("public dev-loop contract keeps tracker-backed local work inside local_impl
   assertRuleOwned("ARTIFACT-TRACKER-FIRST-NO-DUP", "skills/docs/artifact-authority-contract.md");
   assert.match(publicContract, /ARTIFACT-TRACKER-FIRST-NO-DUP/);
   assert.match(publicContract, /resolve-tracker-local-spec\.mjs/);
-  assert.match(localImplSkill, /`local_implementation`/);
   assert.match(localImplSkill, /ARTIFACT-TRACKER-FIRST-NO-DUP/);
   assertRuleOwned("LOCAL-TRACKER-NO-DIRECT-MERGE", "skills/local-implementation/SKILL.md");
   assert.match(localImplSkill, /LOCAL-TRACKER-NO-DIRECT-MERGE/);

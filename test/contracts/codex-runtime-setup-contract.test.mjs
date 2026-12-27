@@ -5,7 +5,7 @@ const setupPath = "skills/docs/copilot-loop-operations.md";
 test("Codex coordinator dispatch names the bootstrap fields", async () => {
   const main = await readRepo("skills/docs/main-agent-contract.md");
   const coordinator = main.slice(main.indexOf("## Codex coordinator dispatch"), main.indexOf("## Codex active joins"));
-  for (const token of [/codexBootstrap/, /task_name/, /fork_turns/, /shasum/, /sha256/, /requiredReads/, /`laneCommits`|laneCommits/]) assert.match(coordinator, token);
+  for (const token of [/codexBootstrap/, /task_name/, /fork_turns/, /shasum/, /sha256/, /requiredReads/, /laneCommits/]) assert.match(coordinator, token);
   assert.match(await readRepo("agents/templates/coordinator.md"), /codexBootstrap/);
 });
 

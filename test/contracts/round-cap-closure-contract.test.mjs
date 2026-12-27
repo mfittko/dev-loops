@@ -10,7 +10,7 @@ const read = (rel) => readFile(new URL(`../../${rel}`, import.meta.url), "utf8")
 test("GATE-EXEC-ROUND-CAP names the cap-round verdicts and defers the later rounds to GATE-EXEC-CAP-BRAKES", async () => {
   const contract = await read("skills/docs/gate-review-sub-loop-contract.md");
   const rule = contract.split("<!-- rule: GATE-EXEC-ROUND-CAP -->")[1].split("\n")[1];
-  for (const text of ["`findings_present`", "`blocked`", "`draft_gate`", "`GATE-EXEC-CAP-BRAKES`", "`scope.capRoundResidue`", "`GATE-EXEC-SOFT-CAP`", "`GATE-EXEC-LOW-ROUND-FLOOR`"]) {
+  for (const text of ["`findings_present`", "`blocked`", "`draft_gate`", "`GATE-EXEC-CAP-BRAKES`", "`scope.capRoundResidue`", "`GATE-EXEC-SOFT-CAP`", "`GATE-EXEC-LOW-ROUND-FLOOR`", "goes ready only on clean current-head `draft_gate` evidence"]) {
     assert.ok(rule.includes(text), text);
   }
   for (const gone of ["`scope.closureRound`", "`closureRound: true`"]) assert.ok(!rule.includes(gone), gone);

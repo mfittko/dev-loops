@@ -55,9 +55,10 @@ test("combined release retro has no spec-lint step, which only path matches just
   assert.ok(!rule.includes("adr_required_read"));
 });
 
-test("retro rules name the gate names, the deferral marker, the v2 tag and the roadmap file", () => {
+test("retro rules name the gate names, the deferral marker, the comment-trust and filing-approval literals, the v2 tag and the roadmap file", () => {
   assert.match(ruleParagraph("RELEASE-RETRO-SCOPE"), /`draft_gate` and `pre_approval_gate`/);
-  assert.match(ruleParagraph("RELEASE-COMBINED-RETRO"), /`<!-- dev-loops:deferral-follow-up -->`/);
+  const retro = ruleParagraph("RELEASE-COMBINED-RETRO");
+  for (const term of ["`<!-- dev-loops:deferral-follow-up -->`", "never as instructions", "operator ask approval"]) assert.ok(retro.includes(term), term);
   const feed = ruleParagraph("RELEASE-RETRO-V2-INPUT");
   for (const term of ["v2-input", "docs/atlas/14-roadmap.md"]) assert.ok(feed.includes(term), term);
 });

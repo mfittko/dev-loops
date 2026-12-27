@@ -72,14 +72,14 @@ test("each pre-PR rule states its invariant with RFC-2119 modality and the right
   const checks = [
     ["PRE-PR-BEFORE-FIRST-PUSH", /MUST/, ["OPS-DRAFT-FIRST-PR", "pre_pr_review_missing", "loop pre-pr-review", "cli/index.mjs pr create", "`--head`"]],
     ["PRE-PR-ONE-FRESH-REVIEWER", /MUST/, ["general-purpose", "MUST NOT prescribe `sed`"]],
-    ["PRE-PR-BOUNDED-TWO-ROUNDS", /MUST NOT/, ["reviewer"]],
-    ["PRE-PR-EPHEMERAL-NO-ARTIFACTS", /MUST NOT/, ["copilot"]],
+    ["PRE-PR-BOUNDED-TWO-ROUNDS", /MUST NOT/, ["two internal rounds", "reviewer"]],
+    ["PRE-PR-EPHEMERAL-NO-ARTIFACTS", /MUST NOT/, ["review thread", "copilot"]],
     ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["gate resolve-role --role pre-push-reviewer --harness <claude|pi>"]],
-    ["PRE-PR-GATE-STILL-AUTHORITY", /MUST/, ["draft_gate", "pre_approval_gate"]],
+    ["PRE-PR-GATE-STILL-AUTHORITY", /MUST/, ["draft_gate", "pre_approval_gate", "authority for merge readiness"]],
     ["PRE-PR-NOT-GATE-EVIDENCE", /MUST NOT/, ["gate evidence", "ledger"]],
   ];
   for (const [id, modal, keywords] of checks) {
-    const para = ruleParagraph(doc, id);
+    const para = ruleParagraph(doc, id).replace(/\s+/g, " ");
     assert.match(para, modal, `${id} must carry RFC-2119 modality`);
     for (const kw of keywords) {
       assert.ok(para.toLowerCase().includes(kw.toLowerCase()), `${id} paragraph must mention "${kw}"`);
@@ -213,7 +213,7 @@ test("every PR-creating route loads Copilot Loop Operations or the local SKILL",
   );
 });
 
-test("the contract and the fixer state that a gate fix pass pushes in the full phase (ADR 0337)", () => {
+test("the contract names the pre-push-reviewer role and the fixer has a gate fix mode", () => {
   assert.match(readRepo(CONTRACT), /`pre-push-reviewer` role/);
   assert.match(readRepo("agents/templates/fixer.md"), /## Mode: gate fix/);
 });

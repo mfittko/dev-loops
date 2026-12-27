@@ -49,8 +49,8 @@ test("the gate contract carries no retry-cycle maximum", async () => {
 });
 
 test("the gate contract states the fixer-cycle bound", async () => {
-  const text = (await readFile(path.join(repoRoot, "skills/docs/gate-coordinator-contract.md"), "utf8")).replace(/\s+/g, " ");
+  const text = await readFile(path.join(repoRoot, "skills/docs/gate-coordinator-contract.md"), "utf8");
   assert.match(text, /<!-- rule: GATE-EXEC-FIXER-CYCLE-BOUND -->/);
-  assert.match(text, /`GATE-EXEC-FIXER-CYCLE-BOUND` \(parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`\)/);
-  assert.match(text, /`GATE-EXEC-CAP-BRAKES`/);
+  const rule = text.split("\n").find((l) => l.startsWith("`GATE-EXEC-FIXER-CYCLE-BOUND` (parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`)"));
+  assert.ok(rule?.includes("`GATE-EXEC-CAP-BRAKES`"));
 });
