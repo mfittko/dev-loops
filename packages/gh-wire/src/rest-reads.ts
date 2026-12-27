@@ -114,7 +114,10 @@ export async function listPullRequests(
 async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity): Promise<any[]> {
   const rows: any[] = [];
   for (let page = 1; rows.length < limit; page += 1) {
-    const batch = needList(await get(client, route, { ...params, per_page: 100, page }), key);
+    const answer = await get(client, route, { ...params, per_page: 100, page });
+    // Only the search answers this: GitHub stopped early, so the list is not the whole result.
+    if (answer?.incomplete_results === true) throw new Error("GitHub returned an incomplete search result. Run the command again, or narrow the search.");
+    const batch = needList(answer, key);
     rows.push(...batch);
     if (batch.length < 100) break;
   }

@@ -257,6 +257,9 @@ test("search-issues keeps a value that looks like a flag and maps each row", asy
     { id: "B", is_bot: false, login: "r[bot]", type: "Bot", url: "h" },
     { id: "", is_bot: true, login: "app/", type: "", url: "" },
   ]);
+  const partial = await cli(["search-issues", ...R, "--query", "x"], { "GET /search/issues": { items: [], incomplete_results: true } });
+  assert.equal(partial.code, 1);
+  assert.match(partial.error().error, /incomplete search result\. Run the command again, or narrow the search\./);
 });
 
 test("a missing flag value does not consume the next flag", async () => {
