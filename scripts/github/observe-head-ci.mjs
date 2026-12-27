@@ -6,7 +6,7 @@ import {
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
 } from "@dev-loops/core/loop/copilot-ci-status";
-import { readHeadCi } from "@dev-loops/core/github/ci-reads";
+import { readHeadCheckSuites, readHeadCi } from "@dev-loops/core/github/ci-reads";
 
 // Failing commit-status contexts (state "failure"/"error"), e.g. CircleCI which
 // reports through the status API rather than as check-runs.
@@ -127,6 +127,14 @@ function parseHeadCommitStatuses(allStatuses) {
     excludedFailureDetails,
     statusFailures: extractFailedStatusContexts(nonLoopDerivedStatuses),
   };
+}
+
+// A workflow run has a `github-actions` check suite before its first job creates a check run.
+// Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
+// A failed or unparseable read counts as unfinished: it must never settle a head green.
+export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
+  const suites = await readHeadCheckSuites({ repo, headSha }, { env, ghCommand, runChild }); // spawn-timeout:allow the reader spawns, see ci-reads
+  return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
 }
 
 /**

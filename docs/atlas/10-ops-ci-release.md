@@ -102,7 +102,7 @@ gitGraph
 
 Type: `sequenceDiagram`
 
-The automated path after the operator or an agent pushes a tag. `release.yml` runs four guards before it creates the Release: the commit is on `origin/main`, the manifests and lockfile are in lockstep, the stable approval exists, and the CHANGELOG section exists. `npm-publish.yml` repeats the on-main guard and the approval gate for both packages, runs `bun run verify`, dry-run packs both packages, and publishes each package only when the version is absent from the registry. Derived from `.github/workflows/release.yml`, `.github/workflows/npm-publish.yml` and `skills/docs/release-runbook.md` ("What happens automatically").
+The automated path after the operator or an agent pushes a tag. `release.yml` runs four guards before it creates the Release: the commit is on `origin/main`, the manifests and lockfile are in lockstep, the stable approval exists, and the CHANGELOG section exists. `npm-publish.yml` repeats the on-main guard, requires a successful push run of `ci.yml` on `main` for the tagged commit, applies the approval gate for both packages, dry-run packs both packages, and publishes each package only when the version is absent from the registry. Derived from `.github/workflows/release.yml`, `.github/workflows/npm-publish.yml` and `skills/docs/release-runbook.md` ("What happens automatically").
 
 ```mermaid
 sequenceDiagram
@@ -124,8 +124,10 @@ sequenceDiagram
   end
   RL->>GH: gh workflow run npm-publish.yml --ref tag
   GH->>NP: workflow_dispatch
-  NP->>NP: on-main guard + approval for root and core
-  NP->>NP: bun run verify + npm pack --dry-run x2
+  NP->>NP: tag commit is ancestor of origin/main
+  NP->>GH: require successful ci.yml run of the commit
+  NP->>NP: verify-release-approval.mjs for root and core (stable only)
+  NP->>NP: npm pack --dry-run x2
   loop core, then root
     NP->>NPM: npm view name@version
     alt not published

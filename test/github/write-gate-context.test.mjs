@@ -15,6 +15,7 @@ import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/g
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 
 import {
   assertWorktreeAtHead,
@@ -8287,6 +8288,9 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
       await mainImpl(argv, { repoRoot: clone, run: stubGhRun });
       assert.equal(process.exitCode, 1);
       assert.match(errText, /base_stale_integrate_first[^]*newer base commit[^]*resolve-pr-conflicts/u);
+      const { recovery } = await checkBaseFreshness({ base: "main", head: headSha, cwd: clone, trusted: true });
+      assert.match(recovery, /resolve-pr-conflicts\.mjs --base main --push/u);
+      assert.equal(JSON.parse(errText.trim().split("\n").at(-1)).recovery, recovery);
     } finally {
       process.stderr.write = realWrite;
       process.exitCode = before;
