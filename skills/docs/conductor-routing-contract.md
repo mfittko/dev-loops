@@ -194,6 +194,8 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
+`GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [gate-review-sub-loop-contract.md](gate-review-sub-loop-contract.md) owns the route after a `round_cap_reached` stop.
+
 **Copilot strong-active states** (win over reviewer wait states): `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`
 
 **Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable`
