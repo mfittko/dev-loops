@@ -14,7 +14,7 @@ import { parseValidationRecord, validationRecordPath } from "@dev-loops/core/loo
 
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { buildParseError,formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { readBaseValidation, readCheckoutValidation, validationDifferenceRefusal } from "./resolve-validation.mjs";
 import { buildValidationArtifact, classifyPackageSuites, readPackageScripts } from "./run-gate-validation.mjs";
@@ -70,7 +70,7 @@ export function parseValidationRecordArgs(argv) {
 
 export async function produceValidationRecord(options, { repoRoot = resolveRepoRoot(process.cwd()), env = process.env } = {}) {
   const incomplete = (reason) => ({ ok: false, status: "incomplete", reason });
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   const git = (args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
   const treeProblem = () => {
     const head = git(["rev-parse", "HEAD"]).trim().toLowerCase();

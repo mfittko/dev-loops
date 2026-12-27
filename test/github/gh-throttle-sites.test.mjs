@@ -15,6 +15,7 @@ import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thr
 // Each direct `gh` call site class must take a slot: the shared next-slot file appears under the repo root.
 let root;
 let saved;
+let savedCwd;
 const slotFile = () => path.join(root, "tmp", "gh-throttle", "next-slot");
 
 beforeEach(async () => {
@@ -25,13 +26,15 @@ beforeEach(async () => {
   await writeFile(path.join(bin, "gh"), "#!/bin/sh\necho '{}'\n");
   chmodSync(path.join(bin, "gh"), 0o755);
   await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 50 } }));
-  saved = { GIT_DIR: process.env.GIT_DIR, PATH: process.env.PATH, DEV_LOOPS_GH_STUB: process.env.DEV_LOOPS_GH_STUB };
+  saved = { PATH: process.env.PATH, DEV_LOOPS_GH_STUB: process.env.DEV_LOOPS_GH_STUB };
+  savedCwd = process.cwd();
   delete process.env.DEV_LOOPS_GH_STUB;
-  process.env.GIT_DIR = path.join(root, ".git");
+  process.chdir(root); // the throttle resolves its root from the cwd and ignores an inherited GIT_DIR
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   resetThrottleCache();
 });
 afterEach(async () => {
+  process.chdir(savedCwd);
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;

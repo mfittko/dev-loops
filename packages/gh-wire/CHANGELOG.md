@@ -9,6 +9,7 @@
 - The call log (`ghSync`, `ghAsync`, `execFileSyncRecorded`, `spawnRecorded`, `recordGhCall`, `classifyGhCall`, `resolveGhCallLogPath`, `summarizeGhCalls`, `summarizeGhCallLog`, `GH_CALL_LOG_ENV`) and its types.
 - The throttle (`acquireSlot`, `takeGhSlot`, `takeGhSlotSync`, `ghExecFileSync`, `configureGhThrottle`, `resolveMainRoot`, `resolveIntervalMs`, `resetThrottleCache`, `isUnpaced`, `DEFAULT_GH_MIN_INTERVAL_MS`, `SYNC_SLOT_TIMEOUT_MS`) and its types.
 - The test-mode write guard (`assertGithubWriteStubbedInTestMode`, `isLiveExecutor`, `GH_STUB_ATTESTATION_ENV`).
+- The git environment function `gitEnvNoDirOverrides`. It returns the environment without the inherited git repository, index and object store variables.
 - The Octokit client (`createGitHubClient`, the types `GitHubClient` and `GitHubClientOptions`) with the `gh` login, shared pacing, call log, rate-limit refusal and test write guard, and `sendWrite` with the type `WriteOutcome`. It needs `@octokit/core`, `@octokit/plugin-paginate-rest` and `@octokit/plugin-retry`.
 - The client refuses a request to another origin than its API root, because the token goes with every request.
 - The review thread page loop `readThreadPages` and the type `ThreadConnection`. A page without `nodes` is an error with the recovery "Run the command again."

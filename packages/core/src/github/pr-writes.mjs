@@ -3,6 +3,7 @@
  * guards first and then calls the write. This module imports only the `gh` transport.
  */
 
+import { gitEnvNoDirOverrides } from "../loop/git-env.mjs";
 import { parseJsonText } from "./gh.mjs";
 import { spawnRecorded } from "./gh-call-log.mjs";
 import { takeGhSlot } from "./gh-throttle.mjs";
@@ -24,7 +25,7 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     // never-closing stdin (e.g. an in-process test runner) would hang any child
     // that waits for stdin to end.
     const child = spawnRecorded(ghCommand, ghArgs, {
-      env,
+      env: gitEnvNoDirOverrides(env),
       stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let stdout = "";

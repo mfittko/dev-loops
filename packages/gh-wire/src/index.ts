@@ -45,6 +45,7 @@ export {
   withGraphqlRateLimitWait,
   withSecondaryLimitBackoff,
 } from "./gh.ts";
+export { gitEnvNoDirOverrides } from "./git-env.ts";
 export { readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   getPullRequestCheckRollup,
