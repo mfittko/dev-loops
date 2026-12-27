@@ -75,7 +75,7 @@ test("package CLI entrypoint prints help and rejects hide as unsupported", () =>
   assert.match(help.stdout, /dev-loops status/);
   assert.equal(help.stderr, "");
   const withoutText = Object.values(SUBCOMMAND_ROUTES).flatMap((rows) => Object.keys(rows))
-    .filter((subcommand) => !new RegExp(`^ {4}${subcommand} +\\S`, "m").test(help.stdout) || help.stdout.includes(`    ${subcommand} undefined`));
+    .filter((subcommand) => !new RegExp(`^ {4}${subcommand} +\\S`, "m").test(help.stdout));
   assert.deepEqual(withoutText, []);
   assert.doesNotMatch(help.stdout, / undefined$/m);
 

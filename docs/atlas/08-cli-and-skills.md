@@ -16,7 +16,7 @@ dev-loops exposes one npm binary, `dev-loops`, whose entry `cli/index.mjs` is a 
 
 Type: `flowchart`
 
-The `dev-loops` command tree as `parseTopLevelCommand` resolves it. In-process actions sit on top. The routed namespaces follow, each with representative subcommands and the script each one runs. `project` is the `queue` table with `run` removed (derived in code with a rest destructure, no table of its own), and `pr create-draft` is the only deprecated alias. `--version` and `--help` are handled before any table lookup. Derived from `cli/index.mjs` (`TOP_LEVEL_COMMANDS`, `INSPECT_LIFECYCLE_DESCRIPTIONS`, `SUBCOMMAND_ALIASES`) and `scripts/lib/command-routes.mjs` (`QUEUE_ROWS`, `PROJECT_ROWS`, `SUBCOMMAND_ROUTES`).
+The `dev-loops` command tree as `parseTopLevelCommand` resolves it. In-process actions sit on top. The routed namespaces follow, each with representative subcommands and the script each one runs. `project` is the `queue` table with `run` removed (derived in code with a rest destructure, no table of its own), and `pr create-draft` is the only deprecated alias. `--version` and `--help` are handled before any table lookup. Derived from `cli/index.mjs` (`TOP_LEVEL_COMMANDS`, `INSPECT_LIFECYCLE_DESCRIPTIONS`, `QUEUE_ROUTES`, `PROJECT_ROUTES`, `SUBCOMMAND_ROUTES`, `SUBCOMMAND_ALIASES`).
 
 ```mermaid
 flowchart LR

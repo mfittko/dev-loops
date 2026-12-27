@@ -16,7 +16,7 @@ This section follows one unit of work from a raw idea to a merged PR. An idea be
 
 Type: `flowchart`
 
-The main path as the skills, CLI subcommands and scripts that carry it, grouped by owner. The insight is that the coordinator steps are routed `dev-loops` subcommands, the intake steps are skills, and the merge is a direct script that only the orchestrator runs. `merge-pr.mjs` has no CLI route. Derived from `SUBCOMMAND_ROUTES` in `scripts/lib/command-routes.mjs`, the orchestrator-owned list in `skills/docs/main-agent-contract.md`, `skills/loop-grill/SKILL.md`, and `scripts/github/merge-pr.mjs`.
+The main path as the skills, CLI subcommands and scripts that carry it, grouped by owner. The insight is that the coordinator steps are routed `dev-loops` subcommands, the intake steps are skills, and the merge is a direct script that only the orchestrator runs. `merge-pr.mjs` has no CLI route. Derived from `SUBCOMMAND_ROUTES` in `cli/index.mjs`, the orchestrator-owned list in `skills/docs/main-agent-contract.md`, `skills/loop-grill/SKILL.md`, and `scripts/github/merge-pr.mjs`.
 
 ```mermaid
 flowchart LR
