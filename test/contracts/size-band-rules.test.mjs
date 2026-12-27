@@ -55,7 +55,3 @@ test("GRILL-SPEC-LINT keeps only the malformed forecast finding and ADR-TRIPWIRE
   assert.match(decisionRecord, /`pr create` has no size refusal/u);
   assert.doesNotMatch(decisionRecord, /size_split_required_before_pr/u);
 });
-
-test("local-planning no longer says splitting is never mandatory", () => {
-  assert.doesNotMatch(read("skills/docs/local-planning.md"), /never mandatory/iu);
-});

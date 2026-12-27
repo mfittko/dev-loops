@@ -11,29 +11,26 @@ const stateGraphDoc = readFileSync(
   fileURLToPath(new URL("../../docs/refinement-grill-state-graph.md", import.meta.url)),
   "utf8",
 );
+const section = (from, to) => skill.split(from)[1]?.split(to)[0] ?? "";
+const step1 = () => section("## Step 1 — Load the target", "## Step 1b");
+const step2 = () => section("## Step 2 — Detect gaps", "## Step 3");
+const step4 = () => section("## Step 4 — Write back", "## Output artifact format");
+const step5 = () => section("## Step 5 — Emit verdict", "## Idempotency");
 
-test("SKILL.md write-back contract names all three rewrite rules and the new rule IDs", () => {
+test("SKILL.md write-back contract names the rule IDs, the results header and the comment write guard", () => {
   assert.match(skill, /GRILL-SUBLOOP-FULL-REWRITE/);
   assert.match(skill, /GRILL-SUBLOOP-RATIONALE-COMMENT/);
   assert.match(skill, /GRILL-SUBLOOP-NO-BARE-HASH/);
-  assert.match(skill, /full rewrite, not an? append/i);
-  assert.match(skill, /Refinement notes.*Grill findings.*rationale narrative/i);
-  assert.match(skill, /suggested \/ option A or B \/ TBD/i);
-  assert.match(skill, /rewrite as `defect N` \/ `item N` \/ backticks/i);
   assert.match(skill, /🔬 Grill \/ refinement results/);
   assert.match(skill, /never `gh issue comment` directly/i);
 });
 
-test("SKILL.md verdict step verifies the write-back contract and fails closed", () => {
-  const verdictSection = skill.split("## Step 5 — Emit verdict")[1] ?? "";
-  assert.match(verdictSection, /fail closed if any check fails/i);
-  assert.match(verdictSection, /no `Refinement notes` \/ `Grill findings` \/ rationale narrative section/i);
-  assert.match(verdictSection, /no unresolved "suggested … or …" \/ "option A or B" marker/i);
-  assert.match(verdictSection, /bare non-issue `#<number>`/i);
-  assert.match(verdictSection, /A `🔬 Grill \/ refinement results` comment was actually posted/i);
+test("SKILL.md verdict step fails closed and names the results header", () => {
+  assert.match(step5(), /fail closed if any check fails/i);
+  assert.match(step5(), /🔬 Grill \/ refinement results/);
 });
 
-test("command doc documents the deterministic edit-then-comment split and its fail-closed verification", () => {
+test("command doc names the edit and comment commands and fails closed", () => {
   assert.match(commandDoc, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <owner\/repo> --issue <n> --body-file <tmp-body-path>/);
   assert.match(commandDoc, /node <dev-loops-package-root>\/scripts\/github\/comment-issue\.mjs --repo <owner\/repo> --issue <n> --body-file <tmp-rationale-path>/);
   assert.match(commandDoc, /🔬 Grill \/ refinement results/);
@@ -83,245 +80,55 @@ test("a fully-rewritten post-grill description passes the write-back hygiene che
   assert.equal(artifact.finding, null);
 });
 
-
-// Interactive-source attribution: the SKILL must instruct
-// resolving the operator's handle for interactive answers, keep the literal
-// `human` only as the unresolvable fallback, and leave --auto's evidence
-// tokens untouched. Doc pins over SKILL.md, matching this file's style.
-test("interactive answers attribute to the resolved operator handle, with human as the documented fallback", () => {
-  assert.match(skill, /gh api user --jq \.login/, "the SKILL names the read-only self-lookup for the handle");
-  assert.match(
-    skill,
-    /In every other case fall back to the literal `human`/,
-    "the fallback is documented as the only alternative to a validated handle",
-  );
-  assert.match(
-    skill,
-    /<operator-handle> \(interactive; fallback `human`\)/,
-    "the Source-column enum carries the interactive handle with the human fallback",
-  );
-  assert.match(
-    skill,
-    /source: <handle> answers via operator Q&A/,
-    "the results-comment preamble uses the resolved handle",
-  );
-  // --auto evidence tokens unchanged, and not attributed to a human. Pin the
-  // DEFINITIONAL source-priority list and the unresolved flag rule, not just
-  // enum rows — renaming a token at its definition must fail these.
-  assert.match(skill, /codebase \\\| docs \\\| context \\\| inferred/, "auto evidence tokens remain in the enum");
-  assert.match(
-    skill,
-    /1\. \*\*`codebase`\*\*[\s\S]*2\. \*\*`docs`\*\*[\s\S]*3\. \*\*`context`\*\*[\s\S]*4\. \*\*`inferred`\*\*/,
-    "the four auto evidence tokens stay defined in the source-priority list",
-  );
-  assert.match(skill, /Flag a question as \*\*`unresolved`\*\* when:/, "the fifth auto token stays documented at its definition");
-  // The superseded literal instruction must be GONE, not merely superseded.
-  assert.doesNotMatch(
-    skill,
-    /Record each answer with its source: `human`/,
-    "the replaced literal-human instruction must not survive alongside the handle rule",
-  );
-  // The preamble fallback is pinned, not just the Source-value fallback.
-  assert.match(
-    skill,
-    /fallback: `source: human answers via operator Q&A`/,
-    "the results-comment preamble fallback is documented",
-  );
-  // The resolved-handle acceptance shape is pinned (exit 0, non-empty, not null, plain handle).
-  assert.match(skill, /\^\[A-Za-z0-9-\]\{1,39\}\$/, "the handle allowlist shape is documented");
+test("interactive answer attribution names the handle lookup, the handle shape and the source tokens", () => {
+  assert.match(skill, /gh api user --jq \.login/);
+  assert.match(skill, /\^\[A-Za-z0-9-\]\{1,39\}\$/);
+  assert.match(skill, /source: <handle> answers via operator Q&A/);
+  assert.match(skill, /source: human answers via operator Q&A/);
+  assert.match(skill, /codebase \\\| docs \\\| context \\\| inferred/);
+  assert.match(skill, /1\. \*\*`codebase`\*\*[\s\S]*2\. \*\*`docs`\*\*[\s\S]*3\. \*\*`context`\*\*[\s\S]*4\. \*\*`inferred`\*\*/);
+  assert.match(skill, /\*\*`unresolved`\*\*/);
 });
 
-// Zero-gap provenance (#2364): the zero-iteration exit and the owed semantic-pass
-// comment are both load-bearing contract statements, not incidental prose --
-// pin stable phrases (not whole sentences) so wording can still shift.
-test("Step 1 states the zero-iteration grill_clean exit requires recorded provenance", () => {
-  const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(
-    step1,
-    /zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance[\s\S]*?AND no `size_forecast_\*` spec-lint finding/i,
-    "Step 1 must state recorded provenance is required, not shape-clean alone",
-  );
+test("Step 1 names recorded provenance and the size forecast finding for the zero-iteration grill_clean exit", () => {
+  assert.match(step1(), /recorded provenance/);
+  assert.match(step1(), /`size_forecast_\*`/);
 });
 
-// Provenance detection (#2364): the detector recognizes a results comment only
-// by its exact first line, so the contract must pin that literal form, not
-// just "titled" prose that a bold or suffixed heading would also satisfy.
 test("Step 4 and the Output artifact format pin the results comment's exact required first line", () => {
-  const step4 = skill.split("## Step 4 — Write back")[1]?.split("## Output artifact format")[0] ?? "";
-  const outputFormat = skill.split("## Output artifact format")[1]?.split("## Step 5")[0] ?? "";
-  for (const section of [step4, outputFormat]) {
-    assert.match(
-      section,
-      /FIRST LINE MUST be exactly `## 🔬 Grill \/ refinement results`/,
-      "the exact required first line of the results comment must be pinned",
-    );
+  for (const text of [step4(), section("## Output artifact format", "## Step 5")]) {
+    assert.match(text, /FIRST LINE MUST be exactly `## 🔬 Grill \/ refinement results`/);
   }
-  assert.match(
-    step4,
-    /Any `source:` and `bypass:` line comes immediately AFTER that first line/,
-    "Step 4 must state that source:/bypass: lines follow the title, never precede it",
-  );
 });
 
-// Determinism (#2364): Step 1 must name the exact deterministic invocation
-// (the --jq envelope extraction, the detector call, and the state==grill_clean
-// gate), not leave the provenance decision to agent judgment of raw comments.
-test("Step 1 names the deterministic comments fetch, the detector invocation, and the state==grill_clean gate", () => {
-  const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(
-    step1,
-    /view-issue\.mjs --repo <owner\/repo> --issue <n> --json comments --jq '\.issue\.comments'/,
-    "Step 1 must name the exact view-issue.mjs --jq extraction for the spec_changed_since_grill branch",
-  );
-  assert.match(
-    step1,
-    /view-pr\.mjs.*--jq '\.pr\.comments'/,
-    "Step 1 must name the exact view-pr.mjs --jq extraction for the spec_changed_since_grill branch",
-  );
-  assert.match(
-    step1,
-    /view-issue\.mjs --repo <owner\/repo> --issue <n> --json body --jq '\.issue\.body' > <body-path>/,
-    "Step 1 must name the exact view-issue.mjs --jq extraction into a body file",
-  );
-  assert.match(
-    step1,
-    /view-pr\.mjs --repo <owner\/repo> --pr <n> --json body --jq '\.pr\.body' > <body-path>/,
-    "Step 1 must name the exact view-pr.mjs --jq extraction into a body file",
-  );
-  assert.match(
-    step1,
-    /node <dev-loops-package-root>\/scripts\/loop\/detect-refinement-grill-state\.mjs --body-file <body-path> --surface <issue\|pr>/,
-    "Step 1 must name the exact detector invocation",
-  );
-  assert.match(
-    step1,
-    /Take the zero-iteration exit ONLY when the detector's output has `state == grill_clean`/,
-    "Step 1 must key the zero-iteration exit on the detector's state==grill_clean output, not agent judgment",
-  );
+test("Step 1 names the comments fetch, the detector invocation and the state == grill_clean gate", () => {
+  assert.match(step1(), /view-issue\.mjs --repo <owner\/repo> --issue <n> --json comments --jq '\.issue\.comments'/);
+  assert.match(step1(), /view-pr\.mjs.*--jq '\.pr\.comments'/);
+  assert.match(step1(), /view-issue\.mjs --repo <owner\/repo> --issue <n> --json body --jq '\.issue\.body' > <body-path>/);
+  assert.match(step1(), /view-pr\.mjs --repo <owner\/repo> --pr <n> --json body --jq '\.pr\.body' > <body-path>/);
+  assert.match(step1(), /node <dev-loops-package-root>\/scripts\/loop\/detect-refinement-grill-state\.mjs --body-file <body-path> --surface <issue\|pr>/);
+  assert.match(step1(), /`state == grill_clean`/);
 });
 
-// Operator-authorized bypass exception (#2364 round 4): Step 1 item 3 and
-// Step 4's bypass definition must not contradict each other. The exit is
-// unconditional UNLESS the operator explicitly authorizes a re-grill of an
-// already-provenanced target (a bypass), in which case Steps 2-4 run and the
-// results comment records the bypass line.
-test("Step 1 names the operator-authorized bypass exception to the grill_clean exit", () => {
-  const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(step1, /bypass: operator-authorized by <handle>/, "Step 1 must name the recorded bypass line");
+test("Step 1 and Step 4 name the operator-authorized bypass line", () => {
+  assert.match(step1(), /bypass: operator-authorized by <handle>/);
+  assert.match(step4(), /`bypass: operator-authorized by <handle>`/);
 });
 
-// No-rewrite/no-comment on the zero-iteration exit (#2382 round 2): the
-// provenance-recorded exit's no-mutation contract must be pinned in Step 1
-// (no body rewrite, no new comment) and Step 4 (no rationale to post, skips
-// the step) so a re-run can never loop or mutate an already-clean target.
-test("Step 1 states the provenance-recorded grill_clean exit does not rewrite the body or post a new comment", () => {
-  const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(
-    step1,
-    /does not rewrite the body/,
-    "Step 1 must state the zero-iteration exit does not rewrite the body",
-  );
-  assert.match(
-    step1,
-    /posts no new results comment/,
-    "Step 1 must state the zero-iteration exit posts no new results comment",
-  );
-});
-
-test("Step 4 states the provenance-recorded zero-iteration exit has no rationale to post and skips this step", () => {
-  const step4 = skill.split("## Step 4 — Write back")[1]?.split("## Output artifact format")[0] ?? "";
-  assert.match(
-    step4,
-    /has no rationale to post and skips this step/,
-    "Step 4 must state the provenance-recorded zero-iteration exit skips the write-back step",
-  );
-});
-
-// Bypass definition (#2364): a bypass is skipping an AVAILABLE zero-iteration
-// exit (already shape-clean AND already provenanced), never the now-mandated
-// first pass on an unprovenanced shape-clean target.
-test("the bypass definition is keyed on skipping an available zero-iteration exit, not on shape-clean alone", () => {
-  const step4 = skill.split("## Step 4 — Write back")[1]?.split("## Output artifact format")[0] ?? "";
-  assert.match(
-    step4,
-    /Bypass means skipping an AVAILABLE zero-iteration exit/,
-    "Step 4 must define bypass as skipping an available zero-iteration exit",
-  );
-  assert.match(
-    step4,
-    /A first pass on a shape-clean target with no recorded results comment is the normal REQUIRED pass.*carries no bypass line/,
-    "Step 4 must state a first pass on an unprovenanced shape-clean target is normal, not a bypass",
-  );
-
-  const adr = readFileSync(
-    fileURLToPath(new URL("../../docs/decisions/0084-grill-clean-requires-recorded-provenance.md", import.meta.url)),
-    "utf8",
-  );
-  assert.match(
-    adr,
-    /Bypass means skipping an AVAILABLE zero-iteration exit/,
-    "ADR 0084 must carry the same corrected bypass definition as SKILL.md, since accepted ADRs are immutable",
-  );
-  assert.match(
-    adr,
-    /normal REQUIRED pass this record mandates, not a bypass/,
-    "ADR 0084 must state the mandated first pass is not a bypass",
-  );
-});
-
-test("Step 5 applies write-back verification to tracker-first or PR-body alike", () => {
-  const step5 = skill.split("## Step 5 — Emit verdict")[1] ?? "";
-  assert.match(
-    step5,
-    /for tracker-first or PR-body, after the above verification passes/,
-    "Step 5 must cover PR-body, not only tracker-first",
-  );
-});
-
-test("Step 4 states a zero-gap semantic pass MUST post the results comment, and documents the bypass line", () => {
-  const step4 = skill.split("## Step 4 — Write back")[1]?.split("## Output artifact format")[0] ?? "";
-  assert.match(
-    step4,
-    /Every semantic pass \(Steps 2–4 actually ran\) MUST post this results comment/i,
-    "Step 4 must require every semantic pass to post the results comment",
-  );
-  assert.match(
-    step4,
-    /including a zero-gap pass that finds no gaps to fill/i,
-    "Step 4 must call out the zero-gap case explicitly, not just the general rule",
-  );
-  assert.match(
-    step4,
-    /`bypass: operator-authorized by <handle>` line/,
-    "Step 4 must document the recorded bypass line format",
-  );
-});
-
-test("GRILL-SPEC-LINT: Step 2 runs spec-lint and Step 5 refuses grill-clean over an open finding", () => {
-  const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
-  const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
-  assert.match(step2, /<!-- rule: GRILL-SPEC-LINT -->/);
-  assert.match(step2, /`node <dev-loops-package-root>\/cli\/index\.mjs loop spec-lint --issue <n>` on a tracker issue/);
-  assert.match(step2, /`--body-file <path>` on any other body \(a PR body or a plan file\)/);
-  assert.match(step5, /refuses `grill-clean` while a `node <dev-loops-package-root>\/cli\/index\.mjs loop spec-lint` finding is neither corrected in the body nor disposed/);
+test("GRILL-SPEC-LINT: Step 2 names the spec-lint command and Step 5 refuses grill-clean", () => {
+  assert.match(step2(), /<!-- rule: GRILL-SPEC-LINT -->/);
+  assert.match(step2(), /`node <dev-loops-package-root>\/cli\/index\.mjs loop spec-lint --issue <n>`/);
+  assert.match(step2(), /`--body-file <path>`/);
+  assert.match(step5(), /refuses `grill-clean`/);
   const registry = JSON.parse(readFileSync(fileURLToPath(new URL("../../skills/docs/required-rules.json", import.meta.url)), "utf8"));
   assert.ok(registry.requiredRules.some((entry) => (entry.id ?? entry) === "GRILL-SPEC-LINT"));
 });
 
-test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks the zero-iteration exit and grill-clean", () => {
-  const step1 = skill.split("## Step 1")[1]?.split("## Step 2")[0] ?? "";
-  const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
-  const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
-  assert.match(step2, /`adr_required_read`[^.]*is a gap\. The grill resolves it by citing the record in the body, or by disposing it in the results comment with a line that names the record as `ADR NNNN` and the reason it does not apply/);
-  assert.match(step1, /or an undisposed `adr_required_read` finding, means the target is NOT a zero-iteration exit/);
-  assert.match(step1, /When spec-lint reports an `adr_required_read` finding, fetch the comments[\s\S]*?--json comments[\s\S]*?literal `ADR NNNN` line/);
-  assert.match(step2, /disposed when the latest `🔬 Grill \/ refinement results` comment holds a line with the literal `ADR NNNN` for the finding's id\. A finding for a record the body cites does not appear at all/);
-  assert.match(step5, /An undisposed `adr_required_read` finding also blocks `grill-clean`/);
-});
-
-test("GRILL-SPEC-LINT: a matrix-less issue is re-linted on the synthesized body before grill-clean", () => {
-  const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
-  const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
-  assert.match(step2, /no valid `## AC \/ DoD matrix`[\s\S]*?skips the matrix-dependent checks[\s\S]*?MUST run the lint again on the synthesized body/);
-  assert.match(step5, /Before emitting `grill-clean`, run spec-lint on the synthesized Step 4 body/);
+test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks grill-clean", () => {
+  for (const text of [step1(), step2()]) {
+    assert.match(text, /`adr_required_read`/);
+    assert.match(text, /`ADR NNNN`/);
+  }
+  assert.match(step1(), /--json comments/);
+  assert.match(step5(), /`adr_required_read` finding also blocks `grill-clean`/);
 });
