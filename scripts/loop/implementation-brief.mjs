@@ -339,7 +339,8 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
     // A string-path reader names the module by its repo-relative path (registry, workflow step).
-    for (const [target, hit] of found) if (file !== target && namesRepoPath(source, target, WORKFLOW_FILE_RE.test(file)) && !hit.includes(file)) hit.push(file);
+    // A `.mts` file keeps its `.mjs` command name in registries and workflows.
+    for (const [target, hit] of found) if (file !== target && [target, target.replace(/\.mts$/, ".mjs")].some((name) => namesRepoPath(source, name, WORKFLOW_FILE_RE.test(file))) && !hit.includes(file)) hit.push(file);
     if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
       const resolvedSpecifier = path.posix.join(path.posix.dirname(file), specifier);

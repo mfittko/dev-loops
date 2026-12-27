@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
@@ -108,7 +109,7 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
 export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const lines = [];
   for (const entry of libraries) {
-    if (![entry, entry.replace(/\.mjs$/, ".mts")].some((name) => existsSync(path.join(root, name)))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
+    if (!existsSync(resolveScriptPath(entry, root))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
   }
   const tmp = mkdtempSync(path.join(os.tmpdir(), "command-usage-"));
   try {

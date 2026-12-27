@@ -83,12 +83,12 @@ Verify all material claims against source, tests, configuration, and CI.
 
 ## Skill asset path resolution
 
-Resolve helper and contract paths from the running skill's installation layout, not the target repository.
+Resolve contract paths from the running skill's installation layout, not the target repository.
 
 Use this rule:
 - if the skill is installed as a normalized standalone copy, the required bundled contract docs live under the shared `../docs/` directory next to the installed skill directories. <!-- rule: ASSET-PATH-INSTALLED-NO-ASSUME --> `ASSET-PATH-INSTALLED-NO-ASSUME`: Agents MUST NOT assume helper scripts are bundled unless that installed layout actually contains them.
-- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so source-repo helper scripts live two levels up at `../../scripts/`, while required bundled contract docs live one level up at `../docs/`
-- when in doubt, resolve helper paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before running it
+- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so required bundled contract docs live one level up at `../docs/`
+- when in doubt, resolve contract paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before reading it
 
 Required bundled runtime contract docs for installed copies of this skill:
 - [Public Dev Loop Contract](../docs/public-dev-loop-contract.md)

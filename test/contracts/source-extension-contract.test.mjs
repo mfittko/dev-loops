@@ -57,7 +57,7 @@ test("each browser-test list selects a moved file under both extensions", () => 
 
 async function shippedFiles(dir) {
   return (await readdir(path.join(REPO, dir), { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /\.(md|ts|mjs|json|yaml)$/.test(entry.name) && !/(^|\/)(node_modules|scripts)(\/|$)/.test(path.relative(REPO, entry.parentPath).replace(/^skills\/dev-loop\//, "")))
+    .filter((entry) => entry.isFile() && /\.(md|ts|mjs|json|yaml)$/.test(entry.name) && !/(^|\/)(node_modules|scripts)(\/|$)/.test(path.relative(REPO, entry.parentPath)))
     .map((entry) => path.relative(REPO, path.join(entry.parentPath, entry.name)));
 }
 

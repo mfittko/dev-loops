@@ -1099,6 +1099,18 @@ test("importers list a registry that names the touched module path as a string a
   assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["cli/index.mjs"] } });
 });
 
+test("a .mts target lists the readers that name it as .mts or by its .mjs command name, and not a .mjs.bak name", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mts": "export const x = 1;\n",
+    "cli/index.mjs": 'const registry = { x: "scripts/x.mjs" };\n',
+    "src/real.mjs": 'const p = "scripts/x.mts";\n',
+    "src/bak.mjs": 'const p = "scripts/x.mjs.bak";\n',
+    ".github/workflows/run.yml": "steps:\n  - run: node scripts/x.mjs\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mts"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mts": { files: [".github/workflows/run.yml", "cli/index.mjs", "src/real.mjs"] } });
+});
+
 test("string-path readers bound the match: a longer path, a .bak and a .mjsx name do not claim the touched path, while quoted, ./, ../ and ${ROOT}/ forms do", async () => {
   const root = await trackedRepo({
     "scripts/x.mjs": "export const x = 1;\n",

@@ -610,6 +610,22 @@ describe("resolvePrConflicts (real git)", () => {
       }
     });
 
+    for (const [title, added] of [["a hashbang and a type annotation", "const e: number = 5;"], ["an enum, which type stripping cannot remove", "export enum Status { Open }"]]) test(`a clean merge of a valid .mts file with ${title} passes the parse check`, async () => {
+      const lines = (top, end) => ["#!/usr/bin/env node", top, "const a: number = 1;", "const b = 2;", "const c = 3;", "const d = 4;", end, ""].join("\n");
+      const { tempDir, workDir } = await setupDivergedRepo({
+        baseFile: "ok.mts",
+        baseContent: lines("// top", "// end"),
+        oursContent: lines("// top", "// ours"),
+        theirsContent: lines(added, "// end"),
+      });
+      try {
+        const result = await resolvePrConflicts(opts(workDir), { env: GIT_ENV, runVerification: recorder().runVerification, readBase: thrower });
+        assert.equal(result.action, "clean_merge");
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    });
+
     for (const [baseFile, type] of [["dup.mjs", ""], ["dup.mts", ": number"]]) test(`a clean merge of ${baseFile} that duplicates an import binding is rolled back, names its recovery and skips with verify false`, async () => {
       const lines = (...extra) => ["// top", ...extra, `const a${type} = 1;`, "const b = 2;", "const c = 3;", "const d = 4;", ""].join("\n");
       const { tempDir, workDir } = await setupDivergedRepo({
