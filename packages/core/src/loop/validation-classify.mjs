@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import { matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ValidationConfig } from "../config/config.mjs";
 import { DEVLOOPS_CONFIG_VARIANTS, verificationCommandSegments } from "./bash-command-classify.mjs";
+import { gitEnvNoDirOverrides } from "./git-env.mjs";
 
 const COMPONENT_SUITES = new Set(["test:core", "test:scripts", "test:assets", "test:extension", "test:dev-loop", "test:pack", "test:docs", "test:workflows"]);
 const FULL_SUITES = ["test:all", "test:docs", "test:workflows"];
@@ -74,7 +75,7 @@ export function readValidationPaths(repoRoot) {
 // The checkout's repo root, so the default lookup does not depend on the cwd.
 function checkoutRoot() {
   try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined }, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return process.cwd();
   }

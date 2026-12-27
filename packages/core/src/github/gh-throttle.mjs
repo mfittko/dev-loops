@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import { SECONDARY_RATE_LIMIT_BACKOFF_MS, isGhTransportError, isSecondaryRateLimitError, rateLimitedError } from "./gh.mjs";
 import { GH_STUB_ATTESTATION_ENV } from "./test-mode-write-guard.mjs";
+import { gitEnvNoDirOverrides } from "../loop/git-env.mjs";
 
 export const DEFAULT_GH_MIN_INTERVAL_MS = 500;
 const LOCK_TIMEOUT_MS = 10_000;
@@ -45,6 +46,7 @@ export function resolveMainRoot({ execFile = execFileSync, cwd } = {}) {
       encoding: "utf8",
       timeout: GIT_TIMEOUT_MS,
       cwd: key,
+      env: gitEnvNoDirOverrides(),
     }).trim();
     if (!gitDir) throw new Error("empty git common dir");
     const root = path.dirname(gitDir);

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHarnessAdapter } from "./adapter.mjs";
+import { gitEnvNoDirOverrides } from "../loop/git-env.mjs";
 
 /**
  * Create the concrete Pi harness adapter.
@@ -17,7 +18,7 @@ export function createPiAdapter({ cwd = process.cwd(), env = process.env } = {})
     try {
       return execFileSync("git", ["rev-parse", "--show-toplevel"], {
         cwd,
-        env,
+        env: gitEnvNoDirOverrides(env),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
