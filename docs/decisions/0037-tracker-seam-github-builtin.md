@@ -4,7 +4,7 @@
 
 Accepted — 2026-07-18 ([PR 1417](https://github.com/mfittko/dev-loops/pull/1417))
 
-Amended by [4619](./4619-del-tracker.md): the interface of thirteen methods and the Issues-required/Board-optional capability split.
+Amended by [4619](./4619-del-tracker.md): the interface of thirteen methods, the Issues-required/Board-optional capability split and the follow-up migration of the remaining direct GitHub call sites behind the seam.
 
 ## Context
 

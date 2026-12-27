@@ -213,7 +213,7 @@ flowchart TD
 
 *Diagram 3 — GitHub backs the built-in tracker, the PR review and evidence plane, and terminal merge truth.*
 
-The repository contains a `Tracker` provider seam for issues and the board/queue, with GitHub as the built-in default. Pull requests, review threads, CI, and Copilot remain GitHub-coupled in v1. A future tracker provider can plug into the stable issue-and-board interface; a non-GitHub PR host would require a separate seam.
+The repository contains a `Tracker` provider seam that reads the spec issue through `getIssue`, with GitHub as the built-in default. Pull requests, review threads, CI, and Copilot remain GitHub-coupled in v1. A future tracker provider implements that one read, while issue writes and the board call the core GitHub modules directly; a non-GitHub PR host would require a separate seam.
 
 ## Deterministic policy around probabilistic workers
 

@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-27 ([issue 4619](https://github.com/mfittko/dev-loops/issues/4619), slice `del-tracker`).
 
-Amends [ADR 0037](./0037-tracker-seam-github-builtin.md): it replaces the interface of thirteen methods and the Issues-required/Board-optional capability split. The provider registry, the GitHub default, the excluded PR/VCS-host surface and the `tracker-first` rename stay in force.
+Amends [ADR 0037](./0037-tracker-seam-github-builtin.md): it replaces the interface of thirteen methods, the Issues-required/Board-optional capability split and the follow-up migration of the remaining direct GitHub call sites behind the seam. The provider registry, the GitHub default, the excluded PR/VCS-host surface and the `tracker-first` rename stay in force.
 
 ## Context
 

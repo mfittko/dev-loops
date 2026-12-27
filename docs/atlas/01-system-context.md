@@ -216,14 +216,14 @@ flowchart LR
 
 Type: `xychart-beta`
 
-Module count per `packages/core/src` directory. The insight: `loop` holds 84 of 131 core modules, almost two thirds of the package, so most deterministic workflow policy lives in one directory. Counts come from `find packages/core/src/<dir> -name '*.mjs' | wc -l`; the total comes from `find packages/core/src -name '*.mjs' | wc -l`, which also counts `bash-exit-one.mjs` at the root. Derived from `packages/core/src/`.
+Module count per `packages/core/src` directory. The insight: `loop` holds 82 of 136 core modules, about 60 percent of the package, so most deterministic workflow policy lives in one directory. Counts come from `find packages/core/src/<dir> -name '*.mjs' | wc -l`; the total comes from `find packages/core/src -name '*.mjs' | wc -l`, which also counts `bash-exit-one.mjs` at the root. Derived from `packages/core/src/`.
 
 ```mermaid
 xychart-beta
   title "Core modules per directory"
   x-axis [loop, github, debt, harness, tracker, projects, claude, analysis, cli, config, security]
   y-axis "Modules" 0 --> 90
-  bar [84, 18, 6, 5, 3, 4, 3, 2, 2, 2, 1]
+  bar [82, 23, 6, 5, 3, 6, 3, 2, 2, 2, 1]
 ```
 
 <a id="d8"></a>
