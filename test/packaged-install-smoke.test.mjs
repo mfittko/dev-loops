@@ -171,10 +171,20 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       'const wire = await import("@dev-loops/gh-wire");',
       'const slug = await import("@dev-loops/core/github/repo-slug");',
       'for (const name of Object.keys(slug)) if (slug[name] !== wire[name]) { console.error("not from gh-wire: " + name); process.exit(1); }',
+      // One runChild in the installed tree, and the built package starts its synchronous slot child.
+      'const primitives = await import("@dev-loops/core/cli/primitives");',
+      'if (primitives.runChild !== wire.runChild || !wire.isLiveExecutor(primitives.runChild)) { console.error("runChild has two instances"); process.exit(1); }',
+      'const { execFileSync } = await import("node:child_process");',
+      'const { existsSync } = await import("node:fs");',
+      'execFileSync("git", ["init", "--quiet"], { timeout: 30_000 });',
+      "wire.takeGhSlotSync({ env: { ...process.env, DEV_LOOPS_GH_STUB: \"\" } });",
+      'if (!existsSync("tmp/gh-throttle/next-slot")) { console.error("no next-slot file"); process.exit(1); }',
       'console.log("OK " + subpaths.length + " subpaths imported");',
     ].join("\n");
     writeFileSync(probePath, probeSource);
-    const probeOutput = execFileSync("node", [probePath], { cwd: installDir }).toString();
+    // An inherited git location would send the probe's `git init` and slot file to another repository.
+    const noGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const probeOutput = execFileSync("node", [probePath], { cwd: installDir, env: noGitEnv }).toString();
     assert.match(probeOutput, /^OK \d+ subpaths imported/);
 
     // 4. Run the two affected CLIs from the installed tree; both must exit 0.
@@ -328,7 +338,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n    readyTimeoutMs: 20000\n`);
     // Inherited GIT_* would retarget the consumer's git calls; TMPDIR keeps boot.log inside tmpRoot.
     // Host git config (hooks, signing, URL rewrites) stays out of the fixture.
-    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
+    const consumerEnv = { ...noGitEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
     const run = (bin, args) => {
       const res = spawnSync(bin, args, { cwd: consumer, env: consumerEnv, encoding: "utf8", timeout: 60_000 });
       assert.equal(res.status, 0, `${bin} ${args.join(" ")} failed: ${res.error?.message ?? ""}${res.stderr}${res.stdout}`);
