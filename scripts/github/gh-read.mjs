@@ -193,14 +193,14 @@ async function allPages(read, { key, limit = Infinity, op = "pr-diff" } = {}) {
   }
 }
 
-export async function ghRead(options, { env = process.env, fetch } = {}) {
+export async function ghRead(options, { env = process.env, fetch, retryBaseMs } = {}) {
   const row = OPS[options.op];
   const envelope = (result, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result: dropTokens(result), truncated });
   const cut = (rows) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
   const target = options.repo === undefined ? {} : parseRepoSlug(options.repo);
   const repoTarget = { owner: target.owner, repo: target.name };
   try {
-    const client = await createGitHubClient({ env, fetch });
+    const client = await createGitHubClient({ env, fetch, retryBaseMs });
     const single = row.one?.(client, repoTarget, options);
     if (single !== undefined) {
       const result = await single;

@@ -21,7 +21,9 @@ export interface PacingOptions {
   stubbed?: boolean;
 }
 
-const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
+const SLOW_ATTEMPT_MS = 10_000;
+
+const errorsOf =(data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors.filter(Boolean) : undefined);
 
 // A GraphQL answer carries its limit in `errors` with status 200.
 function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null {
@@ -69,8 +71,8 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       record(error.response);
       // A refusal of the client's own fetch arrives wrapped.
       if (error.cause?.code === "GH_API_ERROR") throw error.cause;
-      // A repeat of a request that timed out would wait the whole time again.
-      if (error.cause?.name === "TimeoutError") sent.request = { ...sent.request, retries: 0 };
+      // A repeat of a slow or timed-out attempt would wait that long again, past the 120 s limit of a tool call.
+      if (error.cause?.name === "TimeoutError" || Date.now() - started > SLOW_ATTEMPT_MS) sent.request = { ...sent.request, retries: 0 };
       throw error;
     }
     record(response);

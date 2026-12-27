@@ -434,12 +434,22 @@ test("a redirect on the same origin is followed, and a write is not turned into 
   assert.deepEqual(requests.map(({ method, url }) => `${method} ${url}`), ["GET /old", "GET /new", "POST /old"]);
 });
 
-test("a read that timed out is not repeated", async () => {
+test("a read that timed out or failed slowly is not repeated", async () => {
+  const now = Date.now;
   let sent = 0;
+  let skew = 0;
   const late = async () => { sent += 1; throw new DOMException("The operation timed out.", "TimeoutError"); };
-  const octokit = await client({ fetch: late });
-  await assert.rejects(octokit.request(PULL, pull), /timed out/u);
-  assert.equal(sent, 1);
+  const slow = async () => { sent += 1; skew += 11_000; throw new TypeError("fetch failed"); };
+  Date.now = () => now() + skew;
+  try {
+    for (const [fetch, message] of [[late, /timed out/u], [slow, /fetch failed/u]]) {
+      sent = 0;
+      await assert.rejects((await client({ fetch })).request(PULL, pull), message);
+      assert.equal(sent, 1);
+    }
+  } finally {
+    Date.now = now;
+  }
 });
 
 test("www.github.com and api.github.com in GH_HOST mean github.com", async () => {

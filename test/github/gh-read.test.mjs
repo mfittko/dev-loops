@@ -13,7 +13,7 @@ async function cli(argv, routes = {}) {
   const github = fakeGitHubFetch(routes);
   const stdout = captureStream();
   const stderr = captureStream();
-  const code = await runCli(argv, { env: FAKE_GITHUB_ENV, fetch: github.fetch, stdout, stderr });
+  const code = await runCli(argv, { env: FAKE_GITHUB_ENV, fetch: github.fetch, retryBaseMs: 1, stdout, stderr });
   const json = (text) => (text.trim() ? JSON.parse(text) : undefined);
   return { code, requests: github.requests, out: stdout.get(), err: stderr.get(), body: () => json(stdout.get()), error: () => json(stderr.get()) };
 }
@@ -300,6 +300,7 @@ test("a lost connection reports no HTTP status", async () => {
   const r = await cli(["repo", ...R], { "GET /repos/o/n": () => { throw new TypeError("fetch failed"); } });
   assert.equal(r.code, 1);
   assert.match(r.error().error, /fetch failed/);
+  assert.equal(r.requests.length, 4, "a read is repeated three times");
   assert.doesNotMatch(r.error().error, /HTTP/);
 });
 
