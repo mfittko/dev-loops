@@ -37,7 +37,8 @@
  * rather than silently computing a zero — see `unclassifiedRatio` below.
  */
 import { execFileSync } from "node:child_process";
-import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { parseArgs } from "node:util";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
@@ -489,7 +490,11 @@ async function loadBaseSizeConfig({ base, repoRoot }) {
   };
   const loaded = await loadDevLoopConfig({ repoRoot, devloopsOverride: layer(".devloops"), defaultsOverride: layer(".pi/dev-loop/defaults") });
   errors.push(...loaded.errors);
-  const recovery = `fix the file on the base branch, then run \`git fetch origin ${normalizeBaseBranch(base)}\``;
+  const branch = normalizeBaseBranch(base);
+  let recovery = "fix the file on the base branch";
+  // An object id (the PR's recorded base) moves only with the PR head; a revision expression has nothing to fetch.
+  if (FULL_HEAD_SHA_RE.test(branch)) recovery += ", then integrate the base into the PR head";
+  else if (isBranchName(branch, { allowSlash: true })) recovery += `, then run \`git fetch origin ${branch}\``;
   return { config: loaded.config, errors: errors.map((e) => ({ message: `base config at ${ref}: ${e.message}; ${recovery}` })) };
 }
 

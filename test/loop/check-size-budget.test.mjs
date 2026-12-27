@@ -101,6 +101,9 @@ test("a base config that does not load blocks with the file and the recovery, an
     assert.equal(broken.wholeLogicLoc, 100);
     assert.match(broken.reasons.join(" "), /config errors present \(1\).*\.devloops.*fix the file on the base branch, then run `git fetch origin main`/);
 
+    const byOid = (await evaluatePrSizeBudget({ base: git("rev-parse", "origin/main"), repoRoot })).reasons.join(" ");
+    assert.match(byOid, /fix the file on the base branch, then integrate the base into the PR head$/);
+
     git("checkout", "-q", "main");
     await commit({ ".devloops": yamlSize(400) }, "fix base config");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
