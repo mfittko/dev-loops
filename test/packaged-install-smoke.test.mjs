@@ -17,7 +17,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildGhWireDist, ensureWritableNpmCacheEnv } from "./_helpers.mjs";
+import { buildGhWireDist, ensureWritableNpmCacheEnv, runGitFixture } from "./_helpers.mjs";
 
 const npmEnv = ensureWritableNpmCacheEnv(process.env);
 
@@ -40,7 +40,7 @@ function expectedPackList(dir) {
     .sort();
 }
 
-test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree without them is copied unchanged", () => {
+test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree without them is copied unchanged", { timeout: 60_000 }, () => {
   const tmp = mkdtempSync(path.join(tmpdir(), "dev-loops-build-"));
   try {
     const repo = path.join(tmp, "repo");
@@ -49,7 +49,7 @@ test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree with
       writeFileSync(path.join(repo, file), text);
     };
     const read = (file) => readFileSync(path.join(tmp, file), "utf8");
-    const git = (...args) => execFileSync("git", args, { cwd: repo });
+    const git = (...args) => runGitFixture(repo, args);
     const pattern = 'export const list = [".mts", "elsewhere.mts"];\n';
     write("package.json", '{ "type": "module", "files": ["scripts/"] }\n');
     write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"] }\n');
@@ -67,14 +67,14 @@ test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree with
 
     write("scripts/a.mts", 'import { b } from "./b.mts";\nexport const a: string = b;\n');
     write("scripts/b.mts", 'export const b: string = "b";\n');
-    write("scripts/paths.ts", "export const p = `${root}/scripts/a.mts` + new URL('../scripts/b.mts', import.meta.url);\n");
+    write("scripts/paths.ts", "export const p = `${root}/scripts/a.mts` + new URL('../scripts/b.mts', import.meta.url) + path.join(dir, \"b.mts\");\n");
     write("packages/core/src/c.mts", "export const c: number = 1;\n");
     write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"], "exports": { "./c": "./src/c.mts" } }\n');
     git("add", ".");
     build(path.join(tmp, "moved"), repo);
     assert.equal(read("moved/dev-loops/scripts/a.mjs"), 'import { b } from "./b.mjs";\nexport const a = b;\n');
     assert.ok(!existsSync(path.join(tmp, "moved/dev-loops/scripts/a.mts")));
-    assert.equal(read("moved/dev-loops/scripts/paths.ts"), "export const p = `${root}/scripts/a.mjs` + new URL('../scripts/b.mjs', import.meta.url);\n");
+    assert.equal(read("moved/dev-loops/scripts/paths.ts"), "export const p = `${root}/scripts/a.mjs` + new URL('../scripts/b.mjs', import.meta.url) + path.join(dir, \"b.mjs\");\n");
     assert.match(read("moved/core/package.json"), /"\.\/c": "\.\/src\/c\.mjs"/);
     assert.equal(read("moved/core/src/c.mjs"), "export const c = 1;\n");
     assert.equal(read("moved/dev-loops/scripts/list.mjs"), pattern);
@@ -175,14 +175,12 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     }
 
     // No packed code or manifest names a moved file, and the packed size classifier reads both extensions.
-    const moved = trackedFiles(REPO_ROOT).filter((file) => file.endsWith(".mts"));
+    // Base names only: a check looser than the build's path match can catch what the build misses.
+    const moved = new Set(trackedFiles(REPO_ROOT).filter((file) => file.endsWith(".mts")).map((file) => path.basename(file)));
     for (const [name, packed] of [["@dev-loops/core", core], ["dev-loops", root]]) {
       for (const file of packed.files.filter((f) => /\.(mjs|cjs|js|ts|json)$/.test(f))) {
         const text = readFileSync(path.join(installDir, "node_modules", name, file), "utf8");
-        const named = (text.match(/[\w./-]*[\w-]\.mts\b/g) ?? []).filter((found) => {
-          const tail = found.replace(/^(?:\.{0,2}\/)+/, "");
-          return moved.some((source) => source === tail || source.endsWith(`/${tail}`));
-        });
+        const named = (text.match(/[\w.-]*[\w-]\.mts\b/g) ?? []).filter((found) => moved.has(found));
         assert.deepEqual(named, [], `${name}/${file} names a moved file`);
       }
     }
@@ -213,7 +211,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT }));
     `);
     const gitTree = path.join(tmpRoot, "git-tree");
-    for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true });
+    for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true, verbatimSymlinks: true });
     execFileSync("npm", ["install", "--omit=dev", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: gitTree, env: npmEnv });
     for (const tree of [path.join(installDir, "node_modules/dev-loops"), gitTree]) {
       const env = { ...process.env, HOME: jitiDir };
