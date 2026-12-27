@@ -614,7 +614,7 @@ const DELEGATE_ID = "r1790000000001-abcdef12-u0";
 async function seedDelegateCheckout(dir, { name = "dev-loops", stub = true, ext = "mjs" } = {}) {
   await mkdir(path.join(dir, "scripts", "github"), { recursive: true });
   await writeFile(path.join(dir, "package.json"), JSON.stringify({ name }), "utf8");
-  if (stub) await writeFile(path.join(dir, `scripts/github/pull-work-order.${ext}`),`console.log("DELEGATED", process.cwd(), process.argv.slice(2).join(" "), process.env.DEV_LOOPS_PULL_DELEGATED);\nprocess.exit(7);\n`, "utf8");
+  if (stub) await writeFile(path.join(dir, `scripts/github/pull-work-order.${ext}`), `console.log("DELEGATED", process.cwd(), process.argv.slice(2).join(" "), process.env.DEV_LOOPS_PULL_DELEGATED);\nprocess.exit(7);\n`, "utf8");
   await writeExecutionIndex(path.join(dir, "tmp"), { executionIdentity: DELEGATE_ID, workOrderRef: `review:o/r#7:${GATE}:${HEAD}:coverage`, workOrderDigest: `sha256:${"0".repeat(64)}` });
 }
 

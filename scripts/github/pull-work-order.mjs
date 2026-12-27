@@ -145,7 +145,7 @@ export function pullDelegationTarget(execution, tmpRoots, { toolchainRoot = TOOL
   const mainRoot = resolveMainWorktreeRoot(toolchainRoot);
   // A main-anchored fixer entry delegates by the digest-pinned order's authority branch (ADR 0124).
   if (checkout && execution[0] === "f" && !isOtherDevLoopsCheckout(checkout, mainRoot)) checkout = fixerAuthorityWorktree(tmpRoot, execution, mainRoot);
-  if (!checkout || !existsSync(pullScriptOf(checkout)) ||!isOtherDevLoopsCheckout(checkout, toolchainRoot)) return null;
+  if (!checkout || !existsSync(pullScriptOf(checkout)) || !isOtherDevLoopsCheckout(checkout, toolchainRoot)) return null;
   if (!isOtherDevLoopsCheckout(checkout, mainRoot)) return null;
   // Only a linked worktree of this same repository may serve the pull, never an unrelated checkout.
   if (realpathSync(resolveMainWorktreeRoot(checkout)) !== realpathSync(mainRoot)) return null;
