@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { gitEnvNoDirOverrides } from "../../loop/_repo-root-resolver.mjs";
 
 export const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
@@ -33,7 +32,8 @@ export function discard(target: string): void {
 
 export function run(command: string, args: string[], extra: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}) {
   // An inherited GIT_DIR or index would redirect `git -C` to the caller's repository.
-  const env = { ...gitEnvNoDirOverrides(process.env), GIT_INDEX_FILE: undefined };
+  // Not `gitEnvNoDirOverrides`: its module imports `@dev-loops/core`, and a probe runs in a bare checkout.
+  const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined, GIT_INDEX_FILE: undefined };
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000, env, ...extra });
   return { exit: result.status ?? -1, stdout: result.stdout ?? "", stderr: [result.stderr, result.error].filter(Boolean).join("\n") };
 }
