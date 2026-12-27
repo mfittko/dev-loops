@@ -471,8 +471,8 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
 const GH_TEXT_VALUE_FLAG = /^(?:-[dfmrsw]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$/;
 
 /**
- * The repository one `gh <subcmd> <verb>` call acts on, read as gh reads its words. A pull request URL
- * argument wins (`create` takes none), then the last `--repo`/`-R`, then an inline `GH_REPO=`.
+ * The repository one `gh <subcmd> <verb>` call acts on, read as gh reads its words. A pull request or issue
+ * URL argument wins (`create` takes none), then the last `--repo`/`-R`, then an inline `GH_REPO=`.
  * A call that cannot be read yields null or a value that is no clean owner/name, so it is never proven foreign.
  * @param {string} command - The whole command, so a quoted separator cannot cut the call short.
  * @param {string} segment - The call's segment, as `shellSegments` returns it.
@@ -489,7 +489,7 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
   let flag = null;
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
-    const url = verb === "create" ? null : /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(word);
+    const url = verb === "create" ? null : /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/i.exec(word);
     if (url) return url[1];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
     else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);

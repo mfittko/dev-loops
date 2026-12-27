@@ -770,6 +770,8 @@ const REPO_READING_ROWS = [
   ["gh pr merge https://github.com/other/tool/pull/5", undefined, false],
   // No body flag: the hook denies every raw comment body write under its own rule.
   [`gh pr comment 5 --repo other/tool "see --repo acme/widgets now"`, "developer", false],
+  ["gh issue comment https://github.com/acme/widgets/issues/5 --repo other/tool --delete-last --yes", "developer", true],
+  ["gh issue comment https://github.com/other/tool/issues/5 --delete-last --yes", "developer", false],
 ];
 test("the hook reads the repository of a gh pr command from its flags and URL argument", async () => {
   await withRepo(async (root) => {
