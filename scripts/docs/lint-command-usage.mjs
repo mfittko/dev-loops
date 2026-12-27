@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../lib/command-routes.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);

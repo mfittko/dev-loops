@@ -20,7 +20,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
 import { withFiles } from "../_helpers.mjs";
 import { ALWAYS_EXCLUDED_DIR_NAMES, flatDir, walkByExt } from "./_walk-helpers.mjs";
 
@@ -77,11 +77,12 @@ function surfaceFiles(repoRoot) {
     ...walkByExt(path.join(repoRoot, ".claude"), [".md"], []),
     path.join(repoRoot, "scripts/loop/resolve-dev-loop-startup.mjs"),
     path.join(repoRoot, "scripts/loop/build-handoff-envelope.mjs"),
-    // cli/index.mjs's QUEUE_ROUTES/SUBCOMMAND_ROUTES tables are the largest
-    // single set of scripts/...mjs references in the package — a mistyped or
-    // unshipped route is exactly the dangling-reference symptom this contract
-    // guards against, and nothing else validates those route targets.
+    // The route table is the largest single set of scripts/...mjs references in
+    // the package — a mistyped or unshipped route is exactly the
+    // dangling-reference symptom this contract guards against, and nothing else
+    // validates those route targets.
     path.join(repoRoot, "cli/index.mjs"),
+    path.join(repoRoot, "scripts/lib/command-routes.mjs"),
     ...walkByExt(path.join(repoRoot, "packages/core/src"), [".mjs", ".mts"], []),
   ];
 }
