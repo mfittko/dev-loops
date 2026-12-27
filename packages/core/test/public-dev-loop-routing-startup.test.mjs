@@ -1139,3 +1139,42 @@ test("authoritative startup/resume bundle falls back to reconcile when issue sho
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
 });
+
+test("authoritative startup/resume bundle substitutes a shorthand state only when no state is given", () => {
+  const facts = {
+    issue: 86,
+    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
+    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
+    issueReadiness: DEV_LOOP_ISSUE_READINESS.READY,
+    issueAssignmentState: DEV_LOOP_ISSUE_ASSIGNMENT_STATE.UNASSIGNED,
+    loopState: "active",
+  };
+  const actors = {
+    ownership: DEV_LOOP_ACTOR.COPILOT,
+    nextActor: DEV_LOOP_ACTOR.COPILOT,
+    status: DEV_LOOP_STATUS.ACTIVE,
+    authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
+  };
+  const issue = { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 };
+  const { START_ON_ISSUE, START_ISSUE_LOCALLY } = DEV_LOOP_PUBLIC_INTENT;
+
+  for (const [intent, issueLinkageResolution] of [
+    [START_ON_ISSUE, facts.issueLinkageResolution],
+    [START_ISSUE_LOCALLY, undefined],
+  ]) {
+    const bundle = resolveAuthoritativeStartupResumeBundle({ ...facts, intent, issueLinkageResolution });
+    assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED, intent);
+  }
+
+  for (const [intent, currentState] of [
+    [START_ON_ISSUE, actors],
+    [START_ON_ISSUE, { ...actors, target: { ...issue, pr: 88 } }],
+    [START_ON_ISSUE, { ...actors, target: { ...issue, linkedPr: "88" } }],
+    [START_ISSUE_LOCALLY, actors],
+    [START_ON_ISSUE, null],
+  ]) {
+    const bundle = resolveAuthoritativeStartupResumeBundle({ ...facts, intent, currentState });
+    assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE, JSON.stringify(currentState));
+    assert.match(bundle.reason, /requires a valid canonical current state/);
+  }
+});

@@ -1054,7 +1054,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   let canonicalState = normalizeState(input.currentState);
   const intent = normalizeIntent(input.intent);
   const loopState = normalizeOptionalLoopState(input.loopState);
-  if (!canonicalState) {
+  // The shorthand stands in only for an absent state; a given invalid state reconciles.
+  if (input.currentState === undefined) {
     canonicalState = synthesizeCanonicalStateFromShorthand(input, intent);
   }
   const variationMode = enumOrNull(VARIATION_MODE_SET, input.mode);
