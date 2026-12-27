@@ -41,7 +41,7 @@ test("classifyMergeability returns one of five values", () => {
     [{ mergeable: "UNKNOWN", mergeStateStatus: "CLEAN" }, "unknown"],
     [{ mergeable: "MERGEABLE", mergeStateStatus: "UNKNOWN" }, "unknown"],
     [{ mergeable: "MERGEABLE" }, "clean"],
-    [{ mergeStateStatus: "UNSTABLE" }, "clean"],
+    [{ mergeStateStatus: "UNSTABLE" }, "unknown"],
     [{ mergeStateStatus: "something_else" }, "unknown"],
     [{}, "unknown"],
   ]) {

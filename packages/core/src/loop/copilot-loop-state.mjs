@@ -151,13 +151,11 @@ export const NEXT_ACTIONS = Object.freeze(
   Object.fromEntries(Object.entries(STATE_TABLE).map(([state, { nextAction }]) => [state, nextAction])),
 );
 
-const CLEAN_MERGE_STATE_STATUSES = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE", "DRAFT"]);
-
 /**
  * Classify GitHub's mergeability facts. The values are matched as given, so each
  * caller keeps its own normalization and its own policy on the result. "clean"
- * needs only one positive fact: MERGEABLE with a null or unrecognized status is
- * "clean". With no positive fact and no other match the result is "unknown".
+ * needs mergeable MERGEABLE; a null or unrecognized status keeps it "clean".
+ * Without MERGEABLE and with no other match the result is "unknown".
  *
  * @param {{ mergeable?: string|null, mergeStateStatus?: string|null }} [facts]
  * @returns {"conflict"|"behind"|"blocked"|"unknown"|"clean"}
@@ -167,7 +165,7 @@ export function classifyMergeability({ mergeable = null, mergeStateStatus = null
   if (mergeStateStatus === "BEHIND") return "behind";
   if (mergeStateStatus === "BLOCKED") return "blocked";
   if (mergeable === "UNKNOWN" || mergeStateStatus === "UNKNOWN") return "unknown";
-  return mergeable === "MERGEABLE" || CLEAN_MERGE_STATE_STATUSES.has(mergeStateStatus) ? "clean" : "unknown";
+  return mergeable === "MERGEABLE" ? "clean" : "unknown";
 }
 
 const SAME_HEAD_CLEAN_CONVERGED_NEXT_ACTION = "Current head already has a clean submitted Copilot review; suppress automatic same-head re-request unless a meaningful remediation event occurs, or explicitly request another Copilot pass";

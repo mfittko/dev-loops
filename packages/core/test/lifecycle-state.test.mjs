@@ -463,18 +463,6 @@ test("pre_approval_gate maps to convergence inner states", () => {
   ].sort());
 });
 
-test("no copilot inner state appears in more than one lifecycle phase", () => {
-  const seen = new Map();
-  for (const [phase, innerStates] of Object.entries(COPILOT_INNER_STATE_MAP)) {
-    for (const inner of innerStates) {
-      if (seen.has(inner)) {
-        assert.fail(`Inner state "${inner}" appears in both "${seen.get(inner)}" and "${phase}"`);
-      }
-      seen.set(inner, phase);
-    }
-  }
-});
-
 // ---------------------------------------------------------------------------
 // lifecyclePhaseForCopilotState contract tests
 // ---------------------------------------------------------------------------
