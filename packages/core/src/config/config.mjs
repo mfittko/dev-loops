@@ -807,7 +807,7 @@ const QueueConfig = z.strictObject({
  * registry key (not a zod enum): an unknown provider fails closed at
  * `resolveTrackerAdapter` call time, not at parse time, so a consumer can
  * register an external provider post-1.0. No generic `fieldMappings` key: the
- * github provider's logical-column -> Status mapping IS the existing
+ * GitHub board's logical-column -> Status mapping IS the existing
  * `queue.statusColumns` (a second key would collide with it); a future external
  * provider defines its own mapping when implemented (YAGNI now).
  */
@@ -1286,7 +1286,7 @@ export const FileConfigSchema = z.strictObject({
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
   queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
   priorities: PrioritiesConfig.describe("Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
-  tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The github provider's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
+  tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The GitHub board's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
   uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),

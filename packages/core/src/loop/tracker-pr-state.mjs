@@ -108,8 +108,8 @@ const TRACKER_PR_TRANSITIONS = Object.freeze({
  * Canonical reverse-sync action for each state.
  *
  * Each value names the tracker-side transition that should be applied when
- * the lifecycle enters that state. Adapter implementations map these canonical
- * action names to tracker-native field updates.
+ * the lifecycle enters that state. The caller that applies an action maps its
+ * canonical name to tracker-native field updates.
  *
  * "none" means no automatic tracker state mutation is required.
  */

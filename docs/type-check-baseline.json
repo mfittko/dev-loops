@@ -6,8 +6,6 @@
   "packages/core/src/claude/hook-decisions.mjs": 5,
   "packages/core/src/cli/primitives.mjs": 3,
   "packages/core/src/config/config.mjs": 105,
-  "packages/core/src/debt/cluster.mjs": 2,
-  "packages/core/src/debt/remediation-to-issue.mjs": 2,
   "packages/core/src/github/comment-trust.mjs": 1,
   "packages/core/src/github/copilot-helpers.mjs": 4,
   "packages/core/src/github/issue-ops.mjs": 1,
@@ -71,6 +69,5 @@
   "packages/core/src/projects/list-queue-items.mjs": 1,
   "packages/core/src/projects/move-queue-item.mjs": 3,
   "packages/core/src/projects/resolve-project.mjs": 1,
-  "packages/core/src/tracker/adapter.mjs": 1,
-  "packages/core/src/tracker/github-adapter.mjs": 5
+  "packages/core/src/tracker/github-adapter.mjs": 1
 }
