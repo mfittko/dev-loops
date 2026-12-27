@@ -105,8 +105,8 @@ const DOD_SECTION_PATTERNS = Object.freeze([
   // `$`-anchored alias silently disarms the PR-side DoD read and false-blocks
   // the issue side.
   /^definition of done\b.*$/i,
-  /^done\b.*$/i,
   /^dod\b.*$/i,
+  /^done\b.*$/i,
 ]);
 
 /**
@@ -453,8 +453,9 @@ function resolveMatrixColumns(headerCells, underHeading) {
 /**
  * Parse every GFM pipe table in a Markdown body (skipping fenced code spans via
  * the shared `stepFence`). Returns an array of
- * `{ heading, headerCells, rows }` where `rows` is the list of data rows (each
- * an array of trimmed cell strings). A table is a header line containing `|`,
+ * `{ heading, headerCells, rows, start, end }` where `rows` is the list of data
+ * rows (each an array of trimmed cell strings) and `start`/`end` are the table's
+ * line indexes (end exclusive). A table is a header line containing `|`,
  * a delimiter row (`|---|---|`), and >=0 data rows.
  */
 function parseMarkdownTables(body) {
@@ -491,13 +492,26 @@ function parseMarkdownTables(body) {
         rows.push(splitTableRow(lines[j]));
         j += 1;
       }
-      tables.push({ heading, headerCells, rows });
+      tables.push({ heading, headerCells, rows, start: i, end: j });
       i = j;
       continue;
     }
     i += 1;
   }
   return tables;
+}
+
+/** The tables of a body that qualify as an AC→DoD matrix, each with its mapped columns. */
+function findMatrixTables(body) {
+  const candidates = [];
+  for (const t of parseMarkdownTables(body)) {
+    if (!Array.isArray(t.headerCells) || t.headerCells.length < 2) continue;
+    const underHeading = typeof t.heading === "string" &&
+      MATRIX_SECTION_PATTERNS.some((p) => p.test(t.heading));
+    const cols = resolveMatrixColumns(t.headerCells, underHeading);
+    if (cols) candidates.push({ ...t, ...cols });
+  }
+  return candidates;
 }
 
 /**
@@ -519,15 +533,7 @@ function parseMarkdownTables(body) {
  * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number, slice?: string }[], reason: string }}
  */
 export function detectAcDodMatrix(body = "") {
-  const tables = parseMarkdownTables(body);
-  const candidates = [];
-  for (const t of tables) {
-    if (!Array.isArray(t.headerCells) || t.headerCells.length < 2) continue;
-    const underHeading = typeof t.heading === "string" &&
-      MATRIX_SECTION_PATTERNS.some((p) => p.test(t.heading));
-    const cols = resolveMatrixColumns(t.headerCells, underHeading);
-    if (cols) candidates.push({ ...t, ...cols });
-  }
+  const candidates = findMatrixTables(body);
   if (candidates.length === 0) {
     return { found: false, valid: false, rowCount: 0, rows: [], reason: "No AC→DoD mapping matrix table found." };
   }
@@ -828,8 +834,8 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   const sections = parseMarkdownSections(body);
   const sectionNames = sections.map((s) => s.name);
 
-  const acceptanceSection = findSectionByPatterns(sections, ACCEPTANCE_SECTION_PATTERNS);
-  const dodSection = findSectionByPatterns(sections, DOD_SECTION_PATTERNS);
+  const acceptanceSection = sections[findAcceptedSectionIndex(sections, "acceptanceCriteria")];
+  const dodSection = sections[findAcceptedSectionIndex(sections, "definitionOfDone")];
 
   // CONSUMER-CONTRACT BOUNDARY (intentional asymmetry): the issue-side
   // reads above are strict — ONE exact-first section, NO deep flattening —
@@ -842,6 +848,7 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   // on nothing — it unions and deep-flattens. Do not "unify" these reads: the
   // two failure directions are both deliberate (issue side = safe direction,
   // PR side = fail-closed gate).
+  // Non-goals is read with sub-headings, unlike AC and DoD.
 
   const acItems = acceptanceSection ? extractChecklistItems(acceptanceSection.bodyLines.join("\n")) : [];
   // Unticked AC checkboxes (`- [ ]`) of the spec-of-record — the
@@ -859,12 +866,8 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   }
 
   // explicit Non-goals section required on a refined tracker-backed
-  // issue body — same matcher the PR-body spec path uses, so the two cannot
-  // drift. A heading-only or fenced-only section does not count
-  // (sectionHasBody anti-spoof).
-  const hasNonGoals = sectionHasBody(
-    findSectionByPatterns(sections, PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns),
-  );
+  // issue body. A heading-only or fenced-only section does not count.
+  const hasNonGoals = hasNonGoalsContent(body);
 
   // the authoritative issue artifact is the AC→DoD mapping MATRIX, not
   // duplicate interactive issue-side checklists. Detect its presence + shape.
@@ -1010,7 +1013,7 @@ export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
   non_goals: {
     code: "missing_explicit_non_goals",
     label: "Explicit non-goals",
-    patterns: [/^explicit non-?goals\b/iu, /^non-?goals\b/iu, /^out of scope\b/iu],
+    patterns: [/^non[- ]?goals\b/iu, /^explicit non[- ]?goals\b/iu, /^out of scope\b/iu],
   },
   open_questions: {
     code: "missing_open_questions",
@@ -1223,8 +1226,9 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
 
   for (const [key, { code, label, patterns }] of Object.entries(PR_BODY_SPEC_NARRATIVE_SECTIONS)) {
     if (key === "open_questions" && !requireOpenQuestions) continue;
-    const section = findSectionByPatterns(sections, patterns);
-    if (!sectionHasBody(section)) {
+    // Non-goals is read as the refinement floor reads it, so the two cannot drift.
+    const present = key === "non_goals" ? hasNonGoalsContent(bodyText) : sectionHasBody(findSectionByPatterns(sections, patterns));
+    if (!present) {
       errors.push({ code, message: `Missing or empty ${label} section.` });
     }
   }
@@ -1325,11 +1329,10 @@ export function validateTrackerBackedPrBodySpec({ body = "", closingIssues = [] 
   return validatePrBodySpec({ body, expectedIssue, requireOpenQuestions: false });
 }
 
-// Spec extraction accepts only the canonical section names, each anchored to
-// the whole heading name. Array order is the name priority (`Definition of
-// done` before `DoD`). The broader PR-body families (`AC`, `Done`, decorated
-// `(v2)` forms) stay with validatePrBodySpec. Three intended differences from
-// the former H2-only reader: names pass through heading normalization (a
+// The exact section names, each anchored to the whole heading name. Array order
+// is the name priority (`Definition of done` before `DoD`). An exact name wins
+// over another accepted form (`findAcceptedSectionIndex`). Three intended
+// differences from the former H2-only reader: names pass through heading normalization (a
 // trailing colon, a closing `#` run and emphasis are stripped), so `##
 // Acceptance criteria:` and `## **Definition of done**` match; the section
 // parser is fence-aware, so a fenced `##` line no longer ends a section; and a
@@ -1377,13 +1380,53 @@ function findSpecSectionIndex(sections, patterns) {
   return bestIndex;
 }
 
+// The one list of accepted section headings for the floor, the spec extraction and `refine verify`.
+const ACCEPTED_SECTION_PATTERNS = Object.freeze({
+  acceptanceCriteria: ACCEPTANCE_SECTION_PATTERNS,
+  definitionOfDone: DOD_SECTION_PATTERNS,
+  nonGoals: PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns,
+});
+
+// The section of one family: an exact name first, then the decorated first accepted name, then an alias.
+// A matrix-named heading (`## AC / DoD matrix`) comes after every other decorated or alias match below level 1.
+// A level-1 heading with a decorated or alias name is often the document title, so it is selected only when no
+// deeper heading without a matrix name matches. -1 when none matches.
+function findAcceptedSectionIndex(sections, family) {
+  const patterns = ACCEPTED_SECTION_PATTERNS[family];
+  // Blanked names keep the indices aligned with `sections`.
+  const noMatrix = sections.map((s) =>
+    (s.level === 1 || MATRIX_SECTION_PATTERNS.some((p) => p.test(s.name)) ? { ...s, name: "" } : s));
+  for (const [list, tier] of [
+    [sections, SPEC_SECTION_NAME_PATTERNS[family]],
+    [noMatrix, [patterns[0]]],
+    [noMatrix, patterns],
+    [sections, [patterns[0]]],
+    [sections, patterns],
+  ]) {
+    const index = findSpecSectionIndex(list, tier);
+    if (index !== -1) return index;
+  }
+  return -1;
+}
+
+/** True when the Non-goals section holds a line outside fenced code, sub-headings included. Pure. */
+export function hasNonGoalsContent(body) {
+  const section = readSpecSectionBodies(body).nonGoals ?? "";
+  return unfencedLines(section.split("\n")).some((line) => line.trim().length > 0);
+}
+
 /**
  * Read the AC, DoD and Non-goals section bodies of a spec body at ANY heading
  * level (`##`, `###`, ...). Each body is flattened past deeper sub-headings,
- * so a `##` section keeps its nested `###` items. The flatten skips only a
+ * so a `##` section keeps its nested `###` items. The flatten skips a
  * deeper sub-section that ANOTHER family selected (with its descendants), so
  * a selected `### Definition of done` nested under `## Acceptance criteria`
- * is never counted twice. A missing section is null. Pure.
+ * is never counted twice. Non-goals has two differences: with a valid matrix,
+ * only a sub-section with an exact AC or DoD name leaves its text; and a
+ * section or sub-section that holds a matrix table loses the lines of that
+ * table (list items stay). A level-1 section whose name is not an exact name of
+ * its family is not flattened: only its direct lines count, because such a
+ * heading is often the document title. A missing section is null. Pure.
  *
  * @param {string} body
  * @returns {{ acceptanceCriteria: string|null, definitionOfDone: string|null, nonGoals: string|null }}
@@ -1391,17 +1434,32 @@ function findSpecSectionIndex(sections, patterns) {
 export function readSpecSectionBodies(body) {
   const sections = parseMarkdownSections(typeof body === "string" ? body : "");
   const indices = {
-    acceptanceCriteria: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.acceptanceCriteria),
-    definitionOfDone: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.definitionOfDone),
-    nonGoals: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.nonGoals),
+    acceptanceCriteria: findAcceptedSectionIndex(sections, "acceptanceCriteria"),
+    definitionOfDone: findAcceptedSectionIndex(sections, "definitionOfDone"),
+    nonGoals: findAcceptedSectionIndex(sections, "nonGoals"),
   };
   const selected = new Set(Object.values(indices).filter((index) => index !== -1));
-  const read = (index) =>
-    index === -1 ? null : flattenSectionDeep(sections, index, (i) => selected.has(i));
+  // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
+  const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set(["acceptanceCriteria", "definitionOfDone"]
+    .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
+  const withoutMatrix = sections.map((section) => {
+    // The added heading is line 0, so body line i is table line i + 1.
+    const tables = findMatrixTables(`## ${section.name}\n${section.bodyLines.join("\n")}`);
+    const bodyLines = section.bodyLines.filter((line, i) =>
+      /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/u.test(line) || !tables.some((t) => i + 1 >= t.start && i + 1 < t.end));
+    return { ...section, bodyLines };
+  });
+  const read = (family, list = sections, skip = (i) => selected.has(i)) => {
+    const index = indices[family];
+    if (index === -1) return null;
+    const { level, name, bodyLines } = list[index];
+    const title = level === 1 && !SPEC_SECTION_NAME_PATTERNS[family].some((pattern) => pattern.test(name));
+    return title ? bodyLines.join("\n") : flattenSectionDeep(list, index, skip);
+  };
   return {
-    acceptanceCriteria: read(indices.acceptanceCriteria),
-    definitionOfDone: read(indices.definitionOfDone),
-    nonGoals: read(indices.nonGoals),
+    acceptanceCriteria: read("acceptanceCriteria"),
+    definitionOfDone: read("definitionOfDone"),
+    nonGoals: read("nonGoals", withoutMatrix, (i) => nonGoalsSkip.has(i)),
   };
 }
 
@@ -1681,7 +1739,7 @@ function extractComparableItems(body) {
   return items.filter((item) => item.length > 0);
 }
 
-const NON_GOAL_PATTERNS = [...PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns, ...SPEC_SECTION_NAME_PATTERNS.nonGoals];
+const NON_GOAL_PATTERNS = PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns;
 const SECTION_FAMILIES = [PR_BODY_SPEC_NARRATIVE_SECTIONS.in_scope.patterns, ACCEPTANCE_SECTION_PATTERNS, DOD_SECTION_PATTERNS, NON_GOAL_PATTERNS];
 
 // Flatten deeper sub-headings into the section, skipping sub-sections another family selected.
