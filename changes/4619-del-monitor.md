@@ -1,0 +1,2 @@
+- `conductor-monitor.mjs` no longer accepts `--auto-resume`; it exits 1 with an unknown argument error and reports no resume plans (#4619)
+- `conductor-monitor.mjs` no longer reads local phase summaries or reports them in its output (#4619)
