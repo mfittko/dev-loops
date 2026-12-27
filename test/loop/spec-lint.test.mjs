@@ -411,7 +411,7 @@ test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse
     const imported = (IMPORT_RE.exec(source)?.[1] ?? "").split(",").map((n) => n.trim()).filter(Boolean);
     if (imported.some((n) => !allowed.includes(n))) return true;
     const code = source.replace(/^\s*\/\*[\s\S]*?\*\//gmu, "").replace(/^\s*\/\/.*$/gmu, "").replace(IMPORT_RE, "");
-    return consumer.test(commandName(f) === "scripts/loop/emit-worker-work-order.mjs" ?code.replace(/\blintSpec\(/gu, "(") : code);
+    return consumer.test(commandName(f) === "scripts/loop/emit-worker-work-order.mjs" ? code.replace(/\blintSpec\(/gu, "(") : code);
   };
   const offenders = files.filter((f) => wired(f, readFileSync(path.join(repoRoot, f), "utf8")));
   assert.deepEqual(offenders, []);

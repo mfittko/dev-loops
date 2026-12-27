@@ -13,7 +13,7 @@ const USAGE = `Usage: rename-to-ts.mjs <folder>... [--root <repo>]
        rename-to-ts.mjs --check <base> [--root <repo>]
 Renames each tracked .mjs source under <folder> to .mts, except tests, vendored files and the files in
 ${EXCEPTIONS_FILE}, and rewrites import paths, joined paths and direct calls. A second run changes nothing.
---check compares each renamed file with <base> without types and exits 1 on a difference.`;
+--check compares each renamed file with <base> without types and exits 1 on a difference or when it compares no file.`;
 
 const REWRITABLE_RE = /\.(?:mjs|mts|js|ts|md)$|(?:^|\/)(?:package|tsconfig[^/]*)\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
 // Generated mirrors, history, and the workflow that runs the default branch.
@@ -53,6 +53,7 @@ function rewritePaths(root, file, text) {
 
 export function renameFolders(root, folders) {
   const exceptions = new Set(JSON.parse(readFileSync(path.join(root, EXCEPTIONS_FILE), "utf8")));
+  git(root, ["ls-files", "--error-unmatch", "--", ...folders]);
   const renamed = lsFiles(root, ...folders).filter((file) =>
     file.endsWith(".mjs") && !file.endsWith(".test.mjs") && !/(?:^|\/)(?:test|vendor)\//u.test(file) && !exceptions.has(file));
   for (const file of renamed) git(root, ["mv", "--", file, toMts(file)]);
@@ -74,7 +75,8 @@ export function checkRenames(root, base) {
   const ts = createRequire(import.meta.url)("typescript");
   const compilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true };
   // Both sides go through the same printer, so only a change of the JavaScript differs.
-  const javascript = (source) => ts.transpileModule(source, { fileName: "source.mts", compilerOptions }).outputText.replace(/\.mts\b/gu, ".mjs");
+  // Only an extension after a file name is a rewritten path; a bare `.mts` filter or regex is a change of behavior.
+  const javascript = (source) => ts.transpileModule(source, { fileName: "source.mts", compilerOptions }).outputText.replace(/(?<=[\w-])\.mts\b/gu, ".mjs");
   git(root, ["rev-parse", "--verify", `${base}^{commit}`]);
   const inBase = new Set(git(root, ["ls-tree", "-r", "-z", "--name-only", base]).split("\0"));
   let checked = 0;
@@ -109,10 +111,13 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
   const { checked, changed } = checkRenames(root, values.check);
   for (const { file, old } of changed) {
     stderr.write(`${file}: its JavaScript differs from ${values.check}:${old}. Recovery: restore the file from the base and run the script again: `
-      + `git checkout ${values.check} -- ${old} && git rm -f -- ${file} && node scripts/rename-to-ts.mjs ${path.dirname(old)}\n`);
+      + `git checkout ${values.check} -- ${old} && git rm -f -- ${file} && node scripts/rename-to-ts.mjs ${old}\n`);
   }
   stdout.write(`checked ${checked} renamed file(s), ${changed.length} differ\n`);
-  return changed.length > 0 ? 1 : 0;
+  if (checked === 0) {
+    stderr.write(`no renamed file to compare against ${values.check}. Recovery: pass the commit before the rename: node scripts/rename-to-ts.mjs --check <commit>\n`);
+  }
+  return checked === 0 || changed.length > 0 ? 1 : 0;
 }
 
 if (isDirectCliRun(import.meta.url)) {

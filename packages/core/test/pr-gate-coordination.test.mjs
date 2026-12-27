@@ -14,7 +14,7 @@ import {
 } from "../src/loop/pr-gate-coordination.mjs";
 import { renderCliText } from "../src/loop/cli-command.mjs";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { REGISTERED_ARTIFACT_PATHS } from"../src/loop/ui-e2e-scoping.mjs";
+import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
 
 // The UI-scoping registry is a frozen module constant (no repo file is read), and
 // the evaluator takes no registry parameter, so the tests take their artifact

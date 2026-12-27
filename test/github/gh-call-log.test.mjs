@@ -162,7 +162,7 @@ test("the gh call-site scan reads .mts files", () =>
 test("no non-test source spawns gh outside the recording helpers", () => {
   const offenders = ["scripts", "packages", "skills", "cli"]
     .flatMap((dir) => (dir === "cli" ? ["cli/index.mjs"] : sourceFiles(dir)))
-    .filter((file) => !ALLOWED_SPAWNERS.has(commandName(file)) &&hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
+    .filter((file) => !ALLOWED_SPAWNERS.has(commandName(file)) && hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
 

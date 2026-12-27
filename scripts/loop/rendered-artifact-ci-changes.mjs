@@ -17,7 +17,7 @@ export const COMMON_EXACT_PATHS = Object.freeze([
 ]);
 export const COMMON_PREFIXES = Object.freeze([".github/actions/playwright-webkit/"]);
 const GH_WIRE_PREFIX = "packages/gh-wire/";
-export const GH_WIRE_EXACT_PATHS =Object.freeze([
+export const GH_WIRE_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
   "package.json",
   "bun.lock",

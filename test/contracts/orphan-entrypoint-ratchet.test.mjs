@@ -94,7 +94,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/detect-tracker-first-loop-state.mjs", "standalone — directly invoked detector, documented in skills/docs/tracker-first-loop-state.md and skills/docs/entrypoint-strategies.md"],
   ["scripts/loop/resolve-gate-dispatch.mjs", "standalone — gate coordinator dispatch step of the role template; copilot-pr-handoff.mjs also spawns it by a relative path this scan does not read"],
   ["scripts/rename-to-ts.mjs", "standalone — temporary rename of the v2 TypeScript move, run by the rename slice's author and deleted at the v2 cutover"],
-  ["scripts/release/bump-version.mjs","standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
+  ["scripts/release/bump-version.mjs", "standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
 ]);
 
 // Curated predicate orphans: `scripts/...` -> { export, disposition }.

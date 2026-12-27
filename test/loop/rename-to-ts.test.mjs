@@ -61,12 +61,33 @@ test("--check accepts added types and reports a renamed file whose JavaScript di
   let stderr = "";
   const code = runCli(["--check", "HEAD", "--root", root], { stdout: { write() {} }, stderr: { write(text) { stderr += text; } } });
   assert.equal(code, 1);
-  assert.match(stderr, /scripts\/loop\/b\.mts: its JavaScript differs from HEAD:scripts\/loop\/b\.mjs\. Recovery: restore the file from the base and run the script again/);
+  assert.equal(stderr, "scripts/loop/b.mts: its JavaScript differs from HEAD:scripts/loop/b.mjs. Recovery: restore the file from the base and run the script again: "
+    + "git checkout HEAD -- scripts/loop/b.mjs && git rm -f -- scripts/loop/b.mts && node scripts/rename-to-ts.mjs scripts/loop/b.mjs\n");
   git("checkout", "HEAD", "--", "scripts/loop/b.mjs");
   git("rm", "-qf", "--", "scripts/loop/b.mts");
   assert.deepEqual(renameFolders(root, ["scripts"]).renamed, ["scripts/loop/b.mjs"]);
   git("add", "-A");
   assert.deepEqual(checkRenames(root, "HEAD").changed, []);
+}));
+
+test("--check reports a bare .mjs filter that became .mts", () => fixture(async ({ root, git }) => {
+  await writeFile(path.join(root, "scripts/loop/b.mjs"), 'export const b = (name) => name.endsWith(".mjs") || /\\.mjs$/.test(name);\n');
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "filter");
+  renameFolders(root, ["scripts"]);
+  git("add", "-A");
+  for (const source of ['name.endsWith(".mts") || /\\.mjs$/.test(name)', 'name.endsWith(".mjs") || /\\.mts$/.test(name)']) {
+    await writeFile(path.join(root, "scripts/loop/b.mts"), `export const b = (name) => ${source};\n`);
+    assert.deepEqual(checkRenames(root, "HEAD").changed.map(({ file }) => file), ["scripts/loop/b.mts"], source);
+  }
+}));
+
+test("--check fails when it compares no file, and a folder without a tracked file is refused", () => fixture(async ({ root }) => {
+  let stderr = "";
+  const io = { stdout: { write() {} }, stderr: { write(text) { stderr += text; } } };
+  assert.equal(runCli(["--check", "HEAD", "--root", root], io), 1);
+  assert.match(stderr, /no renamed file to compare .* pass the commit before the rename/);
+  assert.throws(() => renameFolders(root, ["scripts/none"]), /did not match any file/);
 }));
 
 test("refuses a call without a folder or a base, and one with both", () => {

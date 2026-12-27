@@ -56,9 +56,11 @@ function codeSpan(text) {
 /** Renders the catalog from help-sweep results already sorted by path. */
 function render(results, routed, libraries) {
   const entries = results.map(({ rel, stdout }) => {
-    const route = routed.get(rel);
+    // A command keeps its `.mjs` name; the swept file may be the `.mts` source.
+    const command = rel.replace(/\.mts$/, ".mjs");
+    const route = routed.get(command);
     const via = route ? ` (\`${route.name}\`${route.description ? `: ${route.description.replaceAll("<", "&lt;")}` : ""})` : "";
-    return `- \`${rel}\`${via}: ${codeSpan(synopsis(stdout))}`;
+    return `- \`${command}\`${via}: ${codeSpan(synopsis(stdout))}`;
   });
   return [
     "# Command catalog",

@@ -331,7 +331,7 @@ directory option of its package manager in the `=` form, for example
 script if your order covers `package.json`. Otherwise name the missing entry in
 your report and continue.
 
-A command keeps its `.mjs` name. A source tree may hold the file of a script as `.mts`, and `cli/index.mjs` then runs that file.
+A command keeps its `.mjs` name. A source tree may hold the file of a script as `.mts`, and `cli/index.mjs` then runs that file. Contributors use Node 24.3 or later, because Node 24.0 to 24.2 print a warning on stderr for a `.mts` command.
 
 ## Create or reuse flow
 

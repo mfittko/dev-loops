@@ -61,15 +61,15 @@ async function shippedFiles(dir) {
     .map((entry) => path.relative(REPO, path.join(entry.parentPath, entry.name)));
 }
 
-const DIRECT_CALL = /\b(node|bun)\s+["']?([^\s"'`]*\bscripts\/[^\s"'`)]+)/g;
+const DIRECT_CALL = /\b(node|bun)((?:\s+run)?(?:\s+--?[\w=-]+)*)\s+["']?([^\s"'`]*\bscripts\/[^\s"'`)]+)/g;
 
 /** The direct script calls of `text` that are not the one shipped form, or that name no script. */
 function badCalls(text) {
-  return [...text.matchAll(DIRECT_CALL)].flatMap(([call, interpreter, target]) => {
+  return [...text.matchAll(DIRECT_CALL)].flatMap(([call, interpreter, options, target]) => {
     // A glob names a family of scripts. `<emitting-root>` is the fixer's resolved toolchain root; skill scripts stay `.mjs`.
     if (target.includes("*") || /^<dev-loops-package-root>\/skills\/dev-loop\/scripts\//.test(target)) return [];
     const script = /^<(?:dev-loops-package|emitting)-root>\/(scripts\/[\w./-]+)\.mjs$/.exec(target.replace(/[.,:;]+$/, ""))?.[1];
-    return interpreter === "node" && script && ["mjs", "mts"].some((ext) => existsSync(path.join(REPO, `${script}.${ext}`))) ? [] : [call];
+    return interpreter === "node" && !options && script &&["mjs", "mts"].some((ext) => existsSync(path.join(REPO, `${script}.${ext}`))) ? [] : [call];
   });
 }
 
@@ -84,7 +84,7 @@ test("shipped text starts a script only through the package-root form, and each 
 });
 
 test("a repo-relative call, a bun call and a missing script are reported", () => {
-  for (const text of ["node scripts/github/view-pr.mjs", "bun <dev-loops-package-root>/scripts/github/view-pr.mjs", "node <dev-loops-package-root>/scripts/none.mjs", "`node\n  scripts/github/view-pr.mjs`"]) {
+  for (const text of ["node scripts/github/view-pr.mjs", "bun <dev-loops-package-root>/scripts/github/view-pr.mjs", "node <dev-loops-package-root>/scripts/none.mjs", "`node\n  scripts/github/view-pr.mjs`", "bun run scripts/github/view-pr.mjs", "node --no-warnings scripts/github/view-pr.mjs", "node --no-warnings <dev-loops-package-root>/scripts/github/view-pr.mjs"]) {
     assert.equal(badCalls(text).length, 1, text);
   }
   assert.deepEqual(badCalls("node <dev-loops-package-root>/scripts/github/view-pr.mjs --pr 1"), []);
@@ -95,7 +95,7 @@ test("the rendered Claude Code text holds only the launcher form", async () => {
   assert.ok(files.length > 20);
   const offenders = [];
   for (const file of files) {
-    offenders.push(...[...(await read(file)).matchAll(DIRECT_CALL)].filter(([, , target]) => !target.startsWith("<emitting-root>/")).map(([call]) => `${file}: ${call}`));
+    offenders.push(...[...(await read(file)).matchAll(DIRECT_CALL)].filter(([, , , target]) =>!target.startsWith("<emitting-root>/")).map(([call]) => `${file}: ${call}`));
   }
   assert.deepEqual(offenders, []);
 });
