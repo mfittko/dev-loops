@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { emitResult } from "../lib/jq-output.mjs";
 import { composeReviewerPromptText } from "@dev-loops/core/loop/review-dispatch-plan";
-import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath } from "./write-gate-context.mjs";
+import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath } from "./_gate-artifact-paths.mjs";
 import { recordDispatchPromptLayout } from "./record-dispatch-prompt-layout.mjs";
 
 const USAGE = `Usage: compose-reviewer-prompt.mjs [--help]

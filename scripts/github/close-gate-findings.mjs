@@ -32,7 +32,7 @@ import {
 } from "./_gate-finding-surface.mjs";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mjs";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -41,12 +41,10 @@ import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpe
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { loadDraftFixDelivery } from "./verify-fixer-disposition.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
-import { prBodySha256,readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { checkboxNeutralSha256, prBodySha256, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
-import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
+import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] [--operator-focus-file <path>]
@@ -952,40 +950,6 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`${message.replace(/,? or fix the items with a commit/, "")}; rerun the same-head clean gate verdict post from the reviewed worktree, or escalate`);
   }
-}
-
-// prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
-// also normalizes the spacing around the box, which the tick tool collapses.
-export const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
-
-// The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
-// that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
-// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing,
-// unreadable or non-matching file (its digest differs from the recorded one) throws body_read_unrecorded, so the thread stays
-// open. write-gate-context writes the file under the tmp of the checkout it ran in (the reviewed worktree), so each ledger
-// checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
-// tool's own edit, never the judge's PR-body remedy.
-export async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
-  const suffix = prBodyReadSuffix(digest);
-  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
-  let text;
-  let lastError;
-  for (const bodyPath of new Set(bodyPaths)) {
-    try {
-      const candidate = await readFile(bodyPath, "utf8");
-      if (prBodySha256(candidate) !== digest) throw new Error(`${bodyPath} does not match the recorded digest`);
-      text = candidate;
-      break;
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  if (text === undefined) {
-    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable or does not match in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
-  }
-  const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
-  const bodies = local.length === 1 ? [text, releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })] : [text];
-  return bodies.map(checkboxNeutralSha256);
 }
 
 // PR-body act close (GATE-EXEC-THREAD-DISPOSITION): a gate-authored thread whose every marker the judge disposed `act`

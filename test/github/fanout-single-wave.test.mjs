@@ -16,7 +16,8 @@ import { describe, test } from "bun:test";
 import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mjs";
 import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildGateContextPath, mapGateToConfigKey, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import {
   loadDevLoopConfig,
   resolveFanoutEffectiveConcurrency,

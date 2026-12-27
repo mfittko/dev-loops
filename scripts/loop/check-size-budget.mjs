@@ -47,7 +47,7 @@ import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 

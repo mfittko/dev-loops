@@ -8,7 +8,7 @@ import { parseCliTokens } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { canonicalizeScope } from "./_gate-names.mjs";
 import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
-import { renderRequiredReadLine } from "./write-gate-context.mjs";
+import { renderRequiredReadLine } from "./_gate-context-reader.mts";
 const USAGE = `Usage: verify-fresh-review-context.mjs [--help] [--scope <name>] [--context-path <path>]
        [--prefix-hash <sha256>|--prefix-file <path>] [--same-head-retry]
 Verify that the current scoped-reviewer session has fresh context.

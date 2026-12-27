@@ -18,7 +18,9 @@ import {
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildCarryForwardPlanPath, main as writeGateContextMain, readFullLabel, readGateContext, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
+import { main as writeGateContextMain, readFullLabel, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer

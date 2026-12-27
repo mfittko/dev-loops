@@ -16,7 +16,7 @@ import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
 import { viewPr } from "../github/view-pr.mjs";
-import { buildValidationResultsPath } from "../github/write-gate-context.mjs";
+import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mjs";
 import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, runKillable, stripAnsi } from "./run-gate-validation.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";

@@ -39,7 +39,7 @@ import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, de
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";

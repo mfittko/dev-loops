@@ -30,7 +30,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 

@@ -52,11 +52,9 @@ import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
+import { buildCarryForwardPlanPath, mapGateToConfigKey } from "./_gate-artifact-paths.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase } from "../lib/git-delta.mjs";
 import {
-  assertWorktreeAtHead,
-  buildCarryForwardPlanPath,
-  captureDiffFromBase,
-  mapGateToConfigKey,
   readFullLabel,
   readSizeOutcome,
   resolveHeadAngles,

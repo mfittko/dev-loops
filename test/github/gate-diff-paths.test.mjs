@@ -10,7 +10,8 @@ import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-cl
 import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mjs";
 import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mjs";
 import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mjs";
-import { captureDiffFromBase, parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mjs";
+import { captureDiffFromBase } from "../../scripts/lib/git-delta.mjs";
+import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mjs";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
 import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mjs";
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mjs";

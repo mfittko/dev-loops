@@ -9,7 +9,8 @@ import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { dropBodyReadingCarriedAngles, parseWriteGateContextCliArgs, prBodySha256, readsPrBody, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { dropBodyReadingCarriedAngles, prBodySha256, readsPrBody } from "../../scripts/github/_gate-context-reader.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 

@@ -13,7 +13,9 @@
  * unresolved, and Node exited 13 ("Detected unsettled top-level await") without
  * writing the ledger — no durable ledger, no gate evidence. Importing nothing
  * but this module (and `_gate-names.mjs`) keeps both consumers on one scheme
- * with no edge between them, so that cycle cannot come back.
+ * with no edge between them, so that cycle cannot come back. The scope
+ * vocabulary of `@dev-loops/core/config` is the one other import; the core
+ * imports no script.
  *
  * Regression coverage: test/github/write-gate-findings-log-cli-provenance.test.mjs
  * spawns the writer as a CLI child under Node with a keyed fan-in ledger that supplies provenance (the whole
@@ -21,6 +23,7 @@
  * the cycle ship).
  */
 import path from "node:path";
+import { GATE_ANGLE_SCOPES } from "@dev-loops/core/config";
 import { GATE_NAMES } from "./_gate-names.mjs";
 
 /**
@@ -54,22 +57,131 @@ export function buildPreApprovalVerificationPath({ repo, pr, headSha }) {
   return buildGateArtifactPath({ repo, pr, gate: "review", headSha, suffix: ".pre-approval-verification.json" });
 }
 
-// Keyed per-angle findings directory, emit plan and fan-in ledger of one gate
-// round. Defined here so the findings writer can resolve them without
-// importing write-gate-context.mjs (which would close an import cycle);
-// write-gate-context.mjs re-exports them.
+// Map the artifact gate name (draft_gate | pre_approval_gate) to the config
+// gate key understood by resolveGateAnglesDynamic (draft | preApproval).
+export function mapGateToConfigKey(gate) {
+  if (gate === "draft_gate") return "draft";
+  if (gate === "pre_approval_gate") return "preApproval";
+  throw new Error(`Unknown gate: ${JSON.stringify(gate)} (expected draft_gate or pre_approval_gate)`);
+}
+
+// Deterministic per-angle findings-artifact directory a gate-review fan-out
+// writes to (one `<angle>.json` per angle). Mirrors the path
+// `consolidate-fanin.mjs` reads from. Exported for reuse by the same-head
+// skip-completed resume scan.
 export function buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-reviews" });
 }
+
 // Suffix of the round-bound `pr-body` read, keyed by the body digest.
 export function prBodyReadSuffix(digest) {
   return `.pr-body-${digest.slice(0, 12)}.md`;
 }
+
+// The sticky baseline lives in its own file beside the context, so the failure path that removes the context file keeps it.
+export const buildPrBodyBaselinePath = (input) => buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
+
+// Deterministic path for the FULL diff captured alongside the gate context
+// artifact. Mirrors buildGateContextPath but with a `.diff` extension so
+// scoped reviewers can read the entire change set (not just hunks). Exported
+// for reuse by the fork fan-out reviewers.
+export function buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".diff" });
+}
+
+// Deterministic path for the rendered invariant briefing prefix
+// (GATE-EXEC-BRIEFING-PREFIX): the byte-identical block every per-angle
+// reviewer of this gate pass is seeded with, before their angle-specific
+// suffix. Exported so the fan-out reviewers and
+// `verify-fresh-review-context.mjs --prefix-file` agree on the path.
+export function buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-prefix.txt" });
+}
+
+// Deterministic path for the referenced evidence file: the linked-issue bodies
+// (the PR body is the separate round-bound pr-body read), a pointer to the filtered diff (never its bytes), the changed-files summary
+// and the validation pointer. The briefing prefix binds it by sha256 in its
+// `## Required reads` manifest; reviewers read it in full.
+export function buildGateBriefingEvidencePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-evidence.txt" });
+}
+
+// Deterministic path for a per-scope briefing companion file (AC3): a
+// narrower slice of the same bundle for angles whose configured `scope` is
+// not "full" (see GATE_ANGLE_SCOPES). `scope` must be a non-"full"
+// GATE_ANGLE_SCOPES value (e.g. "changed-files" | "docs-only") — validated
+// here since the shared internal builder has no scope-vocabulary awareness.
+export function buildGateBriefingScopePath({ repo, pr, gate, headSha, scope, tmpRoot = "tmp" }) {
+  if (scope === "full" || !GATE_ANGLE_SCOPES.includes(scope)) {
+    throw new Error(`buildGateBriefingScopePath: scope must be a non-"full" GATE_ANGLE_SCOPES value, got ${JSON.stringify(scope)}`);
+  }
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: `.briefing-${scope}.txt` });
+}
+
+// Deterministic path for the keyed emit-plan artifact
+// (GATE-EXEC-FANOUT-DISPATCH-EMIT): emit-fanout-dispatch.mjs's own emitted
+// round plan persisted as a keyed sibling of the gate-context bundle, so two
+// concurrent emitters at different gates write distinct files by construction
+// and a coordinator never hand-rolls a fixed-path stdout capture that collides
+// across gates. Mirrors buildGateContextPath (same path-segment params); the
+// body is the emitter's own result object, so the artifact is self-describing
+// and key-stamped.
 export function buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".emit-plan.json" });
 }
+
+// Keyed sibling of the emit plan: consolidate-fanin.mjs's ledger object
+// (verdict, findings, derived fan-out provenance) at the same round key.
 export function buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".fanin-ledger.json" });
+}
+
+// Deterministic path for the keyed carry-forward plan artifact
+// (GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED, `resolve-angle-carry-forward.mjs`):
+// the resolver's own plan result persisted as a keyed sibling of the
+// gate-context bundle at the CURRENT head (head B), so its mere presence is the
+// deterministic proof that carry-forward was consulted before dispatch. The
+// fan-out emitter refuses to spawn a reviewer on a re-gate head (a closed prior
+// round of this gate exists at an earlier head) when this artifact is
+// absent. Mirrors buildGateContextPath (same path-segment params); the body is
+// the resolver's own result object (or a fail-closed full-fallback marker when
+// the resolver refused), so the artifact is self-describing and key-stamped.
+export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".carry-forward-plan.json" });
+}
+
+// Deterministic path for the shared validation-results artifact
+// (GATE-EXEC-VALIDATION-RESOLUTION, `run-gate-validation.mjs`): the record of
+// this round's validation suites, run once and read (not re-run) by every
+// per-angle reviewer via the briefing-prefix section. Exported so
+// `run-gate-validation.mjs` (the producer) and write-gate-context.mjs's CLI/context
+// artifact (the consumer that records the path) agree on the location.
+export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".validation.json" });
+}
+
+/**
+ * Build the deterministic path for the materialized VOLATILE tail block
+ * (round-level values that sit AFTER the briefing prefix): a physically
+ * separate file sibling to the
+ * briefing prefix, so the stable/volatile split is a real file boundary
+ * rather than only a documented convention. Mirrors buildGateBriefingPrefixPath
+ * (same path-segment params).
+ */
+export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-volatile.txt" });
+}
+
+/**
+ * Build the deterministic path for the dispatch-plan artifact — the
+ * `buildReviewDispatchPlan` output from `@dev-loops/core/loop/review-dispatch-plan`,
+ * fed `requestGroups` built by that module's `buildAngleRequestGroups` — the
+ * per-round record of the shared prefix and the request groups, sibling to
+ * the briefing prefix. Mirrors buildGateBriefingPrefixPath (same path-segment
+ * params).
+ */
+export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".dispatch-plan.json" });
 }
 
 // Deterministic artifact path for the durable per-round findings log. Mirrors

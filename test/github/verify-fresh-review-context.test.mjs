@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { renderRequiredReadLine } from "../../scripts/github/write-gate-context.mjs";
+import { renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 
 const scriptPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
 

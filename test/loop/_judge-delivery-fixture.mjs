@@ -8,7 +8,8 @@ import path from "node:path";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { renderBriefingEvidence, renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
+import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
+import { renderBriefingEvidence } from "../../scripts/github/write-gate-context.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 

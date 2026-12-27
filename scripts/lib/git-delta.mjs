@@ -2,7 +2,7 @@
 // resolve-angle-carry-forward.mjs's own captureDeltaChangedFiles so
 // spec-context.mjs's `changed-paths` mode (issue 2008 / ADR 0061 AC5) reuses
 // the SAME git invocation and isolation flags rather than re-deriving them.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
@@ -287,7 +287,165 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
 }
 
 /**
- * Base-only merge (ADR 0197): `fromHead` is an ancestor of `head`, every commit in `fromHead..head` that is not already on `mainRef` is a merge,
+ * Capture a diff against the effective `base` for the CLI `--base <ref>` flag
+ * (bare branches use a resolvable origin counterpart; explicit remote refs and
+ * revision expressions stay unchanged): `git diff
+ * --name-status <base>...HEAD` and `git diff <base>...HEAD`, shaped as the
+ * `{ nameStatusOutput, diffOutput }` input `resolveDiffScope`
+ * expects. Uses execFileSync with an argv array (no shell), so `base` cannot
+ * inject shell syntax; `parseWriteGateContextCliArgs` additionally validates it
+ * looks like a plausible ref before this runs.
+ *
+ * Split posture:
+ * - the `--name-status` capture is FAIL-CLOSED: it drives scope.changedFiles +
+ *   the adjacentCode bundle, so an unresolvable base / non-git-repo throws and
+ *   the CLI writes NO artifact (never a silent thin briefing).
+ * - the FULL diff capture is BEST-EFFORT: if it fails (output exceeds maxBuffer,
+ *   a rendering error, etc.) we warn and return an EMPTY diffOutput. downstream
+ *   resolveDiffScope then leaves scope.diffPath null while still populating
+ *   changedFiles + adjacentCode; reviewers fall back to re-deriving the diff
+ *   (the existing safety net). scope.diffSource stays "base" — it IS a
+ *   base-derived bundle, just without the persisted full diff.
+ *
+ * @param {string} base
+ * @param {{ repoRoot: string, maxBuffer?: number }} opts — maxBuffer overridable for tests
+ * @returns {{ nameStatusOutput: string, diffOutput: string }}
+ */
+// Isolate diff BYTES from ambient global/system gitconfig so every reviewer is
+// seeded with an IDENTICAL neutral bundle (build-once). Shared verbatim with
+// check-size-budget.mjs so the two capture paths cannot drift; each caller keeps
+// its own runGit stdio and captured views. Why each flag:
+// color.ui=false + color.diff=false strip ANSI; core.pager=cat neutralizes a
+// configured pager; diff.noprefix=false + diff.mnemonicPrefix=false pin the a/ b/
+// prefixes (the --no-ext-diff flag is passed per-call below, NOT here, since
+// `-c diff.external=` would make git exec the empty string and die).
+// Cross-environment reproducibility: diff.algorithm=myers + diff.context=3
+// + core.abbrev=12 + core.autocrlf=false pin the diff body / hunk headers /
+// blob-id length / line endings; diff.renames=true additionally pins rename
+// DETECTION so a moved-and-edited file stays an R### pair in --name-status
+// instead of a D+A pair, keeping the SET of changed names stable across boxes.
+// core.quotePath=false pins non-ASCII names; readers decode the names git still quotes.
+export const DIFF_ISOLATION_FLAGS = [
+  "-c", "color.ui=false",
+  "-c", "color.diff=false",
+  "-c", "core.pager=cat",
+  "-c", "diff.noprefix=false",
+  "-c", "diff.mnemonicPrefix=false",
+  "-c", "diff.renames=true",
+  "-c", "diff.algorithm=myers",
+  "-c", "diff.context=3",
+  "-c", "core.abbrev=12",
+  "-c", "core.autocrlf=false",
+  "-c", "core.quotePath=false",
+];
+export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }) {
+  const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
+  const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
+  const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
+  const runGit = (args) => execFileSync("git", [...isolation, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer,
+    // See gitEnvNoDirOverrides: without this, an inherited GIT_DIR/GIT_WORK_TREE
+    // would resolve this diff against a DIFFERENT repo than the worktree-HEAD guard
+    // (assertWorktreeAtHead, below) just validated.
+    env: gitEnvNoDirOverrides(),
+  });
+  // FAIL-CLOSED: --name-status feeds changedFiles + adjacentCode (the bundle's core).
+  let nameStatusOutput;
+  try {
+    nameStatusOutput = runGit(["diff", "--no-ext-diff", "--name-status", ...range, ...pathspec]);
+  } catch (err) {
+    throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${err?.message ?? err}`);
+  }
+  // BEST-EFFORT: the full diff only feeds the persisted scope.diffPath; on
+  // failure degrade to an empty diffOutput (diffPath becomes null downstream).
+  let diffOutput = "";
+  try {
+    diffOutput = runGit(["diff", "--no-ext-diff", ...range, ...pathspec]);
+  } catch (err) {
+    process.stderr.write(`[gate-context] full-diff capture against --base ${JSON.stringify(base)} failed (continuing without scope.diffPath): ${err?.message ?? err}\n`);
+    diffOutput = "";
+  }
+  return { nameStatusOutput, diffOutput };
+}
+
+/**
+ * Fail-closed precondition for the CLI `--base` path: verify the CWD git
+ * worktree's HEAD equals the caller-declared `--head-sha` BEFORE we resolve a
+ * diff from that worktree. `--head-sha` is otherwise just metadata; the diff,
+ * changed-file set, and output path all come from whatever worktree the shell
+ * CWD happens to be in. Run from the WRONG worktree (a CWD persisted from a
+ * prior PR's build), `git diff <base>...HEAD` silently resolves the wrong diff
+ * and every fan-out reviewer only fails closed AFTER dispatch on the mislocated
+ * bundle. This turns the head SHA into an enforced precondition so the mistake
+ * is caught at build time (no artifact written) instead.
+ *
+ * `headSha` may be abbreviated (7-64 hex, per normalizeHeadSha); the worktree
+ * HEAD is the full-length rev-parse output (40 hex for SHA-1, 64 for SHA-256),
+ * so accept `headSha` when it is a prefix of that HEAD rather than requiring
+ * exact equality.
+ *
+ * @param {string} headSha — the declared --head-sha (already normalized lowercase)
+ * @param {{ repoRoot: string }} opts
+ */
+export function assertWorktreeAtHead(headSha, { repoRoot }) {
+  // reviewedWorktreeRoot (below) is the non-throwing sibling used by the briefing evidence.
+  // Fail-closed self-guard: the abbreviation prefix-match below (declared must be a
+  // prefix of the full-length HEAD) FALSE-ACCEPTS an
+  // empty/too-short `headSha` (an empty string is a prefix of every HEAD). The sole
+  // caller (the context writer's main) pre-validates via normalizeHeadSha, but re-validate here so this
+  // exported boundary stays fail-closed for any future importer.
+  const declared = String(headSha).trim().toLowerCase();
+  if (!/^[0-9a-f]{7,64}$/.test(declared)) {
+    throw new Error(
+      `assertWorktreeAtHead: headSha ${JSON.stringify(headSha)} is not a 7-64 character hex SHA — refusing to prefix-match against the worktree HEAD (an empty/short value would false-accept).`,
+    );
+  }
+  let actualHead;
+  try {
+    actualHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      // See gitEnvNoDirOverrides: an inherited GIT_DIR/GIT_WORK_TREE would
+      // resolve a DIFFERENT repo than `repoRoot`, so this guard and the diff it
+      // gates could pass/fail against two different repos. Scrub both here too.
+      env: gitEnvNoDirOverrides(),
+    }).trim().toLowerCase();
+  } catch (err) {
+    throw new Error(
+      `--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${err?.message ?? err}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`,
+    );
+  }
+  // `git rev-parse HEAD` always returns the full-length SHA, so the only valid
+  // match is `declared` being a prefix of it. Accepting the reverse direction
+  // (declared longer than HEAD) would false-accept a --head-sha whose first
+  // chars merely happen to equal HEAD (e.g. a 64-char value vs a SHA-1 HEAD).
+  const matches = actualHead.startsWith(declared);
+  if (!matches) {
+    throw new Error(
+      `worktree HEAD ${actualHead} does not match --head-sha ${declared}: the current working directory is the WRONG worktree for this PR, so \`git diff <base>...HEAD\` would resolve the WRONG diff. cd into the worktree checked out at ${declared} and re-run.`,
+    );
+  }
+}
+
+/**
+ * Absolute git toplevel of `repoRoot` when its HEAD is the reviewed head, else null.
+ * The briefing evidence names a worktree only when verified, never a bare cwd.
+ */
+export function reviewedWorktreeRoot(headSha, { repoRoot }) {
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const declared = String(headSha).trim().toLowerCase();
+    if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
+    return git("rev-parse", "--show-toplevel");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Base-only merge (ADR 0197):`fromHead` is an ancestor of `head`, every commit in `fromHead..head` that is not already on `mainRef` is a merge,
  * and the main-relative PR-own delta since `fromHead` is empty, so the PR-own patch is unchanged. Reuses
  * {@link captureMainRelativeChangedFilesSince}. The comparison base is the merged base point `merge-base(head, mainRef)`, never the moving
  * `mainRef` tip, so a later base advance cannot misclassify the merge; an unresolved `mainRef` is never base-only. A PR-own file at

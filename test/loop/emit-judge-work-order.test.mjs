@@ -9,7 +9,7 @@ import { test } from "bun:test";
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
+import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
 import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
