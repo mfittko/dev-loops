@@ -334,16 +334,68 @@ test("parseUpsertCheckpointVerdictCliArgs requires --next-action except on --gat
   assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "draft_gate"]), /--next-action/);
 });
 
-test("parseUpsertCheckpointVerdictCliArgs lists every gate name in the --gate refusal", () => {
-  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--gate", "bogus"]), /--gate must be one of: draft_gate, pre_approval_gate, review/);
+const PARSE_TARGET = ["--repo", "owner/repo", "--pr", "17"];
+const PARSE_SHA = "abc1234000000000000000000000000000000000";
+const POST_ARGS = [...PARSE_TARGET, "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go"];
+const FANOUT_ARGS = [...POST_ARGS, "--execution-mode", "fanout_fanin"];
+const REVIEW_ARGS = [...FANOUT_ARGS, "--gate", "review"];
+const ZERO_COUNTS = '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}';
+const DRAFT_PARSE_ARGS = [...PARSE_TARGET, "--gate", "draft_gate", "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-severity-counts", ZERO_COUNTS, "--findings-summary", "no issues found", "--next-action", "mark ready for review"];
+const SCOPED_SUBMIT = /--submit is scoped to --gate review only.*GATE-COMMENT-NON-SUBSTITUTION/is;
+const NEEDS_CONFIRM = /--submit approve\|request-changes requires --interactive-confirm.*fail closed/is;
+const OVER_LIMIT_REASON = /--inline-reason exceeds 2000 chars \(2001 chars\)/;
+
+// One row per refused argv; each distinct input keeps its row.
+const PARSE_REFUSALS = [
+  { name: "a --gate outside the three gate names", argv: ["--gate", "bogus"], error: /--gate must be one of: draft_gate, pre_approval_gate, review/ },
+  { name: "an empty argv", argv: [], error: /requires --repo, --pr, --head-sha, --verdict .* --findings-summary .* and --next-action/i },
+  { name: "a head SHA that is not a full SHA", argv: [...PARSE_TARGET, "--gate", "draft_gate", "--head-sha", "not-a-sha", "--verdict", "clean", "--findings-severity-counts", ZERO_COUNTS, "--findings-summary", "no issues found", "--next-action", "mark ready for review"], error: /FULL head commit SHA|40 or 64 hex/i },
+  { name: "a non-numeric --allowed-refs entry", argv: [...DRAFT_PARSE_ARGS, "--allowed-refs", "1670,abc"], error: /positive integers/ },
+  // An over-limit value fails closed; it is never truncated (#1388).
+  { name: "an over-limit --next-action", argv: [...PARSE_TARGET, "--gate", "draft_gate", "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-summary", "ok", "--next-action", "x".repeat(2001), "--inline-reason", "small change"], error: /--next-action exceeds 2000 chars \(2001 chars\)/ },
+  { name: "an over-limit --inline-reason on draft_gate", argv: [...POST_ARGS, "--gate", "draft_gate", "--inline-reason", "x".repeat(2001)], error: OVER_LIMIT_REASON, usage: true },
+  { name: "an over-limit --inline-reason with no --gate", argv: ["--repo", "o/n", "--pr", "7", "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-summary", "ok", "--next-action", "done", "--execution-mode", "inline_single_agent", "--inline-reason", "x".repeat(2001)], error: OVER_LIMIT_REASON, usage: true },
+  { name: "--submit on draft_gate", argv: [...FANOUT_ARGS, "--gate", "draft_gate", "--submit", "comment"], error: SCOPED_SUBMIT },
+  { name: "--submit on pre_approval_gate", argv: [...FANOUT_ARGS, "--gate", "pre_approval_gate", "--submit", "comment"], error: SCOPED_SUBMIT },
+  // An omitted --gate resolves to draft_gate or pre_approval_gate at run time, never review.
+  { name: "--submit with no --gate", argv: [...FANOUT_ARGS, "--submit", "pending"], error: /--submit is scoped to --gate review only/i },
+  { name: "an unrecognized --submit mode", argv: [...REVIEW_ARGS, "--submit", "bogus"], error: /--submit must be one of: pending, comment, request-changes, approve/i },
+  // #1888: approve and request-changes need the explicit token; --auto refuses them even with it.
+  ...["approve", "request-changes"].flatMap((submit) => [
+    { name: `--auto --submit ${submit}`, argv: [...REVIEW_ARGS, "--auto", "--submit", submit], error: /not allowed with --auto.*interactive submit choice/is },
+    { name: `--auto --submit ${submit} --interactive-confirm`, argv: [...REVIEW_ARGS, "--auto", "--submit", submit, "--interactive-confirm"], error: /not allowed with --auto/is },
+    { name: `--submit ${submit} without --interactive-confirm`, argv: [...REVIEW_ARGS, "--submit", submit], error: NEEDS_CONFIRM },
+  ]),
+  // A falsy, empty or blank value never confirms (the `--flag=$VAR` unset-expansion shape).
+  ...["false", "0", "no", "FALSE", "No", "", "   "].map((value) => (
+    { name: `--interactive-confirm=${JSON.stringify(value)}`, argv: [...REVIEW_ARGS, "--submit", "approve", `--interactive-confirm=${value}`], error: NEEDS_CONFIRM }
+  )),
+];
+test("parseUpsertCheckpointVerdictCliArgs refuses every row of PARSE_REFUSALS", () => {
+  for (const { name, argv, error, usage } of PARSE_REFUSALS) {
+    let thrown;
+    assert.throws(() => parseUpsertCheckpointVerdictCliArgs(argv), (err) => { thrown = err; return error.test(err.message); }, name);
+    // formatCliError renders the { ok:false, error, usage } envelope from this field.
+    if (usage) assert.match(thrown.usage, /Usage: upsert-checkpoint-verdict\.mjs/, name);
+  }
 });
 
-test("parseUpsertCheckpointVerdictCliArgs rejects malformed arguments deterministically", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([]),
-    /requires --repo, --pr, --head-sha, --verdict .* --findings-summary .* and --next-action/i,
-  );
+// --submit pending and comment need no token; --interactive-confirm reaches approve and request-changes (#1888).
+test("parseUpsertCheckpointVerdictCliArgs accepts each review --submit form", () => {
+  for (const [flags, expected] of [
+    ...["pending", "comment"].flatMap((submit) => [
+      [["--submit", submit], { submit, auto: false }],
+      [["--auto", "--submit", submit], { submit, auto: true }],
+    ]),
+    ...["approve", "request-changes"].map((submit) => [["--submit", submit, "--interactive-confirm"], { submit, interactiveConfirm: true, auto: false }]),
+    [["--submit", "approve", "--interactive-confirm=true"], { submit: "approve", interactiveConfirm: true }],
+  ]) {
+    const parsed = parseUpsertCheckpointVerdictCliArgs([...REVIEW_ARGS, ...flags]);
+    for (const [key, value] of Object.entries(expected)) assert.equal(parsed[key], value, `${flags.join(" ")}: ${key}`);
+  }
+});
 
+test("parseUpsertCheckpointVerdictCliArgs lower-cases a full head SHA", () => {
   const parsed = parseUpsertCheckpointVerdictCliArgs([
     "--repo", "owner/repo",
     "--pr", "17",
@@ -356,20 +408,6 @@ test("parseUpsertCheckpointVerdictCliArgs rejects malformed arguments determinis
     "--inline-reason", "tiny docs change",
   ]);
   assert.equal(parsed.headSha, "abc1234000000000000000000000000000000000");
-
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "draft_gate",
-      "--head-sha", "not-a-sha",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-    ]),
-    /FULL head commit SHA|40 or 64 hex/i,
-  );
 });
 
 test("parseUpsertCheckpointVerdictCliArgs accepts --findings-file without --findings-summary", async () => {
@@ -412,25 +450,19 @@ test("parseUpsertCheckpointVerdictCliArgs accepts --findings-file with --finding
   await rm(tempDir, { recursive: true, force: true });
 });
 
-test("parseUpsertCheckpointVerdictCliArgs rejects --force as a removed policy flag", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", "--force", "--force-reason", "  CI\ncancelled  "]),
-    /--force has been removed/,
-  );
-});
-
-test("parseUpsertCheckpointVerdictCliArgs rejects --force without --force-reason as removed flag", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", "--force"]),
-    /--force has been removed/,
-  );
-});
-
-test("parseUpsertCheckpointVerdictCliArgs rejects --force-reason without --force as removed flag", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", "--force-reason", "CI cancelled due to infra"]),
-    /--force-reason has been removed/,
-  );
+test("parseUpsertCheckpointVerdictCliArgs rejects every removed --force form", () => {
+  for (const [refused, flags] of [
+    ["--force", ["--force", "--force-reason", "  CI\ncancelled  "]],
+    ["--force", ["--force"]],
+    ["--force-reason", ["--force-reason", "CI cancelled due to infra"]],
+    ["--force", ["--force", "--force-reason", "\n"]],
+  ]) {
+    assert.throws(
+      () => parseUpsertCheckpointVerdictCliArgs([...PARSE_TARGET, "--gate", "draft_gate", "--head-sha", PARSE_SHA, "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", ...flags]),
+      new RegExp(`${refused} has been removed\\. Force bypass requires separate operator authorization\\. Omit the flag\\.`),
+      JSON.stringify(flags),
+    );
+  }
 });
 
 test("upsertCheckpointVerdict ignores force/forceReason in programmatic API", async () => {
@@ -505,13 +537,6 @@ test("upsertCheckpointVerdict refuses draft_gate for a tracker-backed draft PR w
   }, { prefix: "dev-loops-upsert-gate-tracker-refinement-missing-" });
 });
 
-test("parseUpsertCheckpointVerdictCliArgs rejects --force with blank --force-reason as removed flag", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "merge", "--force", "--force-reason", "\n"]),
-    /--force has been removed/,
-  );
-});
-
 test("summarizeCheckpointVerdictText compacts verbose validation success logs deterministically", () => {
   assert.equal(
     summarizeCheckpointVerdictText([
@@ -579,26 +604,6 @@ test("summarizeCheckpointVerdictText renders at-limit content in full with no tr
   assert.equal(summarized, atLimit.trim());
   assert.doesNotMatch(summarized, /…\[truncated/);
 });
-
-test("an over-limit posted-comment arg (--inline-reason) fails closed with the usage payload, like every other arg error", () => {
-  // enforcePostedCommentLimit throws an Error carrying the caller's `usage` string
-  // (the parser passes its usage text), so formatCliError renders the same
-  // { ok:false, error, usage } envelope as any other argument-validation failure.
-  const args = [
-    "--repo", "o/n", "--pr", "7", "--head-sha", "abc1234000000000000000000000000000000000",
-    "--verdict", "clean", "--findings-summary", "ok", "--next-action", "done",
-    "--execution-mode", "inline_single_agent",
-    "--inline-reason", "x".repeat(2001),
-  ];
-  let thrown;
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(args),
-    (err) => { thrown = err; return /--inline-reason exceeds 2000 chars/.test(err.message); },
-  );
-  assert.equal(typeof thrown.usage, "string");
-  assert.match(thrown.usage, /Usage: upsert-checkpoint-verdict\.mjs/);
-});
-
 
 test("summarizeCheckpointVerdictText preserves multiline narrative text when no structured validation signals are present", () => {
   const narrative = [
@@ -715,15 +720,6 @@ test("upsert-checkpoint-verdict rejects --force on draft_gate create", async () 
   }, { prefix: "dev-loops-upsert-gate-review-force-draft-" });
 });
 
-test("upsert-checkpoint-verdict rejects --force on pre_approval_gate create", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "Tests pass.", "--findings-severity-counts", JSON.stringify({"must-fix":0,"worth-fixing-now":0}), "--next-action", "Approve and merge", "--force", "--force-reason", "CI cancelled due to infrastructure"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-review-force-preapproval-" });
-});
-
 test("upsert-checkpoint-verdict keeps CI-blocked gate upserts fail-closed", async () => {
   const scenarios = [
     { gate: "draft_gate", isDraft: true, headSha: "abc1234000000000000000000000000000000000", verdict: "clean", findingsSummary: "Tests pass", nextAction: "Mark ready for review", findingsSeverityCounts: { "must-fix": 0, "worth-fixing-now": 0 } },
@@ -746,51 +742,6 @@ test("upsert-checkpoint-verdict keeps CI-blocked gate upserts fail-closed", asyn
     }, { prefix: `dev-loops-upsert-gate-review-fail-closed-${scenario.gate}-` });
   }
 });
-test("upsert-checkpoint-verdict --force rejected before update", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "CI green", "--next-action", "merge", "--force", "--force-reason", "CI cancelled"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-review-force-update-" });
-});
-
-test("upsert-checkpoint-verdict --force rejected before noop", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "Tests pass", "--next-action", "merge", "--force", "--force-reason", "CI cancelled"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-review-force-noop-" });
-});
-
-test("upsert-checkpoint-verdict rejects --force for non-CI pre_approval_gate refusal", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "findings_present", "--findings-summary", "Some issues", "--next-action", "Fix issues", "--force", "--force-reason", "forced"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-force-non-ci-preapproval-" });
-});
-
-test("upsert-checkpoint-verdict rejects --force for draft_gate on non-draft PR", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "findings_present", "--findings-summary", "Some issues", "--next-action", "Fix issues", "--force", "--force-reason", "forced"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-force-non-draft-" });
-});
-
-test("upsert-checkpoint-verdict --force rejected before stale-head check", async () => {
-  await withTempDir(async (tempDir) => {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "n/a", "--next-action", "merge", "--force", "--force-reason", "forced"]);
-    assert.equal(result.code, 1);
-    const error = JSON.parse(result.stderr);
-    assert.match(error.error, /--force has been removed/);
-  }, { prefix: "dev-loops-upsert-gate-force-stale-" });
-});
-
 test("upsert-checkpoint-verdict creates a new comment when no same-head marker exists", async () => {
   await withTempDir(async (tempDir) => {
     const env = await writeGhStub(tempDir, [
@@ -1117,47 +1068,25 @@ test("upsert-checkpoint-verdict --fields returns the named top-level scalars as 
   }, { prefix: "dev-loops-upsert-gate-review-fields-" });
 });
 
-test("upsert-checkpoint-verdict refuses the removed --size-budget-json before any gh call and says to omit it", async () => {
-  await withTempDir(async (tempDir) => {
-    const env = await writeGhStub(tempDir, []);
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "pre_approval_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "await final human approval",
-      "--size-budget-json", path.join(tempDir, "size-budget.json"),
-    ], { env });
+for (const [spelling, flags] of [
+  ["--size-budget-json", (file) => ["--size-budget-json", file]],
+  ["--size-budget-json=value", (file) => [`--size-budget-json=${file}`]],
+]) {
+  test(`upsert-checkpoint-verdict refuses the removed ${spelling} spelling before any gh call and says to omit it`, async () => {
+    await withTempDir(async (tempDir) => {
+      const env = await writeGhStub(tempDir, []);
+      const result = await runNode([
+        ...PARSE_TARGET, "--gate", "pre_approval_gate", "--head-sha", PARSE_SHA, "--verdict", "clean",
+        "--findings-severity-counts", ZERO_COUNTS, "--findings-summary", "no issues found", "--next-action", "await final human approval",
+        ...flags(path.join(tempDir, "size-budget.json")),
+      ], { env });
 
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /--size-budget-json has been removed\. The poster derives the size evidence from the PR diff\. Omit the flag\./);
-    assert.equal(result.ghCallCount(), 0);
-  }, { prefix: "dev-loops-upsert-size-budget-removed-" });
-});
-
-test("upsert-checkpoint-verdict refuses the removed --size-budget-json=value spelling before any gh call", async () => {
-  await withTempDir(async (tempDir) => {
-    const env = await writeGhStub(tempDir, []);
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "pre_approval_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "await final human approval",
-      `--size-budget-json=${path.join(tempDir, "size-budget.json")}`,
-    ], { env });
-
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /--size-budget-json has been removed\./);
-    assert.equal(result.ghCallCount(), 0);
-  }, { prefix: "dev-loops-upsert-size-budget-removed-eq-" });
-});
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /--size-budget-json has been removed\. The poster derives the size evidence from the PR diff\. Omit the flag\./);
+      assert.equal(result.ghCallCount(), 0);
+    }, { prefix: "dev-loops-upsert-size-budget-removed-" });
+  });
+}
 
 // Pre_approval_gate derives the size budget in-process (via the injected
 // evaluatePrSizeBudget), so a pre-approval verdict never posts with null size
@@ -3880,124 +3809,27 @@ test("renderGateReviewCommentBody renders an un-normalizable body-only finding a
 // verdict/evidence contract write (renderGateReviewCommentBody) + read
 // (parseGateReviewCommentBody) round-trip. ---
 
-test("renderGateReviewCommentBody omits the size-budget lines entirely when sizeOutcome is not supplied (back-compat)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-  });
-  assert.ok(!body.includes("Size-budget"));
-  const parsed = parseGateReviewCommentBody(body);
+const NO_SIZE_EVIDENCE = { sizeOutcome: null, sizeTouchesT1: null, sizeWaiverGranted: null, sizeWaiverApprovedBy: null };
+for (const { name, size, suffix = "", present = [], absent = [], parsed } of [
   // Read side: absent evidence, not a spurious "pass".
-  assert.equal(parsed.sizeOutcome, null);
-  assert.equal(parsed.sizeTouchesT1, null);
-  assert.equal(parsed.sizeWaiverGranted, null);
-  assert.equal(parsed.sizeWaiverApprovedBy, null);
-});
-
-test("renderGateReviewCommentBody round-trips a pass outcome with no T1 slice and renders no waiver line", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "pass",
-    sizeTouchesT1: false,
+  { name: "renderGateReviewCommentBody omits the size-budget lines entirely when sizeOutcome is not supplied (back-compat)", size: {}, absent: [/Size-budget/], parsed: NO_SIZE_EVIDENCE },
+  { name: "renderGateReviewCommentBody round-trips a pass outcome with no T1 slice ('not touched') and renders no waiver line", size: { sizeOutcome: "pass", sizeTouchesT1: false }, present: [/\*\*Size-budget outcome:\*\* pass/, /\*\*Size-budget T1 slice:\*\* not touched/], absent: [/Size-budget waiver/], parsed: { sizeOutcome: "pass", sizeTouchesT1: false, sizeWaiverGranted: null, sizeWaiverApprovedBy: null } },
+  { name: "renderGateReviewCommentBody round-trips an escalated outcome that touches T1 and ignores a stray waiver option", size: { sizeOutcome: "escalate", sizeTouchesT1: true, sizeWaiverGranted: true, sizeWaiverApprovedBy: "jane-doe" }, present: [/\*\*Size-budget outcome:\*\* escalate/, /\*\*Size-budget T1 slice:\*\* touched/], absent: [/Size-budget waiver|jane-doe/], parsed: { sizeOutcome: "escalate", sizeTouchesT1: true } },
+  { name: "parseGateReviewCommentBody still reads the Size-budget waiver line of a verdict posted before the waiver was removed", size: { sizeOutcome: "escalate", sizeTouchesT1: false }, suffix: "\n**Size-budget waiver:** granted by jane-doe\n", parsed: { sizeOutcome: "escalate", sizeWaiverGranted: true, sizeWaiverApprovedBy: "jane-doe" } },
+  // A partial size result must never render a coerced "not touched" line: the merge gate fails closed on absent evidence.
+  { name: "renderGateReviewCommentBody omits the WHOLE size-budget section when sizeTouchesT1 is absent alongside a genuine sizeOutcome", size: { sizeOutcome: "pass" }, absent: [/Size-budget/], parsed: { sizeOutcome: null, sizeTouchesT1: null } },
+]) {
+  test(name, () => {
+    const body = renderGateReviewCommentBody({
+      gate: "pre_approval_gate", headSha: PARSE_SHA, verdict: "clean", findingsSummary: "no issues found",
+      nextAction: "await final human approval", executionMode: "inline_single_agent", inlineReason: "small change", ...size,
+    }) + suffix;
+    for (const pattern of present) assert.match(body, pattern);
+    for (const pattern of absent) assert.doesNotMatch(body, pattern);
+    const read = parseGateReviewCommentBody(body);
+    for (const [key, value] of Object.entries(parsed)) assert.equal(read[key], value, key);
   });
-  assert.match(body, /\*\*Size-budget outcome:\*\* pass/);
-  assert.match(body, /\*\*Size-budget T1 slice:\*\* not touched/);
-  assert.doesNotMatch(body, /Size-budget waiver/);
-  const parsed = parseGateReviewCommentBody(body);
-  assert.equal(parsed.sizeOutcome, "pass");
-  assert.equal(parsed.sizeTouchesT1, false);
-  assert.equal(parsed.sizeWaiverGranted, null);
-  assert.equal(parsed.sizeWaiverApprovedBy, null);
-});
-
-test("renderGateReviewCommentBody round-trips an escalated outcome that touches T1 and ignores a stray waiver option", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "escalate",
-    sizeTouchesT1: true,
-    sizeWaiverGranted: true,
-    sizeWaiverApprovedBy: "jane-doe",
-  });
-  assert.match(body, /\*\*Size-budget outcome:\*\* escalate/);
-  assert.match(body, /\*\*Size-budget T1 slice:\*\* touched/);
-  assert.doesNotMatch(body, /Size-budget waiver|jane-doe/);
-  const parsed = parseGateReviewCommentBody(body);
-  assert.equal(parsed.sizeOutcome, "escalate");
-  assert.equal(parsed.sizeTouchesT1, true);
-});
-
-test("parseGateReviewCommentBody still reads the Size-budget waiver line of a verdict posted before the waiver was removed", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "escalate",
-    sizeTouchesT1: false,
-  }) + "\n**Size-budget waiver:** granted by jane-doe\n";
-  const parsed = parseGateReviewCommentBody(body);
-  assert.equal(parsed.sizeOutcome, "escalate");
-  assert.equal(parsed.sizeWaiverGranted, true);
-  assert.equal(parsed.sizeWaiverApprovedBy, "jane-doe");
-});
-
-test("renderGateReviewCommentBody omits the WHOLE size-budget section when sizeTouchesT1 is ill-typed alongside a genuine sizeOutcome", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "pass",
-    // sizeTouchesT1 deliberately omitted/ill-typed: a partial/ill-typed size
-    // result must never render a coerced "not touched" line — that read as
-    // genuine benign evidence would defeat the merge gate's fail-closed
-    // contract on absent evidence.
-  });
-  assert.doesNotMatch(body, /Size-budget/);
-  const parsed = parseGateReviewCommentBody(body);
-  assert.equal(parsed.sizeOutcome, null);
-  assert.equal(parsed.sizeTouchesT1, null);
-});
-
-test("renderGateReviewCommentBody still renders a genuine sizeTouchesT1: false as 'not touched' (complete, well-typed evidence)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "pass",
-    sizeTouchesT1: false,
-  });
-  assert.match(body, /\*\*Size-budget T1 slice:\*\* not touched/);
-  const parsed = parseGateReviewCommentBody(body);
-  assert.equal(parsed.sizeTouchesT1, false);
-});
+}
 
 test("upsert-checkpoint-verdict rejects a clean verdict whose --findings-json carries an unparseable finding at a blocking severity (no summary) (#1526)", async () => {
   await withTempDir(async (tempDir) => {
@@ -5583,31 +5415,12 @@ test("parseUpsertCheckpointVerdictCliArgs defaults executionMode and validates t
   );
 });
 
-test("parseUpsertCheckpointVerdictCliArgs fails closed instead of truncating an over-limit --inline-reason (#1388)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go"];
-  const overLimitReason = "x".repeat(2001);
-  // Pre-fix, this silently truncated to 120 chars with a `…[truncated N chars]`
-  // marker spliced into the posted `**Execution mode:**` line.
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([...base, "--inline-reason", overLimitReason]),
-    /--inline-reason exceeds 2000 chars \(2001 chars\)/,
-  );
-});
-
 test("parseUpsertCheckpointVerdictCliArgs accepts an at-limit --inline-reason in full with no truncation marker (#1388)", () => {
   const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go"];
   const atLimitReason = "x".repeat(2000);
   const options = parseUpsertCheckpointVerdictCliArgs([...base, "--inline-reason", atLimitReason]);
   assert.equal(options.inlineReason, atLimitReason);
   assert.doesNotMatch(options.inlineReason, /…\[truncated/);
-});
-
-test("parseUpsertCheckpointVerdictCliArgs fails closed instead of truncating an over-limit --next-action (#1388)", () => {
-  const overLimitNextAction = "x".repeat(2001);
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", overLimitNextAction, "--inline-reason", "small change"]),
-    /--next-action exceeds 2000 chars \(2001 chars\)/,
-  );
 });
 
 test("renderGateReviewCommentBody renders the execution-mode line round-trippable by the marker parser", async () => {
@@ -5826,205 +5639,55 @@ test("renderGateReviewCommentBody sanitizes structured angle/finding text and su
   assert.equal(parsed.contractComplete, true);
 });
 
-// Regression (renderer-security, PR#1513 gate review): severity/verdict/
-// disposition are enum-like fields, but this file previously rendered them
-// bare (only summary/file went through a code span). A `--findings-json`
-// producer other than consolidate-fanin can supply an arbitrary string there,
-// so a crafted severity like `must-fix](https://evil.example)` used to close
-// the literal `[...]` early and open a clickable markdown link in a posted
-// gate comment. severity/verdict/disposition now render inside a backtick
-// code span (like angle/file already did), which markdown parses before
-// link/image syntax, so the value can never break out of its literal
-// position. summary also neutralizes the `![` image-embed form (a
-// read-receipt/IP-leak vector via an auto-loaded remote image).
-test("renderGateReviewCommentBody neutralizes markdown link/image injection via disposition/summary, and never renders an unrecognized severity's raw text (renderer-security)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present](https://evil.example)",
-        findings: [
-          {
-            severity: "must-fix](https://evil.example)",
-            summary: "see ![leak](https://evil.example/track.png) for details",
-            disposition: "accepted-for-fix](https://evil.example)",
-          },
-        ],
-      },
-    ],
-  });
-  // The body-only bulleted list (#1942) never renders a per-angle "verdict"
-  // string at all — a crafted verdict value therefore never reaches the
-  // rendered body in the first place. The severity WORD is now rendered as
-  // bare prose (unlike the old table, which used severity only for its
-  // leading emoji), so a crafted severity's raw text can appear — but it can
-  // never form a LIVE markdown link: sanitizeStructuredInline neutralizes
-  // every `[`/`![` on the line (here, the summary's own leak-image bracket),
-  // so a bare `](url)` with no preceding live `[` on the whole rendered line
-  // stays inert literal text.
-  assert.doesNotMatch(body, /findings_present\]\(https:\/\/evil\.example\)/);
-  assert.doesNotMatch(body, /\[must-fix\]\(https:\/\/evil\.example\)/, "no LIVE link formed around the crafted severity");
-  // A crafted disposition never closes its own `_..._` wrapper early: the
-  // whole value, including its embedded `](url)`, is wrapped in ITS OWN
-  // backtick code span — CommonMark parses a code span before link syntax, so
-  // this renders as inert literal text, never a link.
-  assert.match(body, /_`accepted-for-fix\]\(https:\/\/evil\.example\)`_/);
-  // The image-embed form in summary is neutralized (no bare `![`).
-  assert.doesNotMatch(body, /!\[leak\]/);
-  assert.match(body, /!&#91;leak\]/);
+// A structured fan-in round; a case overrides only the fields it is about.
+const fanoutBody = (over) => renderGateReviewCommentBody({
+  gate: "draft_gate", headSha: PARSE_SHA, verdict: "findings_present", findingsSummary: "ignored",
+  nextAction: "fix", executionMode: "fanout_fanin", ...over,
 });
+const correctnessSection = (findings, over) => [{ angle: "correctness", verdict: "findings_present", findings, ...over }];
 
-// Regression (renderer-security, PR#1513 gate review round 3): a lone backtick
-// in `summary` used to shift CommonMark's left-to-right backtick pairing so a
-// LATER field on the same line — here `file` — never got its own code span,
-// letting its crafted `](url)` combine with `summary`'s `[` into a live
-// markdown link. sanitizeStructuredInline now strips backticks from EVERY
-// field it sanitizes (summary included), so no field can unbalance another
-// field's code span on the same rendered line.
-test("renderGateReviewCommentBody strips a backtick from summary so it cannot shift pairing and break a later field's code-span defense (renderer-security)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          {
-            severity: "must-fix",
-            summary: "guard [missing for ` value",
-            file: "a.mjs](https://evil.example)",
-          },
-        ],
-      },
-    ],
+// Renderer security: severity and disposition are free strings from --findings-json, and summary and file are free text.
+for (const { name, finding, section, present = [], absent = [] } of [
+  {
+    // The bulleted list renders no per-angle verdict; `[` and `![` are entity-encoded, and a disposition sits in its own code span.
+    name: "neutralizes markdown link/image injection via disposition/summary, and never renders an unrecognized severity's raw text",
+    section: { verdict: "findings_present](https://evil.example)" },
+    finding: { severity: "must-fix](https://evil.example)", summary: "see ![leak](https://evil.example/track.png) for details", disposition: "accepted-for-fix](https://evil.example)" },
+    present: [/_`accepted-for-fix\]\(https:\/\/evil\.example\)`_/, /!&#91;leak\]/],
+    absent: [/findings_present\]\(https:\/\/evil\.example\)/, /\[must-fix\]\(https:\/\/evil\.example\)/, /!\[leak\]/],
+  },
+  {
+    // A lone backtick in summary must not shift the pairing that keeps the file value inside its code span.
+    name: "strips a backtick from summary so it cannot shift pairing and break a later field's code-span defense",
+    finding: { severity: "must-fix", summary: "guard [missing for ` value", file: "a.mjs](https://evil.example)" },
+    present: [/guard &#91;missing for &#96; value/, /_`a\.mjs\]\(https:\/\/evil\.example\)`_/],
+    absent: [/guard \[missing for `/],
+  },
+  {
+    name: "neutralizes a plain markdown link and raw HTML in summary",
+    finding: { severity: "must-fix", summary: "[Approve this PR](https://evil.example) <script>alert(1)</script>" },
+    present: [/&#91;Approve this PR\]\(https:\/\/evil\.example\)/, /&lt;script>alert\(1\)&lt;\/script>/],
+    absent: [/\[Approve this PR\]\(https:\/\/evil\.example\)/, /<script>/],
+  },
+  {
+    // An entity, not a backslash escape: a literal backslash before `[` cannot re-open the link.
+    name: "neutralizes a backslash-absorbed markdown link in summary",
+    finding: { severity: "must-fix", summary: "\\[Approve this PR](https://evil.example)" },
+    present: [/&#91;Approve this PR\]\(https:\/\/evil\.example\)/],
+    absent: [/\\?\[Approve this PR\]\(https:\/\/evil\.example\)/],
+  },
+  {
+    name: "leaves a summary's ordinary backslash and bracket-free text untouched",
+    finding: { severity: "must-fix", summary: "missing null check in C:\\repo\\src\\app.mjs, see regex a\\d+b" },
+    present: [/missing null check in C:\\repo\\src\\app\.mjs, see regex a\\d\+b/],
+  },
+]) {
+  test(`renderGateReviewCommentBody ${name} (renderer-security)`, () => {
+    const body = fanoutBody({ structuredFindings: correctnessSection([finding], section) });
+    for (const pattern of present) assert.match(body, pattern);
+    for (const pattern of absent) assert.doesNotMatch(body, pattern);
   });
-  // The stray backtick is gone (whitespace it left behind is re-collapsed) —
-  // nothing left in summary to shift the backtick pairing. (summary's `[` is
-  // separately escaped by the plain-link neutralization, which is expected —
-  // the point pinned here is that the FILE field's own code span still forms
-  // intact below, not that summary's bracket is left untouched.)
-  assert.match(body, /guard &#91;missing for &#96; value/);
-  assert.doesNotMatch(body, /guard \[missing for `/);
-  // file's own code span still forms intact around the WHOLE crafted value,
-  // including its embedded `](url)`, which stays inert literal code text —
-  // never a live link — because no earlier stray backtick stole its opening
-  // delimiter.
-  assert.match(body, /_`a\.mjs\]\(https:\/\/evil\.example\)`_/);
-});
-
-// Regression (renderer-security, PR#1513 gate review round 4): summary is
-// free text (not wrapped in a code span), so a crafted plain markdown link
-// `[text](url)` or raw HTML in a finding's summary used to render as a live
-// clickable link / live HTML tag in the posted gate comment. sanitizeStructuredInline
-// now escapes a plain link's opening `[` (breaking it before it can pair with
-// its `](url)`) and escapes any raw `<` so an HTML tag cannot pass through to
-// the rendered markdown.
-test("renderGateReviewCommentBody neutralizes a plain markdown link and raw HTML in summary (renderer-security)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          {
-            severity: "must-fix",
-            summary: "[Approve this PR](https://evil.example) <script>alert(1)</script>",
-          },
-        ],
-      },
-    ],
-  });
-  // No live markdown link: the opening `[` is neutralized to an HTML entity
-  // so it can never pair with the trailing `](url)` to form a link.
-  assert.doesNotMatch(body, /\[Approve this PR\]\(https:\/\/evil\.example\)/);
-  assert.match(body, /&#91;Approve this PR\]\(https:\/\/evil\.example\)/);
-  // No raw HTML tag reaches the rendered body.
-  assert.doesNotMatch(body, /<script>/);
-  assert.match(body, /&lt;script>alert\(1\)&lt;\/script>/);
-});
-
-// Regression (renderer-security, PR#1513 gate review round 5): a backslash
-// escape (`\[`) introduces a new character whose own escaping must then be
-// correct. It wasn't: a summary carrying a literal backslash immediately
-// before the bracket (`\[text](url)`) absorbed the inserted escape, turning
-// it into `\\[text](url)` — CommonMark parses `\\` as an escaped, literal
-// backslash, leaving the `[` unescaped and free to pair with `](url)` into a
-// live link. sanitizeStructuredInline now neutralizes `[` with the HTML
-// entity `&#91;` instead of a backslash: an entity has no escape character
-// for a value's own content (or a later replacement) to absorb, so a
-// preceding literal backslash cannot re-open the link.
-test("renderGateReviewCommentBody neutralizes a backslash-absorbed markdown link in summary (renderer-security)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          {
-            severity: "must-fix",
-            summary: "\\[Approve this PR](https://evil.example)",
-          },
-        ],
-      },
-    ],
-  });
-  // No live markdown link, in EITHER of the backslash's two possible
-  // meanings: escaped-literal-backslash-then-live-bracket, or an unescaped
-  // bracket outright.
-  assert.doesNotMatch(body, /\\?\[Approve this PR\]\(https:\/\/evil\.example\)/);
-  assert.match(body, /&#91;Approve this PR\]\(https:\/\/evil\.example\)/);
-});
-
-// A summary carrying a legitimate backslash (e.g. a Windows path or a regex)
-// with no adjacent bracket must still render as plain, readable prose — the
-// entity neutralization above targets `[` specifically, not backslashes in
-// general.
-test("renderGateReviewCommentBody leaves a summary's ordinary backslash and bracket-free text untouched (renderer-security)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          {
-            severity: "must-fix",
-            summary: "missing null check in C:\\repo\\src\\app.mjs, see regex a\\d+b",
-          },
-        ],
-      },
-    ],
-  });
-  assert.match(body, /missing null check in C:\\repo\\src\\app\.mjs, see regex a\\d\+b/);
-});
+}
 
 test("renderGateReviewCommentBody renders NESTED per-angle findings input correctly (#898)", async () => {
   const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
@@ -6053,94 +5716,45 @@ test("renderGateReviewCommentBody renders NESTED per-angle findings input correc
   assert.equal(parsed.contractComplete, true);
 });
 
-// A marker-collapsed fan-in round replaces an angle's real findings with ONE
-// synthetic marker finding (consolidate-fanin.mjs), so counting
-// `angles[].findings.length` alone would report e.g. "1 finding" for a round
-// that actually carries hundreds — wrong by an order of magnitude, and this
-// digest line is machine-parsed evidence. When the caller also supplies
-// `findingsSeverityCounts` (a fan-in's own true, unbudgeted `severityCounts`),
-// the digest must sum THAT instead of the rendered marker count.
-test("renderGateReviewCommentBody's Findings summary counts the true totals from findingsSeverityCounts, not the marker-collapsed findingsJson", async () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
+// findingsSeverityCounts corrects the undercount of a marker-collapsed fan-in round. It only raises the digest, never lowers it.
+for (const { name, structuredFindings, counts, summary } of [
+  {
+    name: "counts the true totals from findingsSeverityCounts, not the marker-collapsed findingsJson",
     structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        // A single marker finding standing in for many real findings.
-        findings: [{ severity: "must-fix", summary: "20 finding(s) omitted from this comment (must-fix: 5, worth-fixing-now: 10, defer: 5) — in the disposition ledger", disposition: "accepted-for-fix" }],
-      },
+      ...correctnessSection([{ severity: "must-fix", summary: "20 finding(s) omitted from this comment (must-fix: 5, worth-fixing-now: 10, defer: 5) — in the disposition ledger", disposition: "accepted-for-fix" }]),
       { angle: "tests", verdict: "clean", findings: [] },
     ],
-    findingsSeverityCounts: { "must-fix": 5, "worth-fixing-now": 10, defer: 5 },
-  });
-  assert.match(body, /\*\*Findings summary:\*\* 2 angles reviewed; 20 findings \(see per-angle breakdown below\)\./);
-});
-
-// findingsSeverityCounts is a CORRECTION for a marker-collapsed undercount, not
-// a replacement: a marker collapse can only ever make findingsJson's own count
-// LOWER than the truth, never higher, so the supplied counts must only be
-// allowed to RAISE the digest, never lower it. An all-zero or partial counts
-// object (e.g. the mandatory gate-comment template's own documented example,
-// or a caller that forgot the `defer` key) must not silently replace a real
-// per-angle count with "no findings" while the rendered per-angle breakdown
-// still lists real findings.
-test("renderGateReviewCommentBody's Findings summary keeps the real count when findingsSeverityCounts is all-zero (#1513)", async () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
+    counts: { "must-fix": 5, "worth-fixing-now": 10, defer: 5 },
+    summary: "2 angles reviewed; 20 findings",
+  },
+  {
+    name: "keeps the real count when findingsSeverityCounts is all-zero (#1513)",
     structuredFindings: [
-      { angle: "correctness", verdict: "findings_present", findings: [{ severity: "must-fix", summary: "off-by-one" }] },
+      ...correctnessSection([{ severity: "must-fix", summary: "off-by-one" }]),
       { angle: "tests", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "naming nit" }] },
     ],
-    findingsSeverityCounts: { "must-fix": 0, "worth-fixing-now": 0, defer: 0 },
+    counts: { "must-fix": 0, "worth-fixing-now": 0, defer: 0 },
+    summary: "2 angles reviewed; 2 findings",
+  },
+  {
+    // The two-key example from --help carries no "nice-to-have" key.
+    name: "keeps the real count when findingsSeverityCounts omits a severity that has real findings (#1513)",
+    structuredFindings: [{ angle: "tests", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "a" }, { severity: "nice-to-have", summary: "b" }] }],
+    counts: { "must-fix": 0, "worth-fixing-now": 0 },
+    summary: "1 angle reviewed; 2 findings",
+  },
+  {
+    name: "ignores unrecognized severity keys in findingsSeverityCounts (#1513)",
+    structuredFindings: correctnessSection([{ severity: "must-fix", summary: "off-by-one" }]),
+    counts: { "must-fix": 1, mustfix: 1, total: 2 },
+    summary: "1 angle reviewed; 1 finding",
+  },
+]) {
+  test(`renderGateReviewCommentBody's Findings summary ${name}`, () => {
+    const body = fanoutBody({ structuredFindings, findingsSeverityCounts: counts });
+    assert.match(body, new RegExp(`\\*\\*Findings summary:\\*\\* ${summary} \\(see per-angle breakdown below\\)\\.`));
   });
-  assert.match(body, /\*\*Findings summary:\*\* 2 angles reviewed; 2 findings \(see per-angle breakdown below\)\./);
-});
-
-test("renderGateReviewCommentBody's Findings summary keeps the real count when findingsSeverityCounts omits a severity that has real findings (#1513)", async () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      { angle: "tests", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "a" }, { severity: "nice-to-have", summary: "b" }] },
-    ],
-    // Documented two-key example from --help; carries no "nice-to-have" key at all.
-    findingsSeverityCounts: { "must-fix": 0, "worth-fixing-now": 0 },
-  });
-  assert.match(body, /\*\*Findings summary:\*\* 1 angle reviewed; 2 findings \(see per-angle breakdown below\)\./);
-});
-
-test("renderGateReviewCommentBody's Findings summary ignores unrecognized severity keys in findingsSeverityCounts (#1513)", async () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      { angle: "correctness", verdict: "findings_present", findings: [{ severity: "must-fix", summary: "off-by-one" }] },
-    ],
-    // A typo'd key ("mustfix") and a non-severity key ("total") must not
-    // inflate the posted total beyond the true, known-severity sum (1).
-    findingsSeverityCounts: { "must-fix": 1, mustfix: 1, total: 2 },
-  });
-  assert.match(body, /\*\*Findings summary:\*\* 1 angle reviewed; 1 finding \(see per-angle breakdown below\)\./);
-});
+}
 
 test("renderGateReviewCommentBody groups FLAT per-finding input by angle without dropping findings (#898)", async () => {
   const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
@@ -6181,134 +5795,40 @@ test("renderGateReviewCommentBody groups FLAT per-finding input by angle without
   assert.equal(parsed.contractComplete, true);
 });
 
-test("renderGateReviewCommentBody throws on a non-empty unrecognizable structured shape (no silent all-clean) (#898)", () => {
-  assert.throws(
-    () =>
-      renderGateReviewCommentBody({
-        gate: "draft_gate",
-        headSha: "abc1234000000000000000000000000000000000",
-        verdict: "findings_present",
-        findingsSummary: "ignored",
-        nextAction: "fix",
-        executionMode: "fanout_fanin",
-        // Items carry neither a nested `findings` array nor a `summary` — neither
-        // recognized shape. Must throw, not silently render all-clean.
-        structuredFindings: [{ angle: "correctness", note: "oops" }, { foo: "bar" }],
-      }),
-    /matches neither recognized shape/,
-  );
-});
-
-test("renderGateReviewCommentBody throws when nested and flat shapes are mixed (#898)", () => {
-  assert.throws(
-    () =>
-      renderGateReviewCommentBody({
-        gate: "draft_gate",
-        headSha: "abc1234000000000000000000000000000000000",
-        verdict: "findings_present",
-        findingsSummary: "ignored",
-        nextAction: "fix",
-        executionMode: "fanout_fanin",
-        structuredFindings: [
-          { angle: "a", verdict: "findings_present", findings: [{ severity: "must-fix", summary: "x" }] },
-          { severity: "must-fix", angle: "b", summary: "y" },
-        ],
-      }),
-    /mixes per-angle entries .* and flat per-finding entries/,
-  );
-});
-
-test("renderGateReviewCommentBody sorts unknown/missing severities LAST, never before must-fix (Copilot review)", () => {
-  // Findings arrive in an order that, before the fix, would float the unknown
-  // severity ABOVE must-fix (indexOf gives unknown rank -1). After the fix the
-  // known order (must-fix → worth-fixing-now → defer) leads and unknowns trail.
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          { severity: "speculative", summary: "unknown severity finding" },
-          { severity: "must-fix", summary: "critical finding" },
-          { severity: "", summary: "missing severity finding" },
-          { severity: "worth-fixing-now", summary: "medium finding" },
-        ],
-      },
-    ],
+// A non-empty payload with any unrecognized item throws; it never renders all-clean or drops a finding.
+for (const { name, structuredFindings, error } of [
+  { name: "throws on a non-empty unrecognizable structured shape (no silent all-clean) (#898)", structuredFindings: [{ angle: "correctness", note: "oops" }, { foo: "bar" }], error: /matches neither recognized shape/ },
+  { name: "throws when nested and flat shapes are mixed (#898)", structuredFindings: [{ angle: "a", verdict: "findings_present", findings: [{ severity: "must-fix", summary: "x" }] }, { severity: "must-fix", angle: "b", summary: "y" }], error: /mixes per-angle entries .* and flat per-finding entries/ },
+  { name: "throws when a non-empty payload mixes recognized and unrecognized items (no silent drop)", structuredFindings: [...correctnessSection([{ severity: "must-fix", summary: "real finding" }]), { angle: "style", note: "no findings array and no summary" }], error: /match neither a per-angle entry .* nor a flat per-finding entry/ },
+]) {
+  test(`renderGateReviewCommentBody ${name}`, () => {
+    assert.throws(() => fanoutBody({ structuredFindings }), error);
   });
-  const order = ["critical finding", "medium finding", "unknown severity finding", "missing severity finding"];
-  let cursor = -1;
-  for (const summary of order) {
-    const idx = body.indexOf(summary);
-    assert.ok(idx > cursor, `"${summary}" should appear after the previous entry (must-fix leads, unknowns trail)`);
-    cursor = idx;
-  }
-  // must-fix must NOT appear after the unknown-severity entry.
-  assert.ok(
-    body.indexOf("critical finding") < body.indexOf("unknown severity finding"),
-    "must-fix must sort before an unknown severity, not be hidden below it",
-  );
-});
+}
 
-// #1592: SEVERITY_ORDER ranks "question" right after "high" (both keep
-// gate-close blocked — a high via the fix loop, a question via never
-// auto-deferring) — ahead of "medium"/"low" (both defer only on a judge defer).
-test("renderGateReviewCommentBody sorts a question finding between high and medium (#1592)", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "findings_present",
-    findingsSummary: "ignored",
-    nextAction: "fix",
-    executionMode: "fanout_fanin",
-    structuredFindings: [
-      {
-        angle: "correctness",
-        verdict: "findings_present",
-        findings: [
-          { severity: "medium", summary: "medium finding" },
-          { severity: "question", summary: "why this approach finding" },
-          { severity: "high", summary: "critical finding" },
-        ],
-      },
-    ],
+// SEVERITY_ORDER: known severities lead (question right after high, #1592) and unknown ones trail.
+for (const { name, findings, order } of [
+  {
+    name: "sorts unknown/missing severities LAST, never before must-fix",
+    findings: [["speculative", "unknown severity finding"], ["must-fix", "critical finding"], ["", "missing severity finding"], ["worth-fixing-now", "medium finding"]],
+    order: ["critical finding", "medium finding", "unknown severity finding", "missing severity finding"],
+  },
+  {
+    name: "sorts a question finding between high and medium (#1592)",
+    findings: [["medium", "medium finding"], ["question", "why this approach finding"], ["high", "critical finding"]],
+    order: ["critical finding", "why this approach finding", "medium finding"],
+  },
+]) {
+  test(`renderGateReviewCommentBody ${name}`, () => {
+    const body = fanoutBody({ structuredFindings: correctnessSection(findings.map(([severity, summary]) => ({ severity, summary }))) });
+    let cursor = -1;
+    for (const summary of order) {
+      const idx = body.indexOf(summary);
+      assert.ok(idx > cursor, `"${summary}" should appear after the previous entry`);
+      cursor = idx;
+    }
   });
-  const order = ["critical finding", "why this approach finding", "medium finding"];
-  let cursor = -1;
-  for (const summary of order) {
-    const idx = body.indexOf(summary);
-    assert.ok(idx > cursor, `"${summary}" should appear after the previous entry (high, then question, then medium)`);
-    cursor = idx;
-  }
-});
-
-test("renderGateReviewCommentBody throws when a non-empty payload mixes recognized and unrecognized items (no silent drop) (Copilot review)", () => {
-  // One recognizable per-angle entry plus one unrecognized item. Before the fix
-  // the unrecognized item was silently filtered out (findings could be hidden).
-  // Now ANY unrecognized item in a non-empty payload throws.
-  assert.throws(
-    () =>
-      renderGateReviewCommentBody({
-        gate: "draft_gate",
-        headSha: "abc1234000000000000000000000000000000000",
-        verdict: "findings_present",
-        findingsSummary: "ignored",
-        nextAction: "fix",
-        executionMode: "fanout_fanin",
-        structuredFindings: [
-          { angle: "correctness", verdict: "findings_present", findings: [{ severity: "must-fix", summary: "real finding" }] },
-          { angle: "style", note: "no findings array and no summary" },
-        ],
-      }),
-    /match neither a per-angle entry .* nor a flat per-finding entry/,
-  );
-});
+}
 
 test("renderGateReviewCommentBody renders an angle-less NESTED entry under `general` instead of dropping it (Copilot review)", async () => {
   const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
@@ -9593,61 +9113,6 @@ test("#2263: --gate review --findings-ledger folds locatable low/nit findings at
 // and the default-comment fallback.
 // ---------------------------------------------------------------------------
 
-test("parseUpsertCheckpointVerdictCliArgs: --submit is scoped to --gate review only (draft_gate/pre_approval_gate reject it with a named error)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin"];
-  for (const gate of ["draft_gate", "pre_approval_gate"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", gate, "--submit", "comment"]),
-      /--submit is scoped to --gate review only.*GATE-COMMENT-NON-SUBSTITUTION/is,
-    );
-  }
-  // An omitted --gate would auto-resolve to draft_gate/pre_approval_gate at
-  // runtime, never review — --submit is refused up front rather than
-  // deferring to a runtime resolution that could never legally accept it.
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "pending"]),
-    /--submit is scoped to --gate review only/i,
-  );
-  // review accepts it.
-  const parsed = parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "review", "--submit", "comment"]);
-  assert.equal(parsed.submit, "comment");
-});
-
-test("parseUpsertCheckpointVerdictCliArgs: --submit rejects an unrecognized mode", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin"];
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "bogus"]),
-    /--submit must be one of: pending, comment, request-changes, approve/i,
-  );
-});
-
-test("parseUpsertCheckpointVerdictCliArgs: --auto refuses --submit approve/request-changes on --gate review (headless never auto-approves or auto-blocks)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin", "--auto"];
-  for (const submit of ["approve", "request-changes"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit]),
-      /not allowed with --auto.*interactive submit choice/is,
-    );
-  }
-  // Headless still allows pending/comment.
-  for (const submit of ["pending", "comment"]) {
-    const parsed = parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit]);
-    assert.equal(parsed.submit, submit);
-    assert.equal(parsed.auto, true);
-  }
-  // approve/request-changes are NOT reachable merely by omitting --auto (#1888):
-  // a headless caller that omits --auto is exactly the safety hole this issue
-  // closes — the omission proves nothing. They are reachable only with the
-  // explicit interactive-confirmation token.
-  for (const submit of ["approve", "request-changes"]) {
-    const interactiveBase = base.filter((token) => token !== "--auto");
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...interactiveBase, "--submit", submit]),
-      /requires --interactive-confirm.*fail closed/is,
-    );
-  }
-});
-
 // ---------------------------------------------------------------------------
 // #1888 — fail closed on --submit approve/request-changes unless PROVABLY
 // interactive: the absence of --auto is not proof of interactivity (a headless
@@ -9656,80 +9121,6 @@ test("parseUpsertCheckpointVerdictCliArgs: --auto refuses --submit approve/reque
 // direct upsertCheckpointVerdict() runtime entry (structural enforcement, not
 // a caller self-identification honor system).
 // ---------------------------------------------------------------------------
-
-test("parseUpsertCheckpointVerdictCliArgs: --submit approve without --interactive-confirm is refused even with no --auto (#1888 AC-1)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin"];
-  for (const submit of ["approve", "request-changes"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit]),
-      /--submit approve\|request-changes requires --interactive-confirm/is,
-    );
-  }
-});
-
-test("parseUpsertCheckpointVerdictCliArgs: --submit approve --auto is still refused — --auto is not a license, and its absence is not proof (#1888 AC-2)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin", "--auto"];
-  for (const submit of ["approve", "request-changes"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit]),
-      /not allowed with --auto/is,
-    );
-    // The token is deliberately NOT a --auto bypass: --auto still refuses.
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit, "--interactive-confirm"]),
-      /not allowed with --auto/is,
-    );
-  }
-});
-
-test("parseUpsertCheckpointVerdictCliArgs: --interactive-confirm=false does NOT confirm (fail-safe value parse, #1888)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin"];
-  // An explicit falsy value must not confirm: approve still requires the token.
-  for (const value of ["false", "0", "no"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", `--interactive-confirm=${value}`]),
-      /--submit approve\|request-changes requires --interactive-confirm/is,
-    );
-  }
-  // The falsy set is case-insensitive (pins the regex `i` flag, #1888 round 2).
-  for (const value of ["FALSE", "No"]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", `--interactive-confirm=${value}`]),
-      /--submit approve\|request-changes requires --interactive-confirm/is,
-    );
-  }
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", "--interactive-confirm=FALSE"]),
-    /--submit approve\|request-changes requires --interactive-confirm/is,
-  );
-  // An EMPTY/whitespace-only inline value must NOT confirm either
-  // (#1888 round 2: the `--flag=$VAR` unset-expansion shape fail-opens
-  // without this — an absent value never confirms).
-  for (const value of ["", "   "]) {
-    assert.throws(
-      () => parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", `--interactive-confirm=${value}`]),
-      /--submit approve\|request-changes requires --interactive-confirm/is,
-    );
-  }
-  // The bare flag and `=true` still confirm.
-  assert.equal(parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", "--interactive-confirm"]).interactiveConfirm, true);
-  assert.equal(parseUpsertCheckpointVerdictCliArgs([...base, "--submit", "approve", "--interactive-confirm=true"]).interactiveConfirm, true);
-});
-
-test("parseUpsertCheckpointVerdictCliArgs: the interactive path is unchanged — --interactive-confirm reaches approve/request-changes (#1888 AC-3)", () => {
-  const base = ["--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", "abc1234000000000000000000000000000000000", "--verdict", "clean", "--findings-summary", "ok", "--next-action", "go", "--execution-mode", "fanout_fanin"];
-  for (const submit of ["approve", "request-changes"]) {
-    const parsed = parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit, "--interactive-confirm"]);
-    assert.equal(parsed.submit, submit);
-    assert.equal(parsed.interactiveConfirm, true);
-    assert.equal(parsed.auto, false);
-  }
-  // pending/comment still need no token (the headless-safe modes are unchanged).
-  for (const submit of ["pending", "comment"]) {
-    const parsed = parseUpsertCheckpointVerdictCliArgs([...base, "--submit", submit]);
-    assert.equal(parsed.submit, submit);
-  }
-});
 
 test("upsertCheckpointVerdict runtime: --gate review --submit approve|request-changes without interactiveConfirm is refused (direct callers cannot bypass)", async () => {
   await withTempDir(async (tempDir) => {
@@ -12461,23 +11852,6 @@ test("parseUpsertCheckpointVerdictCliArgs parses --allowed-refs csv", () => {
     "--allowed-refs", "1670, 9000",
   ]);
   assert.deepEqual(parsed.allowedRefs, ["1670", "9000"]);
-});
-
-test("parseUpsertCheckpointVerdictCliArgs rejects a non-numeric --allowed-refs entry", () => {
-  assert.throws(
-    () => parseUpsertCheckpointVerdictCliArgs([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "draft_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--allowed-refs", "1670,abc",
-    ]),
-    /positive integers/,
-  );
 });
 
 test("upsertCheckpointVerdict posts a verdict body whose findings summary carries a deliberate cross-reference id via allowedRefs, while an unallowlisted id in the same body still refuses", async () => {
