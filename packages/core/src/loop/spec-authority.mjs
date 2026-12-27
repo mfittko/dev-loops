@@ -359,7 +359,7 @@ export const SPEC_AUTHORITY_VERDICT_SCHEMA = Object.freeze({
         contentDigest: `sha256:${"c".repeat(64)}`,
         checkedCriteria: ["ac:1"],
         rationale: "The finding is a real defect and the remedy fits the spec.",
-        authorizedRemediation: "Guard the empty input in parseThing and add a test.",
+        authorizedRemediation: "Guard the empty input in parseThing and add a row per form to its existing test table.",
         defectClass: "unguarded empty input",
         siteQuery: "parseThing readThing",
         defectKind: "matcher",
@@ -379,7 +379,7 @@ export const SPEC_AUTHORITY_VERDICT_SCHEMA = Object.freeze({
         contentDigest: `sha256:${"c".repeat(64)}`,
         checkedCriteria: ["ac:1"],
         rationale: "The matcher rejects a form the spec accepts.",
-        authorizedRemediation: "Accept the prefixed form in matchThing and add a test.",
+        authorizedRemediation: "Accept the prefixed form in matchThing and add a row per form to its existing test table.",
         defectClass: "matcher too narrow",
         siteQuery: "matchThing",
         defectKind: "matcher",
@@ -442,7 +442,7 @@ function validateRemediationScope(d) {
     const accepted = inputFormList(d.acceptedForms);
     const rejected = inputFormList(d.rejectedForms);
     if (!accepted || !rejected) {
-      throw new Error("spec-authority matcher decision requires acceptedForms[] and rejectedForms[] to be non-empty arrays of strings (the input forms, one test each; \"\" is allowed)");
+      throw new Error("spec-authority matcher decision requires acceptedForms[] and rejectedForms[] to be non-empty arrays of strings (the input forms, one test table row each; \"\" is allowed)");
     }
     return { ...scope, acceptedForms: accepted, rejectedForms: rejected };
   }

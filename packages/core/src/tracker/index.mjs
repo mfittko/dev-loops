@@ -1,6 +1,5 @@
-export { createTrackerAdapter, isTrackerAdapter, hasBoardCapability, REQUIRED_METHODS, BOARD_METHODS } from "./adapter.mjs";
+export { createTrackerAdapter } from "./adapter.mjs";
 export { createGithubTrackerAdapter } from "./github-adapter.mjs";
-export { createNoopTrackerAdapter } from "./noop-adapter.mjs";
 
 import { createGithubTrackerAdapter } from "./github-adapter.mjs";
 
