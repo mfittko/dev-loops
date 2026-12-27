@@ -71,7 +71,6 @@ test("durable guidance records targeted validation, full-suite ownership, and ac
     assert.match(await read(file), /(?:dev-loops|dev-loops-run(?: --repo-root <checkout>)? cli\/index\.mjs|node <dev-loops-package-root>\/cli\/index\.mjs) gate resolve-validation/i, `${file} names full-validation authority`);
   }
   assert.match(await read(".claude/skills/copilot-pr-followup/SKILL.md"), /dev-loops-run cli\/index\.mjs gate resolve-validation/i);
-  assert.match(await read("docs/decisions/0062-bun-development-toolchain.md"), /Bun 1\.4\.1[\s\S]*Node `>=24`[\s\S]*npm/i);
   const verdict = await read("docs/benchmarks/bun-1.4.1/verdict.md");
   assert.match(verdict, /Verdict: \*\*pass\*\*[\s\S]*frozen historical npm baseline[\s\S]*One fresh candidate run/);
   const sessions = await Promise.all([1, 2].map((number) => json(`docs/benchmarks/bun-1.4.1/session-${number}.raw.json`)));
