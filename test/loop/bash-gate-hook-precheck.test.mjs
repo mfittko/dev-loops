@@ -797,14 +797,15 @@ const REPO_READING_ROWS = [
   ["gh pr merge 5 --repo other/tool -sRacme/widgets", undefined, true],
   ["gh pr create --repo other/tool -fRacme/widgets", undefined, true],
 ];
-test("the hook reads the repository of a gh pr command from its flags and URL argument", async () => {
-  await withRepo(async (root) => {
-    fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
-    const missing = path.join(root, "no-gate-script.mjs");
-    const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
-    for (const [command, agentType, denied] of REPO_READING_ROWS) {
+// One test per row: each hook spawn gets its own timeout budget on a loaded runner.
+for (const [command, agentType, denied] of REPO_READING_ROWS) {
+  test(`the hook reads the repository of ${JSON.stringify(command)}`, async () => {
+    await withRepo(async (root) => {
+      fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
+      const missing = path.join(root, "no-gate-script.mjs");
+      const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
       const result = bash(root, command, agentType, gateEnv);
       assert.equal(result.decision, denied ? "deny" : "allow", `${command}: ${result.reason}`);
-    }
-  }, { remote: "git@github.com:acme/widgets.git" });
-});
+    }, { remote: "git@github.com:acme/widgets.git" });
+  });
+}
