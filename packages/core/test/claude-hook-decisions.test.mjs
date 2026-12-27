@@ -952,13 +952,13 @@ test("decideSubagentStopGuard allows the cwd check, alone or with edited paths, 
   assert.match(cwdOnly.reason, /x\.txt/);
 });
 
-test("decideSubagentStopGuard lists edited paths before start-folder paths so the cap keeps them", () => {
-  const porcelain = Array.from({ length: 60 }, (_, i) => `?? foreign-${i}.txt`).join("\n");
-  const d = decideSubagentStopGuard({ cwd: WT, porcelain, editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+test("decideSubagentStopGuard lists every dirty path in the continued-stop advisory, past the refusal's 50-path limit", () => {
+  const foreign = Array.from({ length: 60 }, (_, i) => `?? foreign-${i}.txt`);
+  const d = decideSubagentStopGuard({ cwd: WT, porcelain: foreign.join("\n"), editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
   assert.equal(d.decision, "allow");
   assert.equal(d.advisory, true);
-  assert.match(d.reason, /a\.mjs/);
   assert.match(d.reason, /Dirty paths \(61\)/);
+  assert.deepEqual(d.reason.split("\n").slice(1), [...foreign, ...EDITED].map((p) => `  ${p}`));
 });
 
 test("decideSubagentStopGuard gives a non-editing role the advisory allow on editedDirty, and honors the commit-auth exemption (#3801)", () => {

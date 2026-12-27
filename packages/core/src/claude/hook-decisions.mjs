@@ -631,8 +631,8 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
         "and is responsible for committing it before its own stop.",
     };
   }
-  // The reason is fed back to the stopping subagent as context, so the path
-  // enumeration is capped: an unbounded list on a very dirty worktree produces a
+  // The refusal reason is fed back to the stopping subagent as context, so its path
+  // enumeration is capped:an unbounded list on a very dirty worktree produces a
   // multi-megabyte reason that consumers truncate or choke on, burying the one
   // actionable line. The "Dirty paths (N):" header always carries the full
   // dirty count; the trailing "… and X more" line (when present) carries the
@@ -645,8 +645,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     }
     return lines.join("\n");
   };
-  const dirty = [...edited, ...cwdDirty];
-  const listed = listPaths(dirty);
+  const dirty = [...cwdDirty, ...edited];
   // Both sources block once per stop sequence: a second stop (`stop_hook_active`) is allowed with an
   // advisory, so foreign changes or a denied `git commit` leave an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
   if (stopHookActive === true) {
@@ -654,7 +653,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
       decision: "allow",
       advisory: true,
       reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted changes remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${dirty.length}):\n` +
-        listed,
+        dirty.map((p) => "  " + p).join("\n"),
     };
   }
   return {
@@ -664,7 +663,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
       "Move a scratch file you created into tmp/ or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
-      listed),
+      listPaths(dirty)),
   };
 }
 
