@@ -6,6 +6,7 @@ import { test } from "bun:test";
 import { readRecordFromStdin } from "../../packages/core/src/bash-exit-one.mjs";
 import { runChild } from "../../packages/core/src/cli/primitives.mjs";
 import { readInput } from "../../packages/core/src/github/review-threads.mjs";
+
 const E_ACUTE = Buffer.from("é");
 
 // Writes the two bytes of one character with a pause, on stdout and stderr.

@@ -133,7 +133,7 @@ function parseHeadCommitStatuses(allStatuses) {
 // Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
 // A failed or unparseable read counts as unfinished: it must never settle a head green.
 export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
-  const suites = await readHeadCheckSuites({ repo, headSha }, { env, ghCommand, runChild }); // spawn-timeout:allow the reader spawns, see ci-reads
+  const suites = await readHeadCheckSuites({ repo, headSha }, { env, ghCommand, runChild });
   return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
 }
 
