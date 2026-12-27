@@ -250,7 +250,7 @@ The gate graph is stateless per cycle: each `resolveAuthoritativeStartupResumeBu
 - `ux_refine` -> any dev-loop gate
 - `review` -> any dev-loop gate
 
-Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `validate-state-machine-conformance.mjs` checks this list.
+Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `test/docs/_state-machine-conformance.mjs` checks this list.
 
 ## Conflict reconciliation path (`CONFLICTING` / `DIRTY`)
 

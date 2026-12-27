@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * validate-state-machine-conformance.mjs — L2/L3 state-machine conformance +
+ * _state-machine-conformance.mjs — L2/L3 state-machine conformance +
  * invariant harness.
  *
  * L2 (doc <-> code conformance): for a registered machine, every transition the
@@ -58,7 +58,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../../scripts/_core-helpers.mjs";
 import { evaluatePrGateCoordination, PR_CHECKPOINT, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { isTypedOrKnownGap } from "@dev-loops/core/loop/gate-no-dead-end";
 import { DISPOSITION, interpretLoopState, STATE, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
@@ -69,7 +69,7 @@ import { interpretFixLoopState, FIX_LOOP_STATE, FIX_LOOP_TRANSITIONS } from "@de
 import { PR_LIFECYCLE_STATES, PR_LIFECYCLE_TERMINAL_STATES, PR_LIFECYCLE_TRANSITIONS } from "@dev-loops/core/loop/pr-lifecycle";
 import { DEV_LOOP_GATE, DEV_LOOP_ROUTE_KIND, PUBLIC_DEV_LOOP_GATE_CONTRACT, DEV_LOOP_PUBLIC_INTENT, DEV_LOOP_TARGET_KIND, DEV_LOOP_ACTOR, DEV_LOOP_STATUS, DEV_LOOP_AUTHORIZATION, DEV_LOOP_TARGET_PREFERENCE, INTERNAL_DEV_LOOP_STRATEGY, resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
 
-const USAGE = `Usage: validate-state-machine-conformance.mjs [--help]
+const USAGE = `Usage: _state-machine-conformance.mjs [--help]
 
 Run the L2 (doc <-> code) conformance check and L3 (completeness/safety/liveness)
 graph invariants for every registered state machine.
