@@ -307,7 +307,7 @@ export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, 
   if (ownBase.code !== 0 || !ownBase.stdout.trim()) return false;
   const names = async (a, b) => {
     const r = await runGit([...GIT_DIFF, "--no-renames", "--name-only", `${a}..${b}`], { repoRoot });
-    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => l.trim()).filter(Boolean)) : null;
+    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => decodeGitDiffPathToken(l)).filter(Boolean)) : null;
   };
   const prOwnAtFromHead = await names(ownBase.stdout.trim(), fromHead);
   const prOwnAtHead = await names(mergedBase, head);

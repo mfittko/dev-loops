@@ -42,10 +42,11 @@ const ISSUE_REF_RE = /#\d{1,6}\b/gu;
 // Runtime-source code files that carry comments. JSON is excluded (no comment
 // syntax); markdown/docs are not code. Test files and generated mirrors are
 // excluded below so the guard stays high-precision on runtime source.
-const JS_FAMILY_RE = /\.(mjs|cjs|js|ts|mts|cts)$/u;
-const SHELL_RE = /\.sh$/u;
+// Whitespace at the end of a name does not change its file kind.
+const JS_FAMILY_RE = /\.(mjs|cjs|js|ts|mts|cts)\s*$/u;
+const SHELL_RE = /\.sh\s*$/u;
 const EXCLUDED_PATH_RE = /(^|\/)(node_modules|\.claude|tmp|docs)\//u;
-const TEST_FILE_RE = /(^|\/)(test|__tests__)\/|\.test\.[mc]?[jt]s$/u;
+const TEST_FILE_RE = /(^|\/)(test|__tests__)\/|\.test\.[mc]?[jt]s\s*$/u;
 
 function isRuntimeSourceFile(p) {
   if (typeof p !== "string" || p.length === 0) return false;

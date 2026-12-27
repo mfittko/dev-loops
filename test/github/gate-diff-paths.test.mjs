@@ -1,6 +1,5 @@
 // One table of path names through each reader of the gate diff file list and of the diff text.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +16,8 @@ import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mjs";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mjs";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mjs";
+import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mjs";
+import { runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]
 const TABLE = [
@@ -37,13 +38,15 @@ const TABLE = [
 const excludeGlobs = ["gen/**"];
 const paths = TABLE.map(([, head, base]) => head ?? base).sort();
 const kept = TABLE.filter((row) => !row[3]).map(([, head, base]) => head ?? base).sort();
-const code = TABLE.map(([, head]) => head).filter((head) => head?.endsWith(".mjs")).sort();
+// Whitespace at the end of a name does not change its file kind.
+const isCodeName = (name) => name.trimEnd().endsWith(".mjs");
+const code = TABLE.map(([, head]) => head).filter((head) => head && isCodeName(head)).sort();
 const renameSources = TABLE.filter(([, head, base]) => head && base).map(([, , base]) => base).sort();
 
 let repoRoot;
 let diff;
 
-const gitIn = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, stdio: "pipe" }).toString();
+const gitIn = (cwd, ...args) => runGitFixture(cwd, args);
 const git = (...args) => gitIn(repoRoot, ...args);
 const put = async (file, text, root = repoRoot) => {
   await mkdir(path.dirname(path.join(root, file)), { recursive: true });
@@ -77,6 +80,7 @@ describe("gate diff path text", () => {
   it("file list readers give the same text for each path", async () => {
     assert.deepEqual(parseChangedFiles(diff.nameStatusOutput).sort(), paths);
     assert.deepEqual(analyzeT0(diff.nameStatusOutput).files.sort(), paths);
+    assert.deepEqual(parseNameStatus(diff.nameStatusOutput).map((f) => f.path).sort(), paths);
     assert.deepEqual((await captureChangedFilesBetween({ base: "base", repoRoot })).changedFiles.sort(), paths);
     const delta = await captureMainRelativeChangedFilesSince({ base: "base", mainRef: "base", repoRoot });
     assert.deepEqual(delta.changedFiles.sort(), paths);
@@ -87,7 +91,7 @@ describe("gate diff path text", () => {
     const { files, stripped, missing } = scope.adjacentCode;
     const bundled = [...[...files, ...stripped].filter((f) => f.role === "changed").map((f) => f.path), ...missing];
     assert.deepEqual(bundled.sort(), paths);
-    assert.deepEqual(missing, ["scripts/back\\slash.mjs", "scripts/d b/gone.mjs"]);
+    assert.deepEqual(missing, ["scripts/d b/gone.mjs"]);
     // The -z readers carry both rename ends.
     const ends = TABLE.flatMap(([, head, base]) => [head, base]).filter(Boolean).sort();
     assert.deepEqual(detectMergeBaseChangedFiles({ base: "base", head: "HEAD", cwd: repoRoot }).files.sort(), ends);
@@ -122,8 +126,7 @@ describe("gate diff path text", () => {
     for (const [label, head] of TABLE.filter((row) => row[1])) {
       const block = blocks.find((b) => b.path === head);
       const blockText = [block.header, ...block.hunks].join("\n");
-      const isCode = head.endsWith(".mjs");
-      // A name that ends in a space has no known extension.
+      const isCode = isCodeName(head);
       assert.equal(classifyFile(block.path), isCode ? "code" : head.endsWith(".md") ? "docs" : "unknown", label);
       assert.equal(diffHasSecuritySeam(blockText), isCode, label);
       if (!isCode) continue;
@@ -174,6 +177,13 @@ describe("gate diff path text", () => {
         assert.deepEqual(filterDiffForInline(text).includedFiles, [name], text);
       }
     }
+  });
+
+  it("matches the file kind without the whitespace at the end of a name", () => {
+    assert.equal(classifyFile("scripts/trailing.mjs"), "code");
+    assert.equal(classifyFile("scripts/trailing.mjs "), "code");
+    assert.notEqual(classifyFile("docs/note.md "), "code");
+    assert.notEqual(classifyFile(".nvmrc "), "code");
   });
 
   it("an exclude glob matches a name with a line break", () => {

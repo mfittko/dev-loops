@@ -246,13 +246,13 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
  * @returns {{ ok: true, abs: string } | { ok: false }}
  */
 export function resolveSafeRepoPath(repoRoot, relPath) {
-  // shortcut: a backslash is a path separator here; keep it literal when a repo holds such a name.
+  // The checks read a backslash as a separator; the lookup keeps the exact name.
   const posix = String(relPath).replace(/\\/g, "/");
   if (posix.length === 0) return { ok: false };
   if (path.posix.isAbsolute(posix) || path.win32.isAbsolute(posix)) return { ok: false };
   if (posix.split("/").includes("..")) return { ok: false };
   const root = path.resolve(repoRoot);
-  const abs = path.resolve(root, posix);
+  const abs = path.resolve(root, String(relPath));
   if (abs !== root && !abs.startsWith(root + path.sep)) return { ok: false };
   return { ok: true, abs };
 }
@@ -284,9 +284,11 @@ async function readGuardedFile(repoRoot, relPath) {
   try {
     const link = await lstat(abs);
     // Never read through a symlink leaf or a symlinked ancestor; only a real path inside the repo is read.
+    // Bun realpath fails on a backslash in a file name; the leaf is no link (lstat), so its directory is enough.
+    const real = path.basename(abs).includes("\\") ? path.dirname(abs) : abs;
     if (
       link.isSymbolicLink() ||
-      (await realpath(abs)) !== path.join(await realpath(repoRoot), path.relative(path.resolve(repoRoot), abs))
+      (await realpath(real)) !== path.join(await realpath(repoRoot), path.relative(path.resolve(repoRoot), real))
     ) {
       return { relPath, bytes: 0, missing: false, strip: "symlink" };
     }

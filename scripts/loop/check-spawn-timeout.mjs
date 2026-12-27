@@ -22,7 +22,8 @@ const GIT_TIMEOUT_MS = 30_000;
 const TIMEOUT_OPTION = { runChild: /\btimeoutMs\b/u, spawnSync: /\btimeout\b/u, execFileSync: /\btimeout\b/u };
 const CALL_RE = /(?<!\w)(runChild|spawnSync|execFileSync)\(/gu;
 const ALLOW_RE = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u");
-const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)$/su;
+// Whitespace at the end of a name does not change its file kind.
+const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)\s*$/su;
 const TEST_FILE_RE = /(^|\/)test\/|\.test\.[^/]*$/u;
 const RECOVERY = `Add the timeout option (timeoutMs for runChild, timeout for spawnSync and execFileSync) to each listed call, or add \`${ESCAPE_MARKER} <reason>\` on the call's first line.`;
 

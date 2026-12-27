@@ -3493,7 +3493,7 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
     const renameSources = diff.nameStatusOutput.split("\n")
       .map((line) => line.split("\t"))
       .filter((parts) => parts.length >= 3 && parts[0].startsWith("R"))
-      .map((parts) => (parts[1].startsWith('"') ? decodeGitDiffPathToken(parts[1]) : parts[1].replace(/\\/g, "/")))
+      .map((parts) => decodeGitDiffPathToken(parts[1]))
       .filter((p) => p && !t0.files.includes(p));
     changedFiles = [...t0.files, ...renameSources];
     filesChanged = changedFiles.length;

@@ -73,6 +73,7 @@ import {
   renderReviewEarlierItems,
   renderPrBodyRead,
   renderScopedBriefingVariant,
+  resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
@@ -11718,6 +11719,23 @@ test("review full round: a PR-own delta that cannot be computed runs the full PR
     assert.equal(artifact.scope.followUpRound, undefined);
     assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
     assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a changed file with a name that is not valid UTF-8 returns delta_not_computable", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "follow-up-utf8-"));
+  try {
+    initGitFixture(repoRoot, { branch: "main" });
+    const fromHead = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+    runGitFixture(repoRoot, ["update-ref", "refs/remotes/origin/main", fromHead]);
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repoRoot, input: "x\n" }).toString().trim();
+    // The byte 0xff reaches git on stdin: a Node argument string cannot carry it, and some filesystems cannot hold the name.
+    execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: repoRoot, input: Buffer.concat([Buffer.from(`100644 ${blob}\todd`), Buffer.from([0xff]), Buffer.from(".mjs\n")]) });
+    runGitFixture(repoRoot, ["commit", "-q", "-m", "odd name"]);
+    const result = await resolveReviewFollowUp({ repoRoot, prBase: "main", latest: { headSha: fromHead }, reviewAngles: [] });
+    assert.deepEqual(result, { reason: "delta_not_computable" });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

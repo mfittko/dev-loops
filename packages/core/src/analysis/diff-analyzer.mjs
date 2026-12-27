@@ -334,7 +334,8 @@ export function analyzeT0(nameStatusOutput, rules) {
  * @returns {FileCategory}
  */
 export function classifyFile(filePath, rules) {
-  const fp = normalizeSep(filePath);
+  // Whitespace at the end of a name does not change its file kind.
+  const fp = normalizeSep(filePath).trimEnd();
   const base = fp.split("/").pop();
   // Extension excludes a leading-dot dotfile (`.nvmrc` → "", not ".nvmrc"), so
   // runtime-version dotfiles never match an extension table and fall through to

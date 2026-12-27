@@ -648,7 +648,9 @@ function isProtectedConfigPath(path) {
  * @returns {"default"|"configured"|null}
  */
 export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
-  const posix = String(relPath).replace(/\\/g, "/");
+  const posix = String(relPath);
+  // git emits "/" separators, so a backslash is a filename character and must not widen an exclusion (fail closed).
+  if (posix.includes("\\")) return null;
   for (const pattern of DEFAULT_DIFF_EXCLUDE_GLOBS) {
     if (matchesGlob(posix, pattern)) return "default";
   }
