@@ -824,6 +824,25 @@ test("bootApp: real spawn writes stdout+stderr to boot.log and reports the exit"
   assert.equal(tailLines(path.join(dir, "nonl.log"), 2), "b\nc");
 });
 
+test("migration and boot commands start without an inherited GIT_DIR", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ui-gitenv-"));
+  tempRoots.push(dir);
+  const command = "echo gitdir=${GIT_DIR-unset}";
+  const saved = process.env.GIT_DIR;
+  process.env.GIT_DIR = path.join(dir, "elsewhere");
+  try {
+    const status = await inspectMigrations({ recipe: { migrate: { statusCommand: command, applyCommand: "true" } }, runCwd: dir });
+    assert.deepEqual(status.pending, ["gitdir=unset"]);
+    const boot = await bootApp({ recipe: { command }, runCwd: dir, pr: 991000 + (process.pid % 1000) });
+    tempRoots.push(path.dirname(boot.logFile));
+    for (let i = 0; i < 100 && !boot.exited(); i += 1) await new Promise((r) => setTimeout(r, 50));
+    assert.match(boot.logTail(), /gitdir=unset/);
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = saved;
+  }
+});
+
 test("boot-exited: an exit that lands after the last failed probe is reported, not boot-timeout", async () => {
   let probes = 0;
   let checks = 0;
