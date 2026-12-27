@@ -202,7 +202,6 @@ export async function runConductorMonitor(
   } = {},
 ) {
   const prs = await listOpenPrs({ repo }, { env, ghCommand, runChild });
-  // An empty queue reads no config, so a config load error cannot fail it.
   if (prs.length === 0) {
     return buildBaseResult(repo, []);
   }
