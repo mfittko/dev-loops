@@ -309,7 +309,7 @@ flowchart TD
 
 Type: `stateDiagram-v2`
 
-Shows the outcomes of `decideSubagentStopGuard` when a subagent stops. The insight: dirt comes from two sources. The first is `git status --porcelain` in the cwd, when the cwd is under `tmp/worktrees/`. The second is the paths the subagent edited: the hook reads the subagent transcript, collects the `tmp/worktrees/` paths of `Write`, `Edit`, `MultiEdit` and `NotebookEdit` calls, and checks `git status` for those paths in each worktree that does not hold the cwd. Only an editing role (`developer`, `fixer`, `docs`, `quality`, `general-purpose`, `dev-loop`) or a missing agent type is blocked. Every other role (`judge`, `review`, `refiner`, `Explore`) gets an advisory allow instead, because the dirty edit belongs to the orchestrator. The block uses exit 2 and lists at most 50 dirty paths. Dirt from the edited source blocks once per stop sequence: a continued stop (`stop_hook_active`) with only edited-path dirt is allowed with an advisory, while cwd dirt keeps blocking. A `git status` failure or timeout (5 s) and an unreadable transcript add no block. Derived from `.claude/hooks/subagent-stop-uncommitted-guard.mjs` and `.claude/hooks/_hook-decisions.mjs`.
+Shows the outcomes of `decideSubagentStopGuard` when a subagent stops. The insight: dirt comes from two sources. The first is `git status --porcelain` in the cwd, when the cwd is under `tmp/worktrees/`. The second is the paths the subagent edited: the hook reads the subagent transcript, collects the `tmp/worktrees/` paths of `Write`, `Edit`, `MultiEdit` and `NotebookEdit` calls, and checks `git status` for those paths in each worktree that does not hold the cwd. Only an editing role (`developer`, `fixer`, `docs`, `quality`, `general-purpose`, `dev-loop`) or a missing agent type is blocked. Every other role (`judge`, `review`, `refiner`, `Explore`) gets an advisory allow instead, because the dirty edit belongs to the orchestrator. The block uses exit 2 and lists at most 50 dirty paths. Dirt from either source blocks once per stop sequence: a continued stop (`stop_hook_active`) is allowed with an advisory that lists the dirty paths. A `git status` failure or timeout (5 s) and an unreadable transcript add no block. Derived from `.claude/hooks/subagent-stop-uncommitted-guard.mjs` and `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 stateDiagram-v2
@@ -320,8 +320,8 @@ stateDiagram-v2
   Sources --> RoleCheck: dirty paths
   RoleCheck --> Advisory: non-editing role
   RoleCheck --> StopActive: editing role or no role
-  StopActive --> Advisory: only edited-path dirt and stop_hook_active
-  StopActive --> Block: cwd dirt, or first stop
+  StopActive --> Advisory: stop_hook_active
+  StopActive --> Block: first stop
   Advisory --> [*]: exit 0, advisory on stderr
   Allow --> [*]: exit 0
   Block --> [*]: exit 2, LOCAL-COMMIT-BEFORE-EXIT

@@ -567,14 +567,14 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  * `scripts/loop/cleanup-worktree.mjs` removes a worktree with `git worktree remove --force` for its
  * `--issue`, `--pr` and `--path` selectors, so uncommitted changes are destroyed with no warning.
  * The `--branch` path that `merge-pr.mjs` uses does not force, and git skips a dirty worktree there.
- * `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose. This decider makes it mechanical: refuse the subagent stop when the
- * cwd is under `tmp/worktrees/` and `git status --porcelain` is non-empty, unless the session
- * is an interactive one awaiting commit authorization (exempt). A clean worktree, a cwd
- * outside `tmp/worktrees/`, and a git-error/empty-porcelain case all allow the stop.
+ * `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose. This decider makes it mechanical: refuse the first stop of a
+ * sequence when `git status --porcelain` of a cwd under `tmp/worktrees/` or `editedDirty` is non-empty, unless the
+ * session is an interactive one awaiting commit authorization (exempt). With both sources clean (a git error
+ * counts as clean) the stop is allowed.
  *
- * The editing roles in `EDITING_SUBAGENT_ROLES` stay fully enforced: an editing
- * sub-delegate commits its own work before exit (`LOCAL-COMMIT-BEFORE-EXIT`), so a dirty exit is
- * always a real defect, never a sanctioned "orchestrator owns the commit" split. The removed
+ * The editing roles in `EDITING_SUBAGENT_ROLES` stay enforced: an editing
+ * sub-delegate commits its own work before exit (`LOCAL-COMMIT-BEFORE-EXIT`); there is no
+ * sanctioned "orchestrator owns the commit" split. The removed
  * `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT` env-var exemption deadlocked such a role under a
  * task-scoped no-commit instruction whenever the orchestrator could not set a per-dispatch env
  * var (the Claude harness): the hook demanded a commit the session then denied, then re-blocked
@@ -600,8 +600,8 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   cannot or must not commit would otherwise loop with no exit.
  * @param {string[]} [params.editedDirty] - Dirty lines (each carrying its worktree root) of the paths the
  *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (`LOCAL-COMMIT-BEFORE-EXIT`).
- * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; a second stop with only
- *   `editedDirty` is allowed with an advisory.
+ * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; the second stop of a
+ *   sequence is allowed with an advisory that lists the dirty paths of both sources.
  * @returns {HookDecision}
  */
 export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null, editedDirty = [], stopHookActive = false }) {
@@ -646,18 +646,18 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     }
     return lines.join("\n");
   };
-  // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
-  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
-  if (cwdDirty.length === 0 && stopHookActive === true) {
+  const dirty = [...cwdDirty, ...edited];
+  const listed = listPaths(dirty);
+  // Both sources block once per stop sequence: a second stop (`stop_hook_active`) is allowed with an
+  // advisory, so foreign changes or a denied `git commit` leave an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
+  if (stopHookActive === true) {
     return {
       decision: "allow",
       advisory: true,
-      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${edited.length}):\n` +
-        listPaths(edited),
+      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted changes remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${dirty.length}):\n` +
+        listed,
     };
   }
-  const dirty = [...cwdDirty, ...edited];
-  const listed = listPaths(dirty);
   return {
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",

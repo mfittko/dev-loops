@@ -12,6 +12,9 @@
  * exiting. Post-merge cleanup that force-removes worktrees can no longer destroy uncommitted
  * work silently.
  *
+ * Limit, for both dirt sources below: the guard refuses once per stop sequence. A second stop
+ * (`stop_hook_active`) is allowed with an advisory that lists the dirty paths.
+ *
  * The guard uses one allowlist of editing roles (`developer`, `fixer`, `docs`, `quality`,
  * `general-purpose`, `dev-loop`; a plugin prefix such as `dev-loops:` normalizes away) and fails
  * closed on a missing or empty agent type. Every other role (judge, review, refiner, Explore, ...)
@@ -22,8 +25,8 @@
  * opt-in operator/coordination-path signal, like `DEVLOOPS_MAIN_AGENT_READONLY`) and are
  * exempt — they legitimately hold uncommitted work while waiting for the operator.
  *
- * The editing roles in `EDITING_SUBAGENT_ROLES` stay fully enforced: an editing
- * sub-delegate commits its own work before exit, so a dirty exit is a real defect. There is no
+ * The editing roles in `EDITING_SUBAGENT_ROLES` stay enforced: an editing
+ * sub-delegate commits its own work before exit. There is no
  * "LOCAL EDITS ONLY: no commit" orchestrator-owned-commit split — that pattern deadlocked an
  * editing subagent under a task-scoped no-commit instruction when the orchestrator could not set a
  * per-dispatch env var (#1936), so it was removed along with its `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT`
@@ -33,7 +36,6 @@
  * through absolute paths. The hook also reads the transcript at `agent_transcript_path`, collects the
  * `tmp/worktrees/` targets of `Write`, `Edit`, `MultiEdit` and `NotebookEdit` calls, and runs
  * `git status --porcelain -- <edited paths>` in each listed worktree root that does not contain the cwd.
- * This check blocks once per stop sequence: a second stop (`stop_hook_active`) is allowed with an advisory.
  * A missing or unreadable transcript, an unparsable line and a failed `git status` add nothing.
  *
  * A cwd outside `tmp/worktrees/` is unaffected by the cwd check; a clean worktree stops normally; a non-git cwd
