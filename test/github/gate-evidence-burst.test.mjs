@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml";
 import { readRepo } from "../imported-assets-helpers.mjs";
 
 // Every input below is PARSED out of the real .github/workflows/gate-evidence.yml
-// (docs/decisions/0076): a concurrency flip or a reuse/recompute head-selection
+// (ADR 0076): a concurrency flip or a reuse/recompute head-selection
 // swap in the workflow changes what this derives, which flips the assertions.
 async function deriveWorkflowFacts() {
   const content = await readRepo(".github/workflows/gate-evidence.yml");

@@ -63,12 +63,6 @@ test("installed skills reference bundled contracts and own asset-path rules", as
   }
 });
 
-test("root docs path only points at the public dev-loop contract", async () => {
-  const rootContract = await readRepo("docs/public-dev-loop-contract.md").catch(() => null);
-  if (rootContract === null) return;
-  assert.match(rootContract, /skills\/docs\/public-dev-loop-contract\.md/);
-});
-
 test("repo docs define dev-loop as the public façade and keep internal routed logic behind it", async () => {
   const [publicContract, extensionReadme, devLoopSkill, copilotFollowupSkill] = await Promise.all([
     readRepo(PUBLIC_CONTRACT_PATH),

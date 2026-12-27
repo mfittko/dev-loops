@@ -178,7 +178,7 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
   for (const value of seconds) assert.ok(value < 600, `--timeout ${value} must stay below the 600 s tool-call limit`);
 });
 
-test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions and the quote-and-do-not-retry rule", async () => {
+test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions", async () => {
   const rule = sectionFrom(await readRepo(DEV_LOOP_SKILL), "<!-- rule: DEV-LOOP-RUNNER-STOP-CONDITIONS -->", "\n## ");
   assert.match(rule, /never self-waives/);
   assert.match(rule, /- a size-budget `block` outcome;/);
@@ -237,7 +237,7 @@ test("WORKTREE-SCRIPT-LAUNCHER-CWD pins the --repo-root launcher form", async ()
   assert.match(rule, /`GATE-EXEC-NO-CWD-DEPENDENCE`/);
 });
 
-test("LIFECYCLE-NO-PRIVATE-REPO-NAMES covers every public artifact and the generic wording", async () => {
+test("LIFECYCLE-NO-PRIVATE-REPO-NAMES keeps the MUST NOT literal", async () => {
   const rule = passageWith(await readRepo("skills/docs/pr-lifecycle-contract.md"), "<!-- rule: LIFECYCLE-NO-PRIVATE-REPO-NAMES -->");
   assert.match(rule, /MUST NOT name a private consumer repo/);
 });

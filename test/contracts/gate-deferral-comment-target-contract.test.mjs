@@ -1,5 +1,5 @@
 // Conformance guard for the gate tools' comment-only deferral path. No gate tool creates an issue for a
-// deferred finding; a gate fix pass resolves no thread.
+// deferred finding.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";

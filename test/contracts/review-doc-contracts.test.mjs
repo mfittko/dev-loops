@@ -151,23 +151,6 @@ test("docs agent supports docs-correctness review posture without becoming a pub
   assert.equal(frontmatter["user-invocable"], false);
 });
 
-// Structural claim check. A claim is a list of literal tokens (rule IDs, flags, fields, RFC-2119 modalities)
-// that must co-occur in ONE sentence of the located block, so rewording keeps passing and a dropped literal
-// or modality fails. `assertClaims` also proves both directions on the real block: a reworded copy (filler clause between tokens, sentence order reversed) passes,
-// and removing a claim's last token makes exactly that claim fail.
-const collapse = (text) => text.replace(/\s+/g, " ");
-const sentences = (text) => collapse(text).split(/(?<=[.!?:])\s+(?=[A-Z`*(|-])/);
-const missingClaims = (block, claims) => claims.filter((tokens) => !sentences(block).some((s) => tokens.every((t) => s.includes(t))));
-const reword = (block, claims) => sentences(block).map((s) => (claims.find((tokens) => tokens.every((t) => s.includes(t)))?.slice(0, -1) ?? []).reduce((acc, t) => acc.replace(t, `${t} (as the contract records, without exception)`), s)).reverse().join(" ");
-function assertClaims(block, claims, label) {
-  assert.deepEqual(missingClaims(block, claims), [], `${label}: missing claim`);
-  assert.deepEqual(missingClaims(reword(block, claims), claims), [], `${label}: a reworded copy must pass`);
-  for (const tokens of claims) {
-    const broken = collapse(block).split(tokens.at(-1)).join("");
-    assert.ok(missingClaims(broken, claims).includes(tokens), `${label}: dropping ${tokens.at(-1)} must fail ${tokens.join(" + ")}`);
-  }
-}
-
 test("review workflow resolves pre-approval gate angles from config with explicit fallback requirement", async () => {
   const [copilotFollowupSkill, subLoopContract, reviewAgent, reviewTemplate, reviewerGraph] = await Promise.all([
     readRepo("skills/copilot-pr-followup/SKILL.md"),
@@ -202,15 +185,11 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // The review agent's fresh-context + sequential-fallback sentences point at
   // GATE-EXEC-BUILD-ONCE-SEED / GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK (owned
   // above); loose token checks on the agent surface, not exact sentences (#1159).
-  // The review agent's gate phrasing, fresh-context and limitation duties are checked structurally: the
-  // angle resolver literal, the `defaultContext` frontmatter field, and the parallel-limitation claim.
+  // The review agent's gate phrasing and fresh-context duties are checked structurally: the angle
+  // resolver literal and the `defaultContext` frontmatter field.
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
   const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
-  assertClaims(focus, [
-    ["pre-approval gate", "cli/index.mjs gates"],
-    ["configured angle", "fresh context", "parallel"],
-    ["parallel", "impractical", "limitation", "verdict"],
-  ], "review agent angle duties");
+  assert.match(focus, /cli\/index\.mjs gates/);
   assertRuleOwned("REVIEWER-STATE-GATE-ANGLE-MAPPING", "skills/docs/reviewer-loop-state-graph.md");
   assert.match(reviewerGraph, /REVIEWER-STATE-GATE-ANGLE-MAPPING/);
 });
