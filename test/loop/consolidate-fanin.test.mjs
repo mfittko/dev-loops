@@ -24,8 +24,7 @@ import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-l
 import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { buildCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
-import { buildReviewDispatchPlan, CACHE_BOUNDARY_AFTER_SHARED_PREFIX, renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
 import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
@@ -117,22 +116,6 @@ test("parseConsolidateFaninCliArgs parses required + optional args", () => {
   assert.equal(result.out, "/tmp/out.json");
   assert.equal(result.ledgerOut, "/tmp/ledger.json");
   assert.equal(result.prChecklist, "clean");
-});
-
-test("parseConsolidateFaninCliArgs accepts --cache-telemetry path", () => {
-  const result = parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--cache-telemetry", "/tmp/cache-telemetry.json"]);
-  assert.equal(result.cacheTelemetry, "/tmp/cache-telemetry.json");
-});
-
-test("parseConsolidateFaninCliArgs rejects missing or blank --cache-telemetry path", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--cache-telemetry"]),
-    /Missing value for --cache-telemetry/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--cache-telemetry", "   "]),
-    /--cache-telemetry requires a non-empty path/,
-  );
 });
 
 test("parseConsolidateFaninCliArgs rejects a whitespace-only --ledger-out value", () => {
@@ -1053,8 +1036,6 @@ test("a finding's oversized file reference is truncated with a plain ellipsis su
 // primer evidence a consolidation precondition again.
 // ---------------------------------------------------------------------------
 
-const SHARED_FP = "sha256:" + "a".repeat(64);
-
 test("parseConsolidateFaninCliArgs rejects the retired --primer-evidence / --primer-plan flags as unknown", () => {
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--primer-evidence", "/tmp/e.json"]),
@@ -1066,188 +1047,7 @@ test("parseConsolidateFaninCliArgs rejects the retired --primer-evidence / --pri
   );
 });
 
-// --------------------------------------------------------------------------
-// GATE-EXEC-CACHE-TELEMETRY wiring (#1476): the fan-in enforces the before/after
-// cache-telemetry evidence via enforceCacheTelemetryEvidence, failing closed on
-// an opaque/over-claimed/unmeasured artifact — and proceeds unchanged when the
-// flag is absent (progressive/optional recording).
-// --------------------------------------------------------------------------
-
-const TELEMETRY_HEAD = "abcdef1234567890abcdef1234567890abcdef12";
-
-function makeTelemetryPlan() {
-  return buildReviewDispatchPlan({
-    gate: "pre_approval_gate",
-    headSha: TELEMETRY_HEAD,
-    sharedPrefixHash: SHARED_FP,
-    requestGroups: [
-      {
-        model: "model-a",
-        requestPrefixFingerprint: SHARED_FP,
-        cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-        ttlIntent: "1h",
-        angles: ["scope"],
-      },
-    ],
-    capabilities: { harness: "claude" },
-  });
-}
-
-function makeTelemetryEvidence() {
-  return buildCacheTelemetryEvidence({
-    plan: makeTelemetryPlan(),
-    primerCacheCreations: [{ model: "model-a", primerForm: "lead_reviewer", tokens: 12000 }],
-    reviewerCacheReads: [
-      { model: "model-a", angle: "scope", tokens: 200 },
-      { model: "model-a", angle: "dry", tokens: 210 },
-    ],
-  });
-}
-
-async function withTelemetryFile(filename, content, fn) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "cache-telemetry-"));
-  try {
-    await writeFile(path.join(dir, filename), typeof content === "string" ? content : JSON.stringify(content), "utf8");
-    return await fn(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-test("consolidateGateFanin enforces valid cache-telemetry evidence (GATE-EXEC-CACHE-TELEMETRY)", async () => {
-  const evidence = makeTelemetryEvidence();
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: TELEMETRY_HEAD } },
-    async (dir) => {
-      await withTelemetryFile("cache-telemetry.json", evidence, async (tdir) => {
-        const result = await consolidateGateFanin({
-          findingsDir: dir,
-          cacheTelemetry: path.join(tdir, "cache-telemetry.json"),
-          headSha: TELEMETRY_HEAD,
-          gate: "pre_approval_gate",
-        });
-        assert.equal(result.ok, true);
-      });
-    },
-  );
-});
-
-test("consolidateGateFanin fails closed on a cache-telemetry artifact stamped for a different head/gate", async () => {
-  // The artifact is <gate>-<headSha>-scoped evidence: a stale/mismatched
-  // artifact for a different head OR gate must fail closed rather than pass as
-  // this round's telemetry when --head-sha/--gate are provided.
-  const evidence = makeTelemetryEvidence(); // stamped for TELEMETRY_HEAD / pre_approval_gate
-  const wrongHead = { ...evidence, headSha: "ffffffffffffffffffffffffffffffffffffffff" };
-  const wrongGate = { ...evidence, gate: "draft_gate" };
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: TELEMETRY_HEAD } },
-    async (dir) => {
-      await withTelemetryFile("cache-telemetry.json", wrongHead, async (tdir) => {
-        await assert.rejects(
-          consolidateGateFanin({
-            findingsDir: dir,
-            cacheTelemetry: path.join(tdir, "cache-telemetry.json"),
-            headSha: TELEMETRY_HEAD,
-            gate: "pre_approval_gate",
-          }),
-          (err) => err.message.includes("stale/mismatched cache-telemetry artifact"),
-        );
-      });
-      await withTelemetryFile("cache-telemetry.json", wrongGate, async (tdir) => {
-        await assert.rejects(
-          consolidateGateFanin({
-            findingsDir: dir,
-            cacheTelemetry: path.join(tdir, "cache-telemetry.json"),
-            headSha: TELEMETRY_HEAD,
-            gate: "pre_approval_gate",
-          }),
-          (err) => err.message.includes("mismatched cache-telemetry artifact"),
-        );
-      });
-    },
-  );
-});
-
-test("consolidateGateFanin fails closed on cache telemetry over-claiming opaque reuse", async () => {
-  // Build under an opaque (pi) harness then mutate the verdict to simulate an
-  // over-claim; the fan-in must refuse it as an opaque_veracity violation.
-  const plan = buildReviewDispatchPlan({
-    gate: "pre_approval_gate",
-    headSha: TELEMETRY_HEAD,
-    requestGroups: [
-      {
-        model: "model-a",
-        requestPrefixFingerprint: SHARED_FP,
-        cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-        ttlIntent: "1h",
-        angles: ["scope"],
-      },
-    ],
-    capabilities: { harness: "pi" },
-  });
-  const honest = buildCacheTelemetryEvidence({
-    plan,
-    primerCacheCreations: [{ model: "model-a" }],
-    reviewerCacheReads: [{ model: "model-a", angle: "scope" }],
-  });
-  const subverted = { ...honest, cacheReuseVerified: true };
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-    async (dir) => {
-      await withTelemetryFile("cache-telemetry.json", subverted, async (tdir) => {
-        await assert.rejects(
-          consolidateGateFanin({
-            findingsDir: dir,
-            cacheTelemetry: path.join(tdir, "cache-telemetry.json"),
-          }),
-          (err) => err.message.includes("GATE-EXEC-CACHE-TELEMETRY") && err.message.includes("opaque_veracity"),
-        );
-      });
-    },
-  );
-});
-
-test("consolidateGateFanin fails closed on an unreadable/malformed cache-telemetry artifact", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-    async (dir) => {
-      await withTelemetryFile("cache-telemetry.json", "{ not json", async (tdir) => {
-        await assert.rejects(
-          consolidateGateFanin({
-            findingsDir: dir,
-            cacheTelemetry: path.join(tdir, "cache-telemetry.json"),
-          }),
-          (err) => err.message.includes("not valid JSON"),
-        );
-      });
-    },
-  );
-});
-
-test("consolidateGateFanin fails closed on a missing (unreadable) cache-telemetry path", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-    async (dir) => {
-      await assert.rejects(
-        consolidateGateFanin({
-          findingsDir: dir,
-          cacheTelemetry: "/nonexistent/cache-telemetry.json",
-        }),
-        (err) => err.message.includes("could not be read"),
-      );
-    },
-  );
-});
-
-test("consolidateGateFanin proceeds unchanged without a cache-telemetry artifact", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-    async (dir) => {
-      const result = await consolidateGateFanin({ findingsDir: dir });
-      assert.equal(result.ok, true);
-    },
-  );
-});
+const ROUND_HEAD = "abcdef1234567890abcdef1234567890abcdef12";
 
 // ---------------------------------------------------------------------------
 // GATE-EXEC-FANOUT-DISPATCH-EMIT / GATE-EXEC-ARTIFACT-HEAD-STAMP: the optional
@@ -1640,63 +1440,36 @@ test("consolidateGateFanin fails closed on a programmatic non-string round gate 
 // (trim+lowercase) only for its own key compare, but options.gate was never
 // normalized — so a programmatic gate: "REVIEW" (or padded " review ") passed
 // the key check yet every downstream `options.gate === ...` comparison
-// (the cache-telemetry gate binding, the gate config resolution, the result's
-// gate echo) saw a raw string that never equals "review". When emitPlan is
+// (the gate config resolution, the result's gate echo) saw a raw string that never equals "review". When emitPlan is
 // present, the guard now normalizes options.gate before downstream use and
 // rejects non-canonical strings without coercion. Omission keeps the legacy
 // pass-through behavior covered below.
 test("consolidateGateFanin normalizes a programmatic gate: 'REVIEW' and processes the round as review, not preApproval", async () => {
   await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: TELEMETRY_HEAD } },
+    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: ROUND_HEAD } },
     async (dir) => {
       const planDir = await mkdtemp(path.join(os.tmpdir(), "emit-plan-review-case-"));
-      const tdir = await mkdtemp(path.join(os.tmpdir(), "cache-telemetry-review-case-"));
       try {
-        const unit = { ...matchingEmitPlan().units[0], scope: "review-scope", angles: ["scope"], workOrderRef: `review:o/r#7:review:${TELEMETRY_HEAD}:review-scope` };
-        const planPath = await writeEmitPlan(planDir, { ...matchingEmitPlan(), headSha: TELEMETRY_HEAD, units: [unit] });
+        const unit = { ...matchingEmitPlan().units[0], scope: "review-scope", angles: ["scope"], workOrderRef: `review:o/r#7:review:${ROUND_HEAD}:review-scope` };
+        const planPath = await writeEmitPlan(planDir, { ...matchingEmitPlan(), headSha: ROUND_HEAD, units: [unit] });
         await writeEmitPlanReceipt(planDir, unit);
-        await writeEmitPlanLayoutRecord(planDir, unit, "review", TELEMETRY_HEAD);
-        // A cache-telemetry artifact stamped gate: "review" (this normalized
-        // round's real gate). Under the old bug, gate: "REVIEW" reached the
-        // cache-telemetry gate compare as the raw "REVIEW" string and was
-        // REJECTED ("REVIEW" !== "review") even though the round was genuinely
-        // review — the observable gate-dependent behavior the round spelling
-        // drives.
-        const evidence = buildCacheTelemetryEvidence({
-          plan: buildReviewDispatchPlan({
-            gate: "review",
-            headSha: TELEMETRY_HEAD,
-            sharedPrefixHash: SHARED_FP,
-            requestGroups: [
-              { model: "model-a", requestPrefixFingerprint: SHARED_FP, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "1h", angles: ["scope"] },
-            ],
-            capabilities: { harness: "claude" },
-          }),
-          primerCacheCreations: [{ model: "model-a", primerForm: "lead_reviewer", tokens: 12000 }],
-          reviewerCacheReads: [{ model: "model-a", angle: "scope", tokens: 200 }],
-        });
-        const telemetryPath = path.join(tdir, "cache-telemetry.json");
-        await writeFile(telemetryPath, JSON.stringify(evidence), "utf8");
+        await writeEmitPlanLayoutRecord(planDir, unit, "review", ROUND_HEAD);
         const result = await consolidateGateFanin({
-          findingsDir: await intoReviewsDir(dir, planDir, { ...matchingEmitPlan(), headSha: TELEMETRY_HEAD }),
+          findingsDir: await intoReviewsDir(dir, planDir, { ...matchingEmitPlan(), headSha: ROUND_HEAD }),
           emitPlan: planPath,
-          cacheTelemetry: telemetryPath,
           gate: "REVIEW",
-          headSha: TELEMETRY_HEAD,
+          headSha: ROUND_HEAD,
           tmpRoot: planDir,
           receiptTmpRoot: planDir,
         });
         // 1. The uppercase spelling passed the emit-plan key check (the guard
-        //    normalizes for its compare) and the round proceeded — including
-        //    the gate-bound cache-telemetry acceptance the raw "REVIEW"
-        //    spelling used to break.
+        //    normalizes for its compare) and the round proceeded.
         assert.equal(result.ok, true);
         // 2. The round was processed as review: the result's gate echo is the
         //    normalized canonical spelling, not the caller's raw "REVIEW".
         assert.equal(result.gate, "review");
       } finally {
         await rm(planDir, { recursive: true, force: true }).catch(() => {});
-        await rm(tdir, { recursive: true, force: true }).catch(() => {});
       }
     },
   );
@@ -4186,7 +3959,21 @@ test("#1868: a compliant round (plan expects units, sentinels recorded with matc
         await writeGateRequestPlan(tmpRoot, "draft_gate", HEAD_A, {
           gate: "draft_gate",
           headSha: HEAD_A,
-          requestGroups: [{ model: "test-model", angles: ["coverage", "correctness"] }],
+          // Stored plan of the old form: the retired fields must not stop the read.
+          requestGroups: [{
+            model: "test-model",
+            angles: ["coverage", "correctness"],
+            requestPrefixFingerprint: `sha256:${"a".repeat(64)}`,
+            cacheBoundary: "after_shared_prefix",
+            ttlIntent: "harness_managed",
+          }],
+          capabilities: {
+            breakpointControl: "automatic",
+            barrierSignal: "completion_only",
+            cacheTtlControl: "fixed",
+            usageTelemetry: "available",
+          },
+          planHash: `sha256:${"b".repeat(64)}`,
         });
         const hash = await writeGateBriefingRecord(tmpRoot, "draft_gate", HEAD_A, "invariant briefing bytes");
         await writePrefixSentinel(tmpRoot, "draft-gate-coverage", HEAD_A, hash);

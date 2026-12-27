@@ -65,7 +65,6 @@
   "packages/core/src/github/review-threads.mjs": 1,
   "packages/core/src/loop/async-start-contract.mjs": 1,
   "packages/core/src/loop/base-merge-verdict-carry.mjs": 10,
-  "packages/core/src/loop/cache-telemetry-evidence.mjs": 1,
   "packages/core/src/loop/commit-msg-guard.mjs": 1,
   "packages/core/src/loop/default-branch-guard.mjs": 1,
   "packages/core/src/loop/finding-cluster.mjs": 1,
