@@ -129,8 +129,11 @@ test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestam
     check(name, result, outcome, message);
     if (name === "controller over corrupt timestamps") assert.doesNotMatch(result.recovery, /takeover/, name);
   }
-  const hostile = claimRule(held("run", "a"), { target: { repo: "o/r;id", pr: 7 }, runId: "b", now: LATE }).result;
+  const hostile = claimRule(held("run", "a"), { target: { repo: "o/r;id", pr: 7 }, runId: "b c", now: LATE }).result;
   assert.match(hostile.recovery, /--repo 'o\/r;id' --pr 7/);
+  assert.match(hostile.message, /takeover --repo 'o\/r;id' --pr 7 --run-id 'b c'\./);
+  const live = claimRule(held("run", "a"), { target: { repo: "o/r;id", pr: 7 }, runId: "b", now: SOON }).result;
+  assert.match(live.message, /handoff --repo 'o\/r;id' --pr 7,/);
 });
 
 test("store: the same claim cases against stored claims", () => {

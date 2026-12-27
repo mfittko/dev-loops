@@ -10,6 +10,7 @@ import {
   saveStateFile as saveSharedStateFile,
   withStateFileLock as withSharedStateFileLock,
 } from "./_steering-state-file.mjs";
+import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
 import { describeRunnerLiveness, detectStaleRunner, resolveStaleRunnerMaxAgeMs, STALE_RUNNER_ERROR } from "./_stale-runner-detection.mjs";
 export const RUNNER_COORDINATION_SCHEMA_VERSION = 2;
 export const RUNNER_COORDINATION_SUPPORTED_SCHEMA_VERSIONS = Object.freeze([1, 2]);
@@ -291,8 +292,8 @@ export function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs } = {
     maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }),
   });
   return stale
-    ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${repo} --pr ${pr} --run-id ${runId}.`
-    : ` ${staleReason}. Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${repo} --pr ${pr}, then retry.`;
+    ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(runId)}.`
+    : ` ${staleReason}. Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${shellQuote(repo)} --pr ${pr}, then retry.`;
 }
 export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }) {
   const payload = {
