@@ -90,6 +90,9 @@ test("the hook lets a worker remove or rename to a new path and denies a copy ov
     assert.equal(bash(root, "rm -f src/a.mjs", "developer").decision, "allow");
     assert.equal(bash(root, "mv src/a.mjs src/b.mjs", "developer").decision, "allow");
     assert.equal(bash(root, "cp -f x src/a.mjs", "developer").decision, "deny");
+    // No .mjs twin: the target must be read from the raw command, not the .mts-to-.mjs rewrite.
+    fs.writeFileSync(path.join(root, "src", "only.mts"), "o\n", "utf8");
+    assert.equal(bash(root, "cp -f x src/only.mts", "developer").decision, "deny");
     assert.equal(bash(root, "rm -f src/a.mjs", "dev-loop", COORDINATOR).decision, "deny");
   });
 });

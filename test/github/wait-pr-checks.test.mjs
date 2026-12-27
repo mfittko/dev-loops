@@ -60,6 +60,7 @@ async function withPollingGh(routes, fn) {
     ["pr", "view", "7", "--repo", "owner/repo", "--json", "headRefOid,statusCheckRollup"],
     ["api", "--paginate", "--slurp", `repos/owner/repo/commits/${sha}/check-runs?per_page=100`],
     ["api", "--paginate", "--slurp", `repos/owner/repo/commits/${sha}/status?per_page=100`],
+    ["api", "--paginate", "--slurp", `repos/owner/repo/commits/${sha}/check-suites?per_page=100`],
   ];
   const responses = new Map(args.map((argv, i) => [JSON.stringify(argv), routes[i]]));
   return fn(async (command, argv) => {
@@ -437,6 +438,7 @@ test("wait-pr-checks does not fabricate green on a lone zero-registered-checks p
       { match: ["pr", "view"], stdout: prView("sha-a", []) },
       { match: ["check-runs"], stdout: checkRuns([]) },
       { match: ["/status"], stdout: statuses([]) },
+      { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [] }) },
     ],
     async (runChild) => {
       const stdout = makeStream();
@@ -529,10 +531,30 @@ test("wait-pr-checks rejects malformed arguments deterministically", async () =>
   }
 });
 
+test("wait-pr-checks exits 2 for a check-less head with an unfinished Actions suite", async () => {
+  await withPollingGh(
+    [
+      { match: ["pr", "view"], stdout: prView("sha-a", []) },
+      { match: ["check-runs"], stdout: checkRuns([]) },
+      { match: ["/status"], stdout: statuses([]) },
+      { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [{ status: "pending", app: { slug: "github-actions" } }] }) },
+    ],
+    async (runChild) => {
+      const stdout = makeStream();
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), ...fastDeps(), runChild });
+      assert.equal(code, 2);
+      assert.equal(JSON.parse(stdout.text()).ciStatus, "pending");
+    },
+  );
+});
+
 test("wait-pr-checks --help prints usage and exits 0", async () => {
   const result = await runNode(["--help"]);
   assert.equal(result.code, 0);
   assert.equal(result.stderr, "");
+  assert.match(result.stdout, /unfinished GitHub Actions\s+workflow run keeps a check-less head pending/);
+  assert.match(result.stdout, /ci\.headsNeverCheckless covers a head whose run never registers/);
+  assert.match(result.stdout, /cancel\s+it,\s+then\s+re-run\s+it\.\s+A\s+cancel\s+alone\s+leaves\s+the\s+head\s+check-less,\s+and\s+it\s+then\s+settles\s+success/);
   assert(result.stdout.includes("wait-pr-checks.mjs"));
   assert(result.stdout.includes("--timeout"));
   assert(result.stdout.includes("--poll"));
@@ -793,6 +815,7 @@ test("wait-pr-checks clamps a poll interval above the cap so a check-less head s
       { match: ["pr", "view"], stdout: prView("sha-a", []) },
       { match: ["check-runs"], stdout: checkRuns([]) },
       { match: ["/status"], stdout: statuses([]) },
+      { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [] }) },
     ],
     async (runChild) => {
       let t = 1_000_000;

@@ -6,6 +6,8 @@ Accepted, 2026-11-10, by the owner's [refinement decision](https://github.com/mf
 
 Amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md): a substantially unclassified diff is a size `escalate` with a `size unavailable` reason, where it was a refusal. The path-list rule stays.
 
+Amended by [ADR 4620](./4620-runtime-pins-match-the-exact-base-name.md): size accounting matches the exact base name of a runtime pin, where it matched a normalized one.
+
 ## Context
 
 [Issue 3178](https://github.com/mfittko/dev-loops/issues/3178) reports that a runtime-pin bump blocks size measurement as entirely unclassified source, despite containing no code. Review invalidation still needs to treat ordinary runtime pins as unknown, as established in [issue 2732](https://github.com/mfittko/dev-loops/issues/2732).

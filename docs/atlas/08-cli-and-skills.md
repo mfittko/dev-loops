@@ -323,7 +323,7 @@ journey
 
 Type: `block-beta`
 
-The three ways the same toolchain reaches a user. The npm package ships the `dev-loops` binary with all of `scripts/`. The Claude Code plugin ships generated commands, skills, agents, hooks and the launcher, and resolves `scripts/` through `dev-loops-run`. The Pi extension registers one `dev-loops` command through its adapter. The in-process actions of the CLI and the Pi command both call the shared executor in `lib/dev-loops-core.mjs`; routed subcommands bypass it and spawn their script. Derived from `package.json` (`bin`), the `.claude/` directory listing, `.claude/hooks/hooks.json`, `cli/index.mjs` and `extension/index.ts`.
+The three ways the same toolchain reaches a user. The npm package ships the `dev-loops` binary with `scripts/` except the vendored diagram library. The Claude Code plugin ships generated commands, skills, agents, hooks and the launcher, and resolves `scripts/` through `dev-loops-run`. The Pi extension registers one `dev-loops` command through its adapter. The in-process actions of the CLI and the Pi command both call the shared executor in `lib/dev-loops-core.mjs`; routed subcommands bypass it and spawn their script. Derived from `package.json` (`bin`), the `.claude/` directory listing, `.claude/hooks/hooks.json`, `cli/index.mjs` and `extension/index.ts`.
 
 ```mermaid
 block-beta

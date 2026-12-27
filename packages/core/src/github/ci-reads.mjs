@@ -35,6 +35,12 @@ export async function readHeadCi({ repo, headSha }, { env = process.env, ghComma
   };
 }
 
+/** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */
+export async function readHeadCheckSuites({ repo, headSha }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+  const result = await runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-suites?per_page=100`], env); // spawn-timeout:allow no timeout: a killed read would return null, the same as a failed call
+  return mergePagedArray(result, "check_suites");
+}
+
 /**
  * The PR head and its status check rollup. A rate-limited GraphQL read falls back to the REST pulls endpoint, which
  * has no rollup: only then is `statusCheckRollup` null (expected checks unknown).

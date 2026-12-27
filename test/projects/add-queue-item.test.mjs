@@ -187,6 +187,28 @@ describe("add-queue-item", () => {
       );
     });
 
+    it("sends an option ID of digits as a raw string field", async () => {
+      const calls = [];
+      const field = { ...STATUS_FIELD, options: [{ id: "98236657", name: "Backlog" }] };
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([field]) },
+        { payload: emptyItemsResponse() },
+        { payload: resolveIssueResponse("I_kwDO_10") },
+        { payload: addItemResponse("PVTI_new") },
+        { payload: updateFieldResponse() },
+      ];
+      await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10 },
+        { runChild: mockRunChild(responses, { calls }) },
+      );
+      const mutation = calls.at(-1);
+      const index = mutation.indexOf("optionId=98236657");
+      assert.notEqual(index, -1);
+      assert.equal(mutation[index - 1], "--raw-field");
+    });
+
     it("accepts project node ID", async () => {
       const responses = [
         { payload: userPayload() },

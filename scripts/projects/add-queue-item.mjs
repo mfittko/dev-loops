@@ -372,7 +372,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
 
   // 7. Set initial Status
   const { query, variables } = fieldOptionMutation(project.id, newItem.id, statusField.id, effectiveTargetOption.id);
-  const updatePayload = await ghGraphql(query, variables, env, child);
+  const updatePayload = await ghGraphql(query, variables, env, child, { rawFields: ["optionId"] });
 
   const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
   if (!updated) {
