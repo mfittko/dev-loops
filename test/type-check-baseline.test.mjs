@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { ensureWritableNpmCacheEnv, runGitFixture } from "./_helpers.mjs";
 
 const root = path.resolve(import.meta.dir, "..");
 const BASELINE = "docs/type-check-baseline.json";
@@ -58,7 +59,7 @@ function failureMessage(output, baseline) {
   return [message, `Rerun: ${RERUN}`, ...shown.map(({ line }) => line)].join("\n");
 }
 
-function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
+function runTsc({ tsc = TSC, timeout = 90_000, project = "packages/core/tsconfig.json", cwd = root } = {}) {
   // tsc ends with process.exit, which drops unwritten pipe chunks under Bun; writes to a file are synchronous.
   const dir = mkdtempSync(path.join(tmpdir(), "type-check-"));
   const log = path.join(dir, "tsc.log");
@@ -66,8 +67,8 @@ function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
   let result;
   let output;
   try {
-    result = spawnSync(process.execPath, [tsc, "-p", "packages/core/tsconfig.json", "--pretty", "false"], {
-      cwd: root, timeout, stdio: ["ignore", fd, fd],
+    result = spawnSync(process.execPath, [path.resolve(root, tsc), "-p", project, "--pretty", "false"], {
+      cwd, timeout, stdio: ["ignore", fd, fd],
     });
     output = readFileSync(log, "utf8");
   } finally {
@@ -83,6 +84,92 @@ function runTsc({ tsc = TSC, timeout = 90_000 } = {}) {
   }
   return output;
 }
+
+const STRICT = "tsconfig.strict.json";
+// TS7016 is the import of an untyped JavaScript file, which is `any` until that file is `.mts`.
+// TS18003 says that no .mts file exists.
+const STRICT_ALLOWED = /error TS7016: .*\.mjs' implicitly has an 'any' type\.$|^error TS18003: /u;
+
+function strictFailure(cwd = root) {
+  const lines = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line).filter((line) => !STRICT_ALLOWED.test(line));
+  if (lines.length === 0) return "";
+  return [
+    `${lines.length} type errors in the strict check of .mts files: fix the type annotation that each error names.`,
+    `Rerun: bun ${TSC} -p ${STRICT} --pretty false (its TS7016 lines for .mjs imports are allowed)`,
+    ...lines,
+  ].join("\n");
+}
+
+test("every .mts file passes the strict check, without a baseline", () => {
+  const message = strictFailure();
+  assert.equal(message, "", message);
+}, 120_000);
+
+// A checkout with the real strict config and the installed modules, and a package that build-packages can build.
+function strictFixture(run) {
+  const tmp = mkdtempSync(path.join(tmpdir(), "type-check-strict-"));
+  const repo = path.join(tmp, "repo");
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), text);
+  };
+  try {
+    write(STRICT, readFileSync(path.join(root, STRICT), "utf8"));
+    symlinkSync(path.join(root, "node_modules"), path.join(repo, "node_modules"));
+    run({ tmp, repo, write });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test("a .mts file with a type error fails the strict check, and the message names the type annotation", () => {
+  strictFixture(({ repo, write }) => {
+    assert.equal(strictFailure(repo), "", "no .mts file");
+    const files = ["scripts/a.mts", "packages/core/src/b.mts", ".claude/c.mts"];
+    for (const file of files) write(file, 'export const n: number = "text";\n');
+    write("scripts/gone.mts", 'import "./gone.mjs";\nimport { x } from "./gone2.mjs";\nx;\n');
+    write("scripts/implicit.mts", "export const f = (value) => value;\n");
+    write("scripts/enum.mts", "export enum E { a }\n");
+    const message = strictFailure(repo);
+    assert.match(message, /fix the type annotation that each error names/u);
+    for (const file of files) assert.ok(message.includes(`${file}(1,14): error TS2322`), message);
+    assert.match(message, /gone\.mts\(2,19\): error TS2307/u);
+    assert.match(message, /implicit\.mts\(1,19\): error TS7006/u);
+    assert.match(message, /enum\.mts\(1,13\): error TS1294/u);
+  });
+}, 120_000);
+
+test("a new .mts module that imports JavaScript passes the check and starts from the checkout and the packed install", () => {
+  strictFixture(({ tmp, repo, write }) => {
+    write("package.json", '{ "name": "strict-fixture", "version": "1.0.0", "type": "module", "files": ["scripts/"] }\n');
+    write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"] }\n');
+    write("scripts/untyped.mjs", "export function untyped({ a, b = null, list = [] }) { return [a, b, ...list].join(); }\n");
+    write("scripts/jsdoc.mjs", "/** @param {number} n */\nexport const jsdoc = (n) => n + 1;\n");
+    // Each call would need a cast if the check inferred types from the JavaScript.
+    write("scripts/new.mts", [
+      'import { jsdoc } from "./jsdoc.mjs";',
+      'import { untyped } from "./untyped.mjs";',
+      'const text: string = untyped({ b: "b", list: ["c"] });',
+      "console.log(text, jsdoc(1));",
+      "",
+    ].join("\n"));
+    assert.equal(strictFailure(repo), "");
+    const env = ensureWritableNpmCacheEnv(process.env);
+    const run = (bin, args, cwd) => execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 60_000, stdio: "pipe" });
+    const expected = ",b,c 2\n";
+    assert.equal(run("node", ["scripts/new.mts"], repo), expected);
+    runGitFixture(repo, ["init", "--quiet"]);
+    runGitFixture(repo, ["add", "package.json", "packages", "scripts"]);
+    const out = path.join(tmp, "out");
+    run("node", [path.join(root, "scripts/release/build-packages.mjs"), out, repo], tmp);
+    const consumer = path.join(tmp, "consumer");
+    mkdirSync(consumer);
+    writeFileSync(path.join(consumer, "package.json"), "{}");
+    run("npm", ["pack", "--loglevel=error", "--pack-destination", tmp], path.join(out, "dev-loops"));
+    run("npm", ["install", "--offline", "--loglevel=error", "--no-audit", "--no-fund", path.join(tmp, "strict-fixture-1.0.0.tgz")], consumer);
+    assert.equal(run("node", ["node_modules/strict-fixture/scripts/new.mjs"], consumer), expected);
+  });
+}, 120_000);
 
 test("the count parser counts error lines per file, missing Node types included", () => {
   const output = [

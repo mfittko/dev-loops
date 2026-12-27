@@ -1,0 +1,21 @@
+{
+  // The strict check of all .mts files; test/type-check-baseline.test.mjs runs it and has no baseline for it.
+  "compilerOptions": {
+    // Imports of JavaScript files are `any`. With `allowJs`, inferred parameter types force casts on callers.
+    "allowJs": false,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "es2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    // Node starts a checkout `.mts` file by stripping types, so only erasable syntax may pass.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "types": ["node"]
+  },
+  // A `**` pattern skips dot folders, so they are named.
+  "include": ["**/*.mts", ".*/**/*.mts"],
+  "exclude": ["**/node_modules", "tmp", "worktrees", ".claude/worktrees"]
+}
