@@ -828,8 +828,8 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   const sections = parseMarkdownSections(body);
   const sectionNames = sections.map((s) => s.name);
 
-  const acceptanceSection = findSectionByPatterns(sections, ACCEPTANCE_SECTION_PATTERNS);
-  const dodSection = findSectionByPatterns(sections, DOD_SECTION_PATTERNS);
+  const acceptanceSection = sections[findAcceptedSectionIndex(sections, "acceptanceCriteria")];
+  const dodSection = sections[findAcceptedSectionIndex(sections, "definitionOfDone")];
 
   // CONSUMER-CONTRACT BOUNDARY (intentional asymmetry): the issue-side
   // reads above are strict — ONE exact-first section, NO deep flattening —
@@ -859,12 +859,8 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   }
 
   // explicit Non-goals section required on a refined tracker-backed
-  // issue body — same matcher the PR-body spec path uses, so the two cannot
-  // drift. A heading-only or fenced-only section does not count
-  // (sectionHasBody anti-spoof).
-  const hasNonGoals = sectionHasBody(
-    findSectionByPatterns(sections, PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns),
-  );
+  // issue body. A heading-only or fenced-only section does not count.
+  const hasNonGoals = hasNonGoalsContent(body);
 
   // the authoritative issue artifact is the AC→DoD mapping MATRIX, not
   // duplicate interactive issue-side checklists. Detect its presence + shape.
@@ -1010,7 +1006,7 @@ export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
   non_goals: {
     code: "missing_explicit_non_goals",
     label: "Explicit non-goals",
-    patterns: [/^explicit non-?goals\b/iu, /^non-?goals\b/iu, /^out of scope\b/iu],
+    patterns: [/^explicit non[- ]?goals\b/iu, /^non[- ]?goals\b/iu, /^out of scope\b/iu],
   },
   open_questions: {
     code: "missing_open_questions",
@@ -1223,8 +1219,9 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
 
   for (const [key, { code, label, patterns }] of Object.entries(PR_BODY_SPEC_NARRATIVE_SECTIONS)) {
     if (key === "open_questions" && !requireOpenQuestions) continue;
-    const section = findSectionByPatterns(sections, patterns);
-    if (!sectionHasBody(section)) {
+    // Non-goals is read as the refinement floor reads it, so the two cannot drift.
+    const present = key === "non_goals" ? hasNonGoalsContent(bodyText) : sectionHasBody(findSectionByPatterns(sections, patterns));
+    if (!present) {
       errors.push({ code, message: `Missing or empty ${label} section.` });
     }
   }
@@ -1325,11 +1322,10 @@ export function validateTrackerBackedPrBodySpec({ body = "", closingIssues = [] 
   return validatePrBodySpec({ body, expectedIssue, requireOpenQuestions: false });
 }
 
-// Spec extraction accepts only the canonical section names, each anchored to
-// the whole heading name. Array order is the name priority (`Definition of
-// done` before `DoD`). The broader PR-body families (`AC`, `Done`, decorated
-// `(v2)` forms) stay with validatePrBodySpec. Three intended differences from
-// the former H2-only reader: names pass through heading normalization (a
+// The exact section names, each anchored to the whole heading name. Array order
+// is the name priority (`Definition of done` before `DoD`). An exact name wins
+// over another accepted form (`findAcceptedSectionIndex`). Three intended
+// differences from the former H2-only reader: names pass through heading normalization (a
 // trailing colon, a closing `#` run and emphasis are stripped), so `##
 // Acceptance criteria:` and `## **Definition of done**` match; the section
 // parser is fence-aware, so a fenced `##` line no longer ends a section; and a
@@ -1377,6 +1373,25 @@ function findSpecSectionIndex(sections, patterns) {
   return bestIndex;
 }
 
+// The one list of accepted section headings for the floor, the spec extraction and `refine verify`.
+const ACCEPTED_SECTION_PATTERNS = Object.freeze({
+  acceptanceCriteria: ACCEPTANCE_SECTION_PATTERNS,
+  definitionOfDone: DOD_SECTION_PATTERNS,
+  nonGoals: PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns,
+});
+
+// The section of one family: an exact name first, else another accepted form. -1 when none matches.
+function findAcceptedSectionIndex(sections, family) {
+  const exact = findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family]);
+  return exact !== -1 ? exact : findSpecSectionIndex(sections, ACCEPTED_SECTION_PATTERNS[family]);
+}
+
+/** True when the Non-goals section holds a line outside fenced code, sub-headings included. Pure. */
+export function hasNonGoalsContent(body) {
+  const section = readSpecSectionBodies(body).nonGoals ?? "";
+  return unfencedLines(section.split("\n")).some((line) => line.trim().length > 0);
+}
+
 /**
  * Read the AC, DoD and Non-goals section bodies of a spec body at ANY heading
  * level (`##`, `###`, ...). Each body is flattened past deeper sub-headings,
@@ -1391,9 +1406,9 @@ function findSpecSectionIndex(sections, patterns) {
 export function readSpecSectionBodies(body) {
   const sections = parseMarkdownSections(typeof body === "string" ? body : "");
   const indices = {
-    acceptanceCriteria: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.acceptanceCriteria),
-    definitionOfDone: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.definitionOfDone),
-    nonGoals: findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS.nonGoals),
+    acceptanceCriteria: findAcceptedSectionIndex(sections, "acceptanceCriteria"),
+    definitionOfDone: findAcceptedSectionIndex(sections, "definitionOfDone"),
+    nonGoals: findAcceptedSectionIndex(sections, "nonGoals"),
   };
   const selected = new Set(Object.values(indices).filter((index) => index !== -1));
   const read = (index) =>
@@ -1681,7 +1696,7 @@ function extractComparableItems(body) {
   return items.filter((item) => item.length > 0);
 }
 
-const NON_GOAL_PATTERNS = [...PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns, ...SPEC_SECTION_NAME_PATTERNS.nonGoals];
+const NON_GOAL_PATTERNS = PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns;
 const SECTION_FAMILIES = [PR_BODY_SPEC_NARRATIVE_SECTIONS.in_scope.patterns, ACCEPTANCE_SECTION_PATTERNS, DOD_SECTION_PATTERNS, NON_GOAL_PATTERNS];
 
 // Flatten deeper sub-headings into the section, skipping sub-sections another family selected.

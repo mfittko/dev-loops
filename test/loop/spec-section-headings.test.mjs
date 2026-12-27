@@ -1,0 +1,79 @@
+// One table over every accepted section heading: the floor, the spec extraction and `refine verify` answer alike.
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSpecFromBody, resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
+import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mjs";
+import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mjs";
+import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
+
+const ACCEPTED_HEADINGS = {
+  acceptanceCriteria: ["Acceptance criteria", "acceptance criteria:", "**Acceptance criteria**", "Acceptance criteria (v2)", "AC", "AC (v2)"],
+  definitionOfDone: ["Definition of done", "DoD", "Definition of done (v2)", "Done", "DoD (v2)"],
+  nonGoals: ["Non-goals", "Non goals", "Nongoals", "Non-goals (v2)", "Explicit non-goals", "Explicit non goals", "Out of scope"],
+};
+const EXACT = { acceptanceCriteria: "Acceptance criteria", definitionOfDone: "Definition of done", nonGoals: "Non-goals" };
+const ITEMS = { acceptanceCriteria: "the feature works", definitionOfDone: "a test proves it", nonGoals: "not UI -> #3" };
+
+const headingBody = (headings, level = "##") => [
+  ...Object.entries(headings).flatMap(([key, heading]) => [`${level} ${heading}`, `- [ ] ${ITEMS[key]}`, ""]),
+  "Closes #1",
+].join("\n");
+
+const treeOf = (body) => normalizeTreePayload({ root: 1, issues: [
+  { number: 1, children: [2, 3], body: "" },
+  { number: 2, parentNumber: 1, children: [], body },
+  { number: 3, parentNumber: 1, children: [], body: "" },
+] });
+const missingNonGoals = (body) =>
+  runRefinementCompletenessChecker(treeOf(body)).errors.some((e) => e.issue === 2 && e.code === "missing_non_goals");
+
+function assertOneAnswer(body, label) {
+  const floor = detectIssueRefinementArtifact({ body });
+  assert.deepEqual(
+    { ac: floor.acItems, dod: floor.dodItems, nonGoals: floor.hasNonGoals },
+    { ac: [ITEMS.acceptanceCriteria], dod: [ITEMS.definitionOfDone], nonGoals: true },
+    `floor: ${label}`,
+  );
+  assert.deepEqual(
+    extractSpecFromBody(body),
+    Object.fromEntries(Object.entries(ITEMS).map(([key, item]) => [key, [item]])),
+    `extraction: ${label}`,
+  );
+  // A light-track PR body keeps its formal spec.
+  assert.equal(resolvePrDescriptionSpec(body).specSource, "pr_body", `pr body: ${label}`);
+  assert.equal(missingNonGoals(body), false, `completeness checker: ${label}`);
+  // The delegation under the heading is read: the sibling does not claim the delegated scope.
+  const gaps = runScopeBoundaryCrossChecker(treeOf(body)).errors.filter((e) => e.code === "mutual_exclusion_gap");
+  assert.equal(gaps.length, 1, `scope checker: ${label}`);
+}
+
+test("every accepted section heading gives one answer in the floor, the extraction and refine verify", () => {
+  for (const [key, headings] of Object.entries(ACCEPTED_HEADINGS)) {
+    for (const heading of headings) {
+      for (const level of ["##", "###"]) assertOneAnswer(headingBody({ ...EXACT, [key]: heading }, level), `${level} ${heading}`);
+    }
+  }
+});
+
+test("the exact section heading wins over another accepted form", () => {
+  const exact = { acceptanceCriteria: "Acceptance criteria", definitionOfDone: "DoD", nonGoals: "Non goals" };
+  // The other forms come first and sit at a better heading level than the exact names.
+  const others = ["## AC", "- [ ] other ac", "## Done", "- [ ] other dod", "## Explicit non-goals", "- other non-goal"];
+  assertOneAnswer([...others, headingBody(exact, "###")].join("\n"), "exact after others");
+});
+
+test("an empty or fenced-only Non-goals section is missing for the floor and refine verify", () => {
+  for (const content of ["", "```\n- x\n```", "### Later"]) {
+    const body = `## Out of scope\n${content}\n`;
+    assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, false, content);
+    assert.equal(missingNonGoals(body), true, content);
+  }
+});
+
+test("Non-goals items under a sub-heading count for the floor and refine verify", () => {
+  const body = "## Non-goals\n### Later\n- x\n";
+  assert.equal(detectIssueRefinementArtifact({ body }).hasNonGoals, true);
+  assert.equal(missingNonGoals(body), false);
+});
