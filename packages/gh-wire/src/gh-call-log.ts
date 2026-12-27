@@ -1,8 +1,11 @@
 /**
- * Append-only JSONL log of every `gh` call. One line per call,
- * shared by all dev-loops instances through the main checkout's `tmp/`.
- * Records the subcommand and its `--json` field list, never bodies or
- * responses. A logging failure never fails or alters the `gh` call.
+ * Append-only JSONL log of every `gh` call and every HTTP request of the Octokit
+ * client. One line per call, shared by all dev-loops instances through the main
+ * checkout's `tmp/`. A `gh` line records the subcommand and its `--json` field
+ * list, and `status` is the exit code (0 is success). A request line records
+ * method and route, and `status` is the HTTP status, or null when no answer
+ * arrived. No line holds bodies or responses. A logging failure never fails or
+ * alters the call.
  */
 import { execFile, execFileSync, spawn, type ChildProcess, type ExecFileOptions, type ExecFileSyncOptions, type SpawnOptions } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -13,7 +16,7 @@ import { ghExecFileSync, takeGhSlot } from "./gh-throttle.ts";
 
 export const GH_CALL_LOG_ENV = "DEVLOOPS_GH_CALL_LOG";
 const GIT_TIMEOUT_MS = 5000;
-const RATE_LIMIT_PATTERN = /rate limit|was submitted too quickly/i;
+export const RATE_LIMIT_PATTERN = /rate limit|was submitted too quickly/i;
 // `gh` implements these command groups on GraphQL; `pr diff` is a REST call.
 const GRAPHQL_GROUPS = new Set(["pr", "issue", "project", "repo", "release"]);
 
@@ -111,12 +114,38 @@ export function recordGhCall(args: string[], { durationMs, status, stderr = "", 
       status,
       rateLimited: stderr === null ? (status === 0 ? false : null) : status !== 0 && RATE_LIMIT_PATTERN.test(String(stderr)),
     };
-    const file = logPath ?? resolveGhCallLogPath();
-    if (file === null) return;
-    mkdirSync(path.dirname(file), { recursive: true });
-    // One appendFileSync per line: O_APPEND keeps concurrent writers' lines whole.
-    appendFileSync(file, `${JSON.stringify(record)}\n`);
+    appendRecord(logPath ?? resolveGhCallLogPath(), record);
   } catch { /* swallow */ }
+}
+
+function appendRecord(file: string | null, record: object) {
+  if (file === null) return;
+  mkdirSync(path.dirname(file), { recursive: true });
+  // One appendFileSync per line: O_APPEND keeps concurrent writers' lines whole.
+  appendFileSync(file, `${JSON.stringify(record)}\n`);
+}
+
+/** The line of one HTTP request: method and route stand in place of the gh arguments; origin and query are dropped. `status` is the HTTP status, or null when no answer arrived. */
+export function recordGhRequest(
+  { method, url, pr, durationMs, status, rateLimited }: { method: string; url: string; pr?: unknown; durationMs: number; status: number | null; rateLimited: boolean },
+  { cwd, env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): void {
+  try {
+    const route = url.replace(/^https?:\/\/[^/]+/u, "").replace(/\?.*$/su, "");
+    // A next page of a list is a full URL without parameters, so its number comes from the path.
+    const number = Number(pr ?? PR_PATH.exec(route)?.[1]);
+    const script = process.argv[1];
+    appendRecord(resolveGhCallLogPath(cwd, env), {
+      timestamp: new Date().toISOString(),
+      script: script ? path.basename(script) : null,
+      pr: Number.isInteger(number) && number > 0 ? number : null,
+      kind: route.endsWith("/graphql") ? "graphql" : "rest",
+      subcommand: `${method} ${route}`,
+      durationMs,
+      status,
+      rateLimited,
+    });
+  } catch { /* logging must never affect the request */ }
 }
 
 // The spawn itself: one `execFileSync("gh")` per attempt, recorded with its own outcome.
