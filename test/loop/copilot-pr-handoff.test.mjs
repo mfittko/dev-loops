@@ -12,6 +12,9 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 
 import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
+import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mjs";
+import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mjs";
+import { formatPrSummary } from "../../scripts/loop/info.mjs";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
@@ -2402,6 +2405,53 @@ test("isConflictingMergeState / isBehindBaseMergeState classify merge state", ()
   assert.equal(isConflictingMergeState({}), false);
   assert.equal(isBehindBaseMergeState({ mergeStateStatus: "BEHIND" }), true);
   assert.equal(isBehindBaseMergeState({ mergeStateStatus: "DIRTY" }), false);
+});
+
+// [mergeable, mergeStateStatus, gate, merge precondition refused, handoff [conflicting, behind], info line]
+// null = not read; UNKNOWN = GitHub did not compute the value yet.
+// The rows pin the answers each caller gave before the shared classifier.
+const MERGEABILITY_ROWS = [
+  [null, null, "proceed", true, [false, false], "unknown"],
+  ["UNKNOWN", "UNKNOWN", "hold", true, [false, false], "⏳ UNKNOWN"],
+  ["UNKNOWN", null, "hold", true, [false, false], "⏳ UNKNOWN"],
+  ["UNKNOWN", "DIRTY", "hold", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["MERGEABLE", "UNKNOWN", "proceed", true, [false, false], "✅ MERGEABLE (UNKNOWN)"],
+  [null, "UNKNOWN", "proceed", true, [false, false], "UNKNOWN"],
+  ["MERGEABLE", "CLEAN", "proceed", false, [false, false], "✅ MERGEABLE (CLEAN)"],
+  ["MERGEABLE", null, "proceed", false, [false, false], "✅ MERGEABLE"],
+  ["MERGEABLE", "HAS_HOOKS", "proceed", false, [false, false], "✅ MERGEABLE (HAS_HOOKS)"],
+  ["MERGEABLE", "DRAFT", "proceed", false, [false, false], "✅ MERGEABLE (DRAFT)"],
+  ["MERGEABLE", "UNSTABLE", "proceed", false, [false, false], "⚠️ UNSTABLE"],
+  ["MERGEABLE", "BLOCKED", "proceed", false, [false, false], "⏳ BLOCKED"],
+  ["MERGEABLE", "BEHIND", "resolve", false, [false, true], "⚠️ BEHIND"],
+  ["MERGEABLE", "DIRTY", "resolve", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["CONFLICTING", "DIRTY", "resolve", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["CONFLICTING", "BEHIND", "resolve", true, [true, true], "❌ CONFLICTING (BEHIND)"],
+  [null, "CONFLICTING", "resolve", true, [false, false], "❌ CONFLICTING (CONFLICTING)"],
+  ["conflicting", "dirty", "resolve", true, [false, false], "❌ CONFLICTING (DIRTY)"],
+  ["MERGEABLE", " DIRTY ", "resolve", false, [false, false], "✅ MERGEABLE ( DIRTY )"],
+];
+
+test("each mergeability caller keeps its answer for every value", () => {
+  for (const [mergeable, mergeStateStatus, gate, refused, handoff, line] of MERGEABILITY_ROWS) {
+    const label = `${mergeable}/${mergeStateStatus}`;
+    const facts = { mergeable, mergeStateStatus };
+
+    const coordination = evaluatePrGateCoordination({ ...facts, pr: 1, currentHeadSha: "deadbeef1234", prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK });
+    const answer = /mergeable=UNKNOWN/.test(coordination.reason)
+      ? "hold"
+      : (coordination.nextAction === PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS ? "resolve" : "proceed");
+    assert.equal(answer, gate, label);
+
+    const merge = evaluateMergePreconditions(facts);
+    assert.equal(merge.failures.some((failure) => failure.precondition === "mergeable"), refused, label);
+
+    assert.deepEqual([isConflictingMergeState(facts), isBehindBaseMergeState(facts)], handoff, label);
+
+    const summary = formatPrSummary({ ...facts, number: 1, title: "t", state: "OPEN", statusCheckRollup: [] }, {});
+    const printed = summary.split("\n").find((text) => text.startsWith("  Mergeable: ")).slice("  Mergeable: ".length);
+    assert.equal(printed.split(" — ")[0], line, label);
+  }
 });
 
 test("runBasePickupPreflight is a no-op on a mergeable-clean branch", async () => {

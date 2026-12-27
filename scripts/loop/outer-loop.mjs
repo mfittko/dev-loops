@@ -11,11 +11,9 @@ import {
 import { readExistingCheckpoint } from "./_checkpoint-io.mjs";
 import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mjs";
 import {
-  ENTRYPOINT,
+  buildPrLocalIdentityStopRouting,
   evaluateConductorRouting,
-  LOOP_FAMILY,
-  ROUTING_OUTCOME,
-  SOURCE_MODE,
+  evaluatePrLocalIdentity,
 } from "@dev-loops/core/loop/conductor-routing";
 import {
   ASYNC_START_STATUS,
@@ -203,55 +201,6 @@ async function fetchPrHeadIdentity({ repo, pr }, { env = process.env, ghCommand 
 }
 function requiresPrLocalIdentityGate(outerAction) {
   return outerAction === "reenter_copilot_loop" || outerAction === "reenter_reviewer_loop";
-}
-function evaluatePrLocalIdentity({
-  localBranch,
-  localHeadSha,
-  prBranch,
-  prHeadSha,
-}) {
-  const branchMatches = typeof prBranch === "string" && prBranch.length > 0
-    ? localBranch === prBranch
-    : null;
-  const headMatches = typeof prHeadSha === "string" && prHeadSha.length > 0
-    ? localHeadSha === prHeadSha
-    : null;
-  const mismatchReason = branchMatches === false
-    ? "unsafe_local_branch_mismatch_requires_reconcile"
-    : (headMatches === false ? "unsafe_local_head_mismatch_requires_reconcile" : null);
-  return {
-    localBranch,
-    localHeadSha,
-    prBranch,
-    prHeadSha,
-    branchMatches,
-    headMatches,
-    mismatchReason,
-  };
-}
-function buildPrLocalIdentityStopRouting({
-  repo,
-  pr,
-  branchIdentity,
-}) {
-  const targetIdentity = { repo, pr };
-  const reason = branchIdentity.mismatchReason === "unsafe_local_branch_mismatch_requires_reconcile"
-    ? `Local branch '${branchIdentity.localBranch ?? "(unknown)"}' does not match PR head branch '${branchIdentity.prBranch ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`
-    : `Local HEAD '${branchIdentity.localHeadSha ?? "(unknown)"}' does not match PR head '${branchIdentity.prHeadSha ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`;
-  return {
-    routingOutcome: ROUTING_OUTCOME.STOP_NEEDS_HUMAN,
-    outerAction: "stop",
-    stopReason: branchIdentity.mismatchReason,
-    handoffEnvelope: {
-      targetIdentity,
-      loopFamily: LOOP_FAMILY.NONE,
-      entrypoint: ENTRYPOINT.NONE,
-      reason,
-      requiredArgs: { repo, pr },
-      requiresLocalIsolation: false,
-      confidence: SOURCE_MODE.LOCAL,
-    },
-  };
 }
 function enrichHandoffWithPrHeadIdentity(routing, { branchName, headSha }) {
   if (!routing || typeof routing !== "object" || !routing.handoffEnvelope || typeof routing.handoffEnvelope !== "object") {

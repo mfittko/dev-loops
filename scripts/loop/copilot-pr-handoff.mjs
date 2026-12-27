@@ -17,7 +17,7 @@ import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotR
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mjs";
 import { performCopilotReviewRequest } from "../github/request-copilot-review.mjs";
 import { detectInternalOnly as detectPrInternalOnly } from "./detect-internal-only-pr.mjs";
-import { applyConfirmedReviewRequest, interpretLoopState, NEXT_ACTIONS, reopenRoundCapCycle, STATE, summarizeLoopInterpretation, toSharedRequestStatus, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
+import { applyConfirmedReviewRequest, classifyMergeability, interpretLoopState, NEXT_ACTIONS, reopenRoundCapCycle, STATE, summarizeLoopInterpretation, toSharedRequestStatus, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
 import { PR_LIFECYCLE_STATE } from "@dev-loops/core/loop/pr-lifecycle";
 import { ensureAsyncRunnerOwnership, releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
@@ -433,10 +433,11 @@ async function fetchReopenCycleFacts({ repo, pr }, { env = process.env, ghComman
 // forever (the deadlock). BEHIND is not itself a deadlock, but pickup integrates
 // the base then too so the branch re-gates current.
 export function isConflictingMergeState(snapshot) {
-  return snapshot?.mergeStateStatus === "DIRTY" || snapshot?.mergeable === "CONFLICTING";
+  return classifyMergeability({ mergeable: snapshot?.mergeable, mergeStateStatus: snapshot?.mergeStateStatus }) === "conflict";
 }
 export function isBehindBaseMergeState(snapshot) {
-  return snapshot?.mergeStateStatus === "BEHIND";
+  // The status alone: a BEHIND branch stays behind when mergeable reads CONFLICTING.
+  return classifyMergeability({ mergeStateStatus: snapshot?.mergeStateStatus }) === "behind";
 }
 
 // Default base integration: the sanctioned resolve-pr-conflicts.mjs fetches
