@@ -7,10 +7,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Octokit, OctokitOptions } from "@octokit/core";
 
-import { recordGhRequest } from "./gh-call-log.ts";
+import { RATE_LIMIT_PATTERN, recordGhRequest } from "./gh-call-log.ts";
 import { takeGhSlot } from "./gh-throttle.ts";
-import { SECONDARY_RATE_LIMIT_BACKOFF_MS, isRateLimitError, rateLimitedError } from "./gh.ts";
-import { assertGithubRequestStubbedInTestMode } from "./test-mode-write-guard.ts";
+import { SECONDARY_RATE_LIMIT_BACKOFF_MS, isRateLimitError, isSecondaryRateLimitError, rateLimitedError } from "./gh.ts";
+import { assertGithubRequestStubbedInTestMode, isLocalHost } from "./test-mode-write-guard.ts";
 import { holdsValue } from "./write-result.ts";
 
 export interface PacingOptions {
@@ -21,17 +21,25 @@ export interface PacingOptions {
   stubbed?: boolean;
 }
 
+const errorsOf = (data: any): any[] | undefined => (Array.isArray(data?.errors) ? data.errors : undefined);
+
 // A GraphQL answer carries its limit in `errors` with status 200.
 function limitOf({ status, headers, data }: any): "secondary" | "used-up" | null {
-  const errors: any[] | undefined = status === 200 ? data?.errors : undefined;
+  const errors = status === 200 ? errorsOf(data) : undefined;
   if (status === 200 ? !errors : status !== 403 && status !== 429) return null;
-  if (/secondary rate limit/iu.test(messageOf(data))) return "secondary";
+  if (isSecondaryRateLimitError(messageOf(data))) return "secondary";
   if (errors ? errors.some((error) => error.type === "RATE_LIMITED" || isRateLimitError(error.message)) : headers["x-ratelimit-remaining"] === "0" || isRateLimitError(messageOf(data))) return "used-up";
   return status === 429 || (status === 403 && headers["retry-after"]) ? "secondary" : null;
 }
 
 const messageOf = (data: any): string =>
   Array.isArray(data?.errors) && !data.message ? data.errors.map((error: any) => error.message).join("; ") : String(data?.message ?? "");
+
+// The call log also counts a limit that `limitOf` does not wait for. A successful REST body can quote such text.
+function namesLimit({ status, data }: any, graphql: boolean): boolean {
+  if (status < 400 && !(graphql && errorsOf(data))) return false;
+  return [data, ...(errorsOf(data) ?? [])].some((entry) => RATE_LIMIT_PATTERN.test(String(entry?.message ?? "")));
+}
 
 function usedUp(headers: Record<string, string>) {
   const reset = new Date(Number(headers["x-ratelimit-reset"] ?? Number.NaN) * 1000);
@@ -52,7 +60,7 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       pr: sent.pull_number ?? sent.issue_number ?? sent.variables?.pr ?? sent.variables?.number,
       durationMs: Date.now() - started,
       status: answer?.status ?? null,
-      rateLimited: Boolean(answer && limitOf(answer)),
+      rateLimited: Boolean(answer && (limitOf(answer) || namesLimit(answer, sent.url.endsWith("/graphql")))),
     }, { cwd, env });
     let response: any;
     try {
@@ -64,16 +72,18 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
     record(response);
     // A status 200 page of a proxy is no answer of GitHub. Status 500 lets the retry plugin repeat a
     // read and leaves a write `unknown`; `request` alone keeps the token out of the error.
-    const { data } = response;
+    const { data, headers } = response;
     const unusable = sent.url.endsWith("/graphql")
-      ? typeof data !== "object" || data === null
-      : sent.request?.retries === 0 && typeof data === "string" && data !== "";
+      ? typeof data !== "object" || data === null || !("data" in data || errorsOf(data))
+      : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== "");
     if (unusable) throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
     return response;
   });
   octokit.hook.before("request", async (sent) => {
-    assertGithubRequestStubbedInTestMode(new URL(sent.url, sent.baseUrl), stubbed);
-    await takeGhSlot({ env, cwd });
+    const url = new URL(sent.url, sent.baseUrl);
+    assertGithubRequestStubbedInTestMode(url, stubbed);
+    // A gh stub attests no HTTP traffic: it skips the slot only for a request that reaches no network.
+    await takeGhSlot({ env, cwd, ignoreStub: !(stubbed || isLocalHost(url)) });
   });
 }
 
@@ -82,6 +92,8 @@ export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
   const { sleep = delay } = options.pacing as PacingOptions;
 
   octokit.hook.wrap("request", async (request, sent: any) => {
+    // The retry plugin writes `retryCount` here, and the default object is shared by all requests.
+    sent.request = { ...sent.request, retryCount: 0 };
     for (let repeated = false; ; repeated = true) {
       let response: any;
       let failure: any;
@@ -94,7 +106,7 @@ export function rateLimitWait(octokit: Octokit, options: OctokitOptions): void {
       const limit = answer && limitOf(answer);
       // A write (`retries: 0`) whose mutation ran is never sent again: `sendWrite` reports it `unknown`.
       const ran = sent.request?.retries === 0 && answer?.status === 200
-        && (holdsValue(answer.data?.data) || answer.data?.errors?.some((entry: any) => entry.path?.length > 1));
+        && (holdsValue(answer.data?.data) || errorsOf(answer.data)?.some((entry: any) => entry.path?.length > 1));
       if (!limit || ran) {
         if (failure) throw failure;
         return response;

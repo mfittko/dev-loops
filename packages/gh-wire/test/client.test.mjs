@@ -252,6 +252,10 @@ for (const [name, answer] of [
   ["a connection that ends after the reply is stored", null],
   ["a connection that ends inside the answer body", { cut: true }],
   ["a server error", { status: 502 }],
+  ["a request timeout", { status: 408 }],
+  ["a 200 object without data and errors", { body: { message: "login required" } }],
+  ["a 200 empty object", { body: {} }],
+  ["a 200 object with errors that are no list", { body: { errors: "denied" } }],
   ["a GraphQL error without a type", { body: { errors: [{ message: "Something went wrong while executing your query." }] } }],
   ["a GraphQL error below the mutation field", { body: { data: { reply: null }, errors: [{ type: "NOT_FOUND", path: ["reply", "comment"], message: "gone" }] } }],
 ]) {
@@ -300,6 +304,36 @@ test("a refused write returns rejected", async () => {
   const octokit = await client({ baseUrl });
   assert.equal((await sendWrite((request) => octokit.request("POST /x", { request }))).result, "rejected");
   assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, "rejected");
+});
+
+test("a GraphQL answer with data is confirmed", async () => {
+  const { baseUrl } = await serve(() => ({ body: { data: { reply: { id: 1 } } } }));
+  const octokit = await client({ baseUrl });
+  assert.equal((await sendWrite((request) => octokit.graphql("mutation{ reply }", { request }))).result, "confirmed");
+});
+
+test("the log counts a failed answer that says \"was submitted too quickly\", and no successful REST body", async () => {
+  const body = { message: "Validation Failed", errors: [{ message: "was submitted too quickly" }] };
+  const { requests, baseUrl } = await serve((request) => (request.method === "GET" ? { body } : { status: 422, body }));
+  const octokit = await client({ baseUrl, sleep: async () => assert.fail("no wait") });
+  assert.equal((await sendWrite((request) => octokit.request("POST /x", { request }))).result, "rejected");
+  await octokit.request("GET /a").catch(() => {});
+  assert.equal(requests.length, 2);
+  assert.deepEqual(logLines().map((line) => line.rateLimited), [true, false]);
+});
+
+test("a REST read that only gets an HTML page is repeated and fails", async () => {
+  const { requests, baseUrl } = await serve(() => ({ raw: "<html>log in</html>", headers: { "content-type": "text/html; charset=utf-8" } }));
+  const octokit = await client({ baseUrl });
+  await assert.rejects(octokit.paginate("GET /items"), { status: 500 });
+  assert.ok(requests.length > 1, `${requests.length}`);
+});
+
+test("a read that fails on every attempt leaves no retry count in the client defaults", async () => {
+  const { baseUrl } = await serve(() => ({ status: 502 }));
+  const octokit = await client({ baseUrl });
+  await assert.rejects(octokit.request("GET /a"), { status: 502 });
+  assert.equal(octokit.request.endpoint.DEFAULTS.request.retryCount, undefined);
 });
 
 for (const [result, body] of [
@@ -377,8 +411,9 @@ test("a session without a login is refused and the message names gh auth login",
   chmodSync(path.join(bin, "gh"), 0o755);
   delete env.GH_TOKEN;
   for (const dir of [bin, path.join(tmp, "nowhere")]) {
-    await assert.rejects(createGitHubClient({ env: { ...env, PATH: dir } }), (error) => error.code === "GH_API_ERROR" && /`gh auth login`/u.test(error.message));
+    await assert.rejects(createGitHubClient({ env: { ...env, PATH: dir } }), (error) => error.code === "GH_API_ERROR" && /`gh auth login`, or set GH_TOKEN/u.test(error.message));
   }
+  await assert.rejects(createGitHubClient({ env: { ...env, PATH: bin } }), (error) => /set GH_HOST/u.test(error.recovery));
 });
 
 test("a gh that is missing or does not answer has its own message", async () => {
@@ -457,8 +492,13 @@ test("a session behind a proxy works with NODE_USE_ENV_PROXY and is refused with
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /HTTP_PROXY is set.*NODE_USE_ENV_PROXY=1/u);
   assert.equal(hosts.length + proxy.requests.length, 0);
-  const worked = await runNode(read, { ...proxied, NODE_USE_ENV_PROXY: "1" });
+  // A gh stub attests no HTTP traffic, so the proxied read still takes the shared slot.
+  const nextSlot = path.join(repo, "tmp", "gh-throttle", "next-slot");
+  const slot = () => (existsSync(nextSlot) ? Number(readFileSync(nextSlot, "utf8")) : 0);
+  const before = slot();
+  const worked = await runNode(read, { ...proxied, NODE_USE_ENV_PROXY: "1", DEV_LOOPS_GH_STUB: "1" });
   assert.equal(worked.status, 0, worked.stderr);
+  assert.ok(slot() > before, `${before} ${slot()}`);
   assert.equal(worked.stdout.trim(), "proxy");
   assert.equal(hosts.length + proxy.requests.length, 1, "the request went to the proxy");
   const excluded = await runNode(script("http://github.invalid", ""), { ...proxied, NO_PROXY: ".invalid" });

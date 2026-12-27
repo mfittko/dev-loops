@@ -42,7 +42,8 @@ export async function resolveToken(host: string, env: NodeJS.ProcessEnv): Promis
   let token = tokens.get(key);
   if (!token) {
     const login = host === "github.com" ? "gh auth login" : `gh auth login --hostname ${host}`;
-    const missing = () => refusal(`No GitHub login for ${host}.`, `Run \`${login}\`, or set ${names[0]}.`);
+    const otherHost = env.GH_HOST?.trim() ? "" : " For a login on another host, set GH_HOST.";
+    const missing = () => refusal(`No GitHub login for ${host}.`, `Run \`${login}\`, or set ${names[0]}.${otherHost}`);
     token = promisify(execFile)("gh", ["auth", "token", "--hostname", host], { env, timeout: GH_TIMEOUT_MS }).then(
       ({ stdout }) => {
         if (!stdout.trim()) throw missing();

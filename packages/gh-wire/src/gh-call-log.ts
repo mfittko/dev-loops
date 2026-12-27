@@ -16,7 +16,7 @@ import { ghExecFileSync, takeGhSlot } from "./gh-throttle.ts";
 
 export const GH_CALL_LOG_ENV = "DEVLOOPS_GH_CALL_LOG";
 const GIT_TIMEOUT_MS = 5000;
-const RATE_LIMIT_PATTERN = /rate limit|was submitted too quickly/i;
+export const RATE_LIMIT_PATTERN = /rate limit|was submitted too quickly/i;
 // `gh` implements these command groups on GraphQL; `pr diff` is a REST call.
 const GRAPHQL_GROUPS = new Set(["pr", "issue", "project", "repo", "release"]);
 
