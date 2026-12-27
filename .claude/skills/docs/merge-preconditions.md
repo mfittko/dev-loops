@@ -347,9 +347,10 @@ worktree). The config sources of a valid fan-out are split per key:
   coverage. The base read ignores head-declared keys.
   Without `--base-ref-name` (direct detector runs and in-process callers that pass no base ref
   name), the policy config is the invoking checkout's config.
-  The base source has one exception. The inline-verdict size budget takes `gates.size` and
-  `classify` from the invoking checkout's `.devloops` and `.pi/dev-loop/defaults`, so a dirty,
-  stale or other-branch checkout can change that outcome.
+  The size budget takes `gates.size` and `classify` from the base commit of its diff, with or
+  without `--base-ref-name` (ADR 4693). A base `.devloops` or `.pi/dev-loop/defaults` that cannot
+  be read or does not load gives the size outcome `block`: fix the file on the base branch, then
+  run `git fetch origin <base>`.
 - To rename or remove a base mandatory angle, use two steps. First, the PR keeps the old angle
   enabled in the head pool (it may drop `mandatory: true`) and its gate round covers the old
   angle. A PR that edits `.devloops` can fire the `config_source_touch` floor (light mode

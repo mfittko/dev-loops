@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { initSizeBudgetFixtureRepo, runGitFixture, repeatedLinesContent } from "../_helpers.mjs";
@@ -35,6 +35,88 @@ test("CLI and evaluator anchor stale main to origin/main without false size esca
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
+});
+
+const yamlSize = (softLoc) => `version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: ${softLoc}\n`;
+const yamlHard = (absoluteHardLoc) => `version: 1\ngates:\n  size:\n    absoluteHardLoc: ${absoluteHardLoc}\n`;
+
+async function writeRepoFile(repoRoot, relPath, content) {
+  await mkdir(path.dirname(path.join(repoRoot, relPath)), { recursive: true });
+  await writeFile(path.join(repoRoot, relPath), content, "utf8");
+}
+
+// Base commit holds `baseFiles` (origin/main); the head commit adds `headFiles` and 100 code lines.
+async function withSizeRepo(baseFiles, headFiles, run) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "size-base-config-"));
+  const git = (...args) => runGitFixture(repoRoot, args);
+  const commit = async (files, message) => {
+    for (const [relPath, content] of Object.entries(files)) await writeRepoFile(repoRoot, relPath, content);
+    git("add", ".");
+    git("commit", "-q", "--allow-empty", "-m", message);
+  };
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "commit.gpgsign", "false");
+    await commit(baseFiles, "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("checkout", "-q", "-b", "feature");
+    await commit({ ...headFiles, "scripts/feature.mjs": repeatedLinesContent(100) }, "head");
+    await run({ repoRoot, git, commit });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test("the PR size budget takes gates.size and classify from the base, not from the head or the working tree", async () => {
+  const relaxed = `${yamlSize(5000)}classify:\n  extensions:\n    docs: [".mjs"]\n`;
+  await withSizeRepo(
+    { ".devloops": yamlSize(10), ".pi/dev-loop/defaults.yaml": yamlHard(50) },
+    { ".devloops": relaxed, ".pi/dev-loop/defaults.yaml": yamlHard(9000) },
+    async ({ repoRoot }) => {
+      await writeRepoFile(repoRoot, ".devloops", relaxed.replace("5000", "6000"));
+      await writeRepoFile(repoRoot, ".pi/dev-loop/defaults.yaml", yamlHard(8000));
+      const result = await evaluatePrSizeBudget({ base: "main", repoRoot });
+      assert.equal(result.wholeLogicLoc, 100);
+      assert.equal(result.thresholds.default.softLoc, 10);
+      assert.equal(result.thresholds.absoluteHardLoc, 50);
+      assert.equal(result.outcome, "escalate");
+    },
+  );
+});
+
+test("a base without config files uses the defaults whatever the head and working tree set", async () => {
+  await withSizeRepo({ "README.md": "base\n" }, { ".devloops": yamlSize(1) }, async ({ repoRoot }) => {
+    await writeRepoFile(repoRoot, ".pi/dev-loop/defaults.yaml", yamlHard(1));
+    const result = await evaluatePrSizeBudget({ base: "origin/main", repoRoot });
+    assert.equal(result.outcome, "pass");
+    assert.equal(result.thresholds.default.softLoc, 400);
+    assert.equal(result.thresholds.absoluteHardLoc, 2000);
+  });
+});
+
+test("a base config that does not load blocks with the file and the recovery, and passes once the base is fixed and fetched", async () => {
+  await withSizeRepo({ ".devloops": "gates: [unclosed\n" }, {}, async ({ repoRoot, git, commit }) => {
+    const broken = await evaluatePrSizeBudget({ base: "main", repoRoot });
+    assert.equal(broken.outcome, "block");
+    assert.equal(broken.wholeLogicLoc, 100);
+    assert.match(broken.reasons.join(" "), /config errors present \(1\).*\.devloops.*fix the file on the base branch, then run `git fetch origin main`/);
+
+    git("checkout", "-q", "main");
+    await commit({ ".devloops": yamlSize(400) }, "fix base config");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("checkout", "-q", "feature");
+    assert.equal((await evaluatePrSizeBudget({ base: "main", repoRoot })).outcome, "pass");
+  });
+});
+
+test("a base config file that cannot be read blocks and names the file", async () => {
+  await withSizeRepo({ ".pi/dev-loop/defaults.yaml": yamlSize(400) }, {}, async ({ repoRoot, git }) => {
+    const blob = git("rev-parse", "origin/main:.pi/dev-loop/defaults.yaml");
+    await rm(path.join(repoRoot, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    const result = await evaluatePrSizeBudget({ base: "main", repoRoot });
+    assert.equal(result.outcome, "block");
+    assert.match(result.reasons.join(" "), /\.pi\/dev-loop\/defaults could not be read.*git fetch origin main/);
+  });
 });
 
 // ---------------------------------------------------------------------------
