@@ -60,7 +60,8 @@ name (`"Status"`) and uses its field ID and option IDs in item mutations.
 <!-- rule: QUEUE-COLUMN-CANONICAL -->
 The Status field MUST contain these four columns; this is the single canonical definition of
 the board-column vocabulary — other queue docs reference it by ID instead of restating it.
-Tooling keys off the option **names**:
+Tooling keys off the option **names**. Each of `Next Up`, `In Progress` and `Done` counts under
+its default name or under the name that `queue.statusColumns` sets for it:
 
 | Column | Meaning |
 |---|---|
@@ -78,7 +79,9 @@ Operators **MUST NOT remove or rename** the four conventional columns — toolin
 when expected columns are missing. An operator may rename `Next Up`, `In Progress` or `Done`
 when `queue.statusColumns` names the new column.
 The authorized `--repair-rename` path below restores recognized equivalents to the canonical
-names; it does not rename a canonical column away.
+names; it does not rename a canonical column away. Do not run this option on a board that uses
+names from `queue.statusColumns`, because it does not read that key and can rename those columns
+back.
 
 ## Queue ordering
 

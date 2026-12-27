@@ -10,6 +10,8 @@ Amends [0069](./0069-claude-harness-fanout-concurrency-clamp.md): `planDispatchR
 
 Amends [0083](./0083-raise-claude-fanout-concurrency-cap-to-4.md): the retry helper that it names is deleted.
 
+Amends [0095](./0095-single-wave-gate-fanout.md): if 429s rise, start fewer runners at the same time, because no command reads `queue.maxParallel`.
+
 ## Context
 
 ADR 0040 kept the autonomous queue driver unwired. No caller passed an orchestrator, so `queue run` always ended without an effect, while the driver code and its tests still had to be read, tested and typed. On 2026-12-27 the operator answered "Smaller queue run (Recommended)": `queue run` and the tracker layer lose the parts that nobody calls, and the commands stay. ADR 0069 added `planDispatchRetry` so that the retry schedule did not depend on prose, but no command offered the function, so agents still followed the prose.
