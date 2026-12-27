@@ -212,7 +212,7 @@ describe("gh-throttle", () => {
     const marker = path.join(root, "preloaded");
     await writeFile(settingsFile, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`);
     // A separate throttle instance: registering here leaves the shared settings untouched.
-    const throttle = await import("../src/github/gh-throttle.mjs?settings-with-space");
+    const throttle = await import("../../gh-wire/src/gh-throttle.ts?settings-with-space");
     throttle.configureGhThrottle({ settingsModule: pathToFileURL(settingsFile).href });
     throttle.takeGhSlotSync({ env: { ...process.env, [GH_STUB_ATTESTATION_ENV]: "1" } });
     assert.ok(existsSync(marker));
