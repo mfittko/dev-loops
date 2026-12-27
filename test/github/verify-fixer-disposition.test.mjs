@@ -934,6 +934,7 @@ for (const [label, ci, expected] of [
   ["cancelled-only", { runs: [{ name: "build", status: "completed", conclusion: "cancelled" }], statuses: [] }, /ci_unknown/],
   ["stale-only", { runs: [{ name: "build", status: "completed", conclusion: "stale" }], statuses: [] }, /ci_unknown/],
   ["status-context failure", { statuses: [{ context: "circle", state: "failure" }] }, /ci_failed.*circle/],
+  ["rate-limited", { checkRunsExit: 1, checkRunsStderr: "gh: API rate limit exceeded (HTTP 403)" }, { code: "RATE_LIMITED", message: /^ci_unknown: GitHub rate limit exceeded.*reset.*hand back ci_unknown/ }],
 ]) {
   test(`normal mode refuses with a ${label} head and posts no reply`, async () => {
     await withRepoRoot(async (root) => {
@@ -1797,8 +1798,8 @@ const ACT_MARKER = `<!-- dev-loops:finding ${ACT_FP} severity=medium angle=corre
 const ACT_LIST = [{ fingerprint: ACT_FP, severity: "medium", summary: "s", file: "src/a.mjs", judgeDisposition: "act" }];
 const userEntry = { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "gate" })}\n` };
 // Head CI reads (check-runs, then statuses) the verifier makes before it writes, replies or resolves.
-const ciEntries = (head, { failing, runs, statuses = [], checkRunsExit = 0 } = {}) => [
-  { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/check-runs?per_page=100`], exitCode: checkRunsExit, stdout: JSON.stringify({ check_runs: runs ?? [failing ? { name: failing, status: "completed", conclusion: "failure" } : { name: "build", status: "completed", conclusion: "success" }] }) },
+const ciEntries = (head, { failing, runs, statuses = [], checkRunsExit = 0, checkRunsStderr } = {}) => [
+  { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/check-runs?per_page=100`], exitCode: checkRunsExit, stderr: checkRunsStderr, stdout: JSON.stringify({ check_runs: runs ?? [failing ? { name: failing, status: "completed", conclusion: "failure" } : { name: "build", status: "completed", conclusion: "success" }] }) },
   { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/status?per_page=100`], stdout: JSON.stringify({ statuses }) },
 ];
 const gateComment = (id, databaseId, body = `${ACT_MARKER}\n**Problem:** s`, login = "gate") => ({ id, databaseId, body, authorAssociation: "OWNER", author: { login, __typename: "User" } });

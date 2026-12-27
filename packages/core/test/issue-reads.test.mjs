@@ -24,12 +24,12 @@ test("readIssueList reads a second page, and listIssues drops an entry without a
   assert.deepEqual((await listIssues({ repo: "o/r" }, await runtime(graphql))).issues.map((issue) => issue.number), [2]);
 });
 
-test("readIssueList searches when a label or a search term is given", async () => {
+test("readIssueList searches when a label is given", async () => {
   let sent;
   let text;
   const graphql = (_url, { query, variables }) => { sent = variables; text = query; return { data: { search: page([node(1)]) } }; };
-  await readIssueList({ repo: "o/r", state: "closed", search: "slug", labels: ['a "b"'], limit: 5 }, await runtime(graphql));
-  assert.deepEqual(sent, { q: '( slug ) label:"a \\"b\\"" repo:o/r state:closed type:issue', first: 5, after: null });
+  await readIssueList({ repo: "o/r", state: "closed", labels: ['a "b"'], limit: 5 }, await runtime(graphql));
+  assert.deepEqual(sent, { q: 'label:"a \\"b\\"" repo:o/r state:closed type:issue', first: 5, after: null });
   assert.equal(text, "query($q:String!,$first:Int!,$after:String){search(type:ISSUE_ADVANCED,query:$q,first:$first,after:$after){pageInfo{hasNextPage endCursor} nodes{... on Issue{number title state labels(first:100){nodes{id name description color}}}}}}");
 });
 

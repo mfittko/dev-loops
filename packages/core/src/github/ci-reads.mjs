@@ -2,22 +2,13 @@
  * Raw CI reads. This module imports only the GitHub transport; callers apply dev-loops check names and classification.
  */
 import {
-  createGitHubClient, getPullRequestCheckRollup, getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
+  getPullRequestCheckRollup,getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
   listCommitStatuses, listCommitWorkflowRuns,
 } from "./ci-issue-transport.mjs";
 import { isRateLimitError } from "./gh.mjs";
-import { parseRepoSlug } from "./repo-slug.mjs";
+import { open } from "./issue-reads.mjs";
 
-/** @typedef {{ env?: Record<string, string | undefined>, client?: any }} Runtime */
-
-/**
- * @param {string} repo
- * @param {Runtime} runtime
- */
-const open = async (repo, { env = process.env, client }) => {
-  const { owner, name } = parseRepoSlug(repo);
-  return { client: client ?? await createGitHubClient({ env }), target: { owner, repo: name } };
-};
+/** @typedef {import("./issue-reads.mjs").Runtime} Runtime */
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
 // with a `code` (rate limit, refusal, pacing) is thrown.

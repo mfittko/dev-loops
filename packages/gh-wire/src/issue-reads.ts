@@ -2,7 +2,7 @@
 
 import type { GitHubClient } from "./client.ts";
 import { fieldTable, need, needList, PR_FIELDS } from "./pr-fields.ts";
-import { allNodes, grouped, type RepoTarget } from "./rest-reads.ts";
+import { allNodes, type RepoTarget } from "./rest-reads.ts";
 
 const ISSUE_FIELDS = fieldTable("issue", {
   ...Object.fromEntries(
@@ -49,27 +49,26 @@ const LIST_STATES = { open: ["OPEN"], closed: ["CLOSED"], all: ["OPEN", "CLOSED"
 
 export interface IssueFilter {
   state?: "open" | "closed" | "all";
-  search?: string;
   labels?: string[];
 }
 
 /**
- * At most `limit` issues with the named fields, newest first. As `gh issue list` does, a `search` or a label
- * uses the search of GitHub.
+ * At most `limit` issues with the named fields, newest first. As `gh issue list` does, a label uses the search
+ * of GitHub.
  */
 export async function listIssues(
   client: GitHubClient,
-  { owner, repo, state = "open", search, labels = [], fields, limit }: RepoTarget & IssueFilter & { fields: string[]; limit: number },
+  { owner, repo, state = "open", labels = [], fields, limit }: RepoTarget & IssueFilter & { fields: string[]; limit: number },
 ): Promise<Record<string, unknown>[]> {
   const selection = `pageInfo{hasNextPage endCursor} nodes{${ISSUE_FIELDS.select(fields)}}`;
-  const searched = Boolean(search) || labels.length > 0;
+  const searched = labels.length > 0;
   const query = searched
     ? `query($q:String!,$first:Int!,$after:String){search(type:ISSUE_ADVANCED,query:$q,first:$first,after:$after){${selection.replace("nodes{", "nodes{... on Issue{")}}}}`
     : `query($owner:String!,$name:String!,$first:Int!,$after:String,$states:[IssueState!]){repository(owner:$owner,name:$name){issues(first:$first,after:$after,states:$states,orderBy:{field:CREATED_AT,direction:DESC}){${selection}}}}`;
   const variables = searched
     ? {
       q: [
-        search && grouped(search), ...labels.map((label) => `label:"${label.replace(/[\\"]/gu, "\\$&")}"`),
+        ...labels.map((label) => `label:"${label.replace(/[\\"]/gu, "\\$&")}"`),
         `repo:${owner}/${repo}`, state === "all" ? "" : `state:${state}`, "type:issue",
       ].filter(Boolean).join(" "),
     }

@@ -171,7 +171,7 @@ Allowed inputs:
 
 Contract:
 - deterministically resolves exactly one repo slug + issue number pair
-- reads the GitHub issue via `gh issue view <number> --repo <owner/name> --json number,title,body,url,state`
+- reads the fields `number,title,body,url,state` of the GitHub issue through the issue view read of gh-wire (`packages/core/src/github/issue-ops.mjs`)
 - treats the issue as canonical for tracker-backed local sessions
 - always reports `localPhaseDocAllowed: false` so callers do not silently maintain a duplicate local phase doc for the same session
 - leaves full tracker-sync policy to higher-level callers; this helper's bounded responsibility is spec resolution only
@@ -181,7 +181,7 @@ Success output shape:
 
 Failure behavior:
 - malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
-- unexpected `gh` failures and malformed `gh` JSON emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- unexpected GitHub read failures and malformed answers emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/manage-sub-issues.mjs`
 

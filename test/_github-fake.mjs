@@ -125,11 +125,10 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     const q = variables.q ?? "";
     const state = variables.q === undefined ? (variables.states.length > 1 ? "all" : variables.states[0].toLowerCase()) : q.match(/state:(\w+)/u)?.[1] ?? "all";
     const labels = [...q.matchAll(/label:"([^"]*)"/gu)].flatMap((match) => ["--label", match[1]]);
-    const search = q.match(/^\( (.*) \) /u)?.[1];
     const slug = variables.q === undefined ? repo : q.match(/repo:(\S+)/u)[1];
     return {
       // The limit of the caller is not sent above 100.
-      args: ["issue", "list", "--repo", slug, "--state", state, "--limit", String(variables.first), "--json", "number,title,state,labels", ...labels, ...(search ? ["--search", search] : [])],
+      args: ["issue", "list", "--repo", slug, "--state", state, "--limit", String(variables.first), "--json", "number,title,state,labels", ...labels],
       answer: (stdout) => {
         const rows = parsed(stdout);
         // A missing field stays missing, so the client refuses the entry.
@@ -152,6 +151,7 @@ export function removeGhBridge() {
  */
 export function installGhBridge(runChild) {
   const fetch = async (address, { method, body, signal } = {}) => {
+    signal?.throwIfAborted();
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
@@ -159,9 +159,15 @@ export function installGhBridge(runChild) {
     const command = ghCommandOf(url, body ? JSON.parse(body) : {});
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (!answer) {
-      const result = command ? await Promise.race([runChild("gh", command.args, {}), aborted]) : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
-      // 422 is a status the client neither repeats nor waits for.
-      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message: result.stderr?.trim() || `exit code ${result.code}` }, 422);
+      // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
+      const run = async () => runChild("gh", command.args, {});
+      const result = command
+        ? await Promise.race([run().catch((error) => { throw Object.assign(error, { code: "GH_API_ERROR" }); }), aborted])
+        : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
+      const message = result.stderr?.trim() || `exit code ${result.code}`;
+      // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
+      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : 422;
+      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });
   };

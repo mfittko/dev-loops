@@ -322,7 +322,7 @@ pie showData
 
 Type: `classDiagram`
 
-The diagram shows the tracker seam over the core `gh issue view` read. `getIssue` is the one method of the seam. The seam has two callers, `scripts/github/resolve-tracker-local-spec.mjs` and `scripts/loop/spec-context.mjs`. Other issue reads call the core `gh` modules directly. Issue writes and board operations call the core `gh` modules and `scripts/projects/*.mjs` directly. An unknown `tracker.provider` fails closed in `resolveTrackerAdapter`. Derived from `packages/core/src/tracker/adapter.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `packages/core/src/tracker/index.mjs` and `packages/core/src/github/issue-ops.mjs`.
+The diagram shows the tracker seam over the issue view read of gh-wire. `getIssue` is the one method of the seam. The seam has two callers, `scripts/github/resolve-tracker-local-spec.mjs` and `scripts/loop/spec-context.mjs`. Other issue reads call the core `gh` modules directly. Issue writes and board operations call the core `gh` modules and `scripts/projects/*.mjs` directly. An unknown `tracker.provider` fails closed in `resolveTrackerAdapter`. Derived from `packages/core/src/tracker/adapter.mjs`, `packages/core/src/tracker/github-adapter.mjs`, `packages/core/src/tracker/index.mjs` and `packages/core/src/github/issue-ops.mjs`.
 
 ```mermaid
 classDiagram
@@ -335,7 +335,7 @@ classDiagram
     +viewIssue()
   }
   TrackerAdapter <|.. GithubTrackerAdapter
-  GithubTrackerAdapter --> IssueOps : gh issue view
+  GithubTrackerAdapter --> IssueOps : issue view read
 ```
 
 <a id="d82"></a>

@@ -30,7 +30,7 @@ export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,
  * @param {string} repo
  * @param {Runtime} runtime
  */
-const open = async (repo, { env = process.env, client, signal }) => {
+export const open = async (repo, { env = process.env, client, signal }) => {
   const { owner, name } = parseRepoSlug(repo);
   return { client: client ?? await createGitHubClient({ env, signal }), target: { owner, repo: name } };
 };
@@ -54,8 +54,6 @@ export async function readIssueList(options, runtime = {}) {
     state: options.state ?? "open",
     limit: options.limit ?? 30,
     labels: options.labels,
-    // `search` must find one specific issue by title, also beyond the first page of the list.
-    search: options.search,
     fields: ["number", "title", "state", "labels"],
   });
 }

@@ -240,7 +240,7 @@ async function fetchHeadCiState(
     { env, ghCommand, runChild },
   );
 
-  // A non-zero exit, unparseable payload, or missing array all read as a failed
+  // A failed request and an answer without the list both read as a failed
   // read (checkRuns.ok / statuses.ok === false). The watcher MUST NOT treat that
   // as a genuine empty (no-checks) state — either failed read forces fetchError,
   // which pins ciStatus to "pending" so the watch keeps polling (a persistent
@@ -545,8 +545,8 @@ export async function watchCiStatus(
 // ---------------------------------------------------------------------------
 // Commit-scoped mode (--commit): the post-merge "main jobs green" read. Unlike
 // the PR-scoped path above, a commit is a fixed target (no advancing head, no
-// PR-visible rollup to race against), so this combines `gh run list --commit`
-// (GitHub Actions workflow runs, the provider that gates main pushes) rather
+// PR-visible rollup to race against), so this reads the workflow runs of the
+// commit (GitHub Actions, the provider that gates main pushes) rather
 // than the PR path's check-run/commit-status APIs. Kept separate from the
 // PR-scoped fetch/terminal-state functions above so neither path's semantics
 // leak into the other; only the generic attempt-budget/heartbeat plumbing and

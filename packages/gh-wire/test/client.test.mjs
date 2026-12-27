@@ -356,7 +356,11 @@ test("a write that was never sent throws",async () => {
 
 test("the signal of a client ends a request that does not answer and a rate-limit wait", async () => {
   let sent = 0;
-  const hang = (_url, { signal }) => new Promise((_, reject) => { sent += 1; signal.addEventListener("abort", () => reject(signal.reason)); });
+  const hang = (_url, { signal }) => new Promise((_, reject) => {
+    sent += 1;
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason));
+  });
   const stuck = await client({ fetch: hang, signal: AbortSignal.timeout(100) });
   await assert.rejects(stuck.request("GET /a"), /timed out|aborted/u);
   assert.equal(sent, 1);
