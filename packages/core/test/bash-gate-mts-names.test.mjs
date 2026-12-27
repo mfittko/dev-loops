@@ -47,6 +47,30 @@ test("decideBashGate and decideBashGateDeny decide every guard command alike und
   assert.deepEqual([...seen].sort(), ["allow", "deny"]);
 });
 
+test("quoted and escaped extension spellings decide alike under both extensions", () => {
+  const seen = new Set();
+  const facts = { repoSlug: "mfittko/dev-loops", managedRepoSlug: "mfittko/dev-loops", inManagedContext: true, enforceCoordinator: true };
+  const commands = [
+    "node scripts/github/record-operator-decision.mjs --pr 5",
+    "dev-loops-run scripts/loop/wait-until.mjs --timeout 5 -- gh pr merge 5",
+    `${PULL} d1-0123abcd`,
+  ];
+  for (const [mjsExt, mtsExt] of [['.m"js"', '.m"ts"'], [".\\mjs", ".\\mts"]]) {
+    for (const agentType of [null, "developer", "fixer", "judge", "dev-loop"]) {
+      for (const command of commands) {
+        const [a, b] = [command.replace(".mjs", mjsExt), command.replace(".mjs", mtsExt)];
+        const label = `${agentType}: ${b}`;
+        const gate = (c) => decideBashGate({ ...facts, command: c, agentType }).decision;
+        const shared = (c) => decideBashGateDeny({ ...facts, command: c, role: agentType, humanMergeOnly: false, shellWrites: [], readyGate: null })?.ruleId ?? "none";
+        assert.equal(gate(b), gate(a), label);
+        assert.equal(shared(b), shared(a), label);
+        seen.add(shared(b));
+      }
+    }
+  }
+  assert.ok(seen.has("OPERATOR-DECISION-RECORDER"), [...seen].join());
+});
+
 test("the classifiers the hook calls read a normalized .mts name as .mjs", () => {
   for (const command of [...COMMANDS, "node scripts/loop/wait-until.mjs -- gh pr merge 5", "bun test/github/merge-pr.test.mjs"]) {
     assert.equal(commandNamesMergeScript(readScriptNames(mts(command))), commandNamesMergeScript(command), command);
@@ -56,6 +80,9 @@ test("the classifiers the hook calls read a normalized .mts name as .mjs", () =>
 
 test("readScriptNames rewrites only a .mts extension and keeps its case", () => {
   assert.equal(readScriptNames('node "a.mts" b.mts/. C.MTS'), 'node "a.mjs" b.mjs/. C.MJS');
-  for (const kept of ["a.mtsx", "a.mts.bak", "a.mts-old", "mts", "a.cts"]) assert.equal(readScriptNames(kept), kept);
+  for (const [split, read] of [['a.m"ts"', 'a.m"js"'], ["a.\\mts", "a.\\mjs"], ["a.'m't's'", "a.'m'j's'"], ['a.m$"ts"', 'a.m$"js"'], ["a.m\\\nt\\\ns", "a.m\\\nj\\\ns"]]) {
+    assert.equal(readScriptNames(split), read);
+  }
+  for (const kept of ["a.mtsx", "a.mts.bak", "a.mts-old", "mts", "a.cts", 'a.m"t"x', "a.m ts"]) assert.equal(readScriptNames(kept), kept);
   assert.equal(readScriptNames(undefined), undefined);
 });
