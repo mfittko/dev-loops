@@ -1711,7 +1711,6 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
   return lastHead === head ? facts : null;
 }
 
-// Builds the exact input object passed to evaluatePrGateCoordination.
 // The evaluator input fields that the detector and the checkpoint poster share; each adds its own after it.
 export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }) {
   return {
@@ -1758,6 +1757,7 @@ export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGate
   };
 }
 
+// Builds the exact input object passed to evaluatePrGateCoordination.
 // Exported (and used by detectPrGateCoordinationState below, not duplicated)
 // so a test can assert the real production wiring.
 export function buildGateCoordinationEvaluatorInput({

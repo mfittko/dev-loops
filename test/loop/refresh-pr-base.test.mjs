@@ -104,6 +104,10 @@ test("the exported refreshPrBase gives the result of the command, refusals and b
   for (const setup of [{}, { porcelain: " M a.mjs" }, { push: fail() }]) {
     assert.deepEqual((await run({ ...setup, target })).out, (await run(setup)).out);
   }
+  const padded = await run({ target: { repo: " o/r ", pr: "7" } });
+  assert.deepEqual(padded.reconcile[0].options, target);
+  assert.deepEqual(padded.children[0].slice(1), ARGS);
+  assert.ok(padded.calls[0].args.includes("o/r"));
   for (const bad of [{ repo: "nope", pr: 7 }, { repo: "o/r", pr: "0" }]) {
     const r = await run({ target: bad });
     assert.equal(r.out.ok, false);

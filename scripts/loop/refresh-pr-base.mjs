@@ -45,14 +45,15 @@ export async function refreshPrBase({ repo, pr } = {}, {
   resolve = resolvePrConflicts,
   reconcile = reconcileGateEvidenceStatus,
 } = {}) {
+  let target;
   try {
-    parseRepoSlug(repo);
-    parsePrNumber(String(pr));
+    const { owner, name } = parseRepoSlug(repo);
+    target = { repo: `${owner}/${name}`, pr: parsePrNumber(String(pr)) };
   } catch (error) {
     return { ok: false, error: error.message, recovery: FIX_ARGS };
   }
   try {
-    return await runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, reconcile });
+    return await runBaseRefresh(target, { cwd, env, runChild, resolve, reconcile });
   } catch (error) {
     return { ok: false, error: error.message, recovery: error.recovery ?? REPEAT };
   }

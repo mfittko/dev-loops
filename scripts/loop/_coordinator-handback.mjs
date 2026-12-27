@@ -23,7 +23,7 @@ export const CI_NOT_GREEN_OBSERVATION = "ci_not_green";
 export function preFanoutCiObservation(ci, headSha) {
   if (ci?.ok === true && ci.headSha === headSha && ci.settled === true && ci.ciStatus === "success") return null;
   const red = ci?.ciStatus === "failure" && ci.headSha === headSha;
-  return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : PR_CHECKPOINT_ACTION.WAIT_FOR_CI,ciStatus: ci?.ciStatus ?? "unknown" };
+  return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus: ci?.ciStatus ?? "unknown" };
 }
 // The closed scope tokens of MAIN-AGENT-OPERATOR-QUESTION-SCOPE; a hand-back question carries one.
 export const OPERATOR_QUESTION_SCOPES = ["operator_owned_line", "adr_acceptance", "scope_departure", "mechanism_choice", "destructive_action", "denial", "spec_cannot_decide", "conflicting_state"];

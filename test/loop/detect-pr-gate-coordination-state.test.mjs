@@ -120,12 +120,12 @@ const runNode = async (args = [], options = {}) => {
   return runMain(main, args, buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot }));
 };
 
-// In-process gh stub: stash entries under GH_MOCK_ENTRIES plus an empty default git
-// response so runNode replays them via makeGhMock. Replaces the former PATH gh+git
-// stub scripts — the CLI never shells out, so no real working tree is inspected.
 // The command entry: the claim release is part of `main`, not of the direct call.
 const runCommand = async ({ repo, pr }, runtime) => JSON.parse((await runMain(main, ["--repo", repo, "--pr", String(pr)], runtime)).stdout);
 
+// In-process gh stub: stash entries under GH_MOCK_ENTRIES plus an empty default git
+// response so runNode replays them via makeGhMock. Replaces the former PATH gh+git
+// stub scripts — the CLI never shells out, so no real working tree is inspected.
 function writeGhStub(_tempDir, entries) {
   return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: trustGhEntries(entries), [GIT_MOCK]: { stdout: "" } };
 }
@@ -3454,7 +3454,10 @@ test("buildSharedEvaluatorInput threads every shared context field and fails clo
     prData: { isDraft: true, state: "closed" },
     snapshot: { ciStatus: "success", copilotReviewRoundCount: 3, unresolvedThreadCount: 4, copilotReviewOnCurrentHead: true, copilotRequestNotObservable: true, copilotPriorHeadBodyFeedbackUnresolved: true, copilotReviewRequestStatus: "requested" },
     staleGateRoundThreadsOnly: true, copilotBodyConvergence: { ok: true }, postConvergenceReviewSuppressed: true,
+    interpretation: { state: "s", sameHeadCleanConverged: true }, refinementArtifact: { status: "present" },
   });
+  assert.equal(present.sameHeadCleanConverged, true);
+  assert.deepEqual(present.refinementArtifact, { status: "present" });
   assert.deepEqual(
     [present.prDraft, present.prClosed, present.ciStatus, present.copilotReviewRoundCount, present.unresolvedThreadCount, present.copilotReviewOnCurrentHead, present.copilotRequestNotObservable, present.copilotPriorHeadBodyFeedbackUnresolved, present.copilotReviewRequestStatus, present.staleGateRoundThreadsOnly, present.copilotConvergenceOk, present.postConvergenceReviewSuppressed],
     [true, true, "success", 3, 4, true, true, true, "requested", true, true, true],
@@ -5456,7 +5459,7 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
       assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
       assert.deepEqual(await tree(), before);
       assert.ok(ghCalls.length > 0);
-      assert.deepEqual(ghCalls.filter((call) => /(^| )(-X|--method|-f|-F|--field|--input)( |=)|mutation|^pr (edit|comment|ready|merge)/.test(call) && !call.startsWith("api graphql")), []);
+      assert.deepEqual(ghCalls.filter((call) => /(^| )(-X|--method|-f|-F|--field|--input)( |=)|mutation|^pr (edit|comment|ready|merge)/.test(call) && !(call.startsWith("api graphql") && !call.includes("mutation"))), []);
       assert.equal(await claimHolder(cwd), "run-lane");
     } });
   });
@@ -5473,6 +5476,11 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     assert.equal(entered.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS, entered.reason);
     assert.deepEqual(entered.allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS]);
     assert.equal(fetches, 1);
+    // The same fixture on a current base shows the missing-marker rewrite that ran before the stale-base check.
+    const current = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
+    assert.equal(current.gateBoundary, "pre_approval_gate_needed", current.reason);
+    assert.match(current.reason, /No contract-complete pre_approval_gate marker/);
+    assert.equal(current.baseFreshness.status, "base_current");
   });
 
   it("stale head at run_draft_gate keeps the action and never calls the check", async () => {
