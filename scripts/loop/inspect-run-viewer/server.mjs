@@ -296,15 +296,15 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
 }
 
 // node or bun, its flags, then the script it runs.
-const VIEWER_COMMAND_LINE = /^(?:\S*\/)?(?:node|bun)(?:\s+-\S+)*\s+((?:.*?\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
+const VIEWER_COMMAND_LINE = /^((?:.*?\/)?(?:node|bun))(?:\s+-\S+)*\s+((?:\/.*?\/|\S*\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
 
 // A failed or empty read is no proof of a viewer.
 async function isViewerProcess(pid, execFileImpl) {
   try {
     const { stdout } = await execFileImpl("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
-    const script = VIEWER_COMMAND_LINE.exec(stdout.trim())?.[1];
-    // ps joins arguments with spaces, so a script with a space counts only when that absolute file exists.
-    return script !== undefined && (!/\s/.test(script) || (script.startsWith("/") && existsSync(script)));
+    // ps joins arguments with spaces, so a path with a space counts only when that absolute file exists.
+    const paths = VIEWER_COMMAND_LINE.exec(stdout.trim())?.slice(1);
+    return paths !== undefined && paths.every((file) => !/\s/.test(file) || (file.startsWith("/") && existsSync(file)));
   } catch {
     return false;
   }
@@ -326,7 +326,7 @@ export async function restartExistingPortListener(
     return [];
   }
 
-  // Check every listener before the first signal. A process that left the port gets none.
+  // Check every listener before the first signal. An unverified process that left the port gets none.
   const viewers = [];
   for (const pid of pids) {
     if (await isViewerProcess(pid, execFileImpl)) {

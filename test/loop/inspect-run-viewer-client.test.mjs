@@ -629,6 +629,7 @@ test("restartExistingPortListener signals no process when one listener is not a 
     async () => ({ stdout: "node server.js /x/inspect-run-viewer.mjs\n" }),
     async () => ({ stdout: "node /srv/server.js /x/inspect-run-viewer.mjs\n" }),
     async () => ({ stdout: "python3 /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "/usr/bin/python3 /srv/node /x/inspect-run-viewer.mjs\n" }),
     unreadable,
   ]) {
     const killed = [];
@@ -649,13 +650,17 @@ test("restartExistingPortListener accepts a viewer in a checkout path with a spa
   try {
     const script = path.join(root, "inspect-run-viewer.mjs");
     await writeFile(script, "");
-    let pollCount = 0;
-    const restarted = await restartExistingPortListener(4999, {
-      listListeningPidsImpl: async () => (++pollCount === 1 ? [111] : []),
-      execFileImpl: async () => ({ stdout: `/usr/local/bin/node --inspect ${script} --restart\n` }),
-      killProcessImpl: () => {},
-    });
-    assert.deepEqual(restarted, [111]);
+    const program = path.join(root, "node");
+    await writeFile(program, "");
+    for (const node of ["/usr/local/bin/node", program]) {
+      let pollCount = 0;
+      const restarted = await restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => (++pollCount === 1 ? [111] : []),
+        execFileImpl: async () => ({ stdout: `${node} --inspect ${script} --restart\n` }),
+        killProcessImpl: () => {},
+      });
+      assert.deepEqual(restarted, [111]);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
