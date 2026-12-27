@@ -247,6 +247,10 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (typeof t1SliceLoc !== "number" || !Number.isFinite(t1SliceLoc) || t1SliceLoc < 0) {
     throw parseError(`${sourceLabel} must carry a finite, non-negative numeric .t1SliceLoc`);
   }
+  // The comment carries only the outcome; the reasons name the broken file and its recovery.
+  if (sizeBudget.outcome === "block") {
+    process.stderr.write(`size budget block: ${(sizeBudget.reasons ?? []).join(" ")}\n`);
+  }
   options.sizeOutcome = sizeBudget.outcome;
   options.sizeTouchesT1 = t1SliceLoc > 0;
 }
@@ -4362,17 +4366,20 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         `(gh pr view returned no baseRefOid).`,
       );
     }
+    // The base branch, so a fetched fix of a broken base config applies; the recorded commit only without a name.
+    const knownBase = coordinationContext?.prData?.baseRefName;
+    const sizeBase = knownBase ? `origin/${knownBase}` : baseRef;
     let sizeBudget;
     try {
-      sizeBudget = await evaluatePrSizeBudget({ base: baseRef, head: canonicalHeadSha, repoRoot });
+      sizeBudget = await evaluatePrSizeBudget({ base: sizeBase, head: canonicalHeadSha, repoRoot });
     } catch (err) {
       throw sizeDeriveError(
         `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
-        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}).`,
+        `${sizeBase} failed (${err instanceof Error ? err.message : String(err)}).`,
         { fetch: true },
       );
     }
-    applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);
+    applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${sizeBase})`);
   }
   if (checkpointComposition) {
     checkpointComposition.blockedBy = checkpointComposition.recomposeBlockedBy();

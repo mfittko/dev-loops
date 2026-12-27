@@ -1451,8 +1451,28 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
 });
 
-// The poster measures against the PR baseRefOid and the ready flip (ready-for-review.mjs) against
-// origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
+test("upsert-checkpoint-verdict measures against origin/<baseRefName> and writes the reasons of a size block to stderr", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, preApprovalDeriveEntries([{
+      matchByClaims: true,
+      assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+      assertStdinIncludes: ["**Size-budget outcome:** block"],
+      stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+    }], { baseRefName: "main" }));
+    let baseSeen = null;
+    const result = await runNode(preApprovalDeriveArgs, {
+      env,
+      evaluatePrSizeBudget: async ({ base }) => { baseSeen = base; return { outcome: "block", t1SliceLoc: 0, reasons: ["base config is broken; fix it"] }; },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(baseSeen, "origin/main");
+    assert.match(result.stderr, /size budget block: base config is broken; fix it/);
+    assert.doesNotMatch(result.stdout, /base config is broken/);
+  }, { prefix: "dev-loops-upsert-size-budget-block-reasons-" });
+});
+
+// The poster and the ready flip (ready-for-review.mjs) both measure against origin/<baseRefName>.
+// One real fixture diff, no stub: both callers must report the same outcome.
 test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
   await withTempDir(async (tempDir) => {
     // Over the default softLoc (400), so both callers must report escalate.
@@ -1507,7 +1527,7 @@ test("upsert-checkpoint-verdict posts the size outcome that the ready flip compu
     const args = preApprovalDeriveArgs.map((arg) => (arg === "abc1234000000000000000000000000000000000" ? headSha : arg));
     const result = await runNode(args, { env, cwd: tempDir, evaluatePrSizeBudget });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(posterBase, baseSha);
+    assert.equal(posterBase, `origin/${baseBranch}`);
   }, { prefix: "dev-loops-upsert-size-agreement-" });
 });
 

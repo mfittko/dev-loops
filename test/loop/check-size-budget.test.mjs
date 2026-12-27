@@ -112,6 +112,31 @@ test("a base config that does not load blocks with the file and the recovery, an
   });
 });
 
+test("an unknown key in the base config names the new-key and removed-key recoveries", async () => {
+  await withSizeRepo({ ".devloops": "version: 1\nbogusKey: true\n" }, {}, async ({ repoRoot }) => {
+    const result = await evaluatePrSizeBudget({ base: "main", repoRoot });
+    assert.equal(result.outcome, "block");
+    assert.match(result.reasons.join(" "), /bogusKey.*for a new key, integrate the base into the PR head or update dev-loops; for a removed key, delete it from the file on the base branch, then run `git fetch origin main`/);
+  });
+});
+
+test("a stale local slash branch cannot supply the limits, and only an origin ref names a fetch", async () => {
+  await withSizeRepo({ ".devloops": yamlSize(400) }, {}, async ({ repoRoot, git, commit }) => {
+    git("update-ref", "refs/remotes/origin/integration/v2", "origin/main");
+    git("checkout", "-q", "-b", "integration/v2", "main");
+    await commit({ ".devloops": "gates: [unclosed\n" }, "stale local config");
+    git("checkout", "-q", "feature");
+    assert.equal((await evaluatePrSizeBudget({ base: "integration/v2", repoRoot })).outcome, "pass");
+
+    const local = (await evaluatePrSizeBudget({ base: "refs/heads/integration/v2", repoRoot })).reasons.join(" ");
+    assert.match(local, /fix the file on the base branch$/);
+
+    git("update-ref", "refs/remotes/origin/integration/v2", "refs/heads/integration/v2");
+    const tracked = (await evaluatePrSizeBudget({ base: "integration/v2", repoRoot })).reasons.join(" ");
+    assert.match(tracked, /then run `git fetch origin integration\/v2`$/);
+  });
+});
+
 test("a base config file that cannot be read blocks and names the file", async () => {
   await withSizeRepo({ ".pi/dev-loop/defaults.yaml": yamlSize(400) }, {}, async ({ repoRoot, git }) => {
     const blob = git("rev-parse", "origin/main:.pi/dev-loop/defaults.yaml");

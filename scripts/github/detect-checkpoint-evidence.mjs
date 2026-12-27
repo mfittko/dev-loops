@@ -1309,7 +1309,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       let sizeOutcome = null;
       if (changedFilesResult.ok === true) {
         try {
-          sizeOutcome = await evaluatePrSizeBudget({ base: baseRef, head: scopeHeadSha, repoRoot });
+          sizeOutcome = await evaluatePrSizeBudget({ base: baseRefName ? `origin/${baseRefName}` : baseRef, head: scopeHeadSha, repoRoot });
         } catch {
           sizeOutcome = null; // fails CLOSED on a size-budget computation error
         }

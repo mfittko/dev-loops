@@ -491,11 +491,19 @@ async function loadBaseSizeConfig({ base, repoRoot }) {
   const loaded = await loadDevLoopConfig({ repoRoot, devloopsOverride: layer(".devloops"), defaultsOverride: layer(".pi/dev-loop/defaults") });
   errors.push(...loaded.errors);
   const branch = normalizeBaseBranch(base);
-  let recovery = "fix the file on the base branch";
-  // An object id (the PR's recorded base) moves only with the PR head; a revision expression has nothing to fetch.
-  if (FULL_HEAD_SHA_RE.test(branch)) recovery += ", then integrate the base into the PR head";
-  else if (isBranchName(branch, { allowSlash: true })) recovery += `, then run \`git fetch origin ${branch}\``;
-  return { config: loaded.config, errors: errors.map((e) => ({ message: `base config at ${ref}: ${e.message}; ${recovery}` })) };
+  let followUp = "";
+  // An object id (the PR's recorded base) moves only with the PR head; only a remote-tracking ref of origin is updated by a fetch.
+  if (FULL_HEAD_SHA_RE.test(branch)) followUp = ", then integrate the base into the PR head";
+  else if (/^(?:refs\/remotes\/)?origin\//u.test(ref) && isBranchName(branch, { allowSlash: true })) followUp = `, then run \`git fetch origin ${branch}\``;
+  const describe = (e) => {
+    // The toolchain's own defaults: no change on the base branch clears them.
+    if (e.layer === "extensionDefaults") return e.message;
+    const recovery = e.unknownKeysOnly
+      ? "for a new key, integrate the base into the PR head or update dev-loops; for a removed key, delete it from the file on the base branch"
+      : "fix the file on the base branch";
+    return `base config at ${ref}: ${e.message}; ${recovery}${followUp}`;
+  };
+  return { config: loaded.config, errors: errors.map((e) => ({ message: describe(e) })) };
 }
 
 /**
