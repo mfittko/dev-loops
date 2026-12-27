@@ -662,25 +662,25 @@ describe("spec extraction from a tracker body", () => {
     assert.equal(computeSpecDigest(extractSpecFromBody(body)), computeSpecDigest(SPEC));
   });
 
-  test("`## Done so far` is not a Definition of done section", () => {
+  test("`## Done so far` is a Definition of done section, as in the refinement floor", () => {
     const body = [
       "## Acceptance criteria", "- [ ] Ship a working demo",
       "## Done so far", "- [ ] drafted the outline",
     ].join("\n");
-    assert.deepEqual(extractSpecFromBody(body).definitionOfDone, []);
-    assert.throws(() => requireSpecFromBody(body), /no definition of done/);
+    assert.deepEqual(requireSpecFromBody(body).definitionOfDone, ["drafted the outline"]);
   });
 
-  test("decorated or alias headings keep the H2-only reader's result", () => {
+  test("decorated headings are read where the H2-only reader read nothing", () => {
     const body = [
       "## Acceptance criteria (v2)", "- [ ] decorated ac",
       "## AC", "- [ ] alias ac",
       "## Definition of done (v2)", "- [ ] decorated dod",
       "## Non-goals (draft)", "- decorated non-goal",
     ].join("\n");
-    const expected = h2OnlySpecFromBody(body);
-    assert.deepEqual(expected, { acceptanceCriteria: [], definitionOfDone: [], nonGoals: [] });
-    assert.deepEqual(extractSpecFromBody(body), expected);
+    assert.deepEqual(h2OnlySpecFromBody(body), { acceptanceCriteria: [], definitionOfDone: [], nonGoals: [] });
+    assert.deepEqual(extractSpecFromBody(body), {
+      acceptanceCriteria: ["decorated ac"], definitionOfDone: ["decorated dod"], nonGoals: ["decorated non-goal"],
+    });
   });
 
   test("a ### Definition of done nested under ## Acceptance criteria is not double-counted", () => {

@@ -57,7 +57,7 @@ import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/d
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
   ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>]
@@ -802,6 +802,11 @@ export async function runCli(
   const options = parseEnsureWorktreeCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
