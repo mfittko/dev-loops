@@ -5654,7 +5654,7 @@ const correctnessSection = (findings, over) => [{ angle: "correctness", verdict:
 for (const { name, finding, section, present = [], absent = [] } of [
   {
     // The bulleted list renders no per-angle verdict; `[` and `![` are entity-encoded, and a disposition sits in its own code span.
-    name: "neutralizes markdown link/image injection via disposition/summary, and never renders an unrecognized severity's raw text",
+    name: "neutralizes markdown link/image injection via disposition/summary, and forms no live link from an unrecognized severity",
     section: { verdict: "findings_present](https://evil.example)" },
     finding: { severity: "must-fix](https://evil.example)", summary: "see ![leak](https://evil.example/track.png) for details", disposition: "accepted-for-fix](https://evil.example)" },
     present: [/_`accepted-for-fix\]\(https:\/\/evil\.example\)`_/, /!&#91;leak\]/],
