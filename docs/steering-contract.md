@@ -73,7 +73,7 @@ Each submitted steering event receives exactly one of the following results:
 |---|---|
 | `applied_now` | The directive was immediately added to the effective stack. The loop will respect it from the current step forward. |
 | `queued_for_safe_point` | The loop is currently in a state where immediate application could produce inconsistent behavior. The directive is durably queued and will be promoted to the effective stack when the loop next reaches a safe point. |
-| `rejected_unsafe_now` | The loop is in a terminal state (`done`, `review_request_unavailable`, `no_pr`, `round_cap_reached`). Steering has no effect and is rejected. The run must be restarted for a fresh steering session. |
+| `rejected_unsafe_now` | The loop is in a terminal state (`done`, `review_request_unavailable`, `no_pr`). Steering has no effect and is rejected. The run must be restarted for a fresh steering session. |
 | `rejected_invalid_or_conflicting` | The event was malformed (missing required fields), the `seq` value was out of order, or the directive exactly duplicates an existing `hard_constraint` already on the effective stack. |
 | `needs_human_decision` | The loop is in `blocked_needs_user_decision`. A human must act on the blocking condition before automated steering can be applied. |
 
@@ -133,6 +133,7 @@ here is safe: no mutation is in progress.
 | `waiting_for_copilot_review` | Waiting on external state (Copilot) |
 | `waiting_for_ci` | Waiting on external state (CI checks) |
 | `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable` | Between steps — the Copilot loop goes on to `pre_approval_gate` |
+| `round_cap_reached` | Between steps — gate coordination picks the next step at the round cap |
 
 ### NEXT_POINT (queued for next safe point)
 
@@ -157,8 +158,6 @@ loop to steer.
 | `done` | `rejected_unsafe_now` — run already complete |
 | `review_request_unavailable` | `rejected_unsafe_now` — terminal error state |
 | `blocked_needs_user_decision` | `needs_human_decision` — human action required first |
-| `round_cap_reached` | `rejected_unsafe_now` — the loop has reached a terminal outcome |
-
 ---
 
 ## Durable run state

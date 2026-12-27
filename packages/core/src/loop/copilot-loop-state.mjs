@@ -135,7 +135,7 @@ export const STATE_TABLE = Object.freeze({
   [STATE.WAITING_FOR_CI]: row("wait", "immediate", "feedback_resolution", "Wait for CI checks to complete or become available"),
   [STATE.BLOCKED_NEEDS_USER_DECISION]: row("blocked", "terminal", "feedback_resolution", "Report the blocked state to the user and stop; do not proceed without explicit authorization"),
   [STATE.DONE]: row("done", "terminal", "merge", "Loop is complete; confirm merge-readiness or close"),
-  [STATE.ROUND_CAP_REACHED]: row("round_capped", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
+  [STATE.ROUND_CAP_REACHED]: row("weak_active", "immediate", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
   [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("weak_active", "immediate", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
   [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("weak_active", "immediate", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
   [STATE.COPILOT_UNAVAILABLE]: row("weak_active", "immediate", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),

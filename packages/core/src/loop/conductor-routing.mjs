@@ -216,8 +216,6 @@ export const ROUTING_GUARDS = Object.freeze({
   anyWait: (c) => ["review_wait", "wait"].includes(copilotClass(c)) || REVIEWER_WAIT.has(c.reviewerState),
   copilotWeakActive: isCopilotWeakActive,
   copilotWeakActiveAndLiveOwner: (c) => isCopilotWeakActive(c) && isLiveOwner(c),
-  // Last guard: an active or waiting reviewer and a wait come first; a live owner alone does not hold this stop.
-  copilotRoundCapped: (c) => copilotClass(c) === "round_capped",
 });
 
 const liveOwnerReason = ({ copilotState, reviewerState }) =>
@@ -225,8 +223,6 @@ const liveOwnerReason = ({ copilotState, reviewerState }) =>
 const waitReason = ({ copilotState, reviewerState }) =>
   `Outer-loop wait state: copilot_state=${copilotState}, reviewer_state=${reviewerState}`;
 const copilotActionReason = ({ copilotState }) => `Copilot loop requires action: copilot_state=${copilotState}`;
-
-const copilotBlockedReason = () => "Copilot loop is blocked and requires human decision";
 
 // Reason texts keyed by chart arrow rule.
 const REASONS = Object.freeze({
@@ -237,7 +233,7 @@ const REASONS = Object.freeze({
   2: () => "PR is merged or closed; conductor loop is complete",
   3: () => "No open PR exists for this scope; cannot route",
   4: () => "Copilot review request returned unavailable; human intervention required",
-  5: copilotBlockedReason,
+  5: () => "Copilot loop is blocked and requires human decision",
   6: () => "Reviewer loop is blocked and requires human decision",
   7: liveOwnerReason,
   8: ({ copilotState }) => `PR is in draft state; copilot loop required: copilot_state=${copilotState}`,
@@ -249,8 +245,7 @@ const REASONS = Object.freeze({
   14: waitReason,
   15: liveOwnerReason,
   16: copilotActionReason,
-  17: copilotBlockedReason,
-  18: ({ copilotState, reviewerState }) =>
+  17: ({ copilotState, reviewerState }) =>
     `Unrecognized combined state: copilot_state=${copilotState}, reviewer_state=${reviewerState}`,
 });
 

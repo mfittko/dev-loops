@@ -23,7 +23,7 @@ const pick = (actual, expected) => Object.fromEntries(Object.keys(expected).map(
 
 test("each state has one table row with a value in every column", () => {
   assert.deepEqual(Object.keys(STATE_TABLE).sort(), Object.values(STATE).sort());
-  const routerClasses = ["no_pr", "draft", "weak_active", "strong_active", "review_wait", "wait", "review_unavailable", "blocked", "done", "round_capped"];
+  const routerClasses = ["no_pr", "draft", "weak_active", "strong_active", "review_wait", "wait", "review_unavailable", "blocked", "done"];
   for (const [state, row] of Object.entries(STATE_TABLE)) {
     assert.ok(row.nextAction, state);
     assert.ok(routerClasses.includes(row.routerClass), state);

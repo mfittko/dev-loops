@@ -56,7 +56,7 @@ const STATE_ROWS = [
   ["waiting_for_ci", { ciStatus: "pending" }, "wait", null, waitText("waiting_for_ci")],
   ["blocked_needs_user_decision", { copilotReviewRequestStatus: "failed" }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
   ["done", { prMerged: true }, "done", null, "PR is merged or closed; conductor loop is complete"],
-  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
+  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "copilot", null, actionText("round_cap_reached")],
   ["round_cap_clean_fallback", capped, "copilot", null, actionText("round_cap_clean_fallback")],
   ["copilot_unavailable", { copilotRequestNotObservable: true }, "copilot", null, actionText("copilot_unavailable")],
   // A submitted review puts the reviewer in a wait, which these states yield to.

@@ -136,7 +136,6 @@ test("golden: exported constants, reason text per rule, malformed target identit
     ["waiting_for_ci", idle, null, wait("waiting_for_ci", idle)],
     ["ready_to_rerequest_review", idle, "live_owner", live("ready_to_rerequest_review", idle)],
     ["ready_to_rerequest_review", idle, null, "Copilot loop requires action: copilot_state=ready_to_rerequest_review"],
-    ["round_cap_reached", idle, null, "Copilot loop is blocked and requires human decision"],
     ["unknown_x", "unknown_y", null, "Unrecognized combined state: copilot_state=unknown_x, reviewer_state=unknown_y"],
   ];
   for (const [copilotState, reviewerState, ownershipState, reason] of reasons) {

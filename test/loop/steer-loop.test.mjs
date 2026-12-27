@@ -92,7 +92,7 @@ const SUBMIT_ROWS = {
   waiting_for_ci: immediate,
   blocked_needs_user_decision: ["terminal", "needs_human_decision", "Loop is in blocked_needs_user_decision; human decision is required before steering can be applied"],
   done: unsafe("done", "Loop run is already complete (done); steering has no effect"),
-  round_cap_reached: unsafe("round_cap_reached"),
+  round_cap_reached: immediate,
   round_cap_clean_fallback: immediate,
   internal_tooling_direct_gate: immediate,
   copilot_unavailable: immediate,

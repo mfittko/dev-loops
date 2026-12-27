@@ -189,16 +189,15 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 14 | copilot wait state OR reviewer wait state | `continue_current_wait` |
 | 15 | copilot weak-active + `ownershipState === "live_owner"` | `stay_with_current_live_owner` |
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
-| 17 | `copilotState === "round_cap_reached"` | `stop_needs_human` (`copilot_blocked`) |
-| 18 | anything else | `needs_reconcile` (`unknown_state`) |
+| 17 | anything else | `needs_reconcile` (`unknown_state`) |
 
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
-`GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [gate-review-sub-loop-contract.md](gate-review-sub-loop-contract.md) owns the route after a `round_cap_reached` stop.
+At `round_cap_reached` the router sends the PR to the Copilot loop. The next step follows `GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [gate-review-sub-loop-contract.md](gate-review-sub-loop-contract.md): gate coordination waits for CI, sends open threads to the fixer or reports a blocker.
 
 **Copilot strong-active states** (win over reviewer wait states): `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`
 
-**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable`
+**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable`
 
 **Reviewer active states**: `review_requested`, `determine_review_plan`, `reviews_running`, `merge_results`, `draft_review_ready`, `draft_review_posted`, `waiting_for_user_submit`, `review_invalidated`
 
@@ -217,7 +216,7 @@ When `requiresLocalIsolation=true`, those local-execution states **MUST NOT** be
 
 The priority table above is hand-written. Its policy source is the JSON chart at `packages/core/src/loop/conductor-routing-statechart.json`, which uses the XState v5 key vocabulary (`id`, `initial`, `context`, `states`, `always`, `target`, `guard`, `meta`, `type`) and no runtime dependency.
 
-- The `route` state holds the `always` arrows in first-match order: pre-checks `0a`, `0b`, `0c`, then rules 1 to 18. The runner takes the first arrow whose guard holds. Rule 18 has no guard and is last.
+- The `route` state holds the `always` arrows in first-match order: pre-checks `0a`, `0b`, `0c`, then rules 1 to 17. The runner takes the first arrow whose guard holds. Rule 17 has no guard and is last.
 - Each arrow targets a final state named after a routing outcome. The final state's `meta` supplies `outerAction`, `loopFamily` and `entrypoint`. The arrow's `meta` supplies `rule`, `stopReason` and `preCheck`.
 - The guard predicates and the reason texts, keyed by rule, live in `packages/core/src/loop/conductor-routing.mjs`. `evaluateConductorRouting` normalizes the input, runs the chart and builds the envelope. Pre-check results carry empty `requiredArgs`.
 - Coverage invariants: no arrow is dead over the full input product, and the golden test (`packages/core/test/conductor-routing-golden.test.mjs`) pins every result of that product (27,648 inputs) against the fixture `packages/core/test/fixtures/conductor-routing-golden.json`.

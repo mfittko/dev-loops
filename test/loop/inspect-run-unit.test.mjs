@@ -704,7 +704,7 @@ test("composeRunInspectionSnapshot: a waiting run at a terminal safe point does 
     outerState: "continue_current_wait",
     outerAllowedTransitions: [],
     outerAction: "continue_wait",
-    copilotEvidence: makeCopilotEvidence("round_cap_reached"),
+    copilotEvidence: makeCopilotEvidence("review_request_unavailable"),
     reviewerEvidence: makeReviewerEvidence("submitted_review"),
     existingCheckpoint: null,
     liveAvailability: { copilot: "ok", reviewer: "ok" },
@@ -715,8 +715,8 @@ test("composeRunInspectionSnapshot: a waiting run at a terminal safe point does 
   assert.equal(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state");
 });
 
-test("composeRunInspectionSnapshot: live steering is not refused as terminal for the four handed-off states", () => {
-  for (const state of ["low_signal_converged", "round_cap_clean_fallback", "internal_tooling_direct_gate", "copilot_unavailable"]) {
+test("composeRunInspectionSnapshot: live steering is not refused as terminal for the five handed-off states", () => {
+  for (const state of ["low_signal_converged", "round_cap_reached","round_cap_clean_fallback", "internal_tooling_direct_gate", "copilot_unavailable"]) {
     const snapshot = composeRunInspectionSnapshot({
       target: { repo: "owner/repo", pr: 55 },
       inspectedAt: "2026-05-18T12:00:00Z",
