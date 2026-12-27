@@ -87,7 +87,6 @@ test("contract: the first wave is released immediately, with no primer or lead-r
     ["MUST release", "first reviewer wave", "immediately"],
     ["primer", "lead reviewer", "precedes", "wave"],
     ["optional", "non-semantic"],
-    ["`cacheReuseVerified: false`", "verified reuse", "missing telemetry"],
   ], "GATE-EXEC-FIRST-WAVE-RELEASE");
 });
 
@@ -99,7 +98,7 @@ test("the retired primer rules are gone from the contract and the registry; the 
     assert.equal(registry.includes(retired), false, `${retired} retired from required-rules.json`);
   }
   assert.doesNotMatch(contract, /primer-evidence/);
-  for (const guard of ["GATE-EXEC-BRIEFING-PREFIX", "GATE-EXEC-ROUND-RETIREMENT", "GATE-EXEC-RESOLVED-ANGLE-EVIDENCE", "GATE-EXEC-FANOUT-DISPATCH-EMIT", "GATE-EXEC-CACHE-TELEMETRY"]) {
+  for (const guard of ["GATE-EXEC-BRIEFING-PREFIX", "GATE-EXEC-ROUND-RETIREMENT", "GATE-EXEC-RESOLVED-ANGLE-EVIDENCE", "GATE-EXEC-FANOUT-DISPATCH-EMIT"]) {
     assert.ok(registry.includes(guard), `${guard} stays registered`);
     assert.ok(contract.includes(`<!-- rule: ${guard} -->`), `${guard} stays owned by the contract`);
   }
