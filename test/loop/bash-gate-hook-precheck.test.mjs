@@ -710,3 +710,102 @@ test("the hook denies a kill by pattern for every actor", async () => {
     denyForEveryActor(root, 'pkill -f "bun test"', /OPS-NO-PATTERN-KILL/);
   });
 });
+
+// Spellings of a `--repo` value, and whether each one is proven foreign to the managed `acme/widgets`.
+const REPO_SPELLINGS = [
+  ["acme/widgets", false],
+  ["ACME/Widgets", false],
+  ["'acme/widgets'", false],
+  ["github.com/acme/widgets", false],
+  ["https://github.com/acme/widgets", false],
+  ["https://github.com/acme/widgets.git", false],
+  ["git@github.com:acme/widgets.git", false],
+  ["other/tool", true],
+  ["Other/Tool", true],
+  ["'other/tool'", true],
+  ["https://github.com/other/tool", false],
+  ["other/tool.git", false],
+];
+const REPO_SCOPED_COMMANDS = [
+  ["merge", (repo) => `gh pr merge 5 --repo ${repo}`, undefined, /RAW-GH-PR-MERGE-BYPASS/],
+  ["ready", (repo) => `gh pr ready 5 --repo ${repo}`, undefined, /gh pr ready blocked/],
+  ["create", (repo) => `gh pr create --repo ${repo} --fill`, undefined, /OPS-DRAFT-FIRST-PR/],
+  ["external write", (repo) => `gh pr comment 5 --repo ${repo}`, "developer", /from a subagent are blocked/],
+];
+for (const [name, command, agentType, reason] of REPO_SCOPED_COMMANDS) {
+  test(`the repository name comparison covers each --repo spelling: ${name}`, async () => {
+    await withRepo(async (root) => {
+      fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
+      // Missing gate scripts: the probes fail without a network call.
+      const missing = path.join(root, "no-gate-script.mjs");
+      const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
+      for (const [repo, foreign] of REPO_SPELLINGS) {
+        const result = bash(root, command(repo), agentType, gateEnv);
+        assert.equal(result.decision, foreign ? "allow" : "deny", `${command(repo)}: ${result.reason}`);
+        if (!foreign) assert.match(result.reason, reason, command(repo));
+      }
+    }, { remote: "git@github.com:acme/widgets.git" });
+  });
+}
+
+// Commands read as gh reads them: each row is the command, the calling agent and whether it is denied.
+const REPO_READING_ROWS = [
+  ["gh pr merge -r feature/foo", undefined, true],
+  ["gh pr merge 5 --repo other/tool --repo acme/widgets", undefined, true],
+  ["gh pr merge https://github.com/acme/widgets/pull/5 --repo other/x", undefined, true],
+  ["gh pr create --fill -r acme/widgets owner/reviewers", undefined, true],
+  ["gh pr create --repo other/tool -R acme/widgets --fill", undefined, true],
+  ["gh pr create --repo other/tool -mt -R acme/widgets --fill", undefined, true],
+  [`gh pr merge 5 --repo acme/widgets --body "see --repo other/tool now"`, undefined, true],
+  ["gh pr merge 5 --repo other/tool -Racme/widgets", undefined, true],
+  [`gh pr merge 5 --repo other/tool --body "a; b" --repo acme/widgets`, undefined, true],
+  ["gh pr merge 57 --repo other/tool && gh pr merge 5", undefined, true],
+  ["gh pr merge 5 --repo other/tool && gh pr merge 5", undefined, true],
+  ["gh pr create --repo other/tool; gh pr create", undefined, true],
+  ["gh pr create --fill --repo other/tool && gh pr create --fill", undefined, true],
+  ["gh pr ready 5 --repo other/tool && gh pr ready 5", undefined, true],
+  ["gh pr merge 57 --repo other/tool && gh pr merge 5 --repo other/tool", undefined, false],
+  ["gh pr merge 5 -R other/tool", undefined, false],
+  ["gh pr create --fill --repo other/tool", undefined, false],
+  [`gh pr create --repo other/tool --title "first\nsecond"`, undefined, false],
+  // A URL never proves a foreign repository, and it must name the same repository as the flag or `GH_REPO`.
+  ["gh pr merge https://github.com/other/tool/pull/5", undefined, true],
+  ["gh pr merge https://github.com/other/tool/pull/5 --repo Other/Tool", undefined, false],
+  ["GH_REPO=other/tool gh pr merge https://github.com/other/tool/pull/5", undefined, false],
+  ["gh pr merge https://github.com/other/tool/pull/5 --repo acme/widgets", undefined, true],
+  [`gh pr merge "\${PR:-https://github.com/other/tool/pull/5}"`, undefined, true],
+  [`gh pr merge "\${PR:-https://github.com/acme/widgets/pull/5}" --repo other/tool`, undefined, true],
+  // A URL in flag text is no argument.
+  [`gh pr merge 5 --repo other/tool --body="see https://github.com/acme/widgets/pull/5"`, undefined, false],
+  // No body flag: the hook denies every raw comment body write under its own rule.
+  [`gh pr comment 5 --repo other/tool "see --repo acme/widgets now"`, "developer", false],
+  ["gh issue comment https://github.com/acme/widgets/issues/5 --repo other/tool --delete-last --yes", "developer", true],
+  ["gh issue comment https://github.com/other/tool/issues/5 --delete-last --yes", "developer", true],
+  // gh never receives here-string or process substitution text as an argument.
+  [`gh pr merge 5 --squash -F - <<< "https://github.com/other/tool/pull/7"`, undefined, true],
+  ["gh pr merge 5 --squash -F <(echo https://github.com/other/tool/pull/7)", undefined, true],
+  ["gh pr merge 5 --squash --body-file=<(echo https://github.com/other/tool/pull/7)", undefined, true],
+  [`gh pr merge 5 --repo other/tool -F - <<< "note"`, undefined, false],
+  [`gh pr merge 5 --repo other/tool --body "see <(x)"`, undefined, false],
+  [`gh pr merge 5 --repo other/tool --body "$(cat <<'EOF'\nUse "parse(x)" here\nEOF\n)"`, undefined, false],
+  ["gh pr merge 5 --squash -F <(echo --repo other/tool x)", undefined, true],
+  // Only flags without a value can precede a clustered -R; the set depends on the verb.
+  [`gh pr merge 5 --repo other/tool -t"Release 1.2"`, undefined, false],
+  ["gh pr create --repo other/tool --fill -tRelease", undefined, false],
+  // No b or f in the value: the older body-write token rule denies a `create` with such a short word.
+  ["gh pr create --repo other/tool --fill -rRon", undefined, false],
+  ["gh pr merge 5 --repo other/tool -sRacme/widgets", undefined, true],
+  ["gh pr create --repo other/tool -fRacme/widgets", undefined, true],
+];
+// One test per row: each hook spawn gets its own timeout budget on a loaded runner.
+for (const [command, agentType, denied] of REPO_READING_ROWS) {
+  test(`the hook reads the repository of ${JSON.stringify(command)}`, async () => {
+    await withRepo(async (root) => {
+      fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
+      const missing = path.join(root, "no-gate-script.mjs");
+      const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
+      const result = bash(root, command, agentType, gateEnv);
+      assert.equal(result.decision, denied ? "deny" : "allow", `${command}: ${result.reason}`);
+    }, { remote: "git@github.com:acme/widgets.git" });
+  });
+}
