@@ -118,7 +118,7 @@ const gateDiagram = renderGateFlowchart(PUBLIC_DEV_LOOP_GATE_CONTRACT);
 
 // PR lifecycle: the 13-state vocabulary + required transitions exported by
 // packages/core/src/loop/pr-lifecycle.mjs. The L2/L3 state-machine
-// conformance harness (scripts/docs/validate-state-machine-conformance.mjs)
+// conformance harness (test/docs/_state-machine-conformance.mjs)
 // imports the same core module directly rather than through this one, so it
 // never pulls in this page generator's diagram-rendering work at load time.
 const prLifecycleDiagram = renderStateDiagram(PR_LIFECYCLE_TRANSITIONS, PR_LIFECYCLE_STATES);

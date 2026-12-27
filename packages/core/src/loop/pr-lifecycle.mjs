@@ -5,7 +5,7 @@
  *
  * This is the single source of truth for the family-local PR lifecycle graph:
  * both scripts/pages/build-state-atlas.mjs (site diagram generator) and
- * scripts/docs/validate-state-machine-conformance.mjs (the L2/L3 conformance
+ * test/docs/_state-machine-conformance.mjs (the L2/L3 conformance
  * harness) import this same table, instead of one importing the other's
  * module (which would pull the whole page generator — eager mermaid diagram
  * rendering, duplicate core module instances via relative imports — into the
@@ -30,7 +30,7 @@ export const PR_LIFECYCLE_STATES = Object.freeze([
 ]);
 
 // '[*]' is the synthetic terminal-marker target (see build-state-atlas.mjs's
-// renderStateDiagram and validate-state-machine-conformance.mjs's realEdges):
+// renderStateDiagram and _state-machine-conformance.mjs's realEdges):
 // a row `[state, '[*]']` marks `state` as absorbing without being a real edge.
 const TERMINAL_MARKER = '[*]';
 

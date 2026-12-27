@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -150,14 +150,10 @@ const makeGhMock = (entries, options) => {
 // runNode can replay them in-process (no gh/CLI subprocess) via makeGhMock.
 const GH_MOCK_ENTRIES = Symbol.for("dev-loops.ghMockEntries");
 
-// Run the CLI in-process when gh entries are stashed on the env (the common
-// gate-coordination tests), mirroring main()'s output contract so the existing
-// { code, stdout, stderr } assertions keep working unchanged: on success stdout
-// is the emitResult JSON line and stderr carries any warnings the entry fn wrote
-// PLUS the inline-execution warning main() appends; on a thrown error, exit 1
-// with the same { ok:false, error } stderr envelope. Falls back to a real CLI
-// spawn when no entries are stashed (parse-error / --force smokes with no env,
-// and the claims/log-mode boundary tests that build env via writeGhStubHelper).
+// Run the real main() in-process when gh entries are stashed on the env (the common
+// gate-coordination tests). Falls back to a real CLI spawn when no entries are stashed
+// (parse-error / --force smokes with no env, and the claims/log-mode boundary tests
+// that build env via writeGhStubHelper).
 const runNode = async (args = [], options = {}) => {
   const augmented = augmentInlineReason(args);
   const entries = options.env?.[GH_MOCK_ENTRIES];
@@ -175,12 +171,6 @@ const runNode = async (args = [], options = {}) => {
   // gh-only invocation count, for tests that asserted the PATH stub's counter
   // file (git conflict-status reads also route through runChild and are excluded).
   const ghCallCount = () => calls.filter((c) => c.command === "gh").length;
-  let options_;
-  try {
-    options_ = parseUpsertCheckpointVerdictCliArgs(augmented);
-  } catch (error) {
-    return { code: 1, stdout: "", stderr: `${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`, ghCallCount };
-  }
   const env = runIdFreeEnv({ ...options.env, DEVLOOPS_RUN_ID: options.env?.DEVLOOPS_RUN_ID ?? "" });
   delete env[GH_MOCK_ENTRIES];
   // Mirror the subprocess cwd: tests that stage a per-test .devloops pass
@@ -190,45 +180,21 @@ const runNode = async (args = [], options = {}) => {
   // enforcement) rather than the bare worktree root, so a test that does not
   // care about fan-out evidence is not incidentally subject to it.
   const repoRoot = options.cwd ?? fanoutDisabledRepoRoot;
-  // Capture stderr the entry fn writes directly (e.g. foreign-angle warnings) so
-  // the assembled stderr matches what the CLI subprocess would have emitted.
-  const stderrChunks = [];
-  const originalWrite = process.stderr.write.bind(process.stderr);
-  process.stderr.write = (chunk, encoding, cb) => {
-    stderrChunks.push(String(chunk));
-    const done = typeof encoding === "function" ? encoding : cb;
-    if (typeof done === "function") done();
-    return true;
-  };
-  try {
-    const result = await upsertCheckpointVerdict(options_, {
-      env,
-      ghCommand: "gh",
-      repoRoot,
-      runChild,
-      // Injection seam for the pre_approval_gate size-budget auto-derive path
-      // (#2185): a test may pass a fake evaluatePrSizeBudget to assert the
-      // derived fields without a real git diff.
-      ...(options.evaluatePrSizeBudget ? { evaluatePrSizeBudget: options.evaluatePrSizeBudget } : {}),
-      ...(options.coordinationSnapshotRoot ? { coordinationSnapshotRoot: options.coordinationSnapshotRoot } : {}),
-      ...(options.checkpointDir ? { checkpointDir: options.checkpointDir } : {}),
-    });
-    process.stderr.write = originalWrite;
-    const inlineWarning = buildInlineExecutionWarning(result, options_);
-    if (inlineWarning && !options_.silent) {
-      stderrChunks.push(`${inlineWarning}\n`);
-    }
-    return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: stderrChunks.join(""), ghCallCount, calls };
-  } catch (error) {
-    process.stderr.write = originalWrite;
-    return {
-      code: 1,
-      stdout: "",
-      stderr: `${stderrChunks.join("")}${formatCliError(error)}\n`,
-      ghCallCount,
-      calls,
-    };
-  }
+  await capOff(repoRoot);
+  const run = await runMain(mainUnderTest, augmented, {
+    env,
+    ghCommand: "gh",
+    repoRoot,
+    runChild,
+    checkBaseFreshness: async () => ({ ok: true, status: "base_current" }),
+    // Injection seam for the pre_approval_gate size-budget auto-derive path
+    // (#2185): a test may pass a fake evaluatePrSizeBudget to assert the
+    // derived fields without a real git diff.
+    ...(options.evaluatePrSizeBudget ? { evaluatePrSizeBudget: options.evaluatePrSizeBudget } : {}),
+    ...(options.coordinationSnapshotRoot ? { coordinationSnapshotRoot: options.coordinationSnapshotRoot } : {}),
+    ...(options.checkpointDir ? { checkpointDir: options.checkpointDir } : {}),
+  });
+  return { ...run, ghCallCount, calls };
 };
 
 // In-process gh stub: stash the entries on the returned env under GH_MOCK_ENTRIES
@@ -1214,11 +1180,6 @@ test("renderGateReviewCommentBody shows no evidence-only label on a rejected fin
   assert.doesNotMatch(body, /no file change/);
 });
 
-// #2163: real-subprocess guard for main()'s `fields: options.fields` passthrough
-// (upsert-checkpoint-verdict.mjs:3186). writeGhStubHelper + the runNode fallback
-// spawn the ACTUAL CLI (no GH_MOCK_ENTRIES stashed, so the in-process branch above
-// is not exercised), so a regression dropping that passthrough would fail this
-// test even though it stays invisible to the in-process harness.
 test("upsert-checkpoint-verdict --fields returns the named top-level scalars as one tab-separated line (real CLI)", async () => {
   await withTempDir(async (tempDir) => {
     const { env } = await writeGhStubHelper(tempDir, [
@@ -6886,27 +6847,7 @@ test("upsert-checkpoint-verdict posts a withheld fanout_fanin verdict whose --fi
   }, { prefix: "dev-loops-upsert-withheld-pool-only-vacuous-" });
 });
 
-// #3573: drive the real exported main() (argv + runtime seam) so the warning order and the
-// ledger-promoted mode are exercised end to end, not through the harness copy.
-async function runMain(argv, runtime) {
-  const stderrChunks = [];
-  const originalErr = process.stderr.write;
-  const originalOut = process.stdout.write;
-  const originalExitCode = process.exitCode;
-  const stdoutChunks = [];
-  process.stderr.write = (chunk) => { stderrChunks.push(String(chunk)); return true; };
-  process.stdout.write = (chunk) => { stdoutChunks.push(String(chunk)); return true; };
-  try {
-    await mainUnderTest(argv, runtime);
-  } finally {
-    process.stderr.write = originalErr;
-    process.stdout.write = originalOut;
-  }
-  const exitCode = process.exitCode;
-  process.exitCode = originalExitCode;
-  return { exitCode, stderr: stderrChunks.join(""), stdout: stdoutChunks.join("") };
-}
-
+// #3573: the warning order and the ledger-promoted mode, end to end.
 async function postViaMain(tempDir, { ledgerOverrides, extraArgs }) {
   const ledgerPath = await writeSingleSurfaceLedger(tempDir, [{ severity: "worth-fixing-now", angle: "coverage", summary: "inconsistent casing in constants", judgeDisposition: "defer" }], { overallVerdict: "clean", ...ledgerOverrides });
   await stageDurableLedger(tempDir, { headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present" });
@@ -6917,7 +6858,7 @@ async function postViaMain(tempDir, { ledgerOverrides, extraArgs }) {
       stdout: '{"id":701,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-701"}\n',
     },
   ]);
-  return runMain([
+  return runMain(mainUnderTest, [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate",
     "--head-sha", SINGLE_SURFACE_HEAD, "--verdict", "clean",
     "--findings-summary", "round too large to render per-angle; see ledger",
@@ -6928,16 +6869,16 @@ async function postViaMain(tempDir, { ledgerOverrides, extraArgs }) {
 
 test("main() prints no inline warning for a fanout_fanin ledger post with no --execution-mode (#3573)", async () => {
   await withTempDir(async (tempDir) => {
-    const { exitCode, stderr } = await postViaMain(tempDir, { ledgerOverrides: { executionMode: "fanout_fanin", provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "agent-a" }, { angle: "holistic", reviewer: "agent-a" }] } }, extraArgs: [] });
-    assert.ok(!exitCode, stderr);
+    const { code, stderr } = await postViaMain(tempDir, { ledgerOverrides: { executionMode: "fanout_fanin", provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "agent-a" }, { angle: "holistic", reviewer: "agent-a" }] } }, extraArgs: [] });
+    assert.equal(code, 0, stderr);
     assert.doesNotMatch(stderr, /WARNING: gate ran inline_single_agent/);
   }, { prefix: "dev-loops-upsert-main-fanout-ledger-" });
 });
 
 test("main() still prints the inline warning with its reason for an inline ledger post (#3573)", async () => {
   await withTempDir(async (tempDir) => {
-    const { exitCode, stderr } = await postViaMain(tempDir, { ledgerOverrides: {}, extraArgs: ["--inline-reason", "tiny doc change"] });
-    assert.ok(!exitCode, stderr);
+    const { code, stderr } = await postViaMain(tempDir, { ledgerOverrides: {}, extraArgs: ["--inline-reason", "tiny doc change"] });
+    assert.equal(code, 0, stderr);
     assert.match(stderr, /WARNING: gate ran inline_single_agent .*Reason: tiny doc change/);
   }, { prefix: "dev-loops-upsert-main-inline-ledger-" });
 });
@@ -7412,7 +7353,7 @@ test("upsert-checkpoint-verdict records executionMode and warns on inline, stays
       "--execution-mode", "inline_single_agent", "--inline-reason", "manual single-agent run",
     ], { env });
     assert.equal(inline.code, 0, inline.stderr);
-    assert.match(inline.stderr, /WARNING: gate ran inline_single_agent/);
+    assert.equal(inline.stderr, "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop). Reason: manual single-agent run\n");
     const inlineOut = JSON.parse(inline.stdout);
     assert.equal(inlineOut.executionMode, "inline_single_agent");
     assert.equal(inlineOut.inlineReason, "manual single-agent run");
@@ -7444,7 +7385,7 @@ test("upsert-checkpoint-verdict records executionMode and warns on inline, stays
       "--execution-mode", "fanout_fanin",
     ], { env: env2 });
     assert.equal(fanout.code, 0, fanout.stderr);
-    assert.equal(fanout.stderr, "");
+    assert.equal(fanout.stderr, "WARNING: --findings-json without --findings-ledger files zero inline comments — the --findings-ledger (consolidate-fanin --ledger-out → write-gate-findings-log) is the only inline-comment source. Pass --findings-ledger to file inline findings.\n");
     assert.equal(JSON.parse(fanout.stdout).executionMode, "fanout_fanin");
   }, { prefix: "dev-loops-upsert-execmode-" });
 });
@@ -10394,7 +10335,7 @@ for (const { label, loggedAt, body, replaces } of [
       const ledgerPath = await writeRoundLedger(tempDir, loggedAt);
       const { runChild, calls } = makeGhMock(replaceEntries(body));
       // Through main(), which adds submitCommand to a pending result.
-      const run = await runMain([
+      const run = await runMain(mainUnderTest, [
         "--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", SINGLE_SURFACE_HEAD,
         "--next-action", "none — informational review, no re-gate required", "--findings-ledger", ledgerPath,
         "--judge-spec-source", "none", "--execution-mode", "fanout_fanin", "--submit", "pending",

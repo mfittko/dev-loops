@@ -13,7 +13,6 @@ import { countCompletedRounds } from "../github/write-gate-context.mjs";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { detectPrGateCoordinationState } from "./detect-pr-gate-coordination-state.mjs";
-import { evaluateEarlySurface } from "./early-surface-checks.mjs";
 import { buildLaneInfo } from "./info.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 
@@ -99,7 +98,7 @@ export async function runCli(argv = process.argv.slice(2), {
   countRounds = countCompletedRounds,
   runChild: run = runChild,
 } = {}) {
-  // Bounds each child. An injected runChild also keeps the read-only result out of the shared context snapshot.
+  // Bounds each child.
   const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   let opts;
   try {
@@ -122,9 +121,8 @@ export async function runCli(argv = process.argv.slice(2), {
     runChild: boundedRunChild,
     // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
     readOnly: true,
-    // The detector drops these two checks for an injected runChild unless they are passed.
+    // The base check runs without a fetch: a board read runs no git fetch.
     checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
-    evaluateEarlySurface,
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };
   const board = await buildLoopBoard({
