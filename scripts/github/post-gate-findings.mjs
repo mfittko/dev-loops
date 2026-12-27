@@ -11,8 +11,8 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { resolveFindingsInput } from "./_findings-input.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { BALANCED_CODE_SPAN_RE, escapeProse, renderEvidenceOnlyLabel, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mjs";
-export { BALANCED_CODE_SPAN_RE, escapeProse, renderEvidenceOnlyLabel, sanitizeCodeSpan, sanitizeInline };
+import { escapeProse, renderEvidenceOnlyLabel, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mjs";
+export { escapeProse, sanitizeCodeSpan, sanitizeInline };
 import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
 
 const USAGE = `Usage: post-gate-findings.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --head-sha <sha> (--findings <json> | --findings-file <path>)

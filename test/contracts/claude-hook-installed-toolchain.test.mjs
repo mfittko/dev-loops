@@ -24,16 +24,17 @@ function ghWireDist() {
 afterAll(() => ghWire && fs.rmSync(ghWire.root, { recursive: true, force: true }));
 
 // Built once: dev-loops and core as the publish workflow packs them, with each `.mts` source as `.mjs`.
-let built;
+let built, builtRoot;
 function builtPackages() {
   if (!built) {
-    built = fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
-    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), built], { encoding: "utf8", timeout: 300_000 });
+    builtRoot ??= fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
+    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), builtRoot], { encoding: "utf8", timeout: 300_000 });
     assert.equal(result.status, 0, result.stderr);
+    built = builtRoot;
   }
   return built;
 }
-afterAll(() => built && fs.rmSync(built, { recursive: true, force: true }));
+afterAll(() => builtRoot && fs.rmSync(builtRoot, { recursive: true, force: true }));
 
 async function installedFixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hook-installed-")));

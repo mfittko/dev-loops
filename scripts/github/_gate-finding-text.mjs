@@ -318,6 +318,17 @@ export function renderJudgeDetail({ judgeReason, followUpIssueNumber }) {
   return `${target}${reason}`;
 }
 
+// One deterministic single-line rendering of severity/angle/
+// summary for body-filed blocks (folded lists) and, blockquoted by the caller,
+// non-locatable blocks. The inline thread uses renderInlineCommentBody. `severity` is normalized (legacy spelling
+// renders under its canonical name) AND sanitized with sanitizeInline, not
+// sanitizeCodeSpan: it renders bare ("**${severity}**", not in a code span),
+// and sanitizing it also blocks a newline from escaping a blockquote the
+// caller wraps around it. angle keeps
+// sanitizeCodeSpan (it is in a code span); summary already uses
+// sanitizeInline. normalizeSeverity alone does not neutralize hostile
+// characters, so it is applied in addition to, never instead of,
+// sanitizeInline.
 export function renderFindingLine({ severity, angle, summary, judgeDisposition, judgeReason, followUpIssueNumber, remedyKind }) {
   const safeSeverity = sanitizeInline(normalizeSeverity(severity));
   const judgeSuffix = typeof judgeDisposition === "string" && judgeDisposition.trim().length > 0

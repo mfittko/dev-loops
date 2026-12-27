@@ -32,10 +32,10 @@ import {
 import { runGitCommand } from "../lib/git-delta.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
-import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { escapeProse, flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin, sanitizeCodeSpan } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
-import { PROBLEM_CAP, RECOMMENDATION_CAP, buildFindingMarker, cutAtSentence, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, stripHumanLead } from "./_gate-finding-text.mjs";
+import { BALANCED_CODE_SPAN_RE, PROBLEM_CAP, RECOMMENDATION_CAP, renderEvidenceOnlyLabel, sanitizeInline,buildFindingMarker, cutAtSentence, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, stripHumanLead } from "./_gate-finding-text.mjs";
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
 // Moved to the two pure modules; re-exported for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
@@ -435,17 +435,6 @@ export async function commentDeferredFindings(
 // Rendering (finding lines, inline comments, body-filed blocks)
 // ---------------------------------------------------------------------------
 
-// One deterministic single-line rendering of severity/angle/
-// summary for body-filed blocks (folded lists) and, blockquoted by the caller,
-// non-locatable blocks. The inline thread uses renderInlineCommentBody. `severity` is normalized (legacy spelling
-// renders under its canonical name) AND sanitized with sanitizeInline, not
-// sanitizeCodeSpan: it renders bare ("**${severity}**", not in a code span),
-// and sanitizing it also blocks a newline from escaping a blockquote the
-// caller wraps around it. angle keeps
-// sanitizeCodeSpan (it is in a code span); summary already uses
-// sanitizeInline. normalizeSeverity alone does not neutralize hostile
-// characters, so it is applied in addition to, never instead of,
-// sanitizeInline.
 function hasRecommendation(finding) {
   return typeof finding.recommendation === "string" && finding.recommendation.trim().length > 0;
 }

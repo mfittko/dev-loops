@@ -1,8 +1,10 @@
 // The verdict text modules have no effects: they import no file, process or GitHub module.
+// The @dev-loops/core entries are trusted; this test does not follow their imports.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "bun:test";
+import ts from "typescript";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
 
@@ -27,9 +29,8 @@ const PURE = {
 
 test("the verdict text modules import no file, process or GitHub module", () => {
   for (const [file, allowed] of Object.entries(PURE)) {
-    const source = readFileSync(path.join(REPO, file), "utf8").replace(/^\s*\/\/.*$/gmu, "");
-    const found = [...source.matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|^import\s+)["']([^"']+)["']/gmu)].map(([, specifier]) => specifier);
-    assert.deepEqual(found.filter((specifier) => !allowed.includes(specifier)), [], file);
+    const found = ts.preProcessFile(readFileSync(path.join(REPO, file), "utf8")).importedFiles.map((entry) => entry.fileName);
+    assert.deepEqual([...new Set(found)].sort(), [...allowed].sort(), file);
     for (const specifier of allowed.filter((entry) => entry.startsWith("."))) {
       assert.ok(Object.hasOwn(PURE, path.posix.join(path.posix.dirname(file), specifier)), `${file}: ${specifier} is not a listed pure module`);
     }

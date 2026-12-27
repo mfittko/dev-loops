@@ -581,9 +581,9 @@ test("summarizeCheckpointVerdictText renders at-limit content in full with no tr
 });
 
 test("an over-limit posted-comment arg (--inline-reason) fails closed with the usage payload, like every other arg error", () => {
-  // enforcePostedCommentLimit throws via parseError (carrying .usage), not a bare
-  // Error — so formatCliError renders the same { ok:false, error, usage } envelope
-  // as any other argument-validation failure instead of a usage-less one.
+  // enforcePostedCommentLimit throws an Error carrying the caller's `usage` string
+  // (the parser passes its usage text), so formatCliError renders the same
+  // { ok:false, error, usage } envelope as any other argument-validation failure.
   const args = [
     "--repo", "o/n", "--pr", "7", "--head-sha", "abc1234000000000000000000000000000000000",
     "--verdict", "clean", "--findings-summary", "ok", "--next-action", "done",
