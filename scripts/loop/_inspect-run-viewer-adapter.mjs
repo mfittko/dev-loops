@@ -2,6 +2,7 @@ import { parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
 import { inspectRun, inspectRunLoopIterations } from "./inspect-run.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { runChild } from "@dev-loops/core/cli/primitives";
+import { normalizeCliRepoOption } from "./inspect-run-viewer/listener.mjs";
 const ASSIGNED_PR_LIST_CACHE_TTL_MS = 15_000;
 // Inbox dot signals (review state, check state) move far more slowly than the
 // list, so they outlive the list cache and keep a list refresh at one call.
@@ -260,17 +261,14 @@ export function normalizeInspectionTarget(target) {
   if (target === null || typeof target !== "object") {
     throw malformedTargetError("target must be an object with repo and pr");
   }
-  const rawRepo = typeof target.repo === "string" ? target.repo.trim() : "";
-  if (rawRepo.length === 0) {
-    throw malformedTargetError("target.repo is required");
-  }
+  let repo;
   try {
-    parseRepoSlugParts(rawRepo, { errorMessage: "target.repo must match <owner/name>" });
+    repo = normalizeCliRepoOption(target.repo);
   } catch (error) {
     throw malformedTargetError(error instanceof Error ? error.message : String(error));
   }
   return {
-    repo: rawRepo,
+    repo,
     pr: parsePositivePr(target.pr),
   };
 }

@@ -32,7 +32,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-import { SUBCOMMAND_ALIASES, SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { SUBCOMMAND_ALIASES } from "../../cli/index.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
 import {
   collectMarkdownFiles,
   extractAnchorLinks,

@@ -381,16 +381,16 @@ test("simplest design: a Size forecast body without the section gives simplest_d
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n## Simplest design\n\n`).map((f) => f.kind), ["simplest_design_missing"]);
 });
 
-const isSpecLintCandidate = (f) => isSourceModule(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "cli/index.mjs" && commandName(f) !== "scripts/loop/spec-lint.mjs";
+const isSpecLintCandidate = (f) => isSourceModule(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "scripts/lib/command-routes.mjs" && commandName(f) !== "scripts/loop/spec-lint.mjs";
 
 test("the spec-lint wiring scan reads .mts files", () => {
   assert.deepEqual(["scripts/loop/x.mts", "scripts/loop/spec-lint.mts", "scripts/loop/x.test.mjs"].filter(isSpecLintCandidate), ["scripts/loop/x.mts"]);
 });
 
-test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse its pure helpers", () => {
+test("only the CLI route table wires the spec-lint lint surface; other files may reuse its pure helpers", () => {
   const files = execFileSync("git", ["ls-files", "scripts", "packages", "cli"], { cwd: repoRoot, encoding: "utf8" })
     .split("\n").filter(isSpecLintCandidate);
-  // The CLI owns the standalone lint surface. The refiner emitter snapshots the
+  // The CLI route table owns the standalone lint surface. The refiner emitter snapshots the
   // same findings by calling lintSpec with the already fetched spec bytes.
   // Match the entry symbol, a quoted spec-lint argv/module-path token (runCli / execFile /
   // spawn / import), and a `[dev-loops] loop spec-lint` shell invocation (including the

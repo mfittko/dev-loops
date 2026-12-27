@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
 import { isRuntimeSourceFile, collectRuntimeCitations } from "../../scripts/docs/validate-rule-ownership.mjs";
 import { listHelpScripts } from "../../scripts/docs/lint-command-usage.mjs";
 import { resolveRelativeImport } from "../../scripts/github/build-adjacent-bundle.mjs";

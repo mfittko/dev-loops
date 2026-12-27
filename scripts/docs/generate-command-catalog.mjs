@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../lib/command-routes.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_USAGE } from "../lib/jq-output.mjs";
 import { LIBRARY_MODULES, sweepHelp } from "./lint-command-usage.mjs";

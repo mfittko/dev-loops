@@ -26,7 +26,7 @@ import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-ch
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
 import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
 import { commandName, runGitFixture, withFiles } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");

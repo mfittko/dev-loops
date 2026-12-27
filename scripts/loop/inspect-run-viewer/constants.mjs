@@ -24,8 +24,6 @@ Optional:
   --copilot-input <path>                Pass-through to inspect-run
   --reviewer-input <path>               Pass-through to inspect-run`.trim();
 
-export const DEFAULT_HOST = "127.0.0.1";
-export const DEFAULT_PORT = 4311;
 export const INSPECTION_GRAPH_BROWSER_ASSET_ROUTE = "/assets/inspect-graph.mjs";
 export const INSPECTION_GRAPH_BROWSER_ASSET_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),

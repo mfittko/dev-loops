@@ -10,7 +10,7 @@ import {
 } from "../../packages/core/src/loop/pr-gate-coordination.mjs";
 import { hasRunnableCommand, isTyped, isTypedOrKnownGap, KNOWN_GAPS } from "../../packages/core/src/loop/gate-no-dead-end.mjs";
 import { DISPOSITION, STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
 
 // Issue 3105 slice 1: no-dead-end invariant. Every report_blocked result names who decides
 // (`blockedOn`) or the command an agent can run (`agentRemedy.command`), unless it is a listed
