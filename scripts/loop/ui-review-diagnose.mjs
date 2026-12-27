@@ -70,7 +70,7 @@ Output (stdout, JSON):
     "findings": [ { severity, kind, message, exception:{type,message}, source:{file,line}|null,
                     anchor:{path,line,side}|null, anchorable, nonAnchorableReason, evidence } ],
     "counts": { total, anchorable, nonAnchorable },
-    "states": [ { flow, step, screenshotPath } ],
+    "states": [ { flow, step, screenshotPath, snapshotSkipReason? } ],  (snapshotSkipReason only when the snapshot is missing)
     "driveIncomplete": string|null }  (set, with ok:false, when the drive ran 0 steps or a light-profile coverage cell is missing)
 
 ${JQ_OUTPUT_USAGE}`.trim();

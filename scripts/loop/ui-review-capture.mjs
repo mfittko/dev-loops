@@ -270,7 +270,7 @@ export async function defaultRunAxe(page, worktree = process.cwd(), importFallba
 // `captureConsole` seam that SLICES its per-state window (without clearing the
 // buffer, so the same events still drive the drive's walk-level fail-closed
 // gate). A plain smoke or a mock-page test with no seam emits a deterministic
-// JSON null, mirroring the snapshot/axe best-effort policy.
+// JSON null, mirroring the axe best-effort policy.
 function defaultCaptureConsole() {
   return null;
 }
@@ -301,20 +301,19 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
   await mkdir(paths.artifactDir, { recursive: true });
   await page.screenshot({ path: paths.screenshotPath, fullPage });
 
-  // Semantic snapshot: the accessibility tree next to the pixels. Captured
-  // best-effort — Playwright's `page.accessibility` is a deprecated API that is
-  // genuinely unavailable in some deployed browser builds, so the optional chain
-  // (and the try/catch around a present-but-throwing `snapshot()`) is intentional:
-  // failing here would break real smokes. A working API that returns null for a
-  // page with no accessible tree is a valid tree; either way a deterministic JSON
-  // null is emitted rather than skipped.
-  let accessibilityTree = null;
+  // Semantic snapshot: the accessibility tree next to the pixels, one string per
+  // line. Best-effort, but a failure states its reason as axe.json does. The
+  // timeout is required: a document without a body never resolves otherwise.
+  let snapshot;
   try {
-    accessibilityTree = (await page.accessibility?.snapshot?.()) ?? null;
-  } catch {
-    accessibilityTree = null;
+    const tree = await page.locator('body').ariaSnapshot({ boxes: true, timeout: 5000 });
+    snapshot = tree.split('\n').filter(Boolean);
+  } catch (error) {
+    // First line only: the call log can quote markup of the page under review.
+    const [headline] = String(error?.message ?? error).split('\n');
+    snapshot = { skipped: true, reason: toStopReason(`snapshot: ${headline}`) };
   }
-  await writeFile(paths.snapshotPath, `${JSON.stringify(accessibilityTree, null, 2)}\n`, 'utf8');
+  await writeFile(paths.snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
 
   // Computed a11y facts: axe-core results next to the pixels/tree. Best-effort
   // for the same reason as the snapshot (see defaultRunAxe); either way a
@@ -329,7 +328,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
 
   // Per-state console/network errors: the drive's `captureConsole` seam slices
   // the window of walk-level events attributed to this state. Best-effort for the
-  // same reason as snapshot/axe (see defaultCaptureConsole); either way a
+  // same reason as axe (see defaultCaptureConsole); either way a
   // deterministic JSON payload (a {consoleErrors,failedRequests} report, or null
   // when nothing was captured) is emitted last — after the pixels/tree/axe — so
   // slicing events can never pollute the earlier artifacts.
@@ -375,5 +374,9 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
 
   await writeFile(paths.statePath, `${JSON.stringify(stateArtifact, null, 2)}\n`, 'utf8');
   const axeReason = axeResults?.skipped ? axeResults.reason : undefined;
-  return axeReason ? { ...paths, axeSkipReason: axeReason } : paths;
+  return {
+    ...paths,
+    ...(axeReason && { axeSkipReason: axeReason }),
+    ...(snapshot.skipped && { snapshotSkipReason: snapshot.reason }),
+  };
 }
