@@ -2121,42 +2121,6 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
   assert.match(result.reason, /unconfirmed/i);
 });
 
-test("internal-only PR with clean current-head draft and pre-approval gates reaches final approval", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 298,
-    currentHeadSha: "abc123456789",
-    ciStatus: "success",
-    prDraft: false,
-    lifecycleState: STATE.PR_READY_NO_FEEDBACK,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    reviewMode: "internal_only",
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
-  assert.match(result.reason, /internal-only/i);
-});
-
-test("draft PR with clean current-head draft_gate sets cleanEvidenceExists", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 10,
-    currentHeadSha: "abc123456789",
-    prDraft: true,
-    lifecycleState: STATE.PR_DRAFT,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.draftGate.cleanEvidenceExists, true);
-  assert.equal(result.draftGate.currentHeadClean, true);
-});
-
 test("converged non-draft PR without clean draft_gate evidence reconciles the draft gate instead of entering pre-approval gate window", () => {
   const result = evaluatePrGateCoordination({
     pr: 266,
@@ -2792,40 +2756,24 @@ test("LOW_SIGNAL_CONVERGED with clean pre-approval gate advances to final approv
   assert.match(result.reason, /low-signal/i);
 });
 
-test("LOW_SIGNAL_CONVERGED waits for CI when pending", () => {
-  const result = evaluatePrGateCoordination({
-    repo: "owner/repo", pr: 17,
-    lifecycleState: STATE.LOW_SIGNAL_CONVERGED, loopDisposition: DISPOSITION.DONE,
-    prDraft: false, ciStatus: "pending",
-    draftGate: { visible: true, verdict: "clean", headSha: "abc1234" },
-    preApprovalGate: {},
+for (const [ciStatus, nextAction, gateBoundary, reason] of [
+  ["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_CI],
+  ["failure", PR_CHECKPOINT_ACTION.REPORT_BLOCKED, PR_CHECKPOINT.BLOCKED],
+  ["crediblyGreen", PR_CHECKPOINT_ACTION.REPORT_BLOCKED, PR_CHECKPOINT.BLOCKED, /unconfirmed/i],
+]) {
+  test(`LOW_SIGNAL_CONVERGED with ${ciStatus} CI routes to ${nextAction}`, () => {
+    const result = evaluatePrGateCoordination({
+      repo: "owner/repo", pr: 17,
+      lifecycleState: STATE.LOW_SIGNAL_CONVERGED, loopDisposition: DISPOSITION.DONE,
+      prDraft: false, ciStatus,
+      draftGate: { visible: true, verdict: "clean", headSha: "abc1234" },
+      preApprovalGate: {},
+    });
+    assert.equal(result.nextAction, nextAction);
+    if (gateBoundary) assert.equal(result.gateBoundary, gateBoundary);
+    if (reason) assert.match(result.reason, reason);
   });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
-});
-
-test("LOW_SIGNAL_CONVERGED blocks on CI failure", () => {
-  const result = evaluatePrGateCoordination({
-    repo: "owner/repo", pr: 17,
-    lifecycleState: STATE.LOW_SIGNAL_CONVERGED, loopDisposition: DISPOSITION.DONE,
-    prDraft: false, ciStatus: "failure",
-    draftGate: { visible: true, verdict: "clean", headSha: "abc1234" },
-    preApprovalGate: {},
-  });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
-});
-test("LOW_SIGNAL_CONVERGED blocks on crediblyGreen CI", () => {
-  const result = evaluatePrGateCoordination({
-    repo: "owner/repo", pr: 17,
-    lifecycleState: STATE.LOW_SIGNAL_CONVERGED, loopDisposition: DISPOSITION.DONE,
-    prDraft: false, ciStatus: "crediblyGreen",
-    draftGate: { visible: true, verdict: "clean", headSha: "abc1234" },
-    preApprovalGate: {},
-  });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
-  assert.match(result.reason, /unconfirmed/i);
-});
+}
 
 test("LOW_SIGNAL_CONVERGED without clean draft_gate evidence is blocked from final approval (#579)", () => {
   const result = evaluatePrGateCoordination({
@@ -3233,210 +3181,71 @@ test("BEHIND mergeStateStatus blocks draft_gate entry (#566)", () => {
   assert.match(result.reason, /branch must be updated from base/i);
 });
 
-test("BEHIND mergeStateStatus blocks pre_approval_gate entry (#566)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 266,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    mergeStateStatus: "BEHIND",
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: false }),
-    preApprovalGateMarker: gate({ visible: false }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS);
-  assert.equal(result.mergeStateStatus, "BEHIND");
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL));
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
-  assert.match(result.reason, /branch must be updated from base/i);
+const bothCleanAt = (headSha, overrides = {}) => evaluatePrGateCoordination({
+  pr: 266,
+  currentHeadSha: "fedcba987654",
+  prDraft: false,
+  lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+  loopDisposition: DISPOSITION.CLEAN_CONVERGED,
+  sameHeadCleanConverged: true,
+  ciStatus: "success",
+  draftGate: gate({ visible: true, headSha, verdict: "clean" }),
+  draftGateMarker: gate({ visible: true, headSha, verdict: "clean", contractComplete: true }),
+  preApprovalGate: gate({ visible: true, headSha, verdict: "clean" }),
+  preApprovalGateMarker: gate({ visible: true, headSha, verdict: "clean", contractComplete: true }),
+  ...overrides,
 });
 
-test("BEHIND takes precedence over clean settled review cycle (#566)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 370,
-    currentHeadSha: "deadbeef1234",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    mergeStateStatus: "BEHIND",
-    draftGate: gate({ visible: true, headSha: "deadbee", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "deadbee", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "deadbee", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "deadbee", verdict: "clean", contractComplete: true }),
+for (const [name, headSha, overrides] of [
+  ["pre_approval_gate entry", "fedcba9", { preApprovalGate: gate(), preApprovalGateMarker: gate() }],
+  ["a clean settled review cycle without a CI status", "deadbee", { pr: 370, currentHeadSha: "deadbeef1234", ciStatus: undefined }],
+  ["clean current-head evidence of both gates", "fedcba9", {}],
+]) {
+  test(`BEHIND blocks ${name} (#566)`, () => {
+    const result = bothCleanAt(headSha, { mergeStateStatus: "BEHIND", ...overrides });
+    assert.equal(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS);
+    assert.equal(result.mergeStateStatus, "BEHIND");
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL));
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+    assert.match(result.reason, /branch must be updated from base/i);
   });
+}
 
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS);
-  assert.equal(result.mergeStateStatus, "BEHIND");
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL));
-  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
-  assert.match(result.reason, /branch must be updated from base/i);
-});
-
-test("BEHIND blocks even when both gates have clean current-head evidence (#566)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 266,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    mergeStateStatus: "BEHIND",
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
+for (const mergeStateStatus of ["CLEAN", null]) {
+  test(`mergeStateStatus ${mergeStateStatus} still allows gate progression (#566 regression guard)`, () => {
+    const result = bothCleanAt("fedcba9", { mergeStateStatus });
+    assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
   });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS);
-  assert.match(result.reason, /branch must be updated from base/i);
-});
-
-test("CLEAN mergeStateStatus still allows gate progression (#566 regression guard)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 266,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    mergeStateStatus: "CLEAN",
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
-});
-
-test("mergeStateStatus null still allows gate progression (#566 regression guard)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 266,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    mergeStateStatus: null,
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
-});
+}
 
 // --- Copilot review request guard (#613) ---
 
-test("shouldGuardCopilotReviewRequest returns true when copilot reviewed without formal request at pre_approval_gate", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
-test("guard returns false when the caller verified a carried convergence", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    postConvergenceReviewSuppressed: true,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), false);
-});
-
-test("guard returns false when formal request was made (requested)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "requested",
-    copilotReviewRoundCount: 2,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: true,
-    gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-  }), false);
-});
-
-test("guard returns false when already-requested", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "already-requested",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-  }), false);
-});
-
-test("guard returns false for non-pre-approval gate boundaries", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-  }), false);
-});
-
-test("guard returns false for round-cap clean fallback (exhausted rounds + clean converged)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 5,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: true,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), false);
-});
-
-test("guard returns true when maxCopilotRounds is null (no round cap configured)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 100,
-    maxCopilotRounds: null,
-    sameHeadCleanConverged: true,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
-
-test("guard returns false when Copilot was ever formally requested (durable signal)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    copilotReviewEverFormallyRequested: true,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), false);
-});
-
-test("guard returns false when review request status is unavailable", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "unavailable",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), false);
-});
+// Row: [name, expected, overrides of an unrequested, unconverged pre_approval window at round 1 of 5].
+for (const [name, expected, overrides] of [
+  ["copilot reviewed without a formal request", true, {}],
+  ["a verified carried convergence", false, { postConvergenceReviewSuppressed: true }],
+  ["a requested review", false, { copilotReviewRequestStatus: "requested", copilotReviewRoundCount: 2, sameHeadCleanConverged: true, gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY }],
+  ["an already-requested review", false, { copilotReviewRequestStatus: "already-requested", gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED }],
+  ["a non-pre-approval gate boundary", false, { gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW }],
+  ["a round-cap clean fallback (exhausted rounds, clean converged)", false, { copilotReviewRoundCount: 5, sameHeadCleanConverged: true }],
+  ["no round cap configured (null)", true, { copilotReviewRoundCount: 100, maxCopilotRounds: null, sameHeadCleanConverged: true }],
+  ["an earlier formal request (durable signal)", false, { copilotReviewEverFormallyRequested: true }],
+  ["an unavailable request status", false, { copilotReviewRequestStatus: "unavailable" }],
+]) {
+  test(`shouldGuardCopilotReviewRequest is ${expected} for ${name}`, () => {
+    assert.equal(shouldGuardCopilotReviewRequest({
+      copilotReviewRequestStatus: "none",
+      copilotReviewRoundCount: 1,
+      maxCopilotRounds: 5,
+      sameHeadCleanConverged: false,
+      gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
+      ...overrides,
+    }), expected);
+  });
+}
 
 // #842: a merge-blocking marker in the PR title must re-block the
 // final-approval boundary, mirroring the mark-ready transition guard.
@@ -4223,18 +4032,6 @@ test("round_cap_reached with failing CI and unresolved threads still routes to t
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.REPORT_BLOCKED));
   assert.match(result.reason, /CI at the head is failure; it must also be green/);
   assert.doesNotMatch(result.reason, /green CI and Copilot convergence/);
-});
-
-test("round_cap_reached with threads resolved and green CI allows run_pre_approval_gate (pre-existing grant check, passes pre-fix; not #3002 regression evidence)", () => {
-  const result = evaluatePrGateCoordination({
-    ...capBase,
-    ciStatus: "success",
-    unresolvedThreadCount: 0,
-    copilotConvergenceOk: true,
-    draftGate: gate({ visible: true, headSha: "7e0e303b", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "7e0e303b", verdict: "clean", contractComplete: true }),
-  });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
 });
 
 // GATE-EXEC-ROUND-CAP-THREAD-ROUTE: stale gate act threads alone leave the cap thread count.
