@@ -7,11 +7,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
+import { buildGateBriefingPrefixPath, buildGateDiffPath, buildGateEmitPlanPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
 import {
-  buildGateBriefingPrefixPath,
-  buildGateDiffPath,
-  buildGateEmitPlanPath,
-  mapGateToConfigKey,
   parseWriteGateContextCliArgs,
   renderBriefingPrefix,
   renderBriefingVolatile,

@@ -6,7 +6,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 
 // Issue 3884, slice 2a: the replacement pass repairs a refused fan-in inside the same round.
 const HEAD_SHA = "c".repeat(40);

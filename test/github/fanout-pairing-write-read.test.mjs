@@ -19,7 +19,9 @@ import { seedFaninProvenance } from "../_helpers.mjs";
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
-import { buildGateContextPath, parseWriteGateContextCliArgs, readGateContext, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 
 const HEAD_SHA = "d".repeat(40);
 // maxAnglesPerGroup 2 keeps the leftover pool small: the configured "process"

@@ -23,7 +23,8 @@ import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copi
 import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
-import { main as writeGateContextMain, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mjs";
 import { evaluateToolchainAuthority, TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { evaluateMergePreconditions } from "@dev-loops/core/loop/merge-approval";
 import { buildAdrTripwireField, buildSizeBudgetField, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";

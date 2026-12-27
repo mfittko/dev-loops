@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import {
   parseRunGateValidationCliArgs,
   readPackageScripts,

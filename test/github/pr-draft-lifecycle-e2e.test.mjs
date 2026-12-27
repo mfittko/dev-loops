@@ -15,7 +15,7 @@ import { convertToDraft } from "../../scripts/github/convert-to-draft.mjs";
 import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { restoreReady } from "../../scripts/github/restore-ready.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const REPO = "owner/repo";
 const PR = 17;

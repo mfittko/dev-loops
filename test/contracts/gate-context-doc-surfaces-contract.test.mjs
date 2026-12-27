@@ -6,10 +6,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 
-import {
-  ISSUE_BODY_ABSENT_SENTINEL,
-  PR_BODY_ABSENT_SENTINEL,
-} from "../../scripts/github/write-gate-context.mjs";
+import { PR_BODY_ABSENT_SENTINEL } from "../../scripts/github/_gate-context-reader.mts";
+import { ISSUE_BODY_ABSENT_SENTINEL } from "../../scripts/github/write-gate-context.mjs";
 
 const srcUrl = new URL("../../scripts/github/write-gate-context.mjs", import.meta.url);
 

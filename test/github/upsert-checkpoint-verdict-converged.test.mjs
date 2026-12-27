@@ -10,7 +10,7 @@ import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from ".
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
+import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items

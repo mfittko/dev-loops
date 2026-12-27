@@ -20,9 +20,8 @@
  * Path scheme mirrors write-gate-findings-log.mjs `buildLogPath`:
  *   <tmpRoot>/gate-context/<repo-slug>/pr-<N>/<gate>-<headSha>.json
  */
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
@@ -31,7 +30,7 @@ import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { VERIFIED_ITEMS_ANGLES, baseAngleName, isFixerActItem, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, isFixerActItem, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
@@ -43,7 +42,7 @@ import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, 
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels, findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "./verify-fresh-review-context.mjs";
@@ -61,15 +60,16 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildLogPath, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
+import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readPrBodyBaselineSha256, readPriorPrBodySha256, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "./_gate-context-reader.mts";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
-import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -112,14 +112,6 @@ export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied
     ? "the PR is still draft"
     : "no clean draft_gate verdict exists for this PR";
   return `Refusing to build gate context for pre_approval_gate on ${repo}#${pr}: ${why}, so the draft gate is not satisfied. Run the draft gate to clean and mark the PR ready for review before the pre_approval gate. Legal next action: run_draft_gate.`;
-}
-
-// Map the artifact gate name (draft_gate | pre_approval_gate) to the config
-// gate key understood by resolveGateAnglesDynamic (draft | preApproval).
-export function mapGateToConfigKey(gate) {
-  if (gate === "draft_gate") return "draft";
-  if (gate === "pre_approval_gate") return "preApproval";
-  throw new Error(`Unknown gate: ${JSON.stringify(gate)} (expected draft_gate or pre_approval_gate)`);
 }
 
 const SPEC_OF_RECORD_DEPENDENT_ANGLES = ["acceptance-criteria", "pr-checklist", "pr-description"];
@@ -528,111 +520,6 @@ export function parseWriteGateContextCliArgs(argv) {
   return options;
 }
 
-// Deterministic artifact path for a gate-review context handoff — re-exported
-// from the leaf path-scheme module (see its header for why the scheme must not
-// live in either consumer). Exported for reuse by the fork fan-out reviewers so
-// producer and consumer agree on the path.
-export { buildGateContextPath };
-
-// Deterministic per-angle findings-artifact directory a gate-review fan-out
-// writes to (one `<angle>.json` per angle). Mirrors the path
-// `consolidate-fanin.mjs` reads from. Exported for reuse by the same-head
-// skip-completed resume scan.
-export { buildGateReviewsDir };
-
-// The body-only rerun set (GATE-EXEC-BODY-ONLY-RERUN) derives from the angle config: an angle is body-reading when its configured
-// prompt or developer-checklist lines name the PR body or PR description, when its entry declares `readsPrBody: true`, when its surface is `always`, or when it is a
-// verifiedItems angle (labels copied from the PR body checklists). An angle with no config entry fails closed to body-reading.
-// Local to this path: angleReviewSurface keeps serving carry-forward.
-const PR_BODY_PROMPT = /\b(?:PR|pull[ -]?request)(?:['’]s)?[\s-]+(?:body|bodies|description|descriptions)\b/i;
-export function readsPrBody(angle, config) {
-  const name = baseAngleName(String(angle).trim());
-  if (angleReviewSurface(angle).kind === "always" || VERIFIED_ITEMS_ANGLES.has(name)) return true;
-  // The same ungated lookup the dispatch emitter uses (resolveReviewerRole), so this check reads the entry.prompt the reviewer receives; the rendered checklist lines follow it, so they are tested with it.
-  const entry = findAngleEntry(config, name);
-  return !entry || entry.readsPrBody === true || PR_BODY_PROMPT.test([entry.prompt ?? "", ...(entry["developer-checklist"] ?? [])].join("\n"));
-}
-
-/**
- * AC3 — same-head skip-completed resume. Scan the per-angle findings
- * directory for this head and return the angle names that already have a terminal
- * artifact (verdict clean or findings_present; a blocked one is not terminal) stamped for this head. The preflight excludes groups whose angles are
- * all in this set, so a later session re-running the fan-out at the same head
- * dispatches only the shortfall (the groups not yet complete) instead of
- * restarting. A missing/empty directory (first round, or no prior partial run)
- * yields `[]` — the preflight then demands the full dispatch as before.
- *
- * Best-effort and fail-OPEN to `[]`: a read/parse error never blocks the gate
- * (the preflight proceeds with the full plan; the only consequence is re-review
- * of angles that were already complete — wasteful, not incorrect). This mirrors
- * the head-stamp compare `consolidate-fanin.mjs` uses (trim+lowercase).
- *
- * `repoRoot` is resolved the same way every sibling path in this module is
- * (defaults to `process.cwd()`, like every other `{ repoRoot }` runtime
- * option here) — never left to resolve against the caller's raw relative
- * `tmpRoot`, which would make the scan's result depend on the process's
- * working directory instead of the worktree being built for.
- *
- * When `prBodySha256` is given and differs from the pr-body read of the
- * previous context at this head (GATE-EXEC-BODY-ONLY-RERUN), the angles with
- * surface "always", the verifiedItems angles, contradiction-lens, scope and
- * correctness are not complete: they read the PR body, so they re-run (see
- * readsPrBody).
- *
- * An artifact that `validateAngleResult` rejects or that declares `carriedFromHead` is not complete (the fan-in refuses the same artifact).
- *
- * When `verifiedItemLabels` (the context's list) is given, an artifact with a `verifiedItems` entry outside it is not complete.
- *
- * @returns {Promise<string[]>} angle names with a terminal (clean or findings_present) artifact at this head
- */
-export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256 = null, newerThanMs = null, verifiedItemLabels = null }, { repoRoot = process.cwd(), config } = {}) {
-  const priorBodySha256 = typeof prBodySha256 === "string" ? await readPriorPrBodySha256({ repo, pr, gate, headSha, tmpRoot }, { repoRoot }) : null;
-  // A missing prior digest counts as changed: an always-angle artifact cannot be shown to have read this body.
-  const bodyChanged = typeof prBodySha256 === "string" && priorBodySha256 !== prBodySha256;
-  const dir = path.resolve(repoRoot, buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot }));
-  const want = String(headSha).trim().toLowerCase();
-  let entries;
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return [];
-  }
-  const completed = [];
-  for (const entry of entries) {
-    if (!entry.endsWith(".json")) continue;
-    // newerThanMs: only artifacts written after that instant count (e.g. after the context was built).
-    if (newerThanMs !== null && !((await stat(path.join(dir, entry)).catch(() => null))?.mtimeMs > newerThanMs)) continue;
-    let parsed;
-    try {
-      parsed = JSON.parse(await readFile(path.join(dir, entry), "utf8"));
-    } catch {
-      continue;
-    }
-    if (validateAngleResult(parsed) === null && parsed.carriedFromHead === undefined && String(parsed.headSha ?? "").trim().toLowerCase() === want) {
-      if (bodyChanged && readsPrBody(parsed.angle, config)) continue;
-      // A verifiedItems entry outside the context's labels ticks nothing, so the unit re-runs (the fan-in refuses the same artifact).
-      if (Array.isArray(verifiedItemLabels) && VERIFIED_ITEMS_ANGLES.has(baseAngleName(parsed.angle.trim())) && findUnknownVerifiedItems(parsed.verifiedItems, verifiedItemLabels).length > 0) continue;
-      completed.push(parsed.angle);
-    }
-  }
-  return completed;
-}
-
-/**
- * A same-head body edit also invalidates carried body-reading angles
- * (GATE-EXEC-BODY-ONLY-RERUN): a carried angle was proven on an earlier body, so
- * it is kept only while the pr-body digest still equals the head's sticky
- * baseline (the digest of the first context at this head, which later same-head
- * builds never overwrite). A missing baseline counts as changed, matching
- * readCompletedAnglesForHead.
- */
-export async function dropBodyReadingCarriedAngles(carriedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256: bodySha256 = null }, { repoRoot = process.cwd(), config } = {}) {
-  if (!Array.isArray(carriedAngles) || carriedAngles.length === 0 || typeof bodySha256 !== "string") return carriedAngles;
-  const baseline = await readPrBodyBaselineSha256({ repo, pr, gate, headSha, tmpRoot }, { repoRoot });
-  if (baseline === bodySha256) return carriedAngles;
-  return carriedAngles.filter((angle) => !readsPrBody(angle, config));
-}
-
 /**
  * The body-aware angle state `main` reads: the angles with a terminal (clean or findings_present) artifact at this head and the carried
  * angles, each already adjusted for a changed PR body. A `--prefix-file` build carries no PR body, so it passes no digest.
@@ -658,96 +545,6 @@ export function resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody,
     .filter((body) => typeof body === "string" && body !== ISSUE_BODY_ABSENT_SENTINEL)
     .flatMap((body) => detectIssueRefinementArtifact({ body }).acItems);
   return [...new Set([...extractPrBodyChecklistLabels({ body: prBody }), ...issueLabels])];
-}
-
-// The sticky baseline lives in its own file beside the context, so the failure path that removes the context file keeps it.
-const buildPrBodyBaselinePath = (input) => buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
-
-/**
- * The pr-body digest the head's first context recorded in its baseline file,
- * falling back to that context's `prBodyBaselineSha256` and its pr-body read; null when neither exists.
- */
-export async function readPrBodyBaselineSha256(input, { repoRoot = process.cwd() } = {}) {
-  const stored = (await readFile(path.resolve(repoRoot, buildPrBodyBaselinePath({ ...input, tmpRoot: input.tmpRoot || "tmp" })), "utf8").catch(() => "")).trim();
-  if (/^[0-9a-f]{64}$/.test(stored)) return stored;
-  const context = await readGateContext(input, { repoRoot }).catch(() => null);
-  if (typeof context?.prBodyBaselineSha256 === "string") return context.prBodyBaselineSha256;
-  return readPriorPrBodySha256(input, { repoRoot });
-}
-
-/**
- * The sha256 of the `pr-body` read recorded by the previous context at this
- * head, or null when there is no previous context or it records no such read.
- */
-export async function readPriorPrBodySha256(input, { repoRoot = process.cwd() } = {}) {
-  const context = await readGateContext(input, { repoRoot }).catch(() => null);
-  const read = Array.isArray(context?.requiredReads) ? context.requiredReads.find((r) => r?.kind === "pr-body") : null;
-  return typeof read?.sha256 === "string" ? read.sha256 : null;
-}
-
-// Deterministic path for the FULL diff captured alongside the gate context
-// artifact. Mirrors buildGateContextPath but with a `.diff` extension so
-// scoped reviewers can read the entire change set (not just hunks). Exported
-// for reuse by the fork fan-out reviewers.
-export function buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".diff" });
-}
-
-// Deterministic path for the rendered invariant briefing prefix
-// (GATE-EXEC-BRIEFING-PREFIX): the byte-identical block every per-angle
-// reviewer of this gate pass is seeded with, before their angle-specific
-// suffix. Exported so the fan-out reviewers and
-// `verify-fresh-review-context.mjs --prefix-file` agree on the path.
-export function buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-prefix.txt" });
-}
-
-// Deterministic path for the referenced evidence file: the linked-issue bodies
-// (the PR body is the separate round-bound pr-body read), a pointer to the filtered diff (never its bytes), the changed-files summary
-// and the validation pointer. The briefing prefix binds it by sha256 in its
-// `## Required reads` manifest; reviewers read it in full.
-export function buildGateBriefingEvidencePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-evidence.txt" });
-}
-
-// Deterministic path for a per-scope briefing companion file (AC3): a
-// narrower slice of the same bundle for angles whose configured `scope` is
-// not "full" (see GATE_ANGLE_SCOPES). `scope` must be a non-"full"
-// GATE_ANGLE_SCOPES value (e.g. "changed-files" | "docs-only") — validated
-// here since the shared internal builder has no scope-vocabulary awareness.
-export function buildGateBriefingScopePath({ repo, pr, gate, headSha, scope, tmpRoot = "tmp" }) {
-  if (scope === "full" || !GATE_ANGLE_SCOPES.includes(scope)) {
-    throw new Error(`buildGateBriefingScopePath: scope must be a non-"full" GATE_ANGLE_SCOPES value, got ${JSON.stringify(scope)}`);
-  }
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: `.briefing-${scope}.txt` });
-}
-
-// Deterministic path for the keyed emit-plan artifact
-// (GATE-EXEC-FANOUT-DISPATCH-EMIT): emit-fanout-dispatch.mjs's own emitted
-// round plan persisted as a keyed sibling of the gate-context bundle, so two
-// concurrent emitters at different gates write distinct files by construction
-// and a coordinator never hand-rolls a fixed-path stdout capture that collides
-// across gates. Mirrors buildGateContextPath (same path-segment params); the
-// body is the emitter's own result object, so the artifact is self-describing
-// and key-stamped.
-export { buildGateEmitPlanPath };
-
-// Keyed sibling of the emit plan: consolidate-fanin.mjs's ledger object
-// (verdict, findings, derived fan-out provenance) at the same round key.
-export { buildGateFaninLedgerPath };
-
-// Deterministic path for the keyed carry-forward plan artifact
-// (GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED, `resolve-angle-carry-forward.mjs`):
-// the resolver's own plan result persisted as a keyed sibling of the
-// gate-context bundle at the CURRENT head (head B), so its mere presence is the
-// deterministic proof that carry-forward was consulted before dispatch. The
-// fan-out emitter refuses to spawn a reviewer on a re-gate head (a closed prior
-// round of this gate exists at an earlier head) when this artifact is
-// absent. Mirrors buildGateContextPath (same path-segment params); the body is
-// the resolver's own result object (or a fail-closed full-fallback marker when
-// the resolver refused), so the artifact is self-describing and key-stamped.
-export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".carry-forward-plan.json" });
 }
 
 // Issue 3647: the dispatch set is the head-resolved angles plus every mustRerun angle of this round's
@@ -806,40 +603,6 @@ export function unionRationale(rationale, { added, skipped }) {
   return rows;
 }
 
-// Deterministic path for the shared validation-results artifact
-// (GATE-EXEC-VALIDATION-RESOLUTION, `run-gate-validation.mjs`): the record of
-// this round's validation suites, run once and read (not re-run) by every
-// per-angle reviewer via the briefing-prefix section. Exported so
-// `run-gate-validation.mjs` (the producer) and this module's CLI/context
-// artifact (the consumer that records the path) agree on the location.
-export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".validation.json" });
-}
-
-/**
- * Build the deterministic path for the materialized VOLATILE tail block
- * (round-level values that sit AFTER the briefing prefix): a physically
- * separate file sibling to the
- * briefing prefix, so the stable/volatile split is a real file boundary
- * rather than only a documented convention. Mirrors buildGateBriefingPrefixPath
- * (same path-segment params).
- */
-export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-volatile.txt" });
-}
-
-/**
- * Build the deterministic path for the dispatch-plan artifact — the
- * `buildReviewDispatchPlan` output from `@dev-loops/core/loop/review-dispatch-plan`,
- * fed `requestGroups` built by that module's `buildAngleRequestGroups` — the
- * per-round record of the shared prefix and the request groups, sibling to
- * the briefing prefix. Mirrors buildGateBriefingPrefixPath (same path-segment
- * params).
- */
-export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".dispatch-plan.json" });
-}
-
 /**
  * Size cap (bytes) above which the briefing evidence reports pointer mode for
  * the diff section. The diff text is never inlined in either mode (the
@@ -851,43 +614,9 @@ export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "t
 export const BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES = 200 * 1024;
 
 /**
- * Rendered when no PR body text reaches the prefix. Deliberately SOURCE-NEUTRAL:
- * it asserts only that no PR description is shown, never a GitHub-specific fact
- * ("empty on GitHub") — because it is also rendered by the exported
- * renderBriefingPrefix / writeGateContext programmatic path, which never
- * contacts GitHub and therefore cannot truthfully claim anything about the
- * live PR state. It is distinguishable from the old "(no PR body provided)",
- * which described the CALLER's arguments and could read as a claim about the
- * PR: the sentinel reads as an absence statement, not an argument audit. On
- * the CLI path the live body is resolved (resolvePrSpecContext) and an
- * unreadable PR fails closed, so the sentinel appears there only when a
- * resolved source is genuinely empty; programmatic callers that pass no
- * `prBody` land here by their explicit choice of a thin briefing.
- */
-export const PR_BODY_ABSENT_SENTINEL = "(no PR description is shown)";
-
-/**
- * The exact bytes of the round-bound `pr-body` read: the trimmed PR body, or
- * the absence sentinel when the body is empty. The writer and the judge work
- * order emitter both hash this rendering.
- *
- * @param {string|null} prBody
- * @returns {string}
- */
-export function renderPrBodyRead(prBody) {
-  const trimmed = typeof prBody === "string" ? prBody.replace(/\r\n?/g, "\n").trim() : "";
-  return `${trimmed.length > 0 ? trimmed : PR_BODY_ABSENT_SENTINEL}\n`;
-}
-
-/** The sha256 of the rendered `pr-body` read. */
-export function prBodySha256(prBody) {
-  return createHash("sha256").update(renderPrBodyRead(prBody ?? null)).digest("hex");
-}
-
-/**
  * Rendered in place of an individual linked issue's body when that issue's
  * body text is absent. Deliberately SOURCE-NEUTRAL, mirroring
- * PR_BODY_ABSENT_SENTINEL's rationale above. A resolved-but-empty body must
+ * PR_BODY_ABSENT_SENTINEL's rationale in _gate-context-reader.mts. A resolved-but-empty body must
  * read as a truthful, distinguishable statement rather than silently
  * collapsing the `## Linked issue` section (which would then read identically
  * to "the PR closes no issue" — the exact indistinguishability targets).
@@ -1024,19 +753,6 @@ function renderValidationResultsSection(validationResultsPath) {
     "The gate preamble ran this round's validation suites once and recorded them here:",
     `  ${validationResultsPath}`,
   ];
-}
-
-/**
- * Render one `## Required reads` manifest line. `read.path` is stored
- * cwd-relative (or absolute) and rendered worktree-absolute. Shared with the
- * fan-out emitter's per-unit read so both render the same line shape.
- * @param {{ kind: string, path: string, sha256?: string, bytes?: number, required: boolean }} read
- * @param {string} worktreeRoot
- * @returns {string}
- */
-export function renderRequiredReadLine(read, worktreeRoot) {
-  const identity = typeof read.sha256 === "string" ? ` (sha256 ${read.sha256}, ${read.bytes} bytes)` : "";
-  return `- ${read.required ? "required" : "optional"} ${read.kind}: \`${path.resolve(worktreeRoot, read.path)}\`${identity}`;
 }
 
 function renderRequiredReadsSection(requiredReads, worktreeRoot) {
@@ -2614,90 +2330,6 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
 }
 
 /**
- * Capture a diff against the effective `base` for the CLI `--base <ref>` flag
- * (bare branches use a resolvable origin counterpart; explicit remote refs and
- * revision expressions stay unchanged): `git diff
- * --name-status <base>...HEAD` and `git diff <base>...HEAD`, shaped as the
- * `{ nameStatusOutput, diffOutput }` input `resolveDiffScope`
- * expects. Uses execFileSync with an argv array (no shell), so `base` cannot
- * inject shell syntax; `parseWriteGateContextCliArgs` additionally validates it
- * looks like a plausible ref before this runs.
- *
- * Split posture:
- * - the `--name-status` capture is FAIL-CLOSED: it drives scope.changedFiles +
- *   the adjacentCode bundle, so an unresolvable base / non-git-repo throws and
- *   the CLI writes NO artifact (never a silent thin briefing).
- * - the FULL diff capture is BEST-EFFORT: if it fails (output exceeds maxBuffer,
- *   a rendering error, etc.) we warn and return an EMPTY diffOutput. downstream
- *   resolveDiffScope then leaves scope.diffPath null while still populating
- *   changedFiles + adjacentCode; reviewers fall back to re-deriving the diff
- *   (the existing safety net). scope.diffSource stays "base" — it IS a
- *   base-derived bundle, just without the persisted full diff.
- *
- * @param {string} base
- * @param {{ repoRoot: string, maxBuffer?: number }} opts — maxBuffer overridable for tests
- * @returns {{ nameStatusOutput: string, diffOutput: string }}
- */
-// Isolate diff BYTES from ambient global/system gitconfig so every reviewer is
-// seeded with an IDENTICAL neutral bundle (build-once). Shared verbatim with
-// check-size-budget.mjs so the two capture paths cannot drift; each caller keeps
-// its own runGit stdio and captured views. Why each flag:
-// color.ui=false + color.diff=false strip ANSI; core.pager=cat neutralizes a
-// configured pager; diff.noprefix=false + diff.mnemonicPrefix=false pin the a/ b/
-// prefixes (the --no-ext-diff flag is passed per-call below, NOT here, since
-// `-c diff.external=` would make git exec the empty string and die).
-// Cross-environment reproducibility: diff.algorithm=myers + diff.context=3
-// + core.abbrev=12 + core.autocrlf=false pin the diff body / hunk headers /
-// blob-id length / line endings; diff.renames=true additionally pins rename
-// DETECTION so a moved-and-edited file stays an R### pair in --name-status
-// instead of a D+A pair, keeping the SET of changed names stable across boxes.
-// core.quotePath=false pins non-ASCII names; readers decode the names git still quotes.
-export const DIFF_ISOLATION_FLAGS = [
-  "-c", "color.ui=false",
-  "-c", "color.diff=false",
-  "-c", "core.pager=cat",
-  "-c", "diff.noprefix=false",
-  "-c", "diff.mnemonicPrefix=false",
-  "-c", "diff.renames=true",
-  "-c", "diff.algorithm=myers",
-  "-c", "diff.context=3",
-  "-c", "core.abbrev=12",
-  "-c", "core.autocrlf=false",
-  "-c", "core.quotePath=false",
-];
-export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }) {
-  const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
-  const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
-  const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
-  const runGit = (args) => execFileSync("git", [...isolation, ...args], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    maxBuffer,
-    // See gitEnvNoDirOverrides: without this, an inherited GIT_DIR/GIT_WORK_TREE
-    // would resolve this diff against a DIFFERENT repo than the worktree-HEAD guard
-    // (assertWorktreeAtHead, above) just validated.
-    env: gitEnvNoDirOverrides(),
-  });
-  // FAIL-CLOSED: --name-status feeds changedFiles + adjacentCode (the bundle's core).
-  let nameStatusOutput;
-  try {
-    nameStatusOutput = runGit(["diff", "--no-ext-diff", "--name-status", ...range, ...pathspec]);
-  } catch (err) {
-    throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${err?.message ?? err}`);
-  }
-  // BEST-EFFORT: the full diff only feeds the persisted scope.diffPath; on
-  // failure degrade to an empty diffOutput (diffPath becomes null downstream).
-  let diffOutput = "";
-  try {
-    diffOutput = runGit(["diff", "--no-ext-diff", ...range, ...pathspec]);
-  } catch (err) {
-    process.stderr.write(`[gate-context] full-diff capture against --base ${JSON.stringify(base)} failed (continuing without scope.diffPath): ${err?.message ?? err}\n`);
-    diffOutput = "";
-  }
-  return { nameStatusOutput, diffOutput };
-}
-
-/**
  * Write both the JSON context artifact AND its sibling rendered briefing
  * prefix (GATE-EXEC-BRIEFING-PREFIX): the byte-identical invariant block every
  * per-angle reviewer of this gate pass is seeded with, plus the referenced
@@ -3698,13 +3330,6 @@ export async function resolveHeadAngles(config, gate, { diff, fullLabel, sizeOut
   });
 }
 
-/**
- * Read a previously-written gate context artifact. Returns null when absent.
- *
- * @param {object} input — { repo, pr, gate, headSha, tmpRoot }
- * @param {{ repoRoot?: string }} [options]
- * @returns {Promise<object|null>}
- */
 /** The size-tier record the same-head context artifact recorded (`fanout.sizeTier`); undefined when no readable artifact records one. */
 async function recordedSizeTier(input, repoRoot) {
   return (await readGateContext(input, { repoRoot }).catch(() => null))?.fanout?.sizeTier;
@@ -3713,98 +3338,6 @@ async function recordedSizeTier(input, repoRoot) {
 /** The unit bound the same-head context artifact recorded (`fanout.unitBound`); undefined when no readable artifact records one. */
 async function recordedUnitBound(input, repoRoot) {
   return (await readGateContext(input, { repoRoot }).catch(() => null))?.fanout?.unitBound;
-}
-
-export async function readGateContext(input, { repoRoot = process.cwd() } = {}) {
-  const contextPath = buildGateContextPath({
-    repo: input.repo,
-    pr: input.pr,
-    gate: input.gate,
-    headSha: input.headSha,
-    tmpRoot: input.tmpRoot || "tmp",
-  });
-  const fullPath = path.resolve(repoRoot, contextPath);
-  try {
-    const raw = await readFile(fullPath, "utf8");
-    return JSON.parse(raw);
-  } catch (err) {
-    if (err && err.code === "ENOENT") return null;
-    throw err;
-  }
-}
-
-/**
- * Fail-closed precondition for the CLI `--base` path: verify the CWD git
- * worktree's HEAD equals the caller-declared `--head-sha` BEFORE we resolve a
- * diff from that worktree. `--head-sha` is otherwise just metadata; the diff,
- * changed-file set, and output path all come from whatever worktree the shell
- * CWD happens to be in. Run from the WRONG worktree (a CWD persisted from a
- * prior PR's build), `git diff <base>...HEAD` silently resolves the wrong diff
- * and every fan-out reviewer only fails closed AFTER dispatch on the mislocated
- * bundle. This turns the head SHA into an enforced precondition so the mistake
- * is caught at build time (no artifact written) instead.
- *
- * `headSha` may be abbreviated (7-64 hex, per normalizeHeadSha); the worktree
- * HEAD is the full-length rev-parse output (40 hex for SHA-1, 64 for SHA-256),
- * so accept `headSha` when it is a prefix of that HEAD rather than requiring
- * exact equality.
- *
- * @param {string} headSha — the declared --head-sha (already normalized lowercase)
- * @param {{ repoRoot: string }} opts
- */
-export function assertWorktreeAtHead(headSha, { repoRoot }) {
-  // reviewedWorktreeRoot (below) is the non-throwing sibling used by the briefing evidence.
-  // Fail-closed self-guard: the abbreviation prefix-match below (declared must be a
-  // prefix of the full-length HEAD) FALSE-ACCEPTS an
-  // empty/too-short `headSha` (an empty string is a prefix of every HEAD). The sole
-  // caller (main) pre-validates via normalizeHeadSha, but re-validate here so this
-  // exported boundary stays fail-closed for any future importer.
-  const declared = String(headSha).trim().toLowerCase();
-  if (!/^[0-9a-f]{7,64}$/.test(declared)) {
-    throw new Error(
-      `assertWorktreeAtHead: headSha ${JSON.stringify(headSha)} is not a 7-64 character hex SHA — refusing to prefix-match against the worktree HEAD (an empty/short value would false-accept).`,
-    );
-  }
-  let actualHead;
-  try {
-    actualHead = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      // See gitEnvNoDirOverrides: an inherited GIT_DIR/GIT_WORK_TREE would
-      // resolve a DIFFERENT repo than `repoRoot`, so this guard and the diff it
-      // gates could pass/fail against two different repos. Scrub both here too.
-      env: gitEnvNoDirOverrides(),
-    }).trim().toLowerCase();
-  } catch (err) {
-    throw new Error(
-      `--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${err?.message ?? err}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`,
-    );
-  }
-  // `git rev-parse HEAD` always returns the full-length SHA, so the only valid
-  // match is `declared` being a prefix of it. Accepting the reverse direction
-  // (declared longer than HEAD) would false-accept a --head-sha whose first
-  // chars merely happen to equal HEAD (e.g. a 64-char value vs a SHA-1 HEAD).
-  const matches = actualHead.startsWith(declared);
-  if (!matches) {
-    throw new Error(
-      `worktree HEAD ${actualHead} does not match --head-sha ${declared}: the current working directory is the WRONG worktree for this PR, so \`git diff <base>...HEAD\` would resolve the WRONG diff. cd into the worktree checked out at ${declared} and re-run.`,
-    );
-  }
-}
-
-/**
- * Absolute git toplevel of `repoRoot` when its HEAD is the reviewed head, else null.
- * The briefing evidence names a worktree only when verified, never a bare cwd.
- */
-export function reviewedWorktreeRoot(headSha, { repoRoot }) {
-  try {
-    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const declared = String(headSha).trim().toLowerCase();
-    if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
-    return git("rev-parse", "--show-toplevel");
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -4415,39 +3948,5 @@ export async function main(
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseWriteGateContextCliArgs(process.argv.slice(2)).help);
   await main();
-}
-
-// The writer's --tmp-root of a ledger at <root>/gate-findings/<slug>/pr-N/<file>; undefined for any other layout (default root).
-export function ledgerTmpRoot(ledgerPath) {
-  if (!ledgerPath) return undefined;
-  const parts = path.resolve(ledgerPath).split(path.sep);
-  return parts.length > 4 && parts.at(-4) === "gate-findings" && /^pr-\d+$/.test(parts.at(-2)) ? parts.slice(0, -4).join(path.sep) || path.sep : undefined;
-}
-
-// The pr-body digest the context at the given head recorded. write-gate-context.mjs writes the context under the reviewed worktree's tmp/,
-// while the ledger sits under the main checkout's tmp/, so every checkout's tmp/ and --context-tmp-root come first and the ledger root is the fallback.
-export async function readReviewedBodySha256(options, headSha, repoRoot) {
-  const id = { repo: options.repo, pr: options.pr, gate: options.gate, headSha };
-  // Every root is read: a same-head earlier round under another root can hold an older digest, so disagreeing digests refuse.
-  const found = new Map();
-  // The round's own context sits in the reviewed worktree (the first checkout); a digest found only elsewhere is an earlier round's and never stands alone.
-  let reviewedWorktreeHasContext = false;
-  for (const [t, tmpRoot] of [options.contextTmpRoot, undefined, ledgerTmpRoot(options.findingsLedger)].entries()) {
-    for (const [i, root] of resolveLedgerCheckouts(repoRoot).entries()) {
-      const file = path.resolve(root, buildGateContextPath({ ...id, tmpRoot: tmpRoot || "tmp" }));
-      // A strict read: only a missing context is absent. A truncated or unreadable one refuses, so a stale same-head digest cannot stand alone.
-      const context = await readGateContext({ ...id, tmpRoot }, { repoRoot: root }).catch((err) => {
-        throw new Error(`body_read_unrecorded: the context ${file} cannot be read (${err instanceof Error ? err.message : String(err)}); remove or repair it, or fix the items with a commit`);
-      });
-      const sha = Array.isArray(context?.requiredReads) ? context.requiredReads.find((r) => r?.kind === "pr-body")?.sha256 : null;
-      if (typeof sha === "string" && sha) {
-        found.set(file, sha);
-        if (i === 0 && t < 2) reviewedWorktreeHasContext = true;
-      }
-    }
-  }
-  if (found.size && !reviewedWorktreeHasContext) throw new Error(`body_read_unrecorded: the reviewed worktree holds no context at ${headSha}, so the reviewed body is unknown; the only digests found belong to other checkouts (${[...found.keys()].join(", ")}). Rerun from the reviewed worktree or fix the items with a commit`);
-  if (new Set(found.values()).size > 1) throw new Error(`body_read_unrecorded: the contexts at ${headSha} record different pr-body digests, so the reviewed body is ambiguous; remove the stale context of the earlier same-head round or fix the items with a commit. Contexts: ${[...found].map(([file, sha]) => `${file} (${sha})`).join(", ")}`);
-  return [...found.values()][0] ?? null;
 }
 

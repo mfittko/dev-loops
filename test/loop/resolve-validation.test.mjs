@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mjs";
-import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { runNode } from "../_helpers.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
