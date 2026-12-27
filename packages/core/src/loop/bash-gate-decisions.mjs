@@ -54,6 +54,7 @@ import {
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
   commandKillsByPattern,
+  readScriptNames,
   explicitRepoProvenForeign,
 } from "./bash-command-classify.mjs";
 
@@ -324,7 +325,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
 export function decideBashGateDeny(facts = {}) {
-  const deny = decideBashGateDenyUnmarked(facts) ?? decideShellWriteDeny(facts ?? {});
+  const named = typeof facts?.command === "string" ? { ...facts, command: readScriptNames(facts.command), written: facts.command } : facts;
+  const deny = decideBashGateDenyUnmarked(named) ?? decideShellWriteDeny(facts ?? {});
   if (!deny) return deny;
   const { form, ...decision } = deny;
   return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };
@@ -496,9 +498,8 @@ function decideBashGateDenyUnmarked(facts) {
   // OPERATOR-DECISION-RECORDER: the recorder runs only through its `permissions.ask` rules, which match
   // one spelling (`dev-loops-run cli/index.mjs decision record ...`). A subagent never
   // runs it (the operator's approval prompt is for the main agent's call), and any other spelling would
-  // skip the ask rule.
-  const recorder = classifyDecisionRecorderCommand(command);
-  if (recorder !== null && (typeof role === "string" || !recorder.canonical)) {
+  // skip the ask rule. So `canonical` is judged on the command as written: `cli/index.mts` is denied too.
+  if (classifyDecisionRecorderCommand(command) !== null && (typeof role === "string" || !classifyDecisionRecorderCommand(injected.written)?.canonical)) {
     return {
       ruleId: "OPERATOR-DECISION-RECORDER",
       reason:

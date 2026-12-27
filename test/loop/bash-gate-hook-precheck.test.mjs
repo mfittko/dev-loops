@@ -362,6 +362,7 @@ const RECORDER_REPRESENTATIVE = `dev-loops-run --repo-root /w/x cli/index.mjs ${
 for (const command of [
   RECORDER_REPRESENTATIVE,
   `node cli/index.mjs ${RECORDER_TAIL}`,
+  `dev-loops-run cli/index.mts ${RECORDER_TAIL}`,
   `bun cli/index.mjs ${RECORDER_TAIL}`,
   `bun run cli/index.mjs ${RECORDER_TAIL}`,
   `.claude/bin/dev-loops-run cli/index.mjs ${RECORDER_TAIL}`,
