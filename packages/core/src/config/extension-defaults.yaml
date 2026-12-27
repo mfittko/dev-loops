@@ -140,7 +140,7 @@ gates:
       - name: input-validation
         developer-checklist:
           - "I1: For each new catch or gh/git call, rethrow or return a typed error, not a default. Pass a timeout to every spawned child; run dev-loops-run scripts/loop/check-spawn-timeout.mjs --base <base>."
-          - "I2: For a matcher, tokenizer or shell parser, list each form the consumer accepts (quoting, operators, continuations, substitutions, abbreviations, nesting, case) in one test table, one row per form."
+          - "I2: For a matcher, tokenizer or shell parser, keep one test table with a row for each accepted or refused form (quoting, operators, continuations, substitutions, abbreviations, nesting, case)."
         persona: review
         prompt: Review this change for input-validation drift. Check repo slug, issue number, host, SHA, whitespace, and sentinel normalization. Prefer shared parsers/helpers over ad hoc validation. Flag malformed inputs that slip through, confusing errors, path traversal-like segments, and inconsistent trimming/normalization across CLI/API entrypoints. Recommend one test table with a row for each accepted or refused form.
       - name: threat-model

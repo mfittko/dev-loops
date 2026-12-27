@@ -442,7 +442,7 @@ function validateRemediationScope(d) {
     const accepted = inputFormList(d.acceptedForms);
     const rejected = inputFormList(d.rejectedForms);
     if (!accepted || !rejected) {
-      throw new Error("spec-authority matcher decision requires acceptedForms[] and rejectedForms[] to be non-empty arrays of strings (the input forms, one test each; \"\" is allowed)");
+      throw new Error("spec-authority matcher decision requires acceptedForms[] and rejectedForms[] to be non-empty arrays of strings (the input forms, one test table row each; \"\" is allowed)");
     }
     return { ...scope, acceptedForms: accepted, rejectedForms: rejected };
   }
