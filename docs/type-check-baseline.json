@@ -24,7 +24,7 @@
   "packages/core/src/loop/fixer-disposition.mjs": 10,
   "packages/core/src/loop/gate-carry-forward.mjs": 5,
   "packages/core/src/loop/gate-evidence-reconcile.mjs": 1,
-  "packages/core/src/loop/gate-fanin.mjs": 52,
+  "packages/core/src/loop/gate-fanin.mjs": 28,
   "packages/core/src/loop/handoff-envelope.mjs": 11,
   "packages/core/src/loop/issue-refinement-artifact.mjs": 2,
   "packages/core/src/loop/lifecycle-state.mjs": 1,

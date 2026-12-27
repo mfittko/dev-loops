@@ -1,4 +1,4 @@
-// The verdict text modules have no effects: they import no file, process or GitHub module.
+// The finding and verdict text modules have no effects: they import no file, process or GitHub module.
 // The @dev-loops/core entries are trusted; this test does not follow their imports.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -25,9 +25,10 @@ const PURE = {
     "@dev-loops/core/loop/gate-fanin",
   ],
   "scripts/lib/head-sha.mjs": [],
+  "packages/core/src/loop/finding.mts": [],
 };
 
-test("the verdict text modules import no file, process or GitHub module", () => {
+test("the finding and verdict text modules import no file, process or GitHub module", () => {
   for (const [file, allowed] of Object.entries(PURE)) {
     const found = ts.preProcessFile(readFileSync(path.join(REPO, file), "utf8")).importedFiles.map((entry) => entry.fileName);
     assert.deepEqual([...new Set(found)].sort(), [...allowed].sort(), file);
