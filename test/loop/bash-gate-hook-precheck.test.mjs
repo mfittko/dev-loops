@@ -724,6 +724,7 @@ const REPO_SPELLINGS = [
   ["Other/Tool", true],
   ["'other/tool'", true],
   ["https://github.com/other/tool", false],
+  ["other/tool.git", false],
 ];
 const REPO_SCOPED_COMMANDS = [
   ["merge", (repo) => `gh pr merge 5 --repo ${repo}`, undefined, /RAW-GH-PR-MERGE-BYPASS/],
@@ -746,3 +747,32 @@ for (const [name, command, agentType, reason] of REPO_SCOPED_COMMANDS) {
     }, { remote: "git@github.com:acme/widgets.git" });
   });
 }
+
+// Commands read as gh reads them: each row is the command, the calling agent and whether it is denied.
+const REPO_READING_ROWS = [
+  ["gh pr merge -r feature/foo", undefined, true],
+  ["gh pr merge 5 --repo other/tool --repo acme/widgets", undefined, true],
+  ["gh pr merge https://github.com/acme/widgets/pull/5 --repo other/x", undefined, true],
+  ["gh pr create --fill -r acme/widgets owner/reviewers", undefined, true],
+  ["gh pr create --repo other/tool -R acme/widgets --fill", undefined, true],
+  [`gh pr merge 5 --repo acme/widgets --body "see --repo other/tool now"`, undefined, true],
+  ["gh pr merge 5 --repo other/tool -Racme/widgets", undefined, true],
+  [`gh pr merge 5 --repo other/tool --body "a; b" --repo acme/widgets`, undefined, true],
+  ["gh pr merge 5 -R other/tool", undefined, false],
+  ["gh pr create --fill --repo other/tool", undefined, false],
+  [`gh pr create --repo other/tool --title "first\nsecond"`, undefined, false],
+  ["gh pr merge https://github.com/other/tool/pull/5", undefined, false],
+  // No body flag: the hook denies every raw comment body write under its own rule.
+  [`gh pr comment 5 --repo other/tool "see --repo acme/widgets now"`, "developer", false],
+];
+test("the hook reads the repository of a gh pr command from its flags and URL argument", async () => {
+  await withRepo(async (root) => {
+    fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
+    const missing = path.join(root, "no-gate-script.mjs");
+    const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
+    for (const [command, agentType, denied] of REPO_READING_ROWS) {
+      const result = bash(root, command, agentType, gateEnv);
+      assert.equal(result.decision, denied ? "deny" : "allow", `${command}: ${result.reason}`);
+    }
+  }, { remote: "git@github.com:acme/widgets.git" });
+});

@@ -63,7 +63,8 @@ export function explicitRepoProvenForeign(explicitRepo, managedRepoSlug) {
   // managed slug that bypassed the normalizer (e.g. a hostile `acme/widgets;id` test
   // double) can't be trusted to prove anything about the explicit `--repo` — fail
   // closed (the managed-repo guard still applies) rather than wave it through.
-  if (!isCleanRepoSlug(managedSlug) || !isCleanRepoSlug(explicit)) {
+  // A `.git` suffix may spell the managed repo, so such a name proves nothing.
+  if (!isCleanRepoSlug(managedSlug) || !isCleanRepoSlug(explicit) || explicit.endsWith(".git")) {
     return false;
   }
   return explicit !== managedSlug;
@@ -456,6 +457,44 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
   return extractGhRepoEnvAssignment(segment);
 }
 
+/** `gh` flags whose next word is text, so that word is neither a flag nor a pull request argument. */
+const GH_TEXT_VALUE_FLAG = /^(?:-[dfmrsw]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$/;
+
+/**
+ * The repository one `gh <subcmd> <verb>` call acts on, read as gh reads its words. A pull request URL
+ * argument wins (`create` takes none), then the last `--repo`/`-R`, then an inline `GH_REPO=`.
+ * A call that cannot be read yields null or a value that is no clean owner/name, so it is never proven foreign.
+ * @param {string} command - The whole command, so a quoted separator cannot cut the call short.
+ * @param {string} segment - The call's segment, as `shellSegments` returns it.
+ * @param {number} offset - Where `segment` starts in `command`. @param {string} subcmd @param {string} verb
+ * @returns {string|null}
+ */
+function readGhTargetRepo(command, segment, offset, subcmd, verb) {
+  const { segments, incomplete, incompleteAt } = tokenizeShellCommand(command.slice(offset));
+  if (!segments[0] || (incomplete && incompleteAt <= segments[0].end)) {
+    const raw = extractRepoFlagFromSubcmdSegment(segment, subcmd, verb);
+    return isCleanRepoSlug(raw) ? null : raw;
+  }
+  const words = segments[0].words.filter((w) => !w.op).map((w) => w.value);
+  let flag = null;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const url = verb === "create" ? null : /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(word);
+    if (url) return url[1];
+    if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
+    else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
+    else if (/^-[A-Za-z]*R/.test(word)) return null; // an attached or clustered -R value
+    else if (GH_TEXT_VALUE_FLAG.test(word)) i++;
+  }
+  return flag === null ? extractGhRepoEnvAssignment(segment) : trimToNull(flag);
+}
+
+/** The repository of the first `gh pr <verb>` call in any shell segment, or null. */
+function readRepoOfFirstGhPrCall(command, verb) {
+  const segment = findGhPrVerbSegment(command, verb);
+  return segment === null ? null : readGhTargetRepo(command, segment, command.indexOf(segment), "pr", verb);
+}
+
 /**
  * Return one `{ segment, explicitRepo }` entry for EVERY `gh <subcmd> <verb>` segment (ignoring
  * --help/-h). Mirrors `extractRepoFlagsFromGhPrCreateSegments`.
@@ -465,11 +504,13 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
 function extractRepoFlagsFromGhSubcmdVerbSegments(command, subcmd, verb) {
   const re = ghSubcmdVerbRegex(subcmd, verb);
   const out = [];
+  let offset = 0;
   for (const segment of shellSegments(command)) {
+    offset = command.indexOf(segment, offset);
     if (!re.test(segment)) continue;
     const remainder = segment.replace(re, "").trim();
     if (isHelpRemainder(remainder)) continue;
-    out.push({ segment, explicitRepo: extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) });
+    out.push({ segment, explicitRepo: readGhTargetRepo(command, segment, offset, subcmd, verb) });
   }
   return out;
 }
@@ -628,7 +669,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrReadyAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "ready"), "pr", "ready");
+  return readRepoOfFirstGhPrCall(command, "ready");
 }
 
 /** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
@@ -638,7 +679,7 @@ export function extractPrNumberFromGhPrMergeAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrMergeAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "merge"), "pr", "merge");
+  return readRepoOfFirstGhPrCall(command, "merge");
 }
 
 /**
@@ -656,7 +697,7 @@ export function commandContainsGhPrCreate(command) {
 
 /** Extract repo flag from `gh pr create` in any shell segment — PreToolUse gate use only. */
 export function extractRepoFlagFromGhPrCreateAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "create"), "pr", "create");
+  return readRepoOfFirstGhPrCall(command, "create");
 }
 
 /**
