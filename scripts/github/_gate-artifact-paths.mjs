@@ -28,7 +28,7 @@ import { GATE_NAMES } from "./_gate-names.mjs";
 
 /**
  * Internal deterministic-path builder shared by every gate-artifact path
- * function in write-gate-context.mjs (buildGateContextPath, buildGateReviewsDir,
+ * function in this module (buildGateContextPath, buildGateReviewsDir,
  * buildGateDiffPath, buildGateBriefingPrefixPath, buildGateBriefingScopePath,
  * buildValidationResultsPath): validates/sanitizes the repo/pr/gate/headSha
  * segments once and joins `<tmpRoot>/<dir>/<repo-slug>/pr-<N>/<gate>-<headSha><suffix>`.
