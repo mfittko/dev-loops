@@ -209,7 +209,7 @@ export function buildReviewHeaderMarker({ gate, headSha, round }: Loose): string
 // human-readable duplicate must never also drop this marker.
 export function buildNonLocatableFindingMarker(finding: Loose, { round, issue }: Loose): string {
   const fp = fingerprintFinding(finding);
-  const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
+  const severity = normalizeSeverity(finding.severity);
   // A nit or high member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
   const stamp = isDeferredAtRound(finding.judgeDisposition) ? "deferred" : undefined;
   const disposition = severity === "nit" || severity === "high" ? undefined : stamp;
@@ -243,7 +243,7 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
     if (members.length === 0) continue;
     lines.push(`**${group} (${members.length})**`);
     for (const finding of members) {
-      const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
+      const severity = normalizeSeverity(finding.severity);
       // A deferred entry links its deferral target: the recorded followUpIssueNumber, else the PR.
       const target = Number.isInteger(finding.followUpIssueNumber) && finding.followUpIssueNumber > 0 ? finding.followUpIssueNumber : pr;
       const issue = group === "Deferred" && severity !== "nit" && Number.isInteger(target) && target > 0 ? target : undefined;
@@ -340,7 +340,7 @@ function normalizeStructuredFinding(f: any): Loose | null {
   const entry: Loose = {
     // Alias-normalized so a legacy-spelled input can never render the retired
     // word in a freshly posted comment (sort rank and label stay in sync).
-    severity: typeof f.severity === "string" ? /** @type {string} */ (normalizeSeverity(f.severity.trim())) : "",
+    severity: typeof f.severity === "string" ? normalizeSeverity(f.severity.trim()) : "",
     summary,
   };
   if (typeof f.file === "string" && f.file.trim().length > 0) {
@@ -461,7 +461,7 @@ function buildAngleSectionFromNested(raw: Loose): AngleSection {
 function readRawSeverity(f: any): string {
   if (!f || typeof f !== "object") return "";
   if (typeof f.severity === "string" && f.severity.trim().length > 0) {
-    return /** @type {string} */ (normalizeSeverity(f.severity.trim()));
+    return normalizeSeverity(f.severity.trim());
   }
   return "";
 }
@@ -773,7 +773,7 @@ function buildInlineFindingsAggregateLine(locatableFindings: Loose[]): string {
   const angleOrder: string[] = [];
   const seenAngles = new Set<string>();
   for (const f of locatableFindings) {
-    const sev = /** @type {string} */ (normalizeSeverity(typeof f?.severity === "string" ? f.severity : ""));
+    const sev = normalizeSeverity(typeof f?.severity === "string" ? f.severity : "");
     counts.set(sev, (counts.get(sev) ?? 0) + 1);
     const angle = typeof f?.angle === "string" ? f.angle.trim() : "";
     if (angle.length > 0 && !seenAngles.has(angle)) {
@@ -814,7 +814,7 @@ export function buildStructuredFindingsDigest(angles: AngleSection[], severityCo
     ? Object.entries(severityCounts).reduce((sum, [key, n]) => {
         // Keys normalize through the legacy alias map so a "defer"-keyed count
         // still sums into the total; unknown/typo'd keys still never inflate it.
-        const sev = /** @type {string} */ (normalizeSeverity(key));
+        const sev = normalizeSeverity(key);
         return sum + (SEVERITY_ORDER.includes(sev) && Number.isFinite(n) ? n as number : 0);
       }, 0)
     : null;

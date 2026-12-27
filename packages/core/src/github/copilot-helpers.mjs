@@ -108,7 +108,7 @@ const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
 const GATE_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
 
 // The literal header line the gate review body emits first (producer:
-// upsert-checkpoint-verdict.mjs's renderGateReviewCommentBody). Owned here so
+// _verdict-body.mts's renderGateReviewCommentBody). Owned here so
 // every consumer reads the same literal instead of restating it. Line-start
 // anchored (`m`) so a quoted header in a reply/blockquote can't match.
 export const GATE_REVIEW_COMMENT_HEADER_RE = /^###\s+Gate review:\s*`(draft_gate|pre_approval_gate)`\s*$/m;

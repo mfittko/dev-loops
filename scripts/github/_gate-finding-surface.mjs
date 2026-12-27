@@ -3,10 +3,10 @@
  *
  * A gate round has exactly ONE visible surface: the PR review
  * upsert-checkpoint-verdict.mjs posts (verdict-marker body + inline finding
- * comments). This module owns everything both that poster and the
- * close-gate-findings.mjs disposition pass need to agree on — fingerprints,
- * finding/review markers, the in-diff position walk, the ledger read, and the
- * round number — so the two can never drift apart on a shape they both parse.
+ * comments). This module parses the finding/review markers and owns the in-diff
+ * position walk, the ledger read and the round number, which that poster and the
+ * close-gate-findings.mjs disposition pass must agree on. _gate-finding-text.mjs
+ * and _verdict-body.mts build the fingerprints and markers.
  */
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -32,12 +32,12 @@ import {
 import { runGitCommand } from "../lib/git-delta.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
-import { escapeProse, flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin, sanitizeCodeSpan } from "./post-gate-findings.mjs";
+import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
-import { BALANCED_CODE_SPAN_RE, PROBLEM_CAP, RECOMMENDATION_CAP, renderEvidenceOnlyLabel, sanitizeInline,buildFindingMarker, cutAtSentence, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, stripHumanLead } from "./_gate-finding-text.mjs";
+import { BALANCED_CODE_SPAN_RE, PROBLEM_CAP, RECOMMENDATION_CAP, renderEvidenceOnlyLabel, sanitizeInline,buildFindingMarker, cutAtSentence, escapeProse, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, sanitizeCodeSpan, stripHumanLead } from "./_gate-finding-text.mjs";
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
-// Moved to the two pure modules; re-exported for the importers of this surface.
+// Re-exported from the two pure modules for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";

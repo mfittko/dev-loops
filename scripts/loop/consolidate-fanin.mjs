@@ -297,7 +297,7 @@ Output (stdout, JSON):
   A "carriedFromHead" field appears ONLY on an angle --carried-angles declares (an upserted entry, or an existing
   artifact whose own headSha is not the current head; the prior head SHA it was carried from, taken from the carry-forward plan) — every freshly reviewed angle's entry omits it,
   so a consumer can distinguish a carried verdict from a fresh review without reading the ledger's
-  provenance. upsert-checkpoint-verdict.mjs's renderer ignores unrecognized per-angle fields, so this
+  provenance. The renderer in _verdict-body.mts ignores unrecognized per-angle fields, so this
   never affects the rendered gate comment.
   "findingsJson" is the nested per-angle shape (one section per source artifact, including clean
   angles with an empty findings array) — pass --out's file straight to
@@ -1691,7 +1691,7 @@ export async function consolidateGateFanin(options) {
       // findings_present with its findings preserved — not a fresh review at
       // this head) so a reader of --out/the emitted result — not just the
       // ledger's provenance.perAngle — can tell carried from fresh.
-      // upsert-checkpoint-verdict.mjs's buildAngleSectionFromNested only reads
+      // _verdict-body.mts's buildAngleSectionFromNested only reads
       // angle/verdict/findings/unparseable, so this extra field never affects the
       // rendered gate comment.
       ...(typeof a.carriedFromHead === "string" ? { carriedFromHead: a.carriedFromHead } : {}),
