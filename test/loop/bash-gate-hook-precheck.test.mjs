@@ -767,11 +767,19 @@ const REPO_READING_ROWS = [
   ["gh pr merge 5 -R other/tool", undefined, false],
   ["gh pr create --fill --repo other/tool", undefined, false],
   [`gh pr create --repo other/tool --title "first\nsecond"`, undefined, false],
-  ["gh pr merge https://github.com/other/tool/pull/5", undefined, false],
+  // A URL never proves a foreign repository, and it must name the same repository as the flag or `GH_REPO`.
+  ["gh pr merge https://github.com/other/tool/pull/5", undefined, true],
+  ["gh pr merge https://github.com/other/tool/pull/5 --repo Other/Tool", undefined, false],
+  ["GH_REPO=other/tool gh pr merge https://github.com/other/tool/pull/5", undefined, false],
+  ["gh pr merge https://github.com/other/tool/pull/5 --repo acme/widgets", undefined, true],
+  [`gh pr merge "\${PR:-https://github.com/other/tool/pull/5}"`, undefined, true],
+  [`gh pr merge "\${PR:-https://github.com/acme/widgets/pull/5}" --repo other/tool`, undefined, true],
+  // A URL in flag text is no argument.
+  [`gh pr merge 5 --repo other/tool --body="see https://github.com/acme/widgets/pull/5"`, undefined, false],
   // No body flag: the hook denies every raw comment body write under its own rule.
   [`gh pr comment 5 --repo other/tool "see --repo acme/widgets now"`, "developer", false],
   ["gh issue comment https://github.com/acme/widgets/issues/5 --repo other/tool --delete-last --yes", "developer", true],
-  ["gh issue comment https://github.com/other/tool/issues/5 --delete-last --yes", "developer", false],
+  ["gh issue comment https://github.com/other/tool/issues/5 --delete-last --yes", "developer", true],
   // gh never receives here-string or process substitution text as an argument.
   [`gh pr merge 5 --squash -F - <<< "https://github.com/other/tool/pull/7"`, undefined, true],
   ["gh pr merge 5 --squash -F <(echo https://github.com/other/tool/pull/7)", undefined, true],

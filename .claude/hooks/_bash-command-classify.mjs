@@ -472,8 +472,9 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
 const GH_TEXT_VALUE_FLAG = /^(?:-[dfmrsw]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject|title))$/;
 
 /**
- * The repository one `gh <subcmd> <verb>` call acts on, read as gh reads its words. A pull request or issue
- * URL argument wins (`create` takes none), then the last `--repo`/`-R`, then an inline `GH_REPO=`.
+ * The repository one `gh <subcmd> <verb>` call names: the last `--repo`/`-R`, then an inline `GH_REPO=`.
+ * A pull request or issue URL anywhere in a word that is no flag or flag text must name the same repository
+ * (`create` takes no URL). Any other URL yields null, so a URL alone never proves a repository foreign.
  * A call that cannot be read yields null or a value that is no clean owner/name, so it is never proven foreign.
  * @param {string} command - The whole command, so a quoted separator cannot cut the call short.
  * @param {string} segment - The call's segment, as `shellSegments` returns it.
@@ -491,16 +492,19 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
   if (call.some((w) => unquotedText(w.raw).replaceAll("$(", "").includes("("))) return null;
   const words = call.filter((w, i) => !w.op && !["<<", "<<<"].includes(call[i - 1]?.op)).map((w) => w.value);
   let flag = null;
+  const urlRepos = [];
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
-    const url = verb === "create" ? null : /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/i.exec(word);
-    if (url) return url[1];
     if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
     else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
     else if (/^-[A-Za-z]*R/.test(word)) return null; // an attached or clustered -R value
     else if (GH_TEXT_VALUE_FLAG.test(word)) i++;
+    else if (verb !== "create" && !word.startsWith("-")) {
+      for (const url of word.matchAll(/https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/gi)) urlRepos.push(url[1].toLowerCase());
+    }
   }
-  return flag === null ? extractGhRepoEnvAssignment(segment) : trimToNull(flag);
+  const repo = flag === null ? extractGhRepoEnvAssignment(segment) : trimToNull(flag);
+  return urlRepos.every((urlRepo) => urlRepo === repo?.toLowerCase()) ? repo : null;
 }
 
 /** The repository of the first `gh pr <verb>` call in any shell segment, or null. */
