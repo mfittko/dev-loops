@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit, initSizeBudgetFixtureRepo } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit, initSizeBudgetFixtureRepo, useGhBridge } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
@@ -5634,7 +5634,7 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
       process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
       await writeGateContextMain(["--repo", "owner/repo", "--pr", "10", "--gate", "pre_approval_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", "main"], {
         repoRoot: tempDir,
-        run: async () => { reachedRun = true; throw new Error("stop after the ordering check"); },
+        run: useGhBridge(async () => { reachedRun = true; throw new Error("stop after the ordering check"); }),
         loadCoordination: async () => ({ currentHeadSha: headSha, prData: { isDraft, baseRefName: "main" }, gateEvidence: { draftGate: verdict === "clean" ? { visible: true, verdict: "clean", headSha } : null, draftGateSatisfied: verdict === "clean" && threads === 0 } }),
       });
       process.stderr.write = origErr;

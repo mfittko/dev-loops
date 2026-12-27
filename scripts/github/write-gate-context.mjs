@@ -3669,12 +3669,11 @@ const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
 /**
  * The live PR's gate:full label, shared by the context builder and the carry-forward resolver so both resolve the same angles.
  * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
- * Any failure of the bounded read (gh, spawn, timeout, bad JSON) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
+ * Any failure of the bounded read (GitHub, login, timeout) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
  */
-export async function readFullLabel({ repo, pr }, { run = runChild } = {}) {
-  const bounded = (command, args, env, stdin) => run(command, args, env, stdin, { timeoutMs: FULL_LABEL_READ_TIMEOUT_MS });
+export async function readFullLabel({ repo, pr }) {
   try {
-    const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { run: bounded });
+    const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { signal: AbortSignal.timeout(FULL_LABEL_READ_TIMEOUT_MS) });
     const has = (wanted) => Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === wanted);
     return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
   } catch (error) {
@@ -4302,7 +4301,7 @@ export async function main(
         resolverResult = reviewResolverResult;
       } else {
         if (options.fullLabel !== true && !options.prefixFile) {
-          const { fullLabel, error } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+          const { fullLabel, error } = await readFullLabel({ repo: options.repo, pr: options.pr });
           options.fullLabel = fullLabel;
           if (error) {
             process.stderr.write(
@@ -4337,7 +4336,7 @@ export async function main(
         // and a failed read or a --prefix-file build counts as labelled.
         let fullLabel = options.fullLabel === true || Boolean(options.prefixFile);
         if (!fullLabel) {
-          const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+          const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr });
           fullLabel = labelRead.fullLabel;
           if (labelRead.error) {
             process.stderr.write(`[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${labelRead.error?.message ?? labelRead.error}); failing closed to the untriered follow-up angle set.\n`);

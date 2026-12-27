@@ -589,7 +589,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     const pool = resolveGateAngleContract(config, catalogKey).pool ?? [];
     let resolvedAngles = [];
     if (reduced) {
-      const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+      const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr });
       resolvedAngles = (await resolveHeadAngles(config, options.gate, {
         diff: captureDiffFromBase(mainRef, { repoRoot }), fullLabel, sizeOutcome: await readSizeOutcome({ base: mainRef, repoRoot }, { evaluateSize }), checkFloors: true, seamInput: options,
       }, repoRoot)).recommendedAngles ?? [];

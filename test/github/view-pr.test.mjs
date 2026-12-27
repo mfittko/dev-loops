@@ -13,6 +13,11 @@ const PR = {
   baseRefName: "main",
   headRefOid: "abc123",
   mergeStateStatus: "CLEAN",
+  author: { login: "mfittko" },
+  body: "b",
+  mergeable: "MERGEABLE",
+  mergedAt: null,
+  url: "https://github.com/o/n/pull/88",
 };
 
 test("parseViewPrCliArgs: defaults include the loop field set", () => {
@@ -35,22 +40,25 @@ test("parseViewPrCliArgs: --json overrides fields and rejects junk", () => {
   assert.throws(() => parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", " "]), /at least one field/);
 });
 
-test("viewPr: passes the field list to gh and returns the object", async () => {
+test("viewPr: reads the named fields and returns them as gh pr view does", async () => {
   const { run, calls } = stubGh(PR);
   const result = await viewPr({ repo: "o/n", pr: 88, fields: "number,state,mergeStateStatus" }, { run });
-  assert.equal(result.ok, true);
-  assert.equal(result.pr.number, 88);
-  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]);
+  assert.deepEqual(result, { ok: true, pr: { mergeStateStatus: "CLEAN", number: 88, state: "OPEN" } });
+  assert.equal(calls.length, 1);
 });
 
-test("viewPr: throws when gh fails", async () => {
-  const { run } = stubGh(null, { code: 1, stderr: "no such PR" });
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /gh pr view failed: no such PR/);
+test("viewPr: a failed read and an answer without the pull request throw", async () => {
+  stubGh(null, { code: 1, stderr: "no such PR" });
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no such PR/);
+  stubGh([1, 2]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no field state/);
 });
 
-test("viewPr: throws when gh returns a non-object", async () => {
-  const { run } = stubGh([1, 2]);
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /did not return a JSON object/);
+test("viewPr: a field without a gh-wire reader is read by gh, also beside a known one", async () => {
+  const { run, calls } = stubGh({ title: "t", comments: [] });
+  await viewPr({ repo: "o/n", pr: 88, fields: "title,comments" }, { run });
+  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "title,comments"]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "reviews" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
 });
 
 // Wiring: this command's parser + viewPr operation compose through the shared

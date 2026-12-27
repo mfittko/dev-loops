@@ -18,7 +18,7 @@ import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gat
 import { viewPr } from "../github/view-pr.mjs";
 import { buildValidationResultsPath } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, runKillable, stripAnsi } from "./run-gate-validation.mjs";
+import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mjs";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mjs";
@@ -81,12 +81,12 @@ export function parseResolveValidationArgs(argv) {
 }
 
 // The PR's head and status rollup, for ci-only mode (ADR 0137).
-// A hung gh call rejects after the timeout, so the gate resolves typed incomplete.
+// A hung read rejects after the timeout, so the gate resolves typed incomplete.
 export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
   let timer;
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
   try {
-    const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { run: runKillable(timeoutMs) }), timeout]);
+    const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { signal: AbortSignal.timeout(timeoutMs) }), timeout]);
     return { headSha: view.headRefOid, rollup: view.statusCheckRollup };
   } finally {
     clearTimeout(timer);

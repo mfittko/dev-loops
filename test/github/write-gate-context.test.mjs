@@ -115,7 +115,7 @@ beforeEach(() => installGhBridge(stubGhRun));
 // that has a body and closes no issue — the shape most of these tests assume.
 async function stubGhRun(_command, args) {
   if (args[0] === "pr" && args[1] === "view") {
-    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" };
+    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main", labels: [] }), stderr: "" };
   }
   if (args[0] === "issue" && args[1] === "view") {
     return { code: 0, stdout: JSON.stringify({ body: "stub issue body" }), stderr: "" };
@@ -7728,6 +7728,8 @@ test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal
 // The stale-base tests below call mainImpl with a real or stale checker instead.
 const currentBase = async ({ base }) => ({ ok: true, status: "base_current", base });
 function main(argv, runtime = {}) {
+  // The PR reads answer from the runner of the case.
+  if (runtime.run) installGhBridge(runtime.run);
   return mainImpl(argv, { checkBaseFreshness: currentBase, ...runtime });
 }
 
@@ -7828,6 +7830,7 @@ async function expectRefusal(argv, runtime, pattern, clone) {
   let errText = "";
   process.stderr.write = (chunk) => { errText += String(chunk); return true; };
   try {
+    installGhBridge(runtime.run);
     await mainImpl(argv, runtime);
     assert.equal(process.exitCode, 1);
     assert.match(errText, pattern);

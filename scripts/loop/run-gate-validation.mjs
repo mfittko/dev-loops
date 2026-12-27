@@ -301,19 +301,10 @@ function runSuiteWithDeadline(name, { repoRoot, env }, remainingMs) {
 
 const PR_TITLE_READ_TIMEOUT_MS = 10_000;
 
-// A stalled gh call maps to null (commit-subject fallback) instead of hanging the
-// run. execFile's `timeout` kills the gh child, so no live child keeps the event
-// loop (and the CLI process) alive after the artifact prints.
+// A stalled read maps to null (commit-subject fallback) instead of hanging the
+// run. The signal ends the request, so nothing keeps the event loop (and the CLI
+// process) alive after the artifact prints.
 // DEVLOOPS_SKIP_PR_TITLE_READ=1 skips the read (hermetic tests).
-export function runKillable(timeoutMs) {
-  return (command, args, env) => new Promise((resolve, reject) => {
-    execFile(command, args, { env, timeout: timeoutMs, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
-      if (error && (error.killed || typeof error.code !== "number")) reject(error);
-      else resolve({ code: error ? error.code : 0, stdout, stderr });
-    });
-  });
-}
-
 export async function defaultReadPrTitle(
   { repo, pr },
   env = process.env,
@@ -323,7 +314,7 @@ export async function defaultReadPrTitle(
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
   try {
-    const read = viewTitle({ repo, pr, fields: "title" }, { env, run: runKillable(timeoutMs) }).then(({ pr: view }) => view.title);
+    const read = viewTitle({ repo, pr, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title);
     return await Promise.race([read, timeout]);
   } finally {
     clearTimeout(timer);

@@ -829,7 +829,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       await writeFile(capture, JSON.stringify(parseReviewThreads(JSON.parse(threadsPayload(nodes)))));
       await writeGateContextMain(["--repo", REPO, "--pr", String(PR), "--gate", "pre_approval_gate", "--head-sha", head, "--base", candidate,
         "--angles", '["correctness"]', "--known-findings", capture, "--silent"], { repoRoot: root,
-        run: async () => ({ code: 0, stdout: JSON.stringify({ body: "review recovery", closingIssuesReferences: [], baseRefName: "main" }) }),
+        run: useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ body: "review recovery", closingIssuesReferences: [], baseRefName: "main", labels: [] }) })),
         checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }),
         loadCoordination: async () => ({ prData: { isDraft: false }, gateEvidence: { draftGateSatisfied: true, draftGate: { visible: true, verdict: "clean", headSha: candidate } } }) });
       const context = await readGateContext({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: head }, { repoRoot: root });

@@ -17,6 +17,7 @@ import {
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildCarryForwardPlanPath, main as writeGateContextMain, readFullLabel, readGateContext, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
@@ -83,6 +84,7 @@ test("async Git runner surfaces the close signal and keeps a null exit code as 1
 const OFFLINE = { run: async () => ({ code: 1, stdout: "", stderr: "offline" }), evaluateSize: async () => null };
 
 async function runMain(argv, { repoRoot, ...deps }) {
+  useGhBridge(deps.run ?? OFFLINE.run);
   const chunks = [];
   const orig = process.stdout.write;
   process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
@@ -97,6 +99,7 @@ async function runMain(argv, { repoRoot, ...deps }) {
 // Run main() capturing stdout+stderr and the exit code, WITHOUT parsing — for the
 // fail-closed paths where main writes an error and sets process.exitCode = 1.
 async function runMainRaw(argv, { repoRoot, ...deps }) {
+  useGhBridge(deps.run ?? OFFLINE.run);
   const out = [];
   const err = [];
   const origOut = process.stdout.write;
@@ -399,8 +402,6 @@ test("CLI label read: a labelled, an unlabelled and a failing gh read each resol
   for (const answer of [labelled, unlabelled, { code: 1, stdout: "", stderr: "boom" }]) {
     const result = await resolved(async (...args) => { calls.push(args); return answer; });
     assert.equal(result.ok, true);
-    // The read goes through the injected runner with a bounded timeout, never a live gh.
-    assert.equal(calls.at(-1)[4].timeoutMs > 0, true);
     if (answer !== unlabelled) assert.equal(reasonOfLinkCheck(result), "base_unit_rerun");
   }
   assert.equal(calls.length, 3);
@@ -408,21 +409,19 @@ test("CLI label read: a labelled, an unlabelled and a failing gh read each resol
 
 test("readFullLabel reads the label: unlabelled is false, labelled is true, an ENOENT runner fails closed with the error", async () => {
   const answer = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
-  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([]) }), { fullLabel: false });
-  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:full" }]) }), { fullLabel: true });
+  const read = (run) => {
+    useGhBridge(run);
+    return readFullLabel({ repo: "o/n", pr: 7 });
+  };
+  assert.deepEqual(await read(answer([])), { fullLabel: false });
+  assert.deepEqual(await read(answer([{ name: "gate:full" }])), { fullLabel: true });
   // gate:adversarial is reported beside fullLabel, which stays false, so the angle selection does not change.
-  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:adversarial" }]) }), { fullLabel: false, secondModelLabel: true });
+  assert.deepEqual(await read(answer([{ name: "gate:adversarial" }])), { fullLabel: false, secondModelLabel: true });
   const missing = Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
-  const closed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw missing; } });
+  const closed = await read(async () => { throw missing; });
   assert.equal(closed.fullLabel, true);
-  assert.equal(closed.error, missing);
-  for (const code of ["EACCES", "EAGAIN"]) {
-    const spawnError = Object.assign(new Error(`spawn gh ${code}`), { code });
-    const failed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw spawnError; } });
-    assert.equal(failed.fullLabel, true, code);
-    assert.equal(failed.error, spawnError);
-  }
-  await assert.rejects(readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw new ReferenceError("x is not defined"); } }), ReferenceError);
+  assert.match(closed.error.message, /spawn gh ENOENT/);
+  await assert.rejects(read(async () => { throw new ReferenceError("x is not defined"); }), ReferenceError);
 });
 
 test("CLI label read: a timed-out gh read fails closed to labelled and a non-gh error propagates", async () => {
@@ -2068,6 +2067,7 @@ test("write-gate-context main() adds the mustRerun orphan angle from the keyed p
     const run = async (_command, args) => (args[0] === "pr" && args[1] === "view"
       ? { code: 0, stdout: JSON.stringify({ body: "b", closingIssuesReferences: [], baseRefName: "main", labels: [{ name: "gate:full" }] }), stderr: "" }
       : { code: 0, stdout: JSON.stringify({ body: "b" }), stderr: "" });
+    useGhBridge(run);
     await writeGateContextMain(["--repo", id.repo, "--pr", String(id.pr), "--gate", id.gate, "--head-sha", id.headSha], { repoRoot, run, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
     const artifact = await readGateContext(id, { repoRoot });
     assert.ok(artifact.resolvedAngles.includes("orphan-angle"));

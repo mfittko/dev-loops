@@ -9,6 +9,7 @@ import { test } from "bun:test";
 import { buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
 import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../../scripts/loop/resolve-gate-dispatch.mjs", import.meta.url)
@@ -304,6 +305,8 @@ async function runLive(fixture, extraArgs, stub, env = process.env) {
   process.stdout.write = (chunk) => { out += chunk; return true; };
   process.stderr.write = (chunk) => { err += chunk; return true; };
   process.exitCode = undefined;
+  // The label read is a PR read: it answers from the same stub.
+  useGhBridge(stub);
   try {
     await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
   } finally {

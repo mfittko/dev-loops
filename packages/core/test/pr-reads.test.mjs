@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { createGitHubClient } from "@dev-loops/gh-wire";
 
+import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
+import { viewPr } from "../src/github/pr-reads.mjs";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mjs";
 import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mjs";
 import { readReviewThreads } from "../src/github/pr-reads.mjs";
@@ -9,6 +12,40 @@ import { parseReviewThreads } from "../src/github/review-threads.mjs";
 const TARGET = { repo: "o/r", pr: 1 };
 const payload = (nodes, pageInfo = { hasNextPage: false }) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo } } } } });
 const answer = (body) => async () => ({ code: 0, stdout: JSON.stringify(body), stderr: "" });
+
+const view = async (fields, graphql) => {
+  const github = fakeGitHubFetch({ "POST /graphql": graphql });
+  const client = await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch: github.fetch, retryBaseMs: 1 });
+  return (await viewPr({ ...TARGET, fields }, { env: FAKE_GITHUB_ENV, client })).pr;
+};
+const pullAnswer = (pullRequest) => ({ data: { repository: { pullRequest } } });
+const rollupPage = (nodes, endCursor = null, headRefOid = "abc") => pullAnswer({
+  headRefOid,
+  commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes } } } }] },
+});
+const run1 = { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: null, startedAt: "s", completedAt: null, detailsUrl: "u", checkSuite: { workflowRun: null } };
+const status2 = { __typename: "StatusContext", context: "gate", state: "SUCCESS", targetUrl: null, createdAt: "c" };
+const twoPages = (secondHead) => (_url, { variables }) => (variables.after === null ? rollupPage([run1], "next") : rollupPage([status2], null, secondHead));
+
+test("viewPr reads a second page of the checks in the shape of gh, and refuses a head that moved between pages", async () => {
+  assert.deepEqual(await view("headRefOid,statusCheckRollup", twoPages("abc")), {
+    headRefOid: "abc",
+    statusCheckRollup: [
+      { __typename: "CheckRun", completedAt: "0001-01-01T00:00:00Z", conclusion: "", detailsUrl: "u", name: "ci", startedAt: "s", status: "COMPLETED", workflowName: "" },
+      { __typename: "StatusContext", context: "gate", startedAt: "c", state: "SUCCESS", targetUrl: "" },
+    ],
+  });
+  await assert.rejects(view("statusCheckRollup", twoPages("def")), /head of pull request #1 moved/u);
+});
+
+test("viewPr refuses a missing field, a refused permission and a cut list of closing issues", async () => {
+  await assert.rejects(view("body", () => pullAnswer({})), /no field body/u);
+  await assert.rejects(view("statusCheckRollup", () => rollupPage([{ __typename: "CheckRun", name: "ci" }])), /no field completedAt/u);
+  await assert.rejects(view("body", () => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
+  await assert.rejects(view("body", () => ({ data: { repository: { pullRequest: { body: "b" } } }, errors: [{ message: "Resource not accessible" }] })), /Resource not accessible/u);
+  const cut = () => pullAnswer({ closingIssuesReferences: { pageInfo: { hasNextPage: true }, nodes: [] } });
+  await assert.rejects(view("closingIssuesReferences", cut), /more than 100 issues/u);
+});
 
 test("readReviewThreads returns an untrusted author's text, and both thread readers' filters drop it", async () => {
   const thread = {

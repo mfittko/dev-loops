@@ -22,21 +22,52 @@ export async function listCommitWorkflowRuns(client: GitHubClient, { owner, repo
   return rows.map((run) => ({ name: need(run, "name") ?? "", status: need(run, "status"), conclusion: need(run, "conclusion") ?? "" }));
 }
 
-const HEAD_QUERY = "query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name} ... on StatusContext{context}}}}}}}}}}";
+const headQuery = (checkRun: string, context: string) => `query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{${checkRun}} ... on StatusContext{${context}}}}}}}}}}}`;
+const HEAD_QUERY = headQuery("name", "context");
+const VIEW_QUERY = headQuery("name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{workflow{name}}}", "context state targetUrl createdAt");
 
-/** The head of a pull request and the names in its status check rollup, as `gh pr view --json headRefOid,statusCheckRollup` lists them. */
-export async function getPullRequestCheckRollup(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }): Promise<{ headRefOid: string; statusCheckRollup: any[] }> {
-  let headRefOid = "";
+async function readRollup(client: GitHubClient, query: string, { owner, repo, pr }: RepoTarget & { pr: number }) {
+  const heads: string[] = [];
   const statusCheckRollup = await allNodes(async (after) => {
-    const data: any = await client.graphql(HEAD_QUERY, { owner, name: repo, pr, after });
+    const data: any = await client.graphql(query, { owner, name: repo, pr, after });
     const pull = need(need(data, "repository"), "pullRequest");
-    headRefOid = need(pull, "headRefOid");
+    heads.push(need(pull, "headRefOid"));
     const commit = needList(need(pull, "commits"), "nodes")[0];
     // A commit without any check or status has no rollup.
     const rollup = commit ? need(need(commit, "commit"), "statusCheckRollup") : null;
     return rollup ? need(rollup, "contexts") : { nodes: [], pageInfo: { hasNextPage: false } };
   }, "checks");
+  return { headRefOid: heads.at(-1) as string, heads, statusCheckRollup };
+}
+
+/** The head of a pull request and the names in its status check rollup. */
+export async function getPullRequestCheckRollup(client: GitHubClient, target: RepoTarget & { pr: number }): Promise<{ headRefOid: string; statusCheckRollup: any[] }> {
+  const { headRefOid, statusCheckRollup } = await readRollup(client, HEAD_QUERY, target);
   return { headRefOid, statusCheckRollup };
+}
+
+const NO_TIME = "0001-01-01T00:00:00Z";
+
+// A row of `gh pr view --json statusCheckRollup`.
+const rollupRow = (node: any) => (need(node, "__typename") === "StatusContext"
+  ? { __typename: "StatusContext", context: need(node, "context"), startedAt: need(node, "createdAt"), state: need(node, "state"), targetUrl: need(node, "targetUrl") ?? "" }
+  : {
+    __typename: node.__typename,
+    completedAt: need(node, "completedAt") ?? NO_TIME,
+    conclusion: need(node, "conclusion") ?? "",
+    detailsUrl: need(node, "detailsUrl") ?? "",
+    name: need(node, "name"),
+    startedAt: need(node, "startedAt") ?? NO_TIME,
+    status: need(node, "status"),
+    workflowName: need(node, "checkSuite")?.workflowRun?.workflow?.name ?? "",
+  });
+
+/** The head and the whole status check rollup of a pull request, in the shape of `gh pr view --json`. */
+export async function getPullRequestRollup(client: GitHubClient, target: RepoTarget & { pr: number }) {
+  const { headRefOid, heads, statusCheckRollup } = await readRollup(client, VIEW_QUERY, target);
+  // Pages of two heads would read as the checks of one.
+  if (heads.some((head) => head !== headRefOid)) throw new Error(`The head of pull request #${target.pr} moved during the read. Run the command again.`);
+  return { headRefOid, statusCheckRollup: statusCheckRollup.map(rollupRow) };
 }
 
 /** The head of a pull request over REST, which has its own rate limit and no rollup. */

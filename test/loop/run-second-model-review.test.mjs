@@ -19,6 +19,7 @@ import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const HEAD = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -172,7 +173,7 @@ test("SIGTERM on the script process exits 0 with interrupted", async () => {
     await stubCli(dir, "pi", { sleep: 20 });
     await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho '{"body":"b","labels":[{"name":"gate:adversarial"}]}'\n`);
     await chmod(path.join(dir, "bin", "gh"), 0o755);
-    const child = spawn(process.execPath, [path.resolve("scripts/loop/run-second-model-review.mjs"), "--repo", REPO, "--pr", "7", "--head-sha", HEAD, "--diff-file", "d.diff", "--spec-file", "spec.md"], { cwd: dir, env: envFor(dir, "claude"), stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(process.execPath, [path.resolve("scripts/loop/run-second-model-review.mjs"), "--repo", REPO, "--pr", "7", "--head-sha", HEAD, "--diff-file", "d.diff", "--spec-file", "spec.md"], { cwd: dir, env: githubPreloadEnv(path.join(dir, "bin", "gh"), envFor(dir, "claude")), stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
     const closed = new Promise((resolve) => child.on("close", (code) => resolve(code)));
