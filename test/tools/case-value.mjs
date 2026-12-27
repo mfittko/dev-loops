@@ -10,6 +10,8 @@ import { parseArgs } from "node:util";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER } from "@dev-loops/core/loop/run-context";
 import ts from "typescript";
 
+import { checkCoreResolutionBeforeImport } from "../../scripts/run-bun-test.mjs";
+
 const USAGE = `Usage: bun test/tools/case-value.mjs <test-file> <module> [--report] [--jobs <n>] [--timeout <ms>]
 Run from the checkout root. Changes go to a temporary copy, never to the checkout.
   --report    run the held-out half of the changes. Use the default half while you edit cases.
@@ -21,7 +23,7 @@ const SK = ts.SyntaxKind;
 const SWAP = new Map([
   [SK.EqualsEqualsEqualsToken, "!=="], [SK.ExclamationEqualsEqualsToken, "==="],
   [SK.LessThanToken, "<="], [SK.LessThanEqualsToken, "<"], [SK.GreaterThanToken, ">="], [SK.GreaterThanEqualsToken, ">"],
-  [SK.AmpersandAmpersandToken, "||"], [SK.BarBarToken, "&&"], [SK.QuestionQuestionToken, "||"],
+  [SK.AmpersandAmpersandToken, "||"], [SK.BarBarToken, "&&"],
   [SK.PlusToken, "-"], [SK.MinusToken, "+"],
 ]);
 
@@ -37,6 +39,8 @@ function changesOf(file, text) {
     const condition = ts.isIfStatement(node) ? node.expression : ts.isConditionalExpression(node) ? node.condition : null;
     if (condition) for (const to of ["true", "false"]) add("condition", condition, to);
     if (ts.isBinaryExpression(node) && SWAP.has(node.operatorToken.kind)) add("operator", node.operatorToken, SWAP.get(node.operatorToken.kind));
+    // Swapping `??` for `||` inside a chain is a syntax error, so keep the left operand instead.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === SK.QuestionQuestionToken) add("operator", node, node.left.getText(source));
     if (ts.isPrefixUnaryExpression(node) && node.operator === SK.ExclamationToken) add("operator", node, node.operand.getText(source));
     if (ts.isThrowStatement(node)) add("throw", node, ";");
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -63,10 +67,11 @@ const killGroup = (child) => { try { process.kill(-child.pid, "SIGKILL"); } catc
 // One `bun test` run in a copy, in its own process group so that a time limit or a stop also ends its children.
 function runCases(copy, testFile, limit, env) {
   const report = path.join(copy.scratch, "junit.xml");
-  rmSync(report, { force: true });
+  rmSync(copy.scratch, { recursive: true, force: true });
+  mkdirSync(copy.scratch);
   return new Promise((resolve, reject) => {
     const child = spawn(process.versions.bun ? process.execPath : "bun",
-      ["test", `./${testFile}`, `--timeout=${limit}`, "--reporter=junit", `--reporter-outfile=${report}`],
+      ["test", `./${testFile}`, `--timeout=${Math.ceil(limit / 2)}`, "--reporter=junit", `--reporter-outfile=${report}`],
       { cwd: copy.root, env: { ...env, TMPDIR: copy.scratch }, stdio: "ignore", detached: true });
     running.add(child);
     let timedOut = false;
@@ -88,7 +93,6 @@ function makeCopy(root, work, index) {
   const skipped = new Set([".git", "tmp", "worktrees", path.join(".claude", "worktrees")].map((name) => path.join(root, name)));
   // verbatimSymlinks keeps the relative workspace links inside the copy.
   cpSync(root, copy.root, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => !skipped.has(source) });
-  mkdirSync(copy.scratch);
   const init = spawnSync("git", ["init", "--quiet", copy.root], { env: cleanEnv(), encoding: "utf8", timeout: 30_000 });
   if (init.status !== 0) throw new Error(`git init failed: ${init.error?.message ?? init.stderr}`);
   return copy;
@@ -152,6 +156,9 @@ async function main(argv) {
     const copies = Array.from({ length: Math.min(jobs, changes.length || 1) }, (_, index) => makeCopy(root, work, index));
     // A linked module would send the writes outside the copy.
     for (const copy of copies) insideRoot(copy.root, moduleFile);
+    // An absolute node_modules link would load the original module.
+    const core = checkCoreResolutionBeforeImport(copies[0].root);
+    if (!core.ok) throw new Error(core.message);
     const started = Date.now();
     const baseline = await runCases(copies[0], testFile, asked ?? 600_000, env);
     if (!baseline.cases.some((entry) => !entry.failed)) throw new Error(`no case of ${testFile} passes in the unchanged copy (exit ${baseline.code})`);
@@ -169,7 +176,7 @@ async function main(argv) {
         const { code, timedOut, cases } = await runCases(copy, testFile, limit, env);
         const failed = [...new Set(cases.filter((entry) => entry.failed && !broken.includes(entry.name)).map((entry) => entry.name))];
         // With cases that fail anyway, a non-zero exit alone proves no detection.
-        results[index] = { change, failed, timedOut, code: broken.length && cases.length === baseline.cases.length ? 0 : code };
+        results[index] = { change, failed, timedOut, code: code === baseline.code && cases.length === baseline.cases.length ? 0 : code };
         process.stderr.write(".");
       }
     }));

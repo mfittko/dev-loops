@@ -4,13 +4,14 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("case-value.mjs", import.meta.url));
 const MODULE = `export function sign(n) { if (n < 0) return "neg"; return "pos"; }
 export function big(n) { return n > 10; }
 export function unused(n) { if (n) throw new Error("no"); return String(n); }
+export function pick(a, b) { return a ?? b ?? "z"; }
 `;
 const CASES = `import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -22,7 +23,7 @@ test("distinct", () => { assert.equal(big(11), true); assert.equal(big(10), fals
 `;
 
 let scratch, fixture, temp;
-before(async () => {
+beforeAll(async () => {
   scratch = await mkdtemp(path.join(tmpdir(), "case-value-check-"));
   fixture = path.join(scratch, "fixture");
   temp = path.join(scratch, "temp");
@@ -31,7 +32,7 @@ before(async () => {
   await writeFile(path.join(fixture, "mod.mjs"), MODULE);
   await writeFile(path.join(fixture, "mod.test.mjs"), CASES);
 });
-after(() => rm(scratch, { recursive: true, force: true }));
+afterAll(() => rm(scratch, { recursive: true, force: true }));
 
 const run = (...args) => spawnSync(process.execPath, [TOOL, ...args], { cwd: fixture, env: { ...process.env, TMPDIR: temp }, encoding: "utf8", timeout: 60_000 });
 const section = (out, title) => out.split(`\n${title}`)[1].split("\n").slice(1).join("\n").split("\n\n")[0];
@@ -44,6 +45,8 @@ test("finds the one distinct case of a file with two equal cases, over both halv
   assert.doesNotMatch(sole, /equal (one|two)/);
   const undetected = halves.map((half) => section(half.stdout, "Changes that no case detects")).join("\n");
   for (const kind of ["condition", "operator", "throw", "argument"]) assert.match(undetected, new RegExp(` ${kind} `));
+  // Both `??` changes of the chain run without a failure, so each one is valid code.
+  for (const change of ['`a ?? b ?? "z"` -> `a ?? b`', "`a ?? b` -> `a`"]) assert.ok(undetected.includes(change), undetected);
   assert.equal(await readFile(path.join(fixture, "mod.mjs"), "utf8"), MODULE);
   assert.deepEqual(await readdir(temp), []);
 }, 120_000);
@@ -67,4 +70,12 @@ test("refuses a module outside the checkout and a bad option", () => {
   const bad = run("mod.test.mjs", "mod.mjs", "--jobs", "0");
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /Usage:/);
+});
+
+test("refuses a checkout whose copy does not resolve its own core package", async () => {
+  await mkdir(path.join(fixture, "packages", "core"), { recursive: true });
+  const result = run("mod.test.mjs", "mod.mjs");
+  await rm(path.join(fixture, "packages"), { recursive: true });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /WORKTREE-DEPS-ISOLATED/);
 });
