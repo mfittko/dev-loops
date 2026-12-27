@@ -93,9 +93,6 @@ export function stripPiOnlyBlocks(body) {
 export function rewriteCliInvocation(body) {
   return String(body)
     .split("node <dev-loops-package-root>/").join("dev-loops-run ")
-    // Only `<dir>/<file>` paths map to repo-root `scripts/<dir>/`; sources name a skill-local script
-    // by its full package path, which the line above covers.
-    .replace(/node <resolved-skill-scripts>\/(?=[^/\s`]+\/)/g, "dev-loops-run scripts/")
     // A source link `agents/<name>.agent.md` names the generated `.claude/agents/<name>.md` in the mirror.
     .replace(/(agents\/[a-z0-9-]+)\.agent\.md(?=[)#])/g, "$1.md");
 }

@@ -11,7 +11,7 @@ import { runCli } from "../../scripts/loop/gh-calls.mjs";
 import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
 import { postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { readdirSync, statSync } from "node:fs";
-import { withTempDir } from "../_helpers.mjs";
+import { commandName, isSourceModule, withFiles, withTempDir } from "../_helpers.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const MODULE_URL = new URL("../../packages/core/src/github/gh-call-log.mjs", import.meta.url).href;
@@ -143,21 +143,26 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"]);
+const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"].map(commandName));
 
-function sourceFiles(dir) {
-  return readdirSync(path.join(REPO_ROOT, dir)).flatMap((name) => {
+function sourceFiles(dir, root = REPO_ROOT) {
+  return readdirSync(path.join(root, dir)).flatMap((name) => {
     const rel = `${dir}/${name}`;
     if (name === "node_modules" || name === "test" || name === "tests") return [];
-    if (statSync(path.join(REPO_ROOT, rel)).isDirectory()) return sourceFiles(rel);
-    return rel.endsWith(".mjs") && !/\.test\.mjs$/u.test(name) ? [rel] : [];
+    if (statSync(path.join(root, rel)).isDirectory()) return sourceFiles(rel, root);
+    return isSourceModule(name) && !/\.test\.mjs$/u.test(name) ? [rel] : [];
   });
 }
+
+test("the gh call-site scan reads .mts files", () =>
+  withFiles({ "scripts/loop/x.mts": "" }, (root) => {
+    assert.deepEqual(sourceFiles("scripts", root), ["scripts/loop/x.mts"]);
+  }));
 
 test("no non-test source spawns gh outside the recording helpers", () => {
   const offenders = ["scripts", "packages", "skills", "cli"]
     .flatMap((dir) => (dir === "cli" ? ["cli/index.mjs"] : sourceFiles(dir)))
-    .filter((file) => !ALLOWED_SPAWNERS.has(file) && hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
+    .filter((file) => !ALLOWED_SPAWNERS.has(commandName(file)) && hasUnrecordedGhCall(readFileSync(path.join(REPO_ROOT, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
 

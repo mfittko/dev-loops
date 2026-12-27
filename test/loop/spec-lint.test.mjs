@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
+import { commandName, isSourceModule } from "../_helpers.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { forecastWlocs, indexDecisionRecords, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
@@ -380,9 +381,15 @@ test("simplest design: a Size forecast body without the section gives simplest_d
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n## Simplest design\n\n`).map((f) => f.kind), ["simplest_design_missing"]);
 });
 
+const isSpecLintCandidate = (f) => isSourceModule(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "cli/index.mjs" && commandName(f) !== "scripts/loop/spec-lint.mjs";
+
+test("the spec-lint wiring scan reads .mts files", () => {
+  assert.deepEqual(["scripts/loop/x.mts", "scripts/loop/spec-lint.mts", "scripts/loop/x.test.mjs"].filter(isSpecLintCandidate), ["scripts/loop/x.mts"]);
+});
+
 test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse its pure helpers", () => {
   const files = execFileSync("git", ["ls-files", "scripts", "packages", "cli"], { cwd: repoRoot, encoding: "utf8" })
-    .split("\n").filter((f) => /\.mjs$/u.test(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "cli/index.mjs" && f !== "scripts/loop/spec-lint.mjs");
+    .split("\n").filter(isSpecLintCandidate);
   // The CLI owns the standalone lint surface. The refiner emitter snapshots the
   // same findings by calling lintSpec with the already fetched spec bytes.
   // Match the entry symbol, a quoted spec-lint argv/module-path token (runCli / execFile /
@@ -397,13 +404,14 @@ test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse
     ["scripts/github/_role-template.mjs", ["SPEC_LINT_FINDING_KINDS"]],
     ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec", "forecastPaths"]],
   ]);
-  const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(?:\.\/|\.\.\/loop\/)spec-lint\.mjs";/u;
+  const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(?:\.\/|\.\.\/loop\/)spec-lint\.m[jt]s";/u;
   const wired = (f, source) => {
-    if (!IMPORTS.has(f)) return consumer.test(source);
+    const allowed = IMPORTS.get(commandName(f));
+    if (!allowed) return consumer.test(source);
     const imported = (IMPORT_RE.exec(source)?.[1] ?? "").split(",").map((n) => n.trim()).filter(Boolean);
-    if (imported.some((n) => !IMPORTS.get(f).includes(n))) return true;
+    if (imported.some((n) => !allowed.includes(n))) return true;
     const code = source.replace(/^\s*\/\*[\s\S]*?\*\//gmu, "").replace(/^\s*\/\/.*$/gmu, "").replace(IMPORT_RE, "");
-    return consumer.test(f === "scripts/loop/emit-worker-work-order.mjs" ? code.replace(/\blintSpec\(/gu, "(") : code);
+    return consumer.test(commandName(f) === "scripts/loop/emit-worker-work-order.mjs" ? code.replace(/\blintSpec\(/gu, "(") : code);
   };
   const offenders = files.filter((f) => wired(f, readFileSync(path.join(repoRoot, f), "utf8")));
   assert.deepEqual(offenders, []);

@@ -35,7 +35,7 @@ test("SKILL.md verdict step verifies the write-back contract and fails closed", 
 
 test("command doc documents the deterministic edit-then-comment split and its fail-closed verification", () => {
   assert.match(commandDoc, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <owner\/repo> --issue <n> --body-file <tmp-body-path>/);
-  assert.match(commandDoc, /node scripts\/github\/comment-issue\.mjs --repo <owner\/repo> --issue <n> --body-file <tmp-rationale-path>/);
+  assert.match(commandDoc, /node <dev-loops-package-root>\/scripts\/github\/comment-issue\.mjs --repo <owner\/repo> --issue <n> --body-file <tmp-rationale-path>/);
   assert.match(commandDoc, /🔬 Grill \/ refinement results/);
   assert.match(commandDoc, /fails closed/i);
 });
@@ -190,7 +190,7 @@ test("Step 1 names the deterministic comments fetch, the detector invocation, an
   );
   assert.match(
     step1,
-    /node scripts\/loop\/detect-refinement-grill-state\.mjs --body-file <body-path> --surface <issue\|pr>/,
+    /node <dev-loops-package-root>\/scripts\/loop\/detect-refinement-grill-state\.mjs --body-file <body-path> --surface <issue\|pr>/,
     "Step 1 must name the exact detector invocation",
   );
   assert.match(

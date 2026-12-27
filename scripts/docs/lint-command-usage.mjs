@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
@@ -41,7 +42,7 @@ export const LIBRARY_MODULES = Object.freeze([
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECOVERY = "Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.";
 
-/** Lists the CLI candidates (non-`_` `.mjs` files, not libraries) in the script dirs, sorted by path. */
+/** Lists the CLI candidates (non-`_` `.mjs` or `.mts` files, not libraries) in the script dirs, sorted by path. A library entry names the `.mjs` path. */
 export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
   const listed = new Set(libraries);
   const found = [];
@@ -50,7 +51,7 @@ export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
     if (!existsSync(abs)) continue;
     for (const entry of readdirSync(abs, { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`;
-      if (entry.isFile() && entry.name.endsWith(".mjs") && !entry.name.startsWith("_") && !listed.has(rel)) found.push(rel);
+      if (entry.isFile() && /\.m[jt]s$/.test(entry.name) && !entry.name.startsWith("_") && !listed.has(rel.replace(/\.mts$/, ".mjs"))) found.push(rel);
     }
   }
   return found.sort();
@@ -108,7 +109,7 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
 export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const lines = [];
   for (const entry of libraries) {
-    if (!existsSync(path.join(root, entry))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
+    if (!existsSync(resolveScriptPath(entry, root))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
   }
   const tmp = mkdtempSync(path.join(os.tmpdir(), "command-usage-"));
   try {

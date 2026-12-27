@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { resolveScriptPath } from "../cli/index.mjs";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
@@ -583,7 +584,8 @@ export function ensureOriginHead(cwd) {
  * resolvable offline: a non-git dir becomes a repo, and a repo with a commit but no `origin` gets a local one.
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(scriptPath) && cacheFs.readFileSync(scriptPath, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && cacheFs.readFileSync(source, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });
@@ -900,6 +902,23 @@ export async function withLaneRunContext(fn) {
     process.chdir(previous);
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+/** A source module under either extension. */
+export const isSourceModule = (name) => /\.m[jt]s$/.test(name);
+
+/** The `.mjs` command name of a source path, as allowlists and doc rows name it. */
+export const commandName = (file) => file.replace(/\.mts$/, ".mjs");
+
+/** Runs `fn` on a temp tree that holds `files` (relative path to text). */
+export function withFiles(files, fn) {
+  return withTempDir(async (dir) => {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return fn(dir);
+  });
 }
 
 /** `spawnSync` for a fixture cwd: makes the cwd's default-branch trust-config read resolvable first. */

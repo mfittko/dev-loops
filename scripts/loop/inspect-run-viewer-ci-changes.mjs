@@ -3,28 +3,30 @@ import { appendFile, readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { parseArgs } from "node:util";
+import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
   "package.json",
   "bun.lock",
   "playwright.config.mjs",
-  "scripts/loop/_inspect-run-viewer-adapter.mjs",
-  "scripts/loop/inspect-run-viewer.mjs",
-  "scripts/loop/inspect-run-viewer-ci-changes.mjs",
+  // A list entry `x.m*s` names a source file under both extensions.
+  "scripts/loop/_inspect-run-viewer-adapter.m*s",
+  "scripts/loop/inspect-run-viewer.m*s",
+  "scripts/loop/inspect-run-viewer-ci-changes.m*s",
   // The viewer smoke's artifact writing lives here; the harness below is now a
   // re-export shim over it, so listing only the shim would miss real changes.
-  "scripts/loop/ui-review-capture.mjs",
+  "scripts/loop/ui-review-capture.m*s",
   "test/playwright/harness/webkit-smoke-harness.mjs",
   "test/playwright/inspect-run-viewer.spec.mjs",
   "test/playwright/harness/inspect-run-viewer-harness.mjs",
   "test/playwright/harness/deck-fit-harness.mjs",
   // The viewer smoke job also runs the UI review drive spec.
   "test/playwright/ui-review-drive.spec.mjs",
-  "scripts/loop/ui-review-drive.mjs",
-  "packages/core/src/loop/ui-review-drive.mjs",
+  "scripts/loop/ui-review-drive.m*s",
+  "packages/core/src/loop/ui-review-drive.m*s",
   // So does the usability driver spec.
   "test/playwright/usability-driver.spec.mjs",
-  "scripts/loop/usability-driver.mjs",
+  "scripts/loop/usability-driver.m*s",
 ]);
 export const INSPECT_RUN_VIEWER_RELEVANT_PREFIXES = Object.freeze([
   ".github/actions/playwright-webkit/",
@@ -53,7 +55,7 @@ export function normalizeInspectRunViewerPath(filePath) {
 }
 function isInspectRunViewerRelevantNormalizedPath(normalizedPath) {
   return normalizedPath.length > 0 && (
-    INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.includes(normalizedPath)
+    INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.some((pattern) => matchesGlob(normalizedPath, pattern))
     || INSPECT_RUN_VIEWER_RELEVANT_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))
   );
 }

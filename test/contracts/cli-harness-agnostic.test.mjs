@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { withTempDir, writeGhStub } from "../_helpers.mjs";
+import { withFiles, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 // #774 (rescoped): the public `npx dev-loops` CLI must be harness-agnostic — it must run with
 // no `@earendil-works/pi-*` present, and must not show Pi-only install strings unconditionally.
@@ -13,7 +13,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)))
 const PI_IMPORT_RE = /\b(?:from|import)\s+['"]@earendil-works\/pi-[^'"]+['"]|\bimport\(\s*['"]@earendil-works\/pi-/;
 
 async function collectSourceFiles(dir) {
-  const abs = path.join(repoRoot, dir);
+  const abs = path.resolve(repoRoot, dir);
   const out = [];
   let entries;
   try {
@@ -24,10 +24,17 @@ async function collectSourceFiles(dir) {
   for (const entry of entries) {
     const rel = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await collectSourceFiles(rel)));
-    else if (/\.(mjs|js|cjs)$/.test(entry.name)) out.push(rel);
+    else if (/\.(mjs|mts|js|cjs)$/.test(entry.name)) out.push(rel);
   }
   return out;
 }
+
+test("both source collectors read .mts files", () =>
+  withFiles({ "x.mts": "" }, async (root) => {
+    for (const collect of [collectSourceFiles, collectCodeFiles]) {
+      assert.equal((await collect(path.relative(repoRoot, root))).length, 1, collect.name);
+    }
+  }));
 
 test("the CLI/lib source imports no @earendil-works/pi-* (Pi SDK not required)", async () => {
   const files = (await Promise.all(["cli", "lib"].map(collectSourceFiles))).flat();
@@ -177,7 +184,7 @@ async function collectCodeFiles(dir) {
     if (entry.isDirectory()) {
       if (entry.name === "node_modules") continue;
       out.push(...(await collectCodeFiles(rel)));
-    } else if (/\.(mjs|js|cjs|ts)$/.test(entry.name)) {
+    } else if (/\.(mjs|mts|js|cjs|ts)$/.test(entry.name)) {
       out.push(rel);
     }
   }

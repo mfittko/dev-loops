@@ -29,8 +29,6 @@ Route-specific companion docs:
 
 ## Operational cookbook
 
-All commands use the resolved skill scripts directory (see [Skill asset path resolution](#skill-asset-path-resolution) below).
-
 **1. Detect current loop state**
 ```sh
 dev-loops-run scripts/loop/detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
@@ -85,12 +83,12 @@ Verify all material claims against source, tests, configuration, and CI.
 
 ## Skill asset path resolution
 
-Resolve helper and contract paths from the running skill's installation layout, not the target repository.
+Resolve contract paths from the running skill's installation layout, not the target repository.
 
 Use this rule:
 - if the skill is installed as a normalized standalone copy, the required bundled contract docs live under the shared `../docs/` directory next to the installed skill directories. <!-- rule: ASSET-PATH-INSTALLED-NO-ASSUME --> `ASSET-PATH-INSTALLED-NO-ASSUME`: Agents MUST NOT assume helper scripts are bundled unless that installed layout actually contains them.
-- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so source-repo helper scripts live two levels up at `../../scripts/`, while required bundled contract docs live one level up at `../docs/`
-- when in doubt, resolve helper paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before running it
+- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so required bundled contract docs live one level up at `../docs/`
+- when in doubt, resolve contract paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before reading it
 
 Required bundled runtime contract docs for installed copies of this skill:
 - [Public Dev Loop Contract](../docs/public-dev-loop-contract.md)
@@ -110,7 +108,7 @@ dev-loops-run scripts/loop/resolve-verdict-ledger-source.mjs --jq .preferredSour
 ```
 
 - When `preferredSource` is `worktree`, run the verdict/ledger tooling (`upsert-checkpoint-verdict.mjs`, `write-gate-findings-log.mjs`, `detect-checkpoint-evidence.mjs`, and their gate helpers) from the worktree/source `scripts/` layout instead of the installed layout.
-- When `preferredSource` is `installed`, run them from the resolved skill-scripts layout (installed) as usual.
+- When `preferredSource` is `installed`, run them from the `scripts/` folder of the installed dev-loops package, as usual.
 - The helper fails soft to the installed layout when a version cannot be read. The selection changes the tooling source, not gate behavior.
 
 `GATE-EXEC-SOURCE-READ-WORKTREE` and its briefing-prefix wiring are owned by [Gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md).
@@ -265,7 +263,7 @@ and it closes through the deferral close or the fixed-act close.
 7. if files changed, push the resolving commit before any thread reply claims the fix is present
 8. <!-- rule: COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER --> `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`: When a comment or thread is actually addressed, the agent MUST reply on GitHub with a short resolution note that references the resolving commit SHA or commit URL when applicable, using the deterministic helpers below rather than ad hoc thread mutations:
    - each thread's resolving reply states the specific change (file or behavior) that fixed THAT thread, with the resolving commit; a shared body across threads is permitted only when one shared root cause genuinely fixed them all, and the reply must name that shared cause
-   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the resolved skill scripts directory with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
+   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the `scripts/` folder of the installed dev-loops package with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
    - for multiple matching unresolved threads, use `reply-resolve-review-threads.mjs --message-map <path>` (a JSON file mapping threadId to `{ "message": <distinct resolution body>, "disposition": fixed|deferred|rejected }`) instead of ad hoc inline `gh api` / `gh api graphql` mutations; `--message` (with a required `--disposition`) alone is only for the shared-root-cause case above
    - when using the single-thread helper, pair `--comment-id` and `--thread-id` from the same fresh PR thread snapshot rather than mixing ids across review rounds
    - use a body file under `tmp/` rather than inline shell text for the single-thread reply body (via `--message` or stdin); the batch helper takes its per-thread bodies from `--message-map <path>` — a JSON file, never stdin — so there is no separate stdin body file to prefer there

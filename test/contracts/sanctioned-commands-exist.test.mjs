@@ -7,14 +7,16 @@
 
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
 import {
   SANCTIONED_COMMANDS,
   listSanctionedWrapperPaths,
 } from "../../scripts/loop/sanctioned-commands.mjs";
 
-const repoRootUrl = new URL("../../", import.meta.url);
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 test("sanctioned-commands: every mapped wrapper is well-shaped AND exists on disk (fails closed)", async () => {
   const paths = listSanctionedWrapperPaths();
@@ -31,9 +33,9 @@ test("sanctioned-commands: every mapped wrapper is well-shaped AND exists on dis
       /^scripts\/.+\.mjs$/,
       `mapped wrapper path is malformed (must be a repo-root-relative scripts/*.mjs path): ${relPath}`,
     );
-    const fileUrl = new URL(relPath, repoRootUrl);
+    // A source tree may hold the wrapper as `.mts`.
     await assert.doesNotReject(
-      access(fileUrl),
+      access(resolveScriptPath(relPath, repoRoot)),
       `mapped wrapper missing on disk: ${relPath} — update scripts/loop/sanctioned-commands.mjs or restore the wrapper`,
     );
   }
