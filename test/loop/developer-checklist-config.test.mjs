@@ -24,7 +24,7 @@ test("the shipped defaults carry the checklist ids under the mapped angles", asy
   const { config } = await loadDevLoopConfig({ repoRoot: emptyRoot() });
   const byAngle = Object.fromEntries(config.gates.draft.angles.filter((a) => a["developer-checklist"]).map((a) => [a.name, a["developer-checklist"].map((l) => l.split(":")[0])]));
   assert.deepEqual(byAngle, {
-    coverage: ["C1", "C2", "C3", "C4"],
+    coverage: ["C1", "C2", "C4"],
     correctness: ["K1"],
     determinism: ["A6"],
     "contradiction-lens": ["A8"],
