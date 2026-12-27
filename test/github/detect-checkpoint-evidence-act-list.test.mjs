@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mjs";
-import { initGitFixture } from "../_helpers.mjs";
+import { initGitFixture, spawnSyncTrusted } from "../_helpers.mjs";
 
 // Merge's evidence probe refuses a current-head pre_approval_gate ledger whose
 // judge act list is not empty, unreadable, or unjudged.
@@ -95,7 +95,7 @@ test("a decline-closed act item with no operator closure keeps the failure and n
 });
 
 const CLI = fileURLToPath(new URL("../../scripts/github/detect-checkpoint-evidence.mjs", import.meta.url));
-const runCli = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 30_000 });
+const runCli = (args, cwd) => spawnSyncTrusted(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", timeout: 30_000 });
 
 test("CLI: --operator-focus-file parses a path, refuses an empty one and is documented in --help", () => {
   const base = ["--repo", "owner/repo", "--pr", "1"];
@@ -114,7 +114,8 @@ test("CLI: a missing or malformed focus file exits 1 with the gate check-operato
     const malformed = path.join(dir, "bad.json");
     await writeFile(malformed, "{not json", "utf8");
     for (const file of [path.join(dir, "focus $(x).json"), malformed]) {
-      const result = runCli(["--repo", "owner/repo", "--pr", "1", "--operator-focus-file", file]);
+      // A temp cwd, so the trust-config load never depends on the checkout's origin/HEAD.
+      const result = runCli(["--repo", "owner/repo", "--pr", "1", "--operator-focus-file", file], dir);
       assert.equal(result.status, 1);
       const out = JSON.parse(result.stderr.trim().split("\n").pop());
       assert.match(out.error, /GATE-EXEC-OPERATOR-FOCUS/);
