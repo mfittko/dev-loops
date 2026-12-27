@@ -182,9 +182,7 @@ export async function runCli(argv, {
     const outputError = preflightFieldsSpec(fields, { jq, silent, stderr })
       ?? preflightJqFilter(jq, { stderr });
     if (outputError !== undefined) return outputError;
-    const repo = values.repo?.trim() ?? "";
-    parseRepoSlug(repo);
-    options = { repo, pr: parsePrNumber(values.pr) };
+    options = { repo: values.repo, pr: values.pr };
   } catch (error) {
     return print({ ok: false, error: error.message, recovery: FIX_ARGS });
   }

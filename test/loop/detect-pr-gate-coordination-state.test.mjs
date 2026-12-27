@@ -4659,10 +4659,10 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
 });
 
 // GATE-EXEC-BASE-REFRESH: a draft PR with no gate evidence sits at run_draft_gate; the injected check decides staleness.
-async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl, maxCopilotRounds = 0, copilotReviewedHead = false, invoke = (runtime) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) }) {
+async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl, maxCopilotRounds = 0, copilotReviewedHead = false, prepare = async () => ({}), invoke = (runtime) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-base-fresh-"));
   try {
-    const headSha = "abc1234567";
+    const { headSha = "abc1234567", threads = [] } = await prepare(tempDir);
     const cleanBody = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
     const cleanPreApprovalBody = renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "await final approval" });
     const env = await writeGhStub(tempDir, [
@@ -4676,7 +4676,7 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
         }) + "\n",
       },
       { stdout: "{\"users\":[]}\n" },
-      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
+      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads, pageInfo: { hasNextPage: false } } } } } }) },
       { stdout: jsonLine({ headRefOid: headSha }) },
       { stdout: jsonLine(withCleanDraftGate ? [[{ id: 11, body: cleanBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }, ...(withCleanPreApproval ? [{ id: 12, body: cleanPreApprovalBody, html_url: "https://example.test/comment/12", updated_at: "2026-05-31T20:05:00Z" }] : [])]] : [[]]) },
       { stdout: "[]\n" },
@@ -5481,6 +5481,38 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     assert.equal(current.gateBoundary, "pre_approval_gate_needed", current.reason);
     assert.match(current.reason, /No contract-complete pre_approval_gate marker/);
     assert.equal(current.baseFreshness.status, "base_current");
+    // A round-cap grant with no formal request: the guard exempts it only while it runs before the missing-marker rewrite.
+    // Stale judge-act threads keep roundCapCleanEligible false, so the grant shape alone carries the exemption.
+    const login = "dev-loops-gate[bot]";
+    const finding = { severity: "medium", angle: "perf", summary: "stale cache not invalidated" };
+    const body = `${buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "perf", round: 1 })}\n**medium** (\`perf\`): ${finding.summary}`;
+    const capped = await runBaseFreshnessFixture({
+      ...PRE_APPROVAL_FIXTURE,
+      maxCopilotRounds: 2,
+      checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }),
+      prepare: async (repoRoot) => {
+        initGitFixture(repoRoot);
+        const actHead = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+        runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+        const file = buildLogPath({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, tmpRoot: path.join(repoRoot, "tmp") });
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, verdict: "findings_present", findings: [{ ...finding, judgeDisposition: "act", judgeRationale: "fix it" }] }), "utf8");
+        return {
+          headSha: runGitFixture(repoRoot, ["rev-parse", "HEAD"]),
+          threads: [{ id: "thread-1", isResolved: false, comments: { nodes: [{ author: { login }, viewerDidAuthor: true, body }] } }],
+        };
+      },
+      invoke: (runtime) => {
+        const inner = runtime.runChild;
+        runtime.runChild = async (cmd, args = [], ...rest) => (cmd === "gh" && args[0] === "api" && args[1] === "user"
+          ? { code: 0, stdout: JSON.stringify({ login }), stderr: "" }
+          : inner(cmd, args, ...rest));
+        return detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
+      },
+    });
+    assert.equal(capped.lifecycleState, "round_cap_reached", capped.reason);
+    assert.equal(capped.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, capped.reason);
+    assert.match(capped.reason, /No contract-complete pre_approval_gate marker/);
   });
 
   it("stale head at run_draft_gate keeps the action and never calls the check", async () => {

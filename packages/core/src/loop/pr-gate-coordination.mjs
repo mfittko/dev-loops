@@ -719,11 +719,14 @@ export function applyStaleBase(result, { freshness, base, currentHeadSha }) {
  * Identifies the ROUND_CAP_REACHED branch's own defensive grant shape (see
  * that branch below): lifecycleState stays round_cap_reached (never
  * round_cap_clean_fallback) while gateBoundary settles on
- * pre_approval_gate_window. Every caller that exempts the round-cap clean
- * fallback from the formal-request / unsettled-review guards
- * (applyUnsettledCopilotReviewEntryGuard below, and
- * applyFormalRequestGuard) must exempt this shape too, or the grant this evaluator just
- * returned gets rewritten straight back to a Copilot-review wait.
+ * pre_approval_gate_window. Every exemption of the round-cap clean
+ * fallback from the formal-request / unsettled-review guards must cover
+ * this shape too, or the grant this evaluator just returned gets rewritten
+ * straight back to a Copilot-review wait.
+ * applyUnsettledCopilotReviewEntryGuard below checks it itself.
+ * applyFormalRequestGuard does not: its caller owns the exemption and passes
+ * roundCapCleanFallback from resolveRoundCapCleanFallback
+ * (scripts/loop/detect-pr-gate-coordination-state.mjs).
  */
 export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {}) {
   return lifecycleState === STATE.ROUND_CAP_REACHED && gateBoundary === PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW;
