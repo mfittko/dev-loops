@@ -102,6 +102,6 @@ When `--parallel` is set:
 ```yaml
 # .devloops additions
 queue:
-  maxParallel: 3           # concurrency cap for --parallel
-  reDispatchMaxRetries: 1  # max re-dispatches for recoverable failures
+  maxParallel: 3           # Accepted; no command reads it.
+  reDispatchMaxRetries: 1  # Accepted; no command reads it.
 ```

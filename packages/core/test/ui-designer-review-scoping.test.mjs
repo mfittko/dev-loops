@@ -10,7 +10,8 @@ import {
 test("evidence shape reuses the loop's existing outcome + bundle (no new schema)", () => {
   const record = { artifact: "docs/presentations/introducing-dev-loops.html", outcome: DESIGNER_REVIEW_SATISFIED_OUTCOME };
   const map = normalizeDesignerReviewEvidence([record]);
-  assert.equal(map.get(record.artifact).outcome, DESIGNER_REVIEW_SATISFIED_OUTCOME);});
+  assert.equal(map.get(record.artifact).outcome, DESIGNER_REVIEW_SATISFIED_OUTCOME);
+});
 
 test("keyed-object evidence shape normalizes identically", () => {
   const map = normalizeDesignerReviewEvidence({

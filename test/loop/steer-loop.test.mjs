@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { ensureTrustConfigCheckout, initGitFixture,runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   parsePromoteCliArgs,
@@ -437,7 +437,8 @@ test("runSubmit operator mode returns an applied-now acknowledgement envelope fr
     assert.equal(output.result.result, STEERING_RESULT.APPLIED_NOW);
     assert.equal(output.steeringState.effectiveStack.length, 1);
 
-    // Both printed commands run as printed from a repository that is not a dev-loops checkout.
+    // From a repository that is not a dev-loops checkout: the status command runs as printed, and the
+    // inspection command runs with --help appended, which proves the path and the flags.
     await withTempDir(async (elsewhere) => {
       ensureTrustConfigCheckout(elsewhere);
       const run = (command) => spawnSync(command, { shell: true, cwd: elsewhere, encoding: "utf8" });
@@ -480,11 +481,13 @@ test("runSubmit operator mode rejects degraded snapshot inputs and keeps a deter
       "--seq", "1",
       "--copilot-input", copilotPath,
       "--reviewer-input", reviewerPath,
-      "--state-file", stateFile,
+      "--state-file", path.relative(process.cwd(), stateFile),
     ], { stdout: stream, cwd: dir });
 
     const output = read();
     assert.equal(output.ok, true);
+    // A relative --state-file is printed absolute, so the command reads the same file from any folder.
+    assert.ok(output.acknowledgement.readbackPath.steeringStatus.endsWith(` --state-file ${JSON.stringify(stateFile)}`));
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.equal(output.acknowledgement.reasonCode, "inspection_not_authoritative");

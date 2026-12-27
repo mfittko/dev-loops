@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -322,11 +323,12 @@ function mapDisposition(resultCode) {
   }
 }
 function buildReadbackPath({ repo, pr, runId, stateFilePath }) {
-  const inspectionStateFileFlag = stateFilePath ? ` --steering-state-file ${quoteCliValue(stateFilePath)}` : "";
-  const statusStateFileFlag = stateFilePath ? ` --state-file ${quoteCliValue(stateFilePath)}` : "";
+  const quotedStateFile = stateFilePath ? quoteCliValue(path.resolve(stateFilePath)) : null;
+  const inspectionStateFileFlag = quotedStateFile ? ` --steering-state-file ${quotedStateFile}` : "";
+  const statusStateFileFlag = quotedStateFile ? ` --state-file ${quotedStateFile}` : "";
   const quotedRepo = repo ? quoteCliValue(repo) : null;
   const quotedPr = pr !== undefined && pr !== null ? quoteCliValue(pr) : null;
-  // Absolute script paths, so the printed commands run from any folder of an installed package.
+  // Absolute paths, so the printed commands run from any repository.
   const script = (name) => `node ${quoteCliValue(fileURLToPath(new URL(name, import.meta.url)))}`;
   const inspection = quotedRepo && quotedPr
     ? `${script("./inspect-run.mjs")} --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
