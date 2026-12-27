@@ -118,7 +118,7 @@ const row = (routerClass, safePoint, lifecyclePhase, nextAction) =>
 /**
  * One row per state. Readers take one column:
  * - nextAction: NEXT_ACTIONS below
- * - routerClass: conductor-routing.mjs guards ("unrouted" matches no copilot guard)
+ * - routerClass: conductor-routing.mjs guards
  * - safePoint: steering.mjs classifySafePoint
  * - lifecyclePhase: lifecycle-state.mjs
  */
@@ -130,15 +130,15 @@ export const STATE_TABLE = Object.freeze({
   [STATE.UNRESOLVED_FEEDBACK_PRESENT]: row("strong_active", "next_point", "feedback_resolution", "Address unresolved review feedback, then reply to and resolve each thread on GitHub"),
   [STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]: row("strong_active", "next_point", "feedback_resolution", "Reply to and resolve addressed threads on GitHub via scripts/github/reply-resolve-review-thread.mjs before re-requesting review"),
   [STATE.READY_TO_REREQUEST_REVIEW]: row("weak_active", "immediate", "feedback_resolution", "Re-request Copilot review via scripts/github/request-copilot-review.mjs only after smallest honest local validation is green and no known fixable CI-red state remains, or confirm the PR is done"),
-  [STATE.LOW_SIGNAL_CONVERGED]: row("unrouted", "terminal", "pre_approval_gate", "Low-signal heuristic stopped re-request loop: round count exceeded threshold with only minimal actionable feedback; treat as converged"),
+  [STATE.LOW_SIGNAL_CONVERGED]: row("weak_active", "immediate", "pre_approval_gate", "Low-signal heuristic stopped re-request loop: round count exceeded threshold with only minimal actionable feedback; treat as converged"),
   [STATE.REVIEW_REQUEST_UNAVAILABLE]: row("review_unavailable", "terminal", "feedback_resolution", "Report that Copilot review is unavailable and stop; do not sleep or watch as if review were requested"),
   [STATE.WAITING_FOR_CI]: row("wait", "immediate", "feedback_resolution", "Wait for CI checks to complete or become available"),
   [STATE.BLOCKED_NEEDS_USER_DECISION]: row("blocked", "terminal", "feedback_resolution", "Report the blocked state to the user and stop; do not proceed without explicit authorization"),
   [STATE.DONE]: row("done", "terminal", "merge", "Loop is complete; confirm merge-readiness or close"),
-  [STATE.ROUND_CAP_REACHED]: row("unrouted", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
-  [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("unrouted", "terminal", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
-  [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("unrouted", "terminal", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
-  [STATE.COPILOT_UNAVAILABLE]: row("unrouted", "terminal", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),
+  [STATE.ROUND_CAP_REACHED]: row("blocked", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
+  [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("weak_active", "immediate", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
+  [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("weak_active", "immediate", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
+  [STATE.COPILOT_UNAVAILABLE]: row("weak_active", "immediate", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),
 });
 
 /** The table row of a state, or null for a string that is no state. */

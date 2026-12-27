@@ -34,12 +34,10 @@ const ROUTES = {
   copilot: { routingOutcome: "handoff_to_copilot_loop", outerAction: "reenter_copilot_loop", loopFamily: "copilot_loop", entrypoint: "copilot_pr_handoff" },
   human: { routingOutcome: "stop_needs_human", outerAction: "stop", loopFamily: null, entrypoint: null },
   done: { routingOutcome: "done_terminal", outerAction: "done", loopFamily: null, entrypoint: null },
-  reconcile: { routingOutcome: "needs_reconcile", outerAction: "stop", loopFamily: null, entrypoint: null },
 };
 const IDLE = "waiting_for_review_request";
 const waitText = (state) => `Outer-loop wait state: copilot_state=${state}, reviewer_state=${IDLE}`;
 const actionText = (state) => `Copilot loop requires action: copilot_state=${state}`;
-const unknownText = (state) => `Unrecognized combined state: copilot_state=${state}, reviewer_state=${IDLE}`;
 const capped = { copilotReviewPresent: true, copilotReviewRoundCount: 10 };
 
 // [state, snapshot patch, route, stop reason, envelope reason]
@@ -52,14 +50,14 @@ const STATE_ROWS = [
   ["unresolved_feedback_present", { unresolvedThreadCount: 1 }, "copilot", null, actionText("unresolved_feedback_present")],
   ["already_fixed_needs_reply_resolve", { unresolvedThreadCount: 1, agentFixStatus: "applied" }, "copilot", null, actionText("already_fixed_needs_reply_resolve")],
   ["ready_to_rerequest_review", { copilotReviewPresent: true }, "copilot", null, actionText("ready_to_rerequest_review")],
-  ["low_signal_converged", { copilotReviewPresent: true, copilotReviewRoundCount: 4 }, "reconcile", "unknown_state", unknownText("low_signal_converged")],
+  ["low_signal_converged", { copilotReviewPresent: true, copilotReviewRoundCount: 4 }, "copilot", null, actionText("low_signal_converged")],
   ["review_request_unavailable", { copilotReviewRequestStatus: "unavailable" }, "human", "review_unavailable", "Copilot review request returned unavailable; human intervention required"],
   ["waiting_for_ci", { ciStatus: "pending" }, "wait", null, waitText("waiting_for_ci")],
   ["blocked_needs_user_decision", { copilotReviewRequestStatus: "failed" }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
   ["done", { prMerged: true }, "done", null, "PR is merged or closed; conductor loop is complete"],
-  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "reconcile", "unknown_state", unknownText("round_cap_reached")],
-  ["round_cap_clean_fallback", capped, "reconcile", "unknown_state", unknownText("round_cap_clean_fallback")],
-  ["copilot_unavailable", { copilotRequestNotObservable: true }, "reconcile", "unknown_state", unknownText("copilot_unavailable")],
+  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
+  ["round_cap_clean_fallback", capped, "copilot", null, actionText("round_cap_clean_fallback")],
+  ["copilot_unavailable", { copilotRequestNotObservable: true }, "copilot", null, actionText("copilot_unavailable")],
 ];
 
 async function withStateDir(fn) {

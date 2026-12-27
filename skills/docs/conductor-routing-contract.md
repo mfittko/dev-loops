@@ -177,7 +177,7 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 2 | `copilotState === "done"` | `done_terminal` |
 | 3 | `copilotState === "no_pr"` | `stop_needs_human` (`pr_not_ready`) |
 | 4 | `copilotState === "review_request_unavailable"` | `stop_needs_human` (`review_unavailable`) |
-| 5 | `copilotState === "blocked_needs_user_decision"` | `stop_needs_human` (`copilot_blocked`) |
+| 5 | `copilotState` is `"blocked_needs_user_decision"` or `"round_cap_reached"` | `stop_needs_human` (`copilot_blocked`) |
 | 6 | `reviewerState === "blocked_needs_user_decision"` | `stop_needs_human` (`reviewer_blocked`) |
 | 7 | `copilotState === "pr_draft"` + `ownershipState === "live_owner"` | `stay_with_current_live_owner` |
 | 8 | `copilotState === "pr_draft"` | `handoff_to_copilot_loop` (`requiresLocalIsolation` passthrough when true) |
@@ -191,13 +191,11 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
 | 17 | anything else | `needs_reconcile` (`unknown_state`) |
 
-Rule 17 also catches `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable`: when no earlier row matches (for example with reviewer state `waiting_for_review_request`) they reach `needs_reconcile` with stop reason `unknown_state`.
-
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
 **Copilot strong-active states** (win over reviewer wait states): `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`
 
-**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`
+**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable`
 
 **Reviewer active states**: `review_requested`, `determine_review_plan`, `reviews_running`, `merge_results`, `draft_review_ready`, `draft_review_posted`, `waiting_for_user_submit`, `review_invalidated`
 

@@ -4931,22 +4931,22 @@
   "copilotState": "low_signal_converged",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "low_signal_converged",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -4964,11 +4964,11 @@
   "copilotState": "low_signal_converged",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
@@ -5591,9 +5591,31 @@
   "copilotState": "low_signal_converged",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "low_signal_converged",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "low_signal_converged",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
   "outerAction": "stop",
-  "stopReason": "unknown_state",
+  "stopReason": "ownership_conflict",
   "loopFamily": null,
   "entrypoint": null,
   "requiredArgs": "target"
@@ -5601,34 +5623,12 @@
  {
   "copilotState": "low_signal_converged",
   "reviewerState": "unknown_sentinel_state",
-  "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "low_signal_converged",
-  "reviewerState": "unknown_sentinel_state",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "low_signal_converged",
-  "reviewerState": "unknown_sentinel_state",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
@@ -8451,9 +8451,9 @@
   "copilotState": "round_cap_reached",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
+  "routingOutcome": "stop_needs_human",
   "outerAction": "stop",
-  "stopReason": "unknown_state",
+  "stopReason": "copilot_blocked",
   "loopFamily": null,
   "entrypoint": null,
   "requiredArgs": "target"
@@ -8462,9 +8462,9 @@
   "copilotState": "round_cap_reached",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
+  "routingOutcome": "stop_needs_human",
   "outerAction": "stop",
-  "stopReason": "unknown_state",
+  "stopReason": "copilot_blocked",
   "loopFamily": null,
   "entrypoint": null,
   "requiredArgs": "target"
@@ -8484,15 +8484,719 @@
   "copilotState": "round_cap_reached",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_requested",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_requested",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_requested",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_requested",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "determine_review_plan",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "determine_review_plan",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "determine_review_plan",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "determine_review_plan",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "reviews_running",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "reviews_running",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "reviews_running",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "reviews_running",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "merge_results",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "merge_results",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "merge_results",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "merge_results",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_ready",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_ready",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_ready",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_ready",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_posted",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_posted",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_posted",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "draft_review_posted",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_user_submit",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_user_submit",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_user_submit",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_user_submit",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "submitted_review",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "re_review_needed",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "submitted_review",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "re_review_needed",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "submitted_review",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "re_review_needed",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "submitted_review",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "re_review_needed",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_author_followup",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_author_followup",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_author_followup",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_author_followup",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_re_request",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_re_request",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_re_request",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "waiting_for_re_request",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_invalidated",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_invalidated",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_invalidated",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "review_invalidated",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "blocked_needs_user_decision",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "blocked_needs_user_decision",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "blocked_needs_user_decision",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "blocked_needs_user_decision",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "",
+  "ownershipState": null,
   "routingOutcome": "needs_reconcile",
   "outerAction": "stop",
   "stopReason": "unknown_state",
   "loopFamily": null,
   "entrypoint": null,
+  "requiredArgs": "empty"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "",
+  "ownershipState": "live_owner",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "unknown_state",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "empty"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "unknown_state",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "empty"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "unknown_state",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "empty"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": null,
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
   "requiredArgs": "target"
  },
  {
   "copilotState": "round_cap_reached",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_reached",
+  "reviewerState": "unknown_sentinel_state",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "stop_needs_human",
+  "outerAction": "stop",
+  "stopReason": "copilot_blocked",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_clean_fallback",
+  "reviewerState": "waiting_for_review_request",
+  "ownershipState": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_clean_fallback",
+  "reviewerState": "waiting_for_review_request",
+  "ownershipState": "live_owner",
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_clean_fallback",
+  "reviewerState": "waiting_for_review_request",
+  "ownershipState": "duplicate_local_owners",
+  "routingOutcome": "needs_reconcile",
+  "outerAction": "stop",
+  "stopReason": "ownership_conflict",
+  "loopFamily": null,
+  "entrypoint": null,
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_clean_fallback",
+  "reviewerState": "waiting_for_review_request",
+  "ownershipState": "some_other_ownership",
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
+  "requiredArgs": "target"
+ },
+ {
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_requested",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8503,7 +9207,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_requested",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8514,7 +9218,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_requested",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8525,7 +9229,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_requested",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8536,7 +9240,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "determine_review_plan",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8547,7 +9251,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "determine_review_plan",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8558,7 +9262,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "determine_review_plan",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8569,7 +9273,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "determine_review_plan",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8580,7 +9284,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "reviews_running",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8591,7 +9295,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "reviews_running",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8602,7 +9306,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "reviews_running",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8613,7 +9317,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "reviews_running",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8624,7 +9328,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "merge_results",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8635,7 +9339,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "merge_results",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8646,7 +9350,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "merge_results",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8657,7 +9361,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "merge_results",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8668,7 +9372,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_ready",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8679,7 +9383,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_ready",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8690,7 +9394,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_ready",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8701,7 +9405,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_ready",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8712,7 +9416,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_posted",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8723,7 +9427,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_posted",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8734,7 +9438,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_posted",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8745,7 +9449,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "draft_review_posted",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8756,7 +9460,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_user_submit",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8767,7 +9471,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_user_submit",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8778,7 +9482,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_user_submit",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8789,7 +9493,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_user_submit",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8800,7 +9504,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "submitted_review",
   "ownershipState": null,
   "routingOutcome": "continue_current_wait",
@@ -8811,7 +9515,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "re_review_needed",
   "ownershipState": null,
   "routingOutcome": "continue_current_wait",
@@ -8822,7 +9526,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "submitted_review",
   "ownershipState": "live_owner",
   "routingOutcome": "continue_current_wait",
@@ -8833,7 +9537,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "re_review_needed",
   "ownershipState": "live_owner",
   "routingOutcome": "continue_current_wait",
@@ -8844,7 +9548,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "submitted_review",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8855,7 +9559,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "re_review_needed",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8866,7 +9570,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "submitted_review",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "continue_current_wait",
@@ -8877,7 +9581,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "re_review_needed",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "continue_current_wait",
@@ -8888,7 +9592,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_author_followup",
   "ownershipState": null,
   "routingOutcome": "continue_current_wait",
@@ -8899,7 +9603,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_author_followup",
   "ownershipState": "live_owner",
   "routingOutcome": "continue_current_wait",
@@ -8910,7 +9614,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_author_followup",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8921,7 +9625,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_author_followup",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "continue_current_wait",
@@ -8932,7 +9636,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_re_request",
   "ownershipState": null,
   "routingOutcome": "continue_current_wait",
@@ -8943,7 +9647,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_re_request",
   "ownershipState": "live_owner",
   "routingOutcome": "continue_current_wait",
@@ -8954,7 +9658,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_re_request",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -8965,7 +9669,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "waiting_for_re_request",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "continue_current_wait",
@@ -8976,7 +9680,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_invalidated",
   "ownershipState": null,
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -8987,7 +9691,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_invalidated",
   "ownershipState": "live_owner",
   "routingOutcome": "stay_with_current_live_owner",
@@ -8998,7 +9702,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_invalidated",
   "ownershipState": "duplicate_local_owners",
   "routingOutcome": "needs_reconcile",
@@ -9009,7 +9713,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "review_invalidated",
   "ownershipState": "some_other_ownership",
   "routingOutcome": "handoff_to_reviewer_loop",
@@ -9020,7 +9724,7 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
+  "copilotState": "round_cap_clean_fallback",
   "reviewerState": "blocked_needs_user_decision",
   "ownershipState": null,
   "routingOutcome": "stop_needs_human",
@@ -9031,710 +9735,6 @@
   "requiredArgs": "target"
  },
  {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "blocked_needs_user_decision",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stop_needs_human",
-  "outerAction": "stop",
-  "stopReason": "reviewer_blocked",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "blocked_needs_user_decision",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "blocked_needs_user_decision",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "stop_needs_human",
-  "outerAction": "stop",
-  "stopReason": "reviewer_blocked",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "",
-  "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "empty"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "",
-  "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "empty"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "empty"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "empty"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "unknown_sentinel_state",
-  "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "unknown_sentinel_state",
-  "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "unknown_sentinel_state",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_reached",
-  "reviewerState": "unknown_sentinel_state",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_review_request",
-  "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_review_request",
-  "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_review_request",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_review_request",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_requested",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_requested",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_requested",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_requested",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "determine_review_plan",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "determine_review_plan",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "determine_review_plan",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "determine_review_plan",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "reviews_running",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "reviews_running",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "reviews_running",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "reviews_running",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "merge_results",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "merge_results",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "merge_results",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "merge_results",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_ready",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_ready",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_ready",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_ready",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_posted",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_posted",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_posted",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "draft_review_posted",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_user_submit",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_user_submit",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_user_submit",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_user_submit",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "submitted_review",
-  "ownershipState": null,
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "re_review_needed",
-  "ownershipState": null,
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "submitted_review",
-  "ownershipState": "live_owner",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "re_review_needed",
-  "ownershipState": "live_owner",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "submitted_review",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "re_review_needed",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "submitted_review",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "re_review_needed",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_author_followup",
-  "ownershipState": null,
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_author_followup",
-  "ownershipState": "live_owner",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_author_followup",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_author_followup",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_re_request",
-  "ownershipState": null,
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_re_request",
-  "ownershipState": "live_owner",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_re_request",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "waiting_for_re_request",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "continue_current_wait",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_invalidated",
-  "ownershipState": null,
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_invalidated",
-  "ownershipState": "live_owner",
-  "routingOutcome": "stay_with_current_live_owner",
-  "outerAction": "continue_wait",
-  "stopReason": null,
-  "loopFamily": "outer_loop",
-  "entrypoint": "outer_loop_wait",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_invalidated",
-  "ownershipState": "duplicate_local_owners",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "ownership_conflict",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "review_invalidated",
-  "ownershipState": "some_other_ownership",
-  "routingOutcome": "handoff_to_reviewer_loop",
-  "outerAction": "reenter_reviewer_loop",
-  "stopReason": null,
-  "loopFamily": "reviewer_loop",
-  "entrypoint": "reviewer_loop_handler",
-  "requiredArgs": "target"
- },
- {
-  "copilotState": "round_cap_clean_fallback",
-  "reviewerState": "blocked_needs_user_decision",
-  "ownershipState": null,
-  "routingOutcome": "stop_needs_human",
-  "outerAction": "stop",
-  "stopReason": "reviewer_blocked",
-  "loopFamily": null,
-  "entrypoint": null,
-  "requiredArgs": "target"
- },
- {
   "copilotState": "round_cap_clean_fallback",
   "reviewerState": "blocked_needs_user_decision",
   "ownershipState": "live_owner",
@@ -9815,22 +9815,22 @@
   "copilotState": "round_cap_clean_fallback",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "round_cap_clean_fallback",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -9848,33 +9848,33 @@
   "copilotState": "round_cap_clean_fallback",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -9892,11 +9892,11 @@
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
@@ -10519,22 +10519,22 @@
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -10552,33 +10552,33 @@
   "copilotState": "internal_tooling_direct_gate",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "copilot_unavailable",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "copilot_unavailable",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -10596,11 +10596,11 @@
   "copilotState": "copilot_unavailable",
   "reviewerState": "waiting_for_review_request",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
@@ -11223,22 +11223,22 @@
   "copilotState": "copilot_unavailable",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": null,
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {
   "copilotState": "copilot_unavailable",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "live_owner",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "stay_with_current_live_owner",
+  "outerAction": "continue_wait",
+  "stopReason": null,
+  "loopFamily": "outer_loop",
+  "entrypoint": "outer_loop_wait",
   "requiredArgs": "target"
  },
  {
@@ -11256,11 +11256,11 @@
   "copilotState": "copilot_unavailable",
   "reviewerState": "unknown_sentinel_state",
   "ownershipState": "some_other_ownership",
-  "routingOutcome": "needs_reconcile",
-  "outerAction": "stop",
-  "stopReason": "unknown_state",
-  "loopFamily": null,
-  "entrypoint": null,
+  "routingOutcome": "handoff_to_copilot_loop",
+  "outerAction": "reenter_copilot_loop",
+  "stopReason": null,
+  "loopFamily": "copilot_loop",
+  "entrypoint": "copilot_pr_handoff",
   "requiredArgs": "target"
  },
  {

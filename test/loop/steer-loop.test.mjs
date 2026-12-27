@@ -87,15 +87,15 @@ const SUBMIT_ROWS = {
   unresolved_feedback_present: nextPoint("unresolved_feedback_present"),
   already_fixed_needs_reply_resolve: nextPoint("already_fixed_needs_reply_resolve"),
   ready_to_rerequest_review: immediate,
-  low_signal_converged: unsafe("low_signal_converged"),
+  low_signal_converged: immediate,
   review_request_unavailable: unsafe("review_request_unavailable", "Loop is in review_request_unavailable terminal state; steering cannot be applied"),
   waiting_for_ci: immediate,
   blocked_needs_user_decision: ["terminal", "needs_human_decision", "Loop is in blocked_needs_user_decision; human decision is required before steering can be applied"],
   done: unsafe("done", "Loop run is already complete (done); steering has no effect"),
   round_cap_reached: unsafe("round_cap_reached"),
-  round_cap_clean_fallback: unsafe("round_cap_clean_fallback"),
-  internal_tooling_direct_gate: unsafe("internal_tooling_direct_gate"),
-  copilot_unavailable: unsafe("copilot_unavailable"),
+  round_cap_clean_fallback: immediate,
+  internal_tooling_direct_gate: immediate,
+  copilot_unavailable: immediate,
 };
 
 async function runRecorded(command, argv, stateFile, cwd) {
