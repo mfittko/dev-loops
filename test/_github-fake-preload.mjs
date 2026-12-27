@@ -4,15 +4,20 @@
  * from the `gh` stub at `ghPath`, never from a `gh` found on PATH.
  */
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import { installGhBridge } from "./_github-fake.mjs";
 
 const STUB_ENV = "DEV_LOOPS_FAKE_GH";
 
+const added = (options, flag) => `${(options ?? "").replace(` ${flag}`, "")} ${flag}`;
+
+// shortcut: Bun splits BUN_OPTIONS at spaces; quote the path when a checkout path has one.
 export const githubPreloadEnv = (ghPath, env = process.env) => ({
   ...env,
   [STUB_ENV]: ghPath,
-  NODE_OPTIONS: `${(env.NODE_OPTIONS ?? "").replace(` --import=${import.meta.url}`, "")} --import=${import.meta.url}`,
+  NODE_OPTIONS: added(env.NODE_OPTIONS, `--import=${import.meta.url}`),
+  BUN_OPTIONS: added(env.BUN_OPTIONS, `--preload=${fileURLToPath(import.meta.url)}`),
 });
 
 /** A `runChild` of the `gh` stub at `ghPath`. */
