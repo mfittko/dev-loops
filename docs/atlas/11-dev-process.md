@@ -346,7 +346,7 @@ flowchart TD
 
 Type: `flowchart`
 
-The fixed sequence after every stable release (spec-only: the rules live in the release runbook and a contract test pins the prose; no script drives the order). A combined retro runs first and folds the per-merge retros. Then the orchestrator files five issues in the next milestone and drives them in order. Issues get a milestone through the `--milestone` flag of the issue wrapper. The operator keeps the tag, publish and approval decisions. Derived from `skills/docs/release-runbook.md`, `test/contracts/release-post-release-steps-contract.test.mjs` and `scripts/github/create-issue.mjs`.
+The fixed sequence after every stable release (spec-only: the rules live in the release runbook and a contract test pins the rule IDs and their order; no script drives the order). A combined retro runs first and folds the per-merge retros. Then the orchestrator files five issues in the next milestone and drives them in order. Issues get a milestone through the `--milestone` flag of the issue wrapper. The operator keeps the tag, publish and approval decisions. Derived from `skills/docs/release-runbook.md`, `test/contracts/release-post-release-steps-contract.test.mjs` and `scripts/github/create-issue.mjs`.
 
 ```mermaid
 flowchart LR

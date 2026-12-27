@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { createGitHubState, installFakeGh } from "../_github-fake.mjs";
 
 import { fetchAllReviewThreads, filterThreads } from "../../scripts/github/list-review-threads.mjs";
 
@@ -284,6 +285,18 @@ test("list-review-threads rejects malformed arguments deterministically", async 
   const missingPr = await runNode(["--repo", "owner/repo"]);
   assert.equal(missingPr.code, 1);
   assert.match(JSON.parse(missingPr.stderr).error, /requires both --repo/i);
+});
+
+test("list-review-threads refuses a page without nodes and names the recovery", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-list-threads-"));
+  try {
+    const fake = installFakeGh(tempDir, { ...createGitHubState({ repo: "owner/repo", pr: { number: 17 }, checks: [] }), threads: null });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...process.env, PATH: `${fake.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" } });
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.stderr).recovery, "Run the command again.");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("list-review-threads --help prints usage and exits 0", async () => {

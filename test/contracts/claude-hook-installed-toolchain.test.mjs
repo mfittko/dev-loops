@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterAll, test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -23,6 +23,21 @@ function ghWireDist() {
 }
 afterAll(() => ghWire && fs.rmSync(ghWire.root, { recursive: true, force: true }));
 
+// Built once: dev-loops and core as the publish workflow packs them, with each `.mts` source as `.mjs`.
+let built, builtRoot;
+function builtPackages() {
+  if (!built) {
+    builtRoot ??= fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
+    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), builtRoot], { encoding: "utf8", timeout: 300_000 });
+    assert.equal(result.status, 0, result.stderr);
+    built = builtRoot;
+  }
+  return built;
+}
+afterAll(() => builtRoot && fs.rmSync(builtRoot, { recursive: true, force: true }));
+// Both builds run here so that no test pays for them inside its own time limit.
+beforeAll(() => { builtPackages(); ghWireDist(); }, 300_000);
+
 async function installedFixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hook-installed-")));
   const plugin = path.join(root, "plugin"), consumer = path.join(root, "consumer");
@@ -30,9 +45,10 @@ async function installedFixture() {
   fs.mkdirSync(consumer); fs.mkdirSync(bin);
   fs.cpSync(path.join(source, ".claude/hooks"), path.join(plugin, "hooks"), { recursive: true });
   fs.cpSync(path.join(source, ".claude/bin"), path.join(plugin, "bin"), { recursive: true });
-  for (const rel of ["cli", "scripts", "lib", "package.json", "packages/core/src", "packages/core/package.json"]) {
-    fs.mkdirSync(path.dirname(path.join(pkg, rel)), { recursive: true });
-    fs.cpSync(path.join(source, rel), path.join(pkg, rel), { recursive: true });
+  for (const [from, rel] of [["dev-loops", "cli"], ["dev-loops", "scripts"], ["dev-loops", "lib"], ["dev-loops", "package.json"], ["core", "src"], ["core", "package.json"]]) {
+    const to = path.join(pkg, from === "core" ? "packages/core" : "", rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.cpSync(path.join(builtPackages(), from, rel), to, { recursive: true });
   }
   fs.mkdirSync(path.join(pkg, "node_modules/@dev-loops"), { recursive: true });
   fs.symlinkSync(path.join(pkg, "packages/core"), path.join(pkg, "node_modules/@dev-loops/core"));

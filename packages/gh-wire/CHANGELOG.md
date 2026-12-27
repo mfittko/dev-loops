@@ -10,3 +10,6 @@
 - The throttle (`acquireSlot`, `takeGhSlot`, `takeGhSlotSync`, `ghExecFileSync`, `configureGhThrottle`, `resolveMainRoot`, `resolveIntervalMs`, `resetThrottleCache`, `isUnpaced`, `DEFAULT_GH_MIN_INTERVAL_MS`, `SYNC_SLOT_TIMEOUT_MS`) and its types.
 - The test-mode write guard (`assertGithubWriteStubbedInTestMode`, `isLiveExecutor`, `GH_STUB_ATTESTATION_ENV`).
 - The Octokit client (`createGitHubClient`, the types `GitHubClient` and `GitHubClientOptions`) with the `gh` login, shared pacing, call log, rate-limit refusal and test write guard, and `sendWrite` with the type `WriteOutcome`. It needs `@octokit/core`, `@octokit/plugin-paginate-rest` and `@octokit/plugin-retry`.
+- The client refuses a request to another origin than its API root, because the token goes with every request.
+- The review thread page loop `readThreadPages` and the type `ThreadConnection`. A page without `nodes` is an error with the recovery "Run the command again."
+- Typed reads of a repository on the client: pull requests (list, commits, files, diff), issue comments, timeline, search, workflow runs and jobs, milestones, labels, releases, collaborators, branch protection, rulesets, the viewer and the rate limit. A request ends after 60 seconds. A failed attempt of more than 10 seconds is not repeated.

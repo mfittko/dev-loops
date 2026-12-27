@@ -616,11 +616,81 @@ test("listListeningPidsForPort only treats empty-stderr lsof exit 1 as no listen
   );
 });
 
+const viewerCommandLine = async () => ({ stdout: "node /repo/scripts/loop/inspect-run-viewer.mjs --restart\n" });
+
+test("restartExistingPortListener signals no process when one listener is not a readable viewer", async () => {
+  const unreadable = async () => {
+    throw new Error("ps failed");
+  };
+  for (const otherListener of [
+    async () => ({ stdout: "python3 -m http.server 4999\n" }),
+    async () => ({ stdout: "node /repo/test/loop/inspect-run-viewer-client.test.mjs\n" }),
+    async () => ({ stdout: "\n" }),
+    async () => ({ stdout: "node server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "node /srv/server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "python3 /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "/usr/bin/python3 /srv/node /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "node -r /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    async () => ({ stdout: "node --import /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    async () => ({ stdout: "bun --preload /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    unreadable,
+  ]) {
+    const killed = [];
+    await assert.rejects(
+      () => restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => [111, 222],
+        execFileImpl: async (command, args) => (args.at(-1) === "111" ? viewerCommandLine() : otherListener()),
+        killProcessImpl: (pid) => killed.push(pid),
+      }),
+      /process 222 on port 4999.*Stop that program or choose another --port/,
+    );
+    assert.deepEqual(killed, []);
+  }
+});
+
+test("restartExistingPortListener accepts a viewer in a checkout path with a space", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "viewer restart "));
+  try {
+    const script = path.join(root, "inspect-run-viewer.mjs");
+    await writeFile(script, "");
+    const program = path.join(root, "node");
+    await writeFile(program, "");
+    for (const launch of ["/usr/local/bin/node --inspect", `${program} --inspect-brk=127.0.0.1:9229`]) {
+      let pollCount = 0;
+      const restarted = await restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => (++pollCount === 1 ? [111] : []),
+        execFileImpl: async () => ({ stdout: `${launch} ${script} --restart\n` }),
+        killProcessImpl: () => {},
+      });
+      assert.deepEqual(restarted, [111]);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restartExistingPortListener never signals an unverified process that left the port", async () => {
+  const killed = [];
+  let pollCount = 0;
+  const restarted = await restartExistingPortListener(4999, {
+    listListeningPidsImpl: async () => [[111, 222], [111], []][pollCount++],
+    execFileImpl: async (command, args) => {
+      if (args.at(-1) === "222") throw new Error("no such process");
+      return viewerCommandLine();
+    },
+    killProcessImpl: (pid) => killed.push(pid),
+    sleepImpl: async () => {},
+  });
+  assert.deepEqual(restarted, [111]);
+  assert.deepEqual(killed, [111]);
+});
+
 test("restartExistingPortListener stops existing listeners on the chosen port", async () => {
   const killed = [];
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -644,6 +714,7 @@ test("restartExistingPortListener tolerates listeners that exit before SIGTERM",
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -672,6 +743,7 @@ test("restartExistingPortListener waits for the port to become free, not for the
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111] : [];
