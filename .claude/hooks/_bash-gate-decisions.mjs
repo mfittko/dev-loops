@@ -55,6 +55,7 @@ import {
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
   commandKillsByPattern,
+  explicitRepoProvenForeign,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -609,16 +610,14 @@ function decideBashGateDenyUnmarked(facts) {
     // The cwd repo IS the managed/target repo exactly when inManagedRepo.
     const cwdTargets = inManagedRepo;
     // Scope PER segment, mirroring the `gh pr create` block: in scope when no explicit --repo and
-    // cwd is the target, or an explicit --repo/-R equals the managed slug. An explicit repo that is
+    // cwd is the target, or an explicit --repo/-R in a managed context. An explicit repo that is
     // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
     // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
     // (in scope). DENY if ANY external-write segment is in scope.
     const anyWriteInScope = anyRepo || extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
-        : managedSlug !== null
-          ? seg.explicitRepo.toLowerCase() === managedSlug
-          : inManagedContext,
+        : inManagedContext && !explicitRepoProvenForeign(seg.explicitRepo, managedSlug),
     );
     if (!anyWriteInScope) return null;
     // Inline deny with no registered rule ID (see BASH_GATE_RULES).
@@ -708,9 +707,7 @@ function decideBashGateDenyUnmarked(facts) {
     const anyCreateInScope = extractRepoFlagsFromGhPrCreateSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
-        : managedSlug !== null
-          ? seg.explicitRepo.toLowerCase() === managedSlug
-          : inManagedContext,
+        : inManagedContext && !explicitRepoProvenForeign(seg.explicitRepo, managedSlug),
     );
     if (anyCreateInScope) {
       return {
@@ -742,12 +739,7 @@ function decideBashGateDenyUnmarked(facts) {
   ];
   const allSegmentsProvenForeign =
     gatedVerbSegments.length > 0 &&
-    gatedVerbSegments.every(
-      (seg) =>
-        seg.explicitRepo != null &&
-        managedSlug !== null &&
-        seg.explicitRepo.toLowerCase() !== managedSlug,
-    );
+    gatedVerbSegments.every((seg) => explicitRepoProvenForeign(seg.explicitRepo, managedSlug));
   if (allSegmentsProvenForeign) {
     return null;
   }

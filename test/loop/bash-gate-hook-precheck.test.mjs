@@ -710,3 +710,39 @@ test("the hook denies a kill by pattern for every actor", async () => {
     denyForEveryActor(root, 'pkill -f "bun test"', /OPS-NO-PATTERN-KILL/);
   });
 });
+
+// Spellings of a `--repo` value, and whether each one is proven foreign to the managed `acme/widgets`.
+const REPO_SPELLINGS = [
+  ["acme/widgets", false],
+  ["ACME/Widgets", false],
+  ["'acme/widgets'", false],
+  ["github.com/acme/widgets", false],
+  ["https://github.com/acme/widgets", false],
+  ["https://github.com/acme/widgets.git", false],
+  ["git@github.com:acme/widgets.git", false],
+  ["other/tool", true],
+  ["Other/Tool", true],
+  ["'other/tool'", true],
+  ["https://github.com/other/tool", false],
+];
+const REPO_SCOPED_COMMANDS = [
+  ["merge", (repo) => `gh pr merge 5 --repo ${repo}`, undefined, /RAW-GH-PR-MERGE-BYPASS/],
+  ["ready", (repo) => `gh pr ready 5 --repo ${repo}`, undefined, /gh pr ready blocked/],
+  ["create", (repo) => `gh pr create --repo ${repo} --fill`, undefined, /OPS-DRAFT-FIRST-PR/],
+  ["external write", (repo) => `gh pr comment 5 --repo ${repo}`, "developer", /from a subagent are blocked/],
+];
+for (const [name, command, agentType, reason] of REPO_SCOPED_COMMANDS) {
+  test(`the repository name comparison covers each --repo spelling: ${name}`, async () => {
+    await withRepo(async (root) => {
+      fs.writeFileSync(path.join(root, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n", "utf8");
+      // Missing gate scripts: the probes fail without a network call.
+      const missing = path.join(root, "no-gate-script.mjs");
+      const gateEnv = { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: missing, DEVLOOPS_PRE_MERGE_GATE_SCRIPT: missing };
+      for (const [repo, foreign] of REPO_SPELLINGS) {
+        const result = bash(root, command(repo), agentType, gateEnv);
+        assert.equal(result.decision, foreign ? "allow" : "deny", `${command(repo)}: ${result.reason}`);
+        if (!foreign) assert.match(result.reason, reason, command(repo));
+      }
+    }, { remote: "git@github.com:acme/widgets.git" });
+  });
+}

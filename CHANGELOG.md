@@ -76,6 +76,7 @@ All notable changes to this project will be documented in this file.
 - Contributors: a Pi that loads the extension from a checkout or git clone now runs that tree's launcher first (#4612)
 - The merge check for operator-owned paths matches them with Unicode case folding (#4086)
 - The pinned merge diff sets `core.precomposeunicode` to false, so a path diffs the same on each platform (#4086)
+- The Bash guard compares repository names with the shared function
 
 ## 1.4.0-pre.1
 
