@@ -45,6 +45,7 @@ const GH_WIRE_MODULES = [
   "github/pr-writes.mjs",
   "github/issue-writes.mjs",
   "github/rest-reads.mjs",
+  "loop/git-env.mjs",
 ].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 // Members of the group that moved to packages/gh-wire; their old path is one export statement.
 const RE_EXPORTS = [
@@ -55,6 +56,7 @@ const RE_EXPORTS = [
   "github/gh-throttle.mjs",
   "github/test-mode-write-guard.mjs",
   "github/rest-reads.mjs",
+  "loop/git-env.mjs",
 ].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 const PACKAGE = "@dev-loops/gh-wire";
 const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");
@@ -187,7 +189,8 @@ test("a network module import in the package sources is reported", () => {
 });
 
 test("every importer of a gh transport module loads config/gh-settings.mjs", () => {
-  const paced = GH_WIRE_MODULES.filter((file) => !commandName(file).endsWith(commandName("repo-slug.mjs")));
+  // repo-slug and git-env send no gh call, so their importers need no pacing settings.
+  const paced = GH_WIRE_MODULES.filter((file) => !["repo-slug.mjs", "git-env.mjs"].some((name) => commandName(file).endsWith(commandName(name))));
   const cache = new Map();
   const staticImports = (file) => {
     if (!cache.has(file)) {

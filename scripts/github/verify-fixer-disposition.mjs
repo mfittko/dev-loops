@@ -13,7 +13,7 @@ import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { listRestPrReviews } from "./_gate-finding-surface.mjs";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { captureParsedReviewThreads, replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
@@ -457,8 +457,7 @@ function buildLiveThreads(parsed) {
 // Historical coordinates belong to the authenticated root, never the live (possibly shifted) line.
 // ADR 0330: X to H holding only a proven base-only merge leaves a thread site unchanged; the check runs at most once per call.
 export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }, { env, ghCommand, runChild }) {
-  const gitEnv = { ...env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_DIFF_OPTS"]) delete gitEnv[key];
+  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_DIFF_OPTS: undefined };
   const quietGit = (...args) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv).catch(() => ({ code: 1, stdout: "" }));
   let carry = null;
   const carried = () => carry ??= (async () => {

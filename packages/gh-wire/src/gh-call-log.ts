@@ -13,6 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { withSecondaryLimitBackoff } from "./gh.ts";
 import { ghExecFileSync, takeGhSlot } from "./gh-throttle.ts";
+import { gitEnvNoDirOverrides } from "./git-env.ts";
 
 export const GH_CALL_LOG_ENV = "DEVLOOPS_GH_CALL_LOG";
 const GIT_TIMEOUT_MS = 5000;
@@ -42,7 +43,7 @@ export function resolveGhCallLogPath(cwd: string = process.cwd(), env: NodeJS.Pr
   let mainCheckout = mainCheckoutByCwd.get(cwd);
   if (mainCheckout === undefined) {
     try {
-      const listing = execFileSync("git", ["worktree", "list"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
+      const listing = execFileSync("git", ["worktree", "list"], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS });
       mainCheckout = mainWorktreePath(listing);
     } catch { mainCheckout = null; /* not a git checkout */ }
     mainCheckoutByCwd.set(cwd, mainCheckout);
