@@ -1,5 +1,5 @@
 // Doc- and code-drift guard: the reviewer-facing severity vocabulary is
-// owned by SEVERITY_ORDER (@dev-loops/core/loop/gate-fanin). A partial
+// owned by SEVERITY_ORDER (packages/core/src/loop/finding.mts). A partial
 // future rename (e.g. adding/renaming a severity in code without updating
 // the reviewer agent's own output schema, the sub-loop contract's
 // classification list, or config.mjs's blockCleanOnFindingSeverities enum

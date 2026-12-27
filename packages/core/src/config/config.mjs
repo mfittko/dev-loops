@@ -2657,6 +2657,7 @@ export const RISK_PATH_DENYLIST_DEFAULT = Object.freeze([
   "scripts/github/_verdict-body.m*s",
   "scripts/github/emit-fanout-dispatch.m*s",
   "scripts/loop/consolidate-fanin.m*s",
+  "packages/core/src/loop/finding.m*s",
   "scripts/**/*gate*",
   "scripts/**/*review*",
   "packages/core/src/loop/*gate*",
