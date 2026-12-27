@@ -247,6 +247,16 @@ export function shellSegments(command) {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
+/** Each entry of `shellSegments(command)` with its start in `command`. @returns {{ segment: string, offset: number }[]} */
+function locatedShellSegments(command) {
+  let end = 0;
+  return shellSegments(command).map((segment) => {
+    const offset = command.indexOf(segment, end);
+    end = offset + segment.length;
+    return { segment, offset };
+  });
+}
+
 /** The filters a search may pipe into: none of them runs its input. */
 const SEARCH_OUTPUT_FILTERS = /^(?:cut|grep|rg|cat|head|tail|wc)$/;
 
@@ -491,8 +501,7 @@ function readGhTargetRepo(command, segment, offset, subcmd, verb) {
 
 /** The repository of the first `gh pr <verb>` call in any shell segment, or null. */
 function readRepoOfFirstGhPrCall(command, verb) {
-  const segment = findGhPrVerbSegment(command, verb);
-  return segment === null ? null : readGhTargetRepo(command, segment, command.indexOf(segment), "pr", verb);
+  return extractRepoFlagsFromGhSubcmdVerbSegments(command, "pr", verb)[0]?.explicitRepo ?? null;
 }
 
 /**
@@ -504,9 +513,7 @@ function readRepoOfFirstGhPrCall(command, verb) {
 function extractRepoFlagsFromGhSubcmdVerbSegments(command, subcmd, verb) {
   const re = ghSubcmdVerbRegex(subcmd, verb);
   const out = [];
-  let offset = 0;
-  for (const segment of shellSegments(command)) {
-    offset = command.indexOf(segment, offset);
+  for (const { segment, offset } of locatedShellSegments(command)) {
     if (!re.test(segment)) continue;
     const remainder = segment.replace(re, "").trim();
     if (isHelpRemainder(remainder)) continue;
@@ -543,7 +550,7 @@ export function commandContainsRawExternalWrite(command) {
  * Return `{ segment, explicitRepo }` for every raw external-write segment across all four verb
  * forms (`gh issue create` / `gh issue comment` / `gh issue edit` / `gh pr comment`). PreToolUse gate use only —
  * lets the gate decide in-scope-ness per segment so a leading out-of-scope write can't shield a
- * later in-scope one. `explicitRepo` is the segment's `--repo`/`-R` value or null.
+ * later in-scope one. See `readGhTargetRepo` for the value of `explicitRepo`.
  * @param {string} command @returns {{ segment: string, explicitRepo: string|null }[]}
  */
 export function extractRepoFlagsFromExternalWriteSegments(command) {
@@ -613,9 +620,10 @@ function extractPrNumberFromGhPrVerb(command, verb) {
   return extractPrNumberFromSegment(firstShellSegment(command), verb);
 }
 
-/** First-segment extractor for `gh pr <verb>` --repo flag — Pi extension public API. */
+/** First-segment reader of the target repository of a `gh pr <verb>` call — Pi extension public API. */
 function extractRepoFlagFromGhPrVerb(command, verb) {
-  return extractRepoFlagFromSubcmdSegment(firstShellSegment(command), "pr", verb);
+  const segment = firstShellSegment(command);
+  return ghPrVerbRegex(verb).test(segment) ? readGhTargetRepo(command.trim(), segment, 0, "pr", verb) : null;
 }
 
 /** @param {string} command @returns {boolean} */
@@ -705,7 +713,7 @@ export function extractRepoFlagFromGhPrCreateAnywhere(command) {
  * --help/-h), not just the first. PreToolUse gate use only: the create-scope decision must
  * consider every create segment, so a leading out-of-scope create can't shield a later
  * in-scope raw create (`gh pr create --repo other/repo && gh pr create --fill`).
- * `explicitRepo` is the segment's `--repo`/`-R` value or null when none is present.
+ * See `readGhTargetRepo` for the value of `explicitRepo`.
  * @param {string} command @returns {{ segment: string, explicitRepo: string|null }[]}
  */
 export function extractRepoFlagsFromGhPrCreateSegments(command) {
@@ -1020,13 +1028,13 @@ export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
   if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
   if (hasBodyWriteRunner(view)) return true;
   const res = [ghBodyWriterRegex("pr")];
-  const segments = shellSegments(command).map(unquoteFlagTokens);
-  return segments.some((segment) =>
+  return locatedShellSegments(command).some(({ segment: raw, offset }) =>
     res.some((re) => {
+      const segment = unquoteFlagTokens(raw);
       if (!re.test(segment)) return false;
-      // An explicit --repo/-R that is provably another repo is out of scope (fail closed otherwise).
+      // Out of scope only when the first flag and `readGhTargetRepo` both name a provably foreign repo (fail closed otherwise).
       const repoFlag = hasQuotePairingHazard(segment) ? null : /(?:^|\s)(?:--repo|-R)(?:=|\s+)(\S+)/.exec(stripQuotedLiterals(segment));
-      if (repoFlag && explicitRepoProvenForeign(repoFlag[1], managedSlug)) return false;
+      if (repoFlag && [repoFlag[1], readGhTargetRepo(command, raw, offset, "pr", "edit")].every((repo) => explicitRepoProvenForeign(repo, managedSlug))) return false;
       const flags = blankQuotedForFlags(segment.replace(re, " "));
       return /(?:^|\s)(?:--body(?:-file)?(?=[=\s]|$)|-[bF](?=[=\s]|\S|$))/.test(flags);
     }));

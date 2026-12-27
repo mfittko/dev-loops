@@ -152,6 +152,7 @@ test("commandContainsGhPrMerge (all-segments, PreToolUse gate) detects merge in 
 test("extractPrNumberFromGhPrMergeAnywhere finds merge PR number in any segment", () => {
   assert.equal(extractPrNumberFromGhPrMergeAnywhere("echo ok && gh pr merge 42 --squash"), 42);
   assert.equal(extractRepoFlagFromGhPrMergeAnywhere("echo ok && gh pr merge --repo other/repo 1"), "other/repo");
+  assert.equal(extractRepoFlagFromGhPrMergeAnywhere("echo gh pr merge 5 --repo other/tool && gh pr merge 5"), null);
 });
 
 test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {
@@ -1670,6 +1671,20 @@ test("commandContainsRawPrBodyEdit denies global-flag and wrapped literal forms"
     "echo 5 | xargs -I{} gh pr edit {} --body-file pr.md",
   ]) {
     assert.equal(commandContainsRawPrBodyEdit(cmd), true, cmd);
+  }
+});
+
+test("commandContainsRawPrBodyEdit passes a body write only when every reading of the repository is foreign", () => {
+  for (const [cmd, denied] of [
+    ["gh pr edit 5 --repo other/tool --repo acme/widgets --body x", true],
+    ["gh pr edit 5 --repo acme/widgets --repo other/tool --body x", true],
+    ["gh pr edit https://github.com/acme/widgets/pull/5 --repo other/tool --body x", true],
+    ["gh pr edit 5 --body x --repo other/tool && gh pr edit 5 --body x", true],
+    ["gh pr edit 5 --repo other/tool --body x", false],
+    ["gh -R other/tool pr edit 5 --body x", false],
+    ["gh pr edit https://github.com/other/tool/pull/5 --repo other/tool --body x", false],
+  ]) {
+    assert.equal(commandContainsRawPrBodyEdit(cmd, "acme/widgets"), denied, cmd);
   }
 });
 
