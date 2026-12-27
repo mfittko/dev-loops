@@ -69,3 +69,10 @@ test("a grant write error leaves the hook decision unchanged", () => {
   fs.writeFileSync(blocked, "");
   assert.equal(decide(MERGE, undefined, { dir: blocked }), "allow");
 });
+
+test("the .mts name of the merge wrapper gets the same decision and a grant holding the command as written", () => {
+  const dir = fs.mkdtempSync(path.join(approvals, "mts-"));
+  const command = STANDING.replace("merge-pr.mjs", "merge-pr.mts");
+  assert.equal(decide(command, undefined, { dir }), "allow");
+  assert.deepEqual(grants(dir), [command]);
+});

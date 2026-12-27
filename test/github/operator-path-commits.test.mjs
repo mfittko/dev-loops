@@ -236,6 +236,16 @@ test("a PR with no protected path passes without a record and writes no file", (
   assert.equal(existsSync(path.join(repo.root, "tmp")), false);
 });
 
+test("a change of the merge wrapper under its .mts name asks for the hook diff approval", () => {
+  const repo = makeRepo();
+  const file = "scripts/github/merge-pr.mts";
+  repo.write(file, "lane\n");
+  repo.commit("fix(x): wrapper");
+  const refusal = repo.check();
+  assert.ok(refusal.reason.includes(JSON.stringify(file)), refusal.reason);
+  assert.ok(factsOf(refusal));
+});
+
 // The repository Dockerfile pins git 2.39.5, which has no --attr-source.
 test("a git without --attr-source passes a PR with no protected path and asks for one with", () => {
   const bin = tempDir();

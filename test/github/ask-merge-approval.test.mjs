@@ -1417,6 +1417,8 @@ test("a grant serves only the argv that equals the words after its script word",
     ["./scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
     ["GH_TOKEN=x timeout 60 bun run scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
     ["node --import ./x.mjs scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+    // The script word under its .mts name serves too, and an argument keeps its own extension.
+    ["dev-loops-run scripts/github/merge-pr.mts --body-file a.mts", ["--body-file", "a.mts"]],
   ]) {
     const f = fixture();
     writeMergeOwnerGrant(command, f.env);
