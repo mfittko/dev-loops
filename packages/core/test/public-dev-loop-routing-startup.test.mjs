@@ -254,7 +254,6 @@ test("review_pr never preempts the authoritative lifecycle gates (the plain-revi
   for (const testCase of cases) {
     const result = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
       gateReviewEvidence: testCase.gateReviewEvidence ?? null,
     });
@@ -307,7 +306,6 @@ test("review_pr wins over the ownership-derived write-capable gates (the plain-r
     // that slipped BELOW these checks would still be caught here.
     const withoutReview = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
       gateReviewEvidence: null,
       ...routingOptions,
@@ -316,7 +314,6 @@ test("review_pr wins over the ownership-derived write-capable gates (the plain-r
 
     const result = resolveBundle({
       intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr },
       currentState: testCase.state,
       gateReviewEvidence: null,
       ...routingOptions,

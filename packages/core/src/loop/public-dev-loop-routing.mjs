@@ -338,7 +338,6 @@ function buildResult({
   issueAssignmentSeam = DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.NOT_APPLICABLE,
 }) {
   return {
-    publicEntrypoint: PUBLIC_DEV_LOOP_ENTRYPOINT,
     selectedGate,
     routeKind,
     selectedStrategy,
@@ -349,16 +348,6 @@ function buildResult({
     issueAssignmentSeam,
     nextAction,
     reason,
-    contractTrace: buildContractTrace({
-      selectedGate,
-      routeKind,
-      selectedStrategy,
-      executionMode,
-      waitSemantics,
-      waitTimeoutPolicy,
-      canonicalState,
-      reason,
-    }),
   };
 }
 

@@ -162,7 +162,7 @@ export const DEV_LOOP_ISSUE_ASSIGNMENT_SEAM = Object.freeze({
  * `prefer_local` steers routing toward local implementation when no authoritative
  * PR/linked-PR active-artifact truth has already decided the route.
  * It must not override authoritative state — if the canonical state already resolves
- * to an active PR or linked-PR path, `prefer_local` fails closed instead of silently coercing.
+ * to an active PR or linked-PR path, that PR route is kept (`FACADE-LINKED-PR-SINGLE-ARTIFACT`).
  */
 export const DEV_LOOP_TARGET_PREFERENCE = Object.freeze({
   PREFER_GITHUB_FIRST: "prefer_github_first",
