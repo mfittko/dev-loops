@@ -93,7 +93,7 @@ Output filtering:
 - `scripts/github/view-pr.mjs`: ` Usage: view-pr.mjs --repo <owner/name> --pr <number> [--json <fields>] `
 - `scripts/github/wait-issue-comment.mjs`: ` Usage: wait-issue-comment.mjs --repo <owner/name> --issue <number> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>] `
 - `scripts/github/wait-pr-checks.mjs`: ` Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim] `
-- `scripts/github/withdraw-copilot-review-request.mjs`: ` Usage: dev-loops-run scripts/github/withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>] `
+- `scripts/github/withdraw-copilot-review-request.mjs`: ` Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>] `
 - `scripts/github/write-gate-context.mjs`: ` Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/github/write-gate-findings-log.mjs` (`gate write-findings-log`: Write disposition ledger): ` Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>] `
 - `scripts/loop/apply-thread-judge.mjs`: ` Usage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap] `
@@ -105,7 +105,7 @@ Output filtering:
 - `scripts/loop/check-judge-decision.mjs`: ` Usage: check-judge-decision.mjs --file <spec-authority-verdict.json> [--jq <filter>] [--silent] `
 - `scripts/loop/check-operator-focus.mjs` (`gate check-operator-focus`: Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)): ` Usage: check-operator-focus.mjs --operator-focus-file <path> [--jq <filter>] [--silent] `
 - `scripts/loop/check-refusal-recovery.mjs`: ` Usage: check-refusal-recovery.mjs [--write-baseline | --help] `
-- `scripts/loop/check-retro-tooling.mjs`: ` Usage: dev-loops-run scripts/loop/check-retro-tooling.mjs [--transcript <path>]... [--json] `
+- `scripts/loop/check-retro-tooling.mjs`: ` Usage: check-retro-tooling.mjs [--transcript <path>]... [--json] `
 - `scripts/loop/check-size-budget.mjs` (`gate size-budget`: Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)): ` Usage: check-size-budget.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/check-spawn-timeout.mjs`: ` Usage: check-spawn-timeout.mjs --base <ref> [--head <ref>] `
 - `scripts/loop/checkpoint-contract.mjs`: ` Usage: dev-loops checkpoint-contract --state <state> [--notes <text>] [--reason <text>] `

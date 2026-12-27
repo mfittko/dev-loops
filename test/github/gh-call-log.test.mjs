@@ -143,7 +143,7 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"]);
+const ALLOWED_SPAWNERS = new Set(["packages/core/src/github/gh-call-log.mjs", "packages/core/src/cli/primitives.mjs"].map(commandName));
 
 function sourceFiles(dir, root = REPO_ROOT) {
   return readdirSync(path.join(root, dir)).flatMap((name) => {

@@ -13,7 +13,7 @@ import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { readFullLabel } from "../github/write-gate-context.mjs";
 import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { formatCliError } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 
 const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>]
 Compute the gate-coordinator-owned deterministic review-proportionality plan
@@ -211,9 +211,7 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
   }
 }
 
-const isDirectRun =
-  process.argv[1] && process.argv[1].includes("resolve-gate-dispatch.mjs");
-if (isDirectRun) {
+if (isDirectCliRun(import.meta.url)) {
   run(process.argv.slice(2)).catch((err) => {
     process.stderr.write(`${formatCliError(err)}\n`);
     process.exitCode = 1;

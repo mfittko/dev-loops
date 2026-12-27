@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { resolveScriptPath } from "../cli/index.mjs";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
@@ -542,7 +543,8 @@ export function ensureOriginHead(cwd) {
  * resolvable offline: a non-git dir becomes a repo, and a repo with a commit but no `origin` gets a local one.
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(scriptPath) && cacheFs.readFileSync(scriptPath, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && cacheFs.readFileSync(source, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });

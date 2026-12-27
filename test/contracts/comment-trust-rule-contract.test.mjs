@@ -121,7 +121,7 @@ const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUE
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
 function rawReadViolations(file, source) {
-  if (commandName(file) === "packages/core/src/github/pr-reads.mjs") return [];
+  if (commandName(file) === commandName("packages/core/src/github/pr-reads.mjs")) return [];
   const used = new Set();
   let importsPrReads = false;
   const visit = (node) => {

@@ -691,7 +691,7 @@ async function importGraph(entry) {
       const target = specifier.startsWith(".")
         ? path.resolve(path.dirname(file), specifier)
         : workspaceExportTarget(specifier, coreExports);
-      if (target && /\.m?js$/u.test(target)) queue.push(target);
+      if (target && /\.(?:m?js|mts)$/u.test(target)) queue.push(target);
     }
   }
   return { modules: [...seen].sort(), specifiers: [...specifiers].sort() };
@@ -724,7 +724,7 @@ test("cli/index.mjs no longer routes the implementation-brief command", async ()
 const BRIEF_MODULES = new Set([
   path.join("scripts", "loop", "emit-worker-work-order.mjs"),
   path.join("scripts", "loop", "implementation-brief.mjs"),
-]);
+].map(commandName));
 
 async function collectSurface(dir, accept, { recursive = false } = {}) {
   const entries = await readdir(dir, { withFileTypes: true }).catch((error) => {
@@ -780,12 +780,12 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
     "packages/core/src/loop/review-dispatch-plan.mjs",
     "agents/review.agent.md",
   ]) {
-    assert.ok(surfaces.map(nameOf).includes(relPath), `the scan must cover ${relPath}`);
+    assert.ok(surfaces.map(nameOf).includes(commandName(relPath)), `the scan must cover ${relPath}`);
   }
   // The rule-ownership validator lists agent docs as contract files to parse for
   // rule markers; it is the brief's own import and no gate input.
-  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")]);
-  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")]);
+  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")].map(commandName));
+  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")].map(commandName));
   for (const file of surfaces) {
     const content = await readFile(file, "utf8");
     // The help-safety lint only names the brief module as a non-CLI library to skip.

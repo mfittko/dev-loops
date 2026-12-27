@@ -729,9 +729,8 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.validation, undefined);
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
-      assert.match(template, /In a dev-loops checkout, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
-      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
-      assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
+      assert.match(template, /In a dev-loops checkout, test files run only through `node <dev-loops-package-root>\/scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
+      assert.match(template, /In the `<dev-loops-package-root>` forms of this template, the root is the mutation worktree; run each such form from that root\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }
   });
@@ -2042,7 +2041,7 @@ test("regenerate: the fixer template names the mirror trees, the harness-neutral
     const unit = await emit({});
     assert.equal(unit.workOrder.executionRules.regenerate, undefined);
     const rule = (await templateOf(unit.workOrder)).split("\n").find((line) => line.startsWith("Regenerate:"));
-    for (const part of ["`skills/`", "`agents/`", "`commands/`", `node ${GENERATOR}`, "same commit", "bun run assets:check", "never hand-edit"]) assert.ok(rule.includes(part), part);
+    for (const part of ["`skills/`", "`agents/`", "`commands/`", `node <dev-loops-package-root>/${GENERATOR}`, "same commit", "bun run assets:check", "never hand-edit"]) assert.ok(rule.includes(part), part);
     assert.deepEqual([...new Set(rule.match(/\.claude\/[\w.]+\/?/g))].sort(), [".claude/agents/", ".claude/commands/", ".claude/skills/"]);
     const located = await locateFixerUnit({ ref: unit.workOrderRef, cwd: wt, tmpRoots: [path.join(root, "tmp")] });
     assert.equal(located.materializationHash, unit.materializationHash, "the materialization hash still recomputes");

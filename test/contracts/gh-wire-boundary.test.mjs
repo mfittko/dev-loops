@@ -26,7 +26,8 @@ import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-ch
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
 import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
-import { runGitFixture, withFiles } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../cli/index.mjs";
+import { commandName, runGitFixture, withFiles } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE = path.join(ROOT, "packages", "core");
@@ -44,12 +45,12 @@ const GH_WIRE_MODULES = [
   "github/ci-reads.mjs",
   "github/pr-writes.mjs",
   "github/issue-writes.mjs",
-].map((file) => path.join(CORE, "src", file));
+].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 // Members of the group that moved to packages/gh-wire; their old path is one export statement.
-const RE_EXPORTS = ["github/repo-slug.mjs"].map((file) => path.join(CORE, "src", file));
+const RE_EXPORTS = ["github/repo-slug.mjs"].map((file) => resolveScriptPath(file, path.join(CORE, "src")));
 const PACKAGE = "@dev-loops/gh-wire";
 const PACKAGE_DIR = path.join(ROOT, "packages", "gh-wire");
-const SETTINGS = path.join(CORE, "src", "config", "gh-settings.mjs");
+const SETTINGS = resolveScriptPath("config/gh-settings.mjs", path.join(CORE, "src"));
 const EXPORTS = JSON.parse(readFileSync(path.join(CORE, "package.json"), "utf8")).exports;
 
 // Each module reference in `source`: static imports, re-exports, dynamic imports and `new URL(x, import.meta.url)`.
@@ -78,7 +79,7 @@ const resolveTarget = (importer, target) => {
 };
 
 const outsideTargets = (file, source) => referencesOf(source)
-  .filter(({ target }) => target === null || !(isBuiltin(target) || (target === PACKAGE && RE_EXPORTS.includes(file)) || (target.startsWith(".") && GH_WIRE_MODULES.includes(resolveTarget(file, target)))))
+  .filter(({ target }) => target === null || !(isBuiltin(target) || (target === PACKAGE && RE_EXPORTS.includes(file)) || (target.startsWith(".") && GH_WIRE_MODULES.map(commandName).includes(commandName(resolveTarget(file, target))))))
   .map(({ form, target }) => `${path.relative(ROOT, file)} -> ${target ?? `<non-literal ${form} target>`}`);
 
 test("the gh transport modules import only each other and Node modules", () => {
@@ -155,7 +156,7 @@ test("the moved sources in the package import only Node modules and each other",
 });
 
 test("every importer of a gh transport module loads config/gh-settings.mjs", () => {
-  const paced = GH_WIRE_MODULES.filter((file) => !file.endsWith("repo-slug.mjs"));
+  const paced = GH_WIRE_MODULES.filter((file) => !commandName(file).endsWith(commandName("repo-slug.mjs")));
   const cache = new Map();
   const staticImports = (file) => {
     if (!cache.has(file)) {

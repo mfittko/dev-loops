@@ -32,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
+import { resolveScriptPath } from "../../cli/index.mjs";
 import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -71,8 +72,8 @@ const RUN_READ_COMMAND_SHELL_RE = /runReadCommandCli/;
 // jq-output.mjs (emitResult), or the refine checkers' shared
 // _refine-helpers.mjs wrapper (which itself imports jq-output.mjs — verified
 // below as its own assertion so that indirection can't silently rot).
-const JQ_OUTPUT_REFERENCE_RE = /jq-output\.mjs/;
-const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.mjs/;
+const JQ_OUTPUT_REFERENCE_RE = /jq-output\.m[jt]s/;
+const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.m[jt]s/;
 
 // Reasoned exclusions: JSON-emitting direct-CLI scripts that are
 // intentionally NOT wired to the shared --jq/--silent contract. Every entry
@@ -187,9 +188,13 @@ test("discovery recognizes UNCONDITIONAL entrypoint idioms, not just guarded one
   assert.doesNotMatch("export function main(argv) { return 0; }\n", DIRECT_RUN_GUARD_RE);
 });
 
+test("an import of a .mts output module counts as the shared emit path", () => {
+  for (const source of ['import "../lib/jq-output.mts";', 'import "./_refine-helpers.mts";']) assert.ok(routesThroughSharedEmitPath(source), source);
+});
+
 test("_refine-helpers.mjs (the refine checkers' shared output wrapper) itself routes through jq-output.mjs", async () => {
   const helperSource = await readFile(
-    path.join(scriptsRoot, "refine/_refine-helpers.mjs"),
+    resolveScriptPath("refine/_refine-helpers.mjs", scriptsRoot),
     "utf8",
   );
   assert.match(

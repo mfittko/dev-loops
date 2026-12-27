@@ -44,7 +44,7 @@ export function capWait(requestedMs) {
 export const shellWord = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : shellQuote(word));
 
 /** The reissue launcher: the sanctioned `dev-loops-run --repo-root <checkout> <repo-relative script>` form (WORKTREE-SCRIPT-LAUNCHER-CWD), so the re-issue keeps the original checkout from any cwd. */
-export const scriptCommand = (importMetaUrl) => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)))}`;
+export const scriptCommand = (importMetaUrl) => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
 
 /**
  * The fields a capped wait adds to its non-terminal result: `outcome: "pending"` and the exact

@@ -1,5 +1,7 @@
 // Each tool that lists or classifies source files reads `.mts` files too.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +14,9 @@ import { resolveRelativeImport } from "../../scripts/github/build-adjacent-bundl
 import { scanRefusals } from "../../scripts/loop/check-refusal-recovery.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 import { classifyValidationCommand, resolveTargetedValidation, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
-import { runGitFixture } from "../_helpers.mjs";
+import { renderGuardHook } from "@dev-loops/core/loop/default-branch-guard";
+import { scriptCommand } from "../../scripts/lib/timeout-flag.mjs";
+import { ensureTrustConfigCheckout, isSourceModule, runGitFixture } from "../_helpers.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
 
@@ -70,6 +74,31 @@ test(".devloops selects the generated-file and run-viewer checks for a .mts path
     assert.ok(resolveTargetedValidation([file], paths).commands.includes(command), file);
   }
 });
+
+test("no script detects its direct run by its own file name, which a .mts source would not match", () => {
+  const named = readdirSync(path.join(REPO, "scripts"), { recursive: true })
+    .filter((name) => isSourceModule(name) && !name.includes("vendor"))
+    .filter((name) => /process\.argv\[1\]\.(?:includes|endsWith)\(/.test(readFileSync(path.join(REPO, "scripts", name), "utf8")));
+  assert.deepEqual(named, []);
+});
+
+test("the pre-commit hook runs a scanner that exists as .mts only", () =>
+  tree({ "scripts/security/scan-staged-diff.mts": 'console.error("SCANNED"); process.exit(1);\n' }, async (root) => {
+    runGitFixture(root, ["init", "-q", "-b", "work"]);
+    await writeFile(path.join(root, "hook"), renderGuardHook("pre-commit", "main"));
+    const result = spawnSync("sh", ["hook"], { cwd: root, encoding: "utf8", timeout: 30_000 });
+    assert.match(result.stderr, /SCANNED[\s\S]*secret-scan:/);
+  }));
+
+test("a reissue command names a .mts script by its .mjs command name", () => {
+  assert.match(scriptCommand(new URL("../../scripts/github/x.mts", import.meta.url).href), / scripts\/github\/x\.mjs$/);
+});
+
+test("the trust fixture setup reads a script that exists as .mts only", () =>
+  tree({ "scripts/x.mts": "loadCommentTrustConfigOrExit();\n" }, (root) => {
+    ensureTrustConfigCheckout(root, path.join(root, "scripts/x.mjs"));
+    assert.ok(existsSync(path.join(root, ".git")));
+  }));
 
 test("the CLI router starts the .mts file only when the .mjs file is absent", () =>
   tree({ "scripts/a.mts": "", "scripts/b.mts": "", "scripts/b.mjs": "" }, (root) => {

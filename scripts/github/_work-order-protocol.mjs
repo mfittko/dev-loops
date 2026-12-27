@@ -155,6 +155,12 @@ export async function writeExecutionIndex(tmpRoot, { executionIdentity, workOrde
   }
 }
 
+/** The file behind a `.mjs` command path: the `.mts` source when a source tree holds only that. */
+export const sourceFile = (file) => {
+  const source = file.replace(/\.mjs$/u, ".mts");
+  return !existsSync(file) && existsSync(source) ? source : file;
+};
+
 const real = (p) => realpath(p).catch(() => path.resolve(p));
 const versionOf = async (root) => JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version ?? "unknown";
 
@@ -166,7 +172,7 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
       try { emitterRoot = JSON.parse(await readFile(executionIndexPath(tmpRoot, execution), "utf8")).emitterRoot; } catch { continue; }
       if (typeof emitterRoot !== "string" || await real(emitterRoot) === await real(toolchainRoot)) continue;
       const version = (root) => versionOf(root).catch(() => "unknown");
-      return `; code-tree skew: emitted by ${emitterRoot} (dev-loops ${await version(emitterRoot)}), pulled by ${toolchainRoot} (dev-loops ${await version(toolchainRoot)}), and the work-order identity code may differ; rerun from the same directory with \`${env}node ${shellQuote(path.join(emitterRoot, script))} ${args}\` (refusal rule WORK-ORDER-CODE-TREE-SKEW)`;
+      return `; code-tree skew: emitted by ${emitterRoot} (dev-loops ${await version(emitterRoot)}), pulled by ${toolchainRoot} (dev-loops ${await version(toolchainRoot)}), and the work-order identity code may differ; rerun from the same directory with \`${env}node ${shellQuote(sourceFile(path.join(emitterRoot, script)))} ${args}\` (refusal rule WORK-ORDER-CODE-TREE-SKEW)`;
     }
   } catch { /* best effort: the plain refusal stands */ }
   return "";
