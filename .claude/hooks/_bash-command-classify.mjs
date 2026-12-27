@@ -1496,6 +1496,22 @@ const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-
 });
 
 /**
+ * COMMAND with each `.mts` script extension read as `.mjs`, so the Bash guard decides both names alike and its patterns name only `.mjs`. A non-string passes through.
+ * The guard reads shell write targets from the raw command, because those name real files.
+ * The one exception: the decision recorder is canonical only as written with `.mjs`, the spelling its `permissions.ask` rule matches.
+ * Quotes (also `$"` and `$'`), backslashes and line continuations after the dot do not hide the extension (`x.m"ts"`, `x.\mts`); they stay in the result.
+ * ponytail: ceiling: a letter written as an escape code (`x.m$'\x74's`) or assembled at run time is not rewritten.
+ * @param {string} command @returns {string}
+ */
+export function readScriptNames(command) {
+  return typeof command === "string" ? command.replace(SPLIT_MTS_T, (t) => (t === "T" ? "J" : "j")) : command;
+}
+
+/** The characters a shell removes from inside a word: line continuations, quotes, backslashes and the `$` of `$'...'` or `$"..."`. */
+const WORD_NOISE = String.raw`(?:\\\n|\$(?=["'])|["'\\])*`;
+const SPLIT_MTS_T = new RegExp(String.raw`(?<=\.${WORD_NOISE}m${WORD_NOISE})t(?=${WORD_NOISE}s(?![\w-]|\.\w))`, "gi");
+
+/**
  * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).
  * Each backslash-newline is deleted. Two views of that text are checked: the plain text, and the text with each `$'...'` span replaced with its body decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr`).
  * In each view every `\`, `'` and `"` and every `$` before a quote are removed, and `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
