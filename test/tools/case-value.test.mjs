@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const TOOL = fileURLToPath(new URL("case-value.mjs", import.meta.url));
+const MODULE = `export function sign(n) { if (n < 0) return "neg"; return "pos"; }
+export function big(n) { return n > 10; }
+export function unused(n) { if (n) throw new Error("no"); return String(n); }
+`;
+const CASES = `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { big, sign } from "./mod.mjs";
+
+test("equal one", () => assert.equal(sign(-1), "neg"));
+test("equal two", () => assert.equal(sign(-1), "neg"));
+test("distinct", () => { assert.equal(big(11), true); assert.equal(big(10), false); });
+`;
+
+let scratch, fixture, temp;
+before(async () => {
+  scratch = await mkdtemp(path.join(tmpdir(), "case-value-check-"));
+  fixture = path.join(scratch, "fixture");
+  temp = path.join(scratch, "temp");
+  await mkdir(fixture);
+  await mkdir(temp);
+  await writeFile(path.join(fixture, "mod.mjs"), MODULE);
+  await writeFile(path.join(fixture, "mod.test.mjs"), CASES);
+});
+after(() => rm(scratch, { recursive: true, force: true }));
+
+const run = (...args) => spawnSync(process.execPath, [TOOL, ...args], { cwd: fixture, env: { ...process.env, TMPDIR: temp }, encoding: "utf8", timeout: 60_000 });
+const section = (out, title) => out.split(`\n${title}`)[1].split("\n").slice(1).join("\n").split("\n\n")[0];
+
+test("finds the one distinct case of a file with two equal cases, over both halves", async () => {
+  const halves = [run("mod.test.mjs", "mod.mjs"), run("mod.test.mjs", "mod.mjs", "--report")];
+  for (const half of halves) assert.equal(half.status, 0, half.stderr);
+  const sole = halves.map((half) => section(half.stdout, "Cases that alone detect a change")).join("\n");
+  assert.match(sole, /distinct/);
+  assert.doesNotMatch(sole, /equal (one|two)/);
+  const undetected = halves.map((half) => section(half.stdout, "Changes that no case detects")).join("\n");
+  for (const kind of ["condition", "operator", "throw", "argument"]) assert.match(undetected, new RegExp(` ${kind} `));
+  assert.equal(await readFile(path.join(fixture, "mod.mjs"), "utf8"), MODULE);
+  assert.deepEqual(await readdir(temp), []);
+}, 120_000);
+
+test("a stopped run leaves the checkout unchanged and removes its temporary copy", async () => {
+  await writeFile(path.join(fixture, "slow.test.mjs"), `${CASES}test("slow", () => new Promise((done) => setTimeout(done, 1000)));\n`);
+  const child = spawn(process.execPath, [TOOL, "slow.test.mjs", "mod.mjs"], { cwd: fixture, env: { ...process.env, TMPDIR: temp }, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
+  const closed = once(child, "close");
+  let log = "";
+  await new Promise((ready) => child.stderr.on("data", (chunk) => { if ((log += chunk).includes("changes to run")) ready(); }));
+  child.kill("SIGTERM");
+  assert.equal((await closed)[0], 143);
+  assert.equal(await readFile(path.join(fixture, "mod.mjs"), "utf8"), MODULE);
+  assert.deepEqual(await readdir(temp), []);
+}, 60_000);
+
+test("refuses a module outside the checkout and a bad option", () => {
+  const outside = run("mod.test.mjs", "../temp");
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /inside the current directory/);
+  const bad = run("mod.test.mjs", "mod.mjs", "--jobs", "0");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Usage:/);
+});
