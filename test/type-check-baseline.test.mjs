@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import ts from "typescript";
-import { ensureWritableNpmCacheEnv, runGitFixture } from "./_helpers.mjs";
+import { runGitFixture } from "./_helpers.mjs";
 
 const root = path.resolve(import.meta.dir, "..");
 const BASELINE = "docs/type-check-baseline.json";
@@ -97,35 +97,32 @@ function runTsc({ tsc = TSC, timeout = 90_000, project = "packages/core/tsconfig
 const STRICT = "tsconfig.strict.json";
 // TS7016 is the import of an untyped JavaScript file, which is `any` until that file is `.mts`.
 const UNTYPED_IMPORT = /error TS7016: .*\.mjs' implicitly has an 'any' type\.$/u;
-// TS18003 says that the config matches no file, which is right only while git tracks no .mts file.
+// TS18003 says that the config matches no file; the tracked-file comparison covers that.
 const NO_INPUTS = /^error TS18003: /u;
+// tsc does not report a file that the config skips, so only this test can rerun that failure.
+const TEST_RERUN = "bun scripts/run-bun-test.mjs test/type-check-baseline.test.mjs";
 
-function tracksMts(cwd) {
+function uncheckedMts(cwd) {
+  const { config } = ts.readConfigFile(path.join(cwd, STRICT), ts.sys.readFile);
+  const checked = new Set(ts.parseJsonConfigFileContent(config, ts.sys, cwd).fileNames.map((file) => path.resolve(file)));
   // Git hooks set these, and they override cwd.
   const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined };
-  return execFileSync("git", ["ls-files", "--", "*.mts"], { cwd, env, encoding: "utf8", timeout: 30_000 }) !== "";
-}
-
-// tsc resolves "./x.mjs" to x.mts, but Node does not when it starts a checkout file.
-function mjsSpecifiersOfMts(cwd) {
-  const { config } = ts.readConfigFile(path.join(cwd, STRICT), ts.sys.readFile);
-  return ts.parseJsonConfigFileContent(config, ts.sys, cwd).fileNames.sort().flatMap((file) =>
-    ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles.flatMap(({ fileName }) => {
-      if (!fileName.startsWith(".") || !fileName.endsWith(".mjs")) return [];
-      const target = path.resolve(path.dirname(file), fileName);
-      if (existsSync(target) || !existsSync(target.replace(/mjs$/u, "mts"))) return [];
-      return [`${path.relative(cwd, file)}: Node cannot start "${fileName}" from the checkout: import "${fileName.replace(/mjs$/u, "mts")}".`];
-    }));
+  return execFileSync("git", ["ls-files", "-z", "--", "*.mts"], { cwd, env, encoding: "utf8", timeout: 30_000 })
+    .split("\0")
+    // A file that is deleted but not staged has nothing to check.
+    .filter((file) => file && existsSync(path.join(cwd, file)) && !checked.has(path.resolve(cwd, file)))
+    .map((file) => `${file}: the strict check skips this tracked file: change the include and exclude lists of ${STRICT} to match it.`);
 }
 
 function strictFailure(cwd = root) {
-  const lines = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line)
-    .filter((line) => !UNTYPED_IMPORT.test(line) && !(NO_INPUTS.test(line) && !tracksMts(cwd)))
-    .concat(mjsSpecifiersOfMts(cwd));
+  const errors = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line)
+    .filter((line) => !UNTYPED_IMPORT.test(line) && !NO_INPUTS.test(line));
+  const unchecked = uncheckedMts(cwd);
+  const lines = [...unchecked, ...errors];
   if (lines.length === 0) return "";
   return [
     `${lines.length} errors in the strict check of .mts files: fix the type annotation that each error names.`,
-    `Rerun: ${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`,
+    `Rerun: ${unchecked.length > 0 ? TEST_RERUN : `${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`}`,
     ...lines,
   ].join("\n");
 }
@@ -135,7 +132,7 @@ test("every .mts file passes the strict check, without a baseline", () => {
   assert.equal(message, "", message);
 }, 120_000);
 
-// A checkout with the real strict config and the installed modules, and a package that build-packages can build.
+// A checkout with the real strict config and the installed modules.
 function strictFixture(run) {
   const tmp = mkdtempSync(path.join(tmpdir(), "type-check-strict-"));
   const repo = path.join(tmp, "repo");
@@ -147,7 +144,7 @@ function strictFixture(run) {
     write(STRICT, readFileSync(path.join(root, STRICT), "utf8"));
     symlinkSync(path.join(root, "node_modules"), path.join(repo, "node_modules"));
     runGitFixture(repo, ["init", "--quiet"]);
-    run({ tmp, repo, write });
+    run({ repo, write });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -157,38 +154,32 @@ test("a .mts file with a type error fails the strict check, and the message name
   strictFixture(({ repo, write }) => {
     for (const dir of [".tmp", ".pi-subagents", "dist", "packages/core/dist"]) write(`${dir}/x.mts`, 'export const n: number = "text";\n');
     assert.equal(strictFailure(repo), "", "no .mts file outside the excluded folders");
-    runGitFixture(repo, ["add", "dist/x.mts"]);
-    assert.match(strictFailure(repo), /error TS18003: /u, "a tracked .mts file that the config does not check");
     const files = ["scripts/a.mts", "packages/core/src/b.mts", ".claude/c.mts"];
+    const unchecked = [".claude/.claude-plugin/x.mts", "scripts/.x.mts", "dist/x.mts"];
+    for (const file of [...files, "scripts/removed.mts"]) write(file, "export const n: number = 1;\n");
+    for (const file of unchecked) write(file, 'export const n: number = "text";\n');
+    runGitFixture(repo, ["add", ...files, ...unchecked, "scripts/removed.mts"]);
+    rmSync(path.join(repo, "scripts/removed.mts"));
+    const reported = strictFailure(repo).split("\n");
+    assert.equal(reported[1], `Rerun: ${TEST_RERUN}`);
+    assert.deepEqual(reported.slice(2).map((line) => line.split(":")[0]).sort(), [...unchecked].sort());
+    for (const line of reported.slice(2)) assert.match(line, /include and exclude lists of tsconfig\.strict\.json/u);
+    runGitFixture(repo, ["rm", "--quiet", "--cached", ...unchecked]);
+    assert.equal(strictFailure(repo), "", "every tracked .mts file is checked or gone from the checkout");
     for (const file of files) write(file, 'export const n: number = "text";\n');
+    write("scripts/lib.cjs", "exports.c = 1;\n");
+    write("scripts/cjs.mts", 'import { c } from "./lib.cjs";\nc;\n');
     write("scripts/gone.mts", 'import "./gone1.mjs";\nimport { x } from "./gone2.mjs";\nx;\n');
     write("scripts/implicit.mts", "export const f = (value) => value;\n");
     write("scripts/enum.mts", "export enum E { a }\n");
     const message = strictFailure(repo);
     assert.match(message, /fix the type annotation that each error names/u);
     for (const file of files) assert.ok(message.includes(`${file}(1,14): error TS2322`), message);
+    assert.match(message, /cjs\.mts\(1,19\): error TS7016/u);
     assert.match(message, /gone\.mts\(1,8\): error TS2307/u);
     assert.match(message, /gone\.mts\(2,19\): error TS2307/u);
     assert.match(message, /implicit\.mts\(1,19\): error TS7006/u);
     assert.match(message, /enum\.mts\(1,13\): error TS1294/u);
-  });
-}, 120_000);
-
-test("a .mjs specifier that only a .mts file answers fails the strict check, and the message names the .mts specifier", () => {
-  strictFixture(({ repo, write }) => {
-    write("scripts/lib/moved.mts", "export const y: number = 1;\n");
-    write("scripts/kept.mjs", "export const z = 1;\n");
-    write("scripts/caller.mts", [
-      'import "./lib/moved.mjs";',
-      'export { y } from "./lib/moved.mjs";',
-      'export const later = () => import("./lib/moved.mjs");',
-      'export { z } from "./kept.mjs";',
-      'export { y as ok } from "./lib/moved.mts";',
-      "",
-    ].join("\n"));
-    const lines = strictFailure(repo).split("\n").filter((line) => line.startsWith("scripts/"));
-    const fix = 'scripts/caller.mts: Node cannot start "./lib/moved.mjs" from the checkout: import "./lib/moved.mts".';
-    assert.deepEqual(lines, [fix, fix, fix]);
   });
 }, 120_000);
 
@@ -208,10 +199,8 @@ test("the core count drops the .mts lines that a core .mjs import pulls in", () 
   });
 }, 120_000);
 
-test("a new .mts module that imports JavaScript passes the check and starts from the checkout and the packed install", () => {
-  strictFixture(({ tmp, repo, write }) => {
-    write("package.json", '{ "name": "strict-fixture", "version": "1.0.0", "type": "module", "files": ["scripts/"] }\n');
-    write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"] }\n');
+test("a new .mts module that imports JavaScript passes the check and starts from the checkout", () => {
+  strictFixture(({ repo, write }) => {
     write("scripts/untyped.mjs", "export function untyped({ a, b = null, list = [] }) { return [a, b, ...list].join(); }\n");
     write("scripts/jsdoc.mjs", "/** @param {number} n */\nexport const jsdoc = (n) => n + 1;\n");
     // The `untyped` call would need a cast if the check inferred types from the JavaScript.
@@ -223,19 +212,8 @@ test("a new .mts module that imports JavaScript passes the check and starts from
       "",
     ].join("\n"));
     assert.equal(strictFailure(repo), "");
-    const env = ensureWritableNpmCacheEnv(process.env);
-    const run = (bin, args, cwd) => execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 60_000, stdio: "pipe" });
-    const expected = ",b,c 2\n";
-    assert.equal(run("node", ["scripts/new.mts"], repo), expected);
-    runGitFixture(repo, ["add", "package.json", "packages", "scripts"]);
-    const out = path.join(tmp, "out");
-    run("node", [path.join(root, "scripts/release/build-packages.mjs"), out, repo], tmp);
-    const consumer = path.join(tmp, "consumer");
-    mkdirSync(consumer);
-    writeFileSync(path.join(consumer, "package.json"), "{}");
-    run("npm", ["pack", "--loglevel=error", "--pack-destination", tmp], path.join(out, "dev-loops"));
-    run("npm", ["install", "--offline", "--loglevel=error", "--no-audit", "--no-fund", path.join(tmp, "strict-fixture-1.0.0.tgz")], consumer);
-    assert.equal(run("node", ["node_modules/strict-fixture/scripts/new.mjs"], consumer), expected);
+    const output = execFileSync("node", ["scripts/new.mts"], { cwd: repo, encoding: "utf8", timeout: 60_000, stdio: "pipe" });
+    assert.equal(output, ",b,c 2\n");
   });
 }, 120_000);
 

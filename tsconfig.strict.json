@@ -16,7 +16,8 @@
     "noUncheckedSideEffectImports": true,
     "types": ["node"]
   },
-  // A `**` pattern skips dot folders, so they are named.
+  // A `**` pattern skips dot folders, so the second pattern matches dot folders at the root only.
+  // The test reports a tracked `.mts` file that neither pattern matches.
   "include": ["**/*.mts", ".*/**/*.mts"],
   "exclude": ["**/node_modules", "tmp", "worktrees", ".claude/worktrees", ".tmp", ".pi-subagents", "**/dist"]
 }
