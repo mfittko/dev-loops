@@ -106,7 +106,7 @@ Promise.all([import("node:fs"), import(${JSON.stringify(fakeUrl)})]).then(([fs, 
     out = read ? JSON.parse(JSON.stringify(read[1]).replaceAll('"HEAD"', JSON.stringify(state.pr.headRefOid))) : answerGh(state, args, stdin);
   } catch (error) {
     if (/^(pr|issue|label) (create|edit|comment|close|reopen|merge|ready|review)|^run rerun|(-X|--method) (POST|PATCH|PUT|DELETE)|^api .*sub_issue|^api (?!graphql).* -f body=|\\bmutation\\b/.test(line + stdin)) {
-      state.writes.push({ type: (args[0] === "api" ? args.slice(0, 4) : args.slice(0, 2)).join(" ") });
+      state.writes.push({ type: (args[0] === "api" ? args.slice(0, 4) : args.slice(0, 2)).join(" "), line });
       const url = "https://github.com/probe/repo/pull/1";
       out = args[0] === "api" ? { id: 1, node_id: "N_1", number: 2, html_url: url, body: "probe", data: {} } : url + "\\n";
     } else {
@@ -139,15 +139,17 @@ const fallback = (gate: string) => ["skills/dev-loop/scripts/post-gate-verdict-f
 
 const REASON = "rejected: the probe only checks which command still writes here";
 // `must`: the command has to fail before its first write after the switch. `before` runs without the block first.
-type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean; copilot?: boolean; unassigned?: boolean };
+// `accepted`: the operator accepted exactly this one `gh` write after the switch (2026-12-27). Any other write fails.
+type Row = { name: string; args: string[]; must?: boolean; accepted?: string; before?: string[]; draft?: boolean; thread?: boolean; copilot?: boolean; unassigned?: boolean };
+const verdictPost = "api --method POST -H Content-Type: application/json --input - repos/probe/repo/issues/1/comments";
 const rows: Row[] = [
   ...["status", "claim", "takeover", "assert", "release", "handoff"].map((name) => (
     { name, must: true, args: ["cli/index.mjs", "loop", "runner-coordination", name, ...target, ...(name === "status" ? [] : ["--run-id", "probe-run"])] })),
   { name: "gate evidence", must: true, args: gh("detect-checkpoint-evidence", ...target) },
   { name: "draft_gate verdict", must: true, args: verdict("draft_gate") },
   { name: "pre_approval_gate verdict", must: true, before: ["draft_gate verdict", "ready-for-review"], args: verdict("pre_approval_gate") },
-  { name: "draft_gate verdict (fallback poster)", must: true, args: fallback("draft_gate") },
-  { name: "pre_approval_gate verdict (fallback poster)", must: true, args: fallback("pre_approval_gate") },
+  { name: "draft_gate verdict (fallback poster)", accepted: verdictPost, args: fallback("draft_gate") },
+  { name: "pre_approval_gate verdict (fallback poster)", accepted: verdictPost, args: fallback("pre_approval_gate") },
   { name: "review verdict", args: verdict("review") },
   { name: "ready-for-review", before: ["draft_gate verdict"], args: gh("ready-for-review", ...target) },
   { name: "restore-ready", before: ["draft_gate verdict"], args: gh("restore-ready", ...target) },
@@ -155,7 +157,7 @@ const rows: Row[] = [
   { name: "merge-pr", must: true, before: ["draft_gate verdict", "ready-for-review", "pre_approval_gate verdict"], args: gh("merge-pr", ...target, "--human-approved-by", "human") },
   { name: "copilot-pr-handoff", must: true, draft: false, copilot: true, args: loop("copilot-pr-handoff", ...target) },
   { name: "run-watch-cycle", must: true, draft: false, copilot: true, args: loop("run-watch-cycle", ...target) },
-  { name: "resolve-dev-loop-startup", must: true, unassigned: true, args: loop("resolve-dev-loop-startup", "--pr", "1", "--claim") },
+  { name: "resolve-dev-loop-startup", must: true, accepted: "pr edit 1 --repo probe/repo --add-assignee @me", unassigned: true, args: loop("resolve-dev-loop-startup", "--pr", "1", "--claim") },
   { name: "reconcile-queue", args: queue("reconcile-queue") },
   { name: "milestone", args: gh("milestone", "create", ...repo, "--title", "probe") },
   { name: "comment-issue", args: gh("comment-issue", ...repo, "--issue", "2", "--body", "probe") },
@@ -239,7 +241,7 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
         const entry = root === consumer ? path.join(installed, args[0] as string) : (args[0] as string);
         return run(process.execPath, [launcher, "--repo-root", cwd, entry, ...args.slice(1).map((arg) => (arg === "HEAD" ? head : arg))], { cwd, env });
       };
-      const recorded = () => [...(JSON.parse(run("cat", [statePath]).stdout).writes as { type: string }[]).map((write) => write.type), ...lines(pushes).map(() => "git push")];
+      const recorded = () => [...(JSON.parse(run("cat", [statePath]).stdout).writes as { type: string; line?: string }[]), ...lines(pushes).map((): { type: string; line?: string } => ({ type: "git push" }))];
       rmSync(claimPath, { recursive: true, force: true });
       mkdirSync(claimPath, { recursive: true });
       for (const name of row.before ?? []) invoke((rows.find((other) => other.name === name) as Row).args);
@@ -250,10 +252,10 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
       rmSync(pushes, { force: true });
       const seeded = recorded().length;
       const result = invoke(row.args);
-      const writes = recorded().slice(seeded);
+      const added = recorded().slice(seeded);
       git(cwd, "reset", "-q", "--hard", head);
       const error = `${result.stderr}\n${result.stdout}`.split("\n").filter((line) => !line.startsWith("dev-loops-run: skipping")).join(" ").replaceAll(dir, "<work>").trim();
-      return { exit: result.exit, error, writes };
+      return { exit: result.exit, error, writes: added.map((write) => write.type), commands: added.map((write) => write.line ?? write.type) };
     };
     const control = call(false);
     const blocked = call(true);
@@ -263,12 +265,17 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
     const reads = row.args[0] === "cli/index.mjs" || row.name === "gate evidence";
     const detail = `control: exit ${control.exit}, writes [${control.writes}]; blocked: exit ${blocked.exit}, writes [${blocked.writes}], claim error ${named ? "yes" : "no"}`;
     const shown = `${where}: ${row.name}`;
-    if (row.must) claims.push([`${shown} fails before its first write`, blocked.writes.length > 0 ? false : reads ? named : reached && blocked.exit !== 0 && named ? true : null, detail]);
+    if (row.accepted) {
+      // A `must` row with an exception is the startup command: it still has to stop at the claim.
+      const only = blocked.commands.length === 1 && blocked.commands[0] === row.accepted && (!row.must || (named && blocked.exit !== 0));
+      claims.push([`${shown} makes only its accepted write`, reached ? only : null, `${detail}, blocked commands [${blocked.commands}]`]);
+    } else if (row.must) claims.push([`${shown} fails before its first write`, blocked.writes.length > 0 ? false : reads ? named : reached && blocked.exit !== 0 && named ? true : null, detail]);
     else if (row.name === "review verdict") claims.push([`${shown} still writes (accepted exception)`, reached ? blocked.writes.length > 0 : null, detail]);
     else list(blocked.writes.length ? "still writes" : reached ? "writes nothing after the block" : "proves nothing (no write in the control)", `${shown} [${blocked.writes.length ? blocked.writes : control.writes}]`);
     if (!reached && !reads) console.log(`no control write: ${shown}: ${control.error.slice(0, 300)}`);
   }
 }
 for (const [title, entries] of lists) console.log(`${title}:\n  ${entries.join("\n  ")}`);
+console.log("accepted exceptions of released v1:\n  post-gate-verdict-fallback.mjs posts a gate verdict comment (draft_gate, pre_approval_gate)\n  resolve-dev-loop-startup.mjs --claim adds the assignee before it stops at the claim");
 console.log("writers of released v1 without a row: apply-thread-judge, verify-fixer-disposition, ui-review-submit, record-operator-decision, promote-plan, exit-spike, run-queue, run-post-merge-actions, resolve-active-board-item");
 report("U6", { released: version, git: must("git", ["--version"]).replace("git version ", "") }, claims);
