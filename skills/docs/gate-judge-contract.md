@@ -97,7 +97,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
   `lowException` is an optional string, one of `unmet_ac`, `regression` or `security`, that keeps a `defer` on a `low` cluster at the judge's disposition from draft round 2 on; `GATE-EXEC-LOW-ROUND-FLOOR` owns its meaning.
 - `act` — a genuine defect or in-scope gap relevant to this PR's acceptance criteria / definition
   of done (a correctness bug, a fail-open/fail-closed gap, a security regression, or an AC-breaking
-  defect), plus the non-defect `act` cases named below (an admitted coverage-expansion request that Severity calibration does not reject;
+  defect), plus the non-defect `act` cases named below (an admitted coverage-expansion request that `VALIDATE-COVERAGE-ADMISSION` does not reject;
   a `nit` cluster member per `GATE-EXEC-LOW-ROUND-FLOOR`); the fixer addresses it. A medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names is never `act`; it takes `defer` (`DESIGN-SIMPLEST-FIRST`). Severity is an INPUT to the judgment, never an auto-gate:
   the judge adjudicates EVERY finding on its merits, and `GATE-EXEC-LOW-ROUND-FLOOR` bounds a cluster of only `low` and `nit` members.
 - `defer` — real but belongs in a follow-up, which includes a medium or low finding whose remedy adds a new file, persisted state or a recovery path that no AC row names (`DESIGN-SIMPLEST-FIRST`); MUST carry a `followUpDraft` (soft-cap contract):
