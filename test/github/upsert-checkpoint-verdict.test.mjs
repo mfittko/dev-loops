@@ -1451,24 +1451,44 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
 });
 
+// Through the real main(), which owns the stderr write. An empty `post` list makes the review POST fail.
+async function postSizeBlockViaMain({ post, extraArgs = [] }) {
+  const entries = preApprovalDeriveEntries(post, { baseRefName: "main" });
+  const { runChild } = makeGhMock(entries, { repeatLastOnOverflow: true });
+  let baseSeen = null;
+  const result = await runMain([...augmentInlineReason(preApprovalDeriveArgs), ...extraArgs], {
+    env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot,
+    evaluatePrSizeBudget: async ({ base }) => { baseSeen = base; return { outcome: "block", t1SliceLoc: 0, reasons: ["base config is broken; fix it"] }; },
+  });
+  return { ...result, baseSeen };
+}
+const sizeBlockPost = () => [{
+  matchByClaims: true,
+  assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+  assertStdinIncludes: ["**Size-budget outcome:** block"],
+  stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+}];
+
 test("upsert-checkpoint-verdict measures against origin/<baseRefName> and writes the reasons of a size block to stderr", async () => {
-  await withTempDir(async (tempDir) => {
-    const env = await writeGhStub(tempDir, preApprovalDeriveEntries([{
-      matchByClaims: true,
-      assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-      assertStdinIncludes: ["**Size-budget outcome:** block"],
-      stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
-    }], { baseRefName: "main" }));
-    let baseSeen = null;
-    const result = await runNode(preApprovalDeriveArgs, {
-      env,
-      evaluatePrSizeBudget: async ({ base }) => { baseSeen = base; return { outcome: "block", t1SliceLoc: 0, reasons: ["base config is broken; fix it"] }; },
-    });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(baseSeen, "origin/main");
-    assert.match(result.stderr, /size budget block: base config is broken; fix it/);
-    assert.doesNotMatch(result.stdout, /base config is broken/);
-  }, { prefix: "dev-loops-upsert-size-budget-block-reasons-" });
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost() });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.match(result.stderr, /size budget block: base config is broken; fix it/);
+  assert.doesNotMatch(result.stdout, /base config is broken/);
+});
+
+test("a failed review POST after a size block leaves stderr as the JSON error envelope", async () => {
+  const result = await postSizeBlockViaMain({ post: [] });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(JSON.parse(result.stderr).ok, false);
+});
+
+test("--silent writes no size block reasons", async () => {
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost(), extraArgs: ["--silent"] });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(result.stderr, "");
 });
 
 // The poster and the ready flip (ready-for-review.mjs) both measure against origin/<baseRefName>.

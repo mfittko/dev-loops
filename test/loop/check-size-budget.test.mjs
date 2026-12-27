@@ -112,6 +112,14 @@ test("a base config that does not load blocks with the file and the recovery, an
   });
 });
 
+test("an error of the merged base config names both config files", async () => {
+  await withSizeRepo({ ".devloops": "version: 1\nmodels:\n  roleTiers:\n    review: nosuchalias\n" }, {}, async ({ repoRoot }) => {
+    const result = await evaluatePrSizeBudget({ base: "main", repoRoot });
+    assert.equal(result.outcome, "block");
+    assert.match(result.reasons.join(" "), /models\.roleTiers\.review.*fix \.devloops or \.pi\/dev-loop\/defaults on the base branch, then run `git fetch origin main`/);
+  });
+});
+
 test("an unknown key in the base config names the new-key and removed-key recoveries", async () => {
   await withSizeRepo({ ".devloops": "version: 1\nbogusKey: true\n" }, {}, async ({ repoRoot }) => {
     const result = await evaluatePrSizeBudget({ base: "main", repoRoot });

@@ -500,7 +500,8 @@ async function loadBaseSizeConfig({ base, repoRoot }) {
     if (e.layer === "extensionDefaults") return e.message;
     const recovery = e.unknownKeysOnly
       ? "for a new key, integrate the base into the PR head or update dev-loops; for a removed key, delete it from the file on the base branch"
-      : "fix the file on the base branch";
+      // A merged-layer error names no file.
+      : e.layer === "merged" ? "fix .devloops or .pi/dev-loop/defaults on the base branch" : "fix the file on the base branch";
     return `base config at ${ref}: ${e.message}; ${recovery}${followUp}`;
   };
   return { config: loaded.config, errors: errors.map((e) => ({ message: describe(e) })) };
