@@ -67,8 +67,8 @@ export async function resolveShippedDirs(files, repoRootUrl) {
   // twice would double-report every offender it finds.
   const dirs = new Set();
   for (const entry of files) {
-    // Excluding a vendored folder holds no first-party code; every other negation still fails below.
-    if (entry.startsWith("!") && entry.endsWith("/vendor")) continue;
+    // This excluded folder holds no first-party code; every other negation still fails below.
+    if (entry === "!scripts/loop/inspect-run-viewer/vendor") continue;
     // npm's "files" also accepts globs and negations. Those would stat as ENOENT
     // and be dropped, silently shrinking BOTH the walk list and the allowlist —
     // the guard would degrade toward scanning nothing and pass vacuously. Fail
@@ -276,8 +276,7 @@ function optionalPeersOf(pkg) {
 // convention is re-export shims: `export { webkit } from "@playwright/test"`
 // breaks a consumer module graph identically to a top-level import.
 // `import\s*` (not `\s+`) so the minified no-whitespace form
-// `import{webkit}from"@playwright/test"` is caught too — a shipped dir here
-// contains a minified vendor bundle. `import("x")` still cannot match: the
+// `import{webkit}from"@playwright/test"` is caught too. `import("x")` still cannot match: the
 // optional group requires a literal `from`, and the fallback requires a quote
 // immediately after `import`.
 // The span between the keyword and `from` accepts only BINDING-LIST characters
@@ -295,7 +294,7 @@ function optionalPeersOf(pkg) {
 // the same reason and equally absent here — same fix if it ever appears. The
 // `^`-anchor with `m` also means only the FIRST import on a physical line is
 // seen, so a compact `import{a}from"x";import{b}from"y";` under-reports; the
-// shipped tree has no such line outside the vendored bundle (itself skipped).
+// shipped tree has no such line.
 // The lookahead skips `import type {`/`import type *` and their `export` twins: they are erased at load.
 const STATIC_SPECIFIER_RE = /^[ \t]*(?!(?:import|export)\s+type\s*[{*])(?:import\s*(?:[\w$*,{}\s]*?\bfrom\s*)?|export\s*[\w$*,{}\s]*?\bfrom\s*)["']([^"']+)["']/gm;
 
@@ -691,6 +690,7 @@ test("resolveShippedDirs refuses a glob files entry rather than silently scannin
     /glob syntax/,
   );
   await assert.rejects(() => resolveShippedDirs(["!scripts/loop"], new URL("../../", import.meta.url)), /glob syntax/);
+  await assert.rejects(() => resolveShippedDirs(["!scripts/vendor"], new URL("../../", import.meta.url)), /glob syntax/);
   assert.deepEqual(await resolveShippedDirs(["!scripts/loop/inspect-run-viewer/vendor"], new URL("../../", import.meta.url)), []);
 });
 

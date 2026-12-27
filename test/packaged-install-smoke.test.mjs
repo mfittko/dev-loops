@@ -199,6 +199,18 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     symlinkSync(execFileSync("node", ["-p", "process.execPath"]).toString().trim(), path.join(nodeBin, "node"));
     const installedPkg = realpathSync(path.join(installDir, "node_modules/dev-loops"));
     const barePath = [nodeBin, "/usr/bin", "/bin"].join(path.delimiter);
+    // The installed viewer serves its page without the diagram library; PATH holds no `gh`, so no GitHub call leaves the test.
+    const viewerProbe = path.join(installDir, "viewer-probe.mjs");
+    writeFileSync(viewerProbe, `
+      import { createInspectRunViewerServer } from "./node_modules/dev-loops/scripts/loop/inspect-run-viewer.mjs";
+      const server = createInspectRunViewerServer({});
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { status } = await fetch("http://127.0.0.1:" + server.address().port + "/");
+      server.closeAllConnections();
+      server.close();
+      if (status !== 200) throw new Error("viewer page status " + status);
+    `);
+    execFileSync("node", [viewerProbe], { cwd: installDir, env: { ...process.env, PATH: nodeBin }, timeout: 60_000 });
     const pointerRepo = path.join(tmpRoot, "pointer-consumer");
     mkdirSync(pointerRepo);
     const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
