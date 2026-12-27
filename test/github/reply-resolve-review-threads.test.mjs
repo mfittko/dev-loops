@@ -443,6 +443,7 @@ test("reply-resolve-review-threads fails closed on malformed capture payloads", 
     assert.deepEqual(JSON.parse(result.stderr), {
       ok: false,
       error: "Could not find review threads in payload",
+      recovery: "Run the command again.",
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });

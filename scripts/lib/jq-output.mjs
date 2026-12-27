@@ -650,7 +650,7 @@ export function emitResult(
 export async function runReadCommandCli(
   { parse, operate, usage, jqRootKey },
   argv,
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = {},
 ) {
   let options;
   try {
@@ -665,7 +665,7 @@ export async function runReadCommandCli(
   }
   let result;
   try {
-    result = await operate(options, { env, ghCommand, run });
+    result = await operate(options, { env, ghCommand, run, ...seams });
   } catch (error) {
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;

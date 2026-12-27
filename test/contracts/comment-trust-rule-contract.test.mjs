@@ -76,7 +76,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
 
 });
 
-// The reads in github/pr-reads are raw. These two checks keep a gate script from using them without the filter.
+// The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
 const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface"]
   .map((name) => `scripts/github/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
@@ -86,8 +86,10 @@ function rawReadViolations(file, source) {
   if (commandName(file) === commandName("packages/core/src/github/pr-reads.mjs")) return [];
   const used = new Set();
   let importsPrReads = false;
+  let importsRestReads = false;
   const visit = (node) => {
     if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
+    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text)) importsRestReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -100,11 +102,12 @@ function rawReadViolations(file, source) {
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   return [
     ...(importsPrReads && !PR_READS_IMPORTERS.includes(commandName(file)) ? [`${file}: imports github/pr-reads`] : []),
+    ...(importsRestReads && commandName(file) !== commandName("scripts/github/gh-read.mjs") ? [`${file}: imports github/rest-reads`] : []),
     ...(RAW_THREAD_NAMES.some((name) => used.has(name)) && !THREAD_FILTERS.some((name) => used.has(name)) ? [`${file}: takes raw threads without a trust filter`] : []),
   ];
 }
 
-test("only the listed files import pr-reads, and each taker of raw threads filters them", async () => {
+test("only the listed files import pr-reads and rest-reads, and each taker of raw threads filters them", async () => {
   const violations = [];
   for (const dir of ["scripts", "cli", "packages/core/src"]) {
     for (const name of await readdir(new URL(`../../${dir}`, import.meta.url), { recursive: true })) {
@@ -123,6 +126,9 @@ test("source text that breaks a raw-read rule is reported", () => {
     'import { LIST_REVIEW_THREADS_QUERY as q } from "../github/list-review-threads.mjs"; import { parseReviewThreads } from "x";',
     'export { REVIEW_THREADS_QUERY } from "../github/capture-review-threads.mjs";',
     'import { readReviewThreads } from "../github/x.mjs"; readReviewThreads({});',
+    'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";',
+    'const load = () => import("../../packages/core/src/github/rest-reads.mjs");',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
+  assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });
