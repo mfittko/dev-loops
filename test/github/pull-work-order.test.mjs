@@ -616,10 +616,10 @@ test("the short pull: two tmp roots whose index entries for one identity differ 
 // ADR 0117 pull delegation: on a self-hosting PR the execution index entry sits in the PR worktree,
 // so the pull re-runs that worktree's pull script. The stub there prints a marker and exits 7.
 const DELEGATE_ID = "r1790000000001-abcdef12-u0";
-async function seedDelegateCheckout(dir, { name = "dev-loops", stub = true } = {}) {
+async function seedDelegateCheckout(dir, { name = "dev-loops", stub = true, ext = "mjs" } = {}) {
   await mkdir(path.join(dir, "scripts", "github"), { recursive: true });
   await writeFile(path.join(dir, "package.json"), JSON.stringify({ name }), "utf8");
-  if (stub) await writeFile(path.join(dir, "scripts/github/pull-work-order.mjs"), `console.log("DELEGATED", process.cwd(), process.argv.slice(2).join(" "), process.env.DEV_LOOPS_PULL_DELEGATED);\nprocess.exit(7);\n`, "utf8");
+  if (stub) await writeFile(path.join(dir, `scripts/github/pull-work-order.${ext}`), `console.log("DELEGATED", process.cwd(), process.argv.slice(2).join(" "), process.env.DEV_LOOPS_PULL_DELEGATED);\nprocess.exit(7);\n`, "utf8");
   await writeExecutionIndex(path.join(dir, "tmp"), { executionIdentity: DELEGATE_ID, workOrderRef: `review:o/r#7:${GATE}:${HEAD}:coverage`, workOrderDigest: `sha256:${"0".repeat(64)}` });
 }
 
@@ -716,6 +716,16 @@ test("self-hosting pull: from the main cwd, the pull runs the linked worktree's 
     assert.equal(refusal(marked).refusal, "dispatch_reference_mismatch");
     });
   });
+});
+
+test("pullDelegationTarget: a worktree that holds only pull-work-order.mts serves the pull", async () => {
+  await withDir(async (base) => withRealLinkedWorktree(base, "renamed", async (linked) => {
+    await seedDelegateCheckout(linked, { ext: "mts" });
+    assert.equal(pullDelegationTarget(DELEGATE_ID, [path.join(linked, "tmp")], { env: {} }), linked);
+    const delegated = pullShort(DELEGATE_ID, process.cwd());
+    assert.equal(delegated.status, 7, delegated.stderr);
+    assert.equal(delegated.stdout, `DELEGATED ${linked} ${DELEGATE_ID} 1\n`);
+  }));
 });
 
 test("pullDelegationTarget: no delegation for the own checkout, a non-dev-loops checkout, a missing pull script, the marker, or no index entry", async () => {
