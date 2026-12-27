@@ -2,7 +2,7 @@ import { createTrackerAdapter } from "./adapter.mjs";
 import { viewIssue } from "../github/issue-ops.mjs";
 
 /**
- * The v1 built-in GitHub tracker provider (issue #1408): a facade over the
+ * The v1 built-in GitHub tracker provider: a facade over the
  * `gh issue view` read in `../github/issue-reads.mjs`. Registered as the default
  * provider by `./index.mjs`.
  */
