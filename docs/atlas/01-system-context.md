@@ -187,7 +187,6 @@ flowchart LR
   tracker[tracker]
   analysis[analysis]
   cli[cli]
-  debt[debt]
   loop -->|15| github
   github -->|3| loop
   loop -->|5| analysis
@@ -202,12 +201,9 @@ flowchart LR
   loop -->|1| cli
   github -->|4| cli
   cli -->|1| github
-  debt -->|1| github
   projects -->|3| github
   projects -->|2| cli
   tracker -->|1| github
-  tracker -->|1| loop
-  tracker -->|1| projects
   classDef hub fill:#fde68a,stroke:#b45309
   class loop hub
 ```
@@ -218,14 +214,14 @@ flowchart LR
 
 Type: `xychart-beta`
 
-Module count per `packages/core/src` directory. The insight: `loop` holds 84 of 132 core modules, almost two thirds of the package, so most deterministic workflow policy lives in one directory. Counts come from `find packages/core/src/<dir> -name '*.mjs' | wc -l`; the total comes from `find packages/core/src -name '*.mjs' | wc -l`, which also counts `bash-exit-one.mjs` at the root. Derived from `packages/core/src/`.
+Module count per `packages/core/src` directory. The insight: `loop` holds 82 of 130 core modules, about 60 percent of the package, so most deterministic workflow policy lives in one directory. Counts come from `find packages/core/src/<dir> -name '*.mjs' | wc -l`; the total comes from `find packages/core/src -name '*.mjs' | wc -l`, which also counts `bash-exit-one.mjs` at the root. Derived from `packages/core/src/`.
 
 ```mermaid
 xychart-beta
   title "Core modules per directory"
-  x-axis [loop, github, debt, harness, tracker, projects, claude, analysis, cli, config, security]
+  x-axis [loop, github, harness, tracker, projects, claude, analysis, cli, config, security]
   y-axis "Modules" 0 --> 90
-  bar [84, 18, 6, 5, 4, 4, 3, 2, 2, 2, 1]
+  bar [82, 23, 5, 3, 6, 3, 2, 2, 2, 1]
 ```
 
 <a id="d8"></a>
@@ -383,7 +379,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract splits a required Issues group from an optional Board group, so a tracker without a board stays valid. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only: Jira appears only in a doc comment. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`, `createNoopTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mjs`, `packages/core/src/harness/index.mjs`, `packages/core/src/tracker/adapter.mjs` and `packages/core/src/tracker/index.mjs`.
+The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mjs`, `packages/core/src/harness/index.mjs`, `packages/core/src/tracker/adapter.mjs` and `packages/core/src/tracker/index.mjs`.
 
 ```mermaid
 classDiagram
@@ -395,41 +391,22 @@ classDiagram
     +isInsidePi()
     +getRepoRoot()
   }
-  class TrackerIssues {
+  class TrackerAdapter {
     <<interface>>
-    +parseRef()
     +getIssue()
-    +createIssue()
-    +editIssue()
-    +commentIssue()
-    +listIssues()
-    +detectLinkedPr()
-  }
-  class TrackerBoard {
-    <<optional>>
-    +ensureBoard()
-    +listQueueItems()
-    +addQueueItem()
-    +setItemStatus()
-    +reorderItem()
-    +archiveItems()
   }
   class PiAdapter
   class ExtensionHarnessAdapter
   class NoopAdapter
   class GithubTrackerAdapter
-  class NoopTrackerAdapter
   class JiraAdapter {
     spec-only
   }
   HarnessAdapter <|.. PiAdapter
   HarnessAdapter <|.. ExtensionHarnessAdapter
   HarnessAdapter <|.. NoopAdapter
-  TrackerIssues <|.. GithubTrackerAdapter
-  TrackerBoard <|.. GithubTrackerAdapter
-  TrackerIssues <|.. NoopTrackerAdapter
-  TrackerBoard <|.. NoopTrackerAdapter
-  TrackerIssues <|.. JiraAdapter
+  TrackerAdapter <|.. GithubTrackerAdapter
+  TrackerAdapter <|.. JiraAdapter
 ```
 
 <a id="d14"></a>
