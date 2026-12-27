@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll } from "bun:test";
 
+import { removeGhBridge } from "./_github-fake.mjs";
+
+// A bridge of `useGhBridge` or `installGhBridge` ends with its test. Its own hook, so the check below still runs.
+afterEach(removeGhBridge);
+
 // Children spawned by tests inherit this env, so no test writes the shared <main checkout>/tmp/gh-calls.jsonl.
 const logDir = mkdtempSync(path.join(tmpdir(), "devloops-gh-call-log-"));
 process.env.DEVLOOPS_GH_CALL_LOG = path.join(logDir, "gh-calls.jsonl");

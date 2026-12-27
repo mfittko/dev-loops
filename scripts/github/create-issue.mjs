@@ -231,13 +231,10 @@ export async function runCli(
   let duplicateCheck;
   try {
     // Bounded so a hanging list call cannot delay the result of an issue that already exists.
-    const deadline = Date.now() + 15_000;
-    const boundedRun = async (c, a, e) => {
-      const listed = await run(c, a, e, undefined, { remainingMs: () => deadline - Date.now() });
-      if (listed.timedOut) throw new Error("gh issue list failed: timed out after 15s");
-      return listed;
-    };
-    const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, ghCommand, run: boundedRun });
+    const signal = AbortSignal.timeout(15_000);
+    const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, signal }).catch((error) => {
+      throw signal.aborted ? new Error("issue list timed out after 15s") : error;
+    });
     const others = issues.filter((issue) => issue.number !== issueNumber);
     duplicateCheck = { ok: true, candidates: duplicateCandidates(options.title, others) };
     if (duplicateCheck.candidates.length > 0) {

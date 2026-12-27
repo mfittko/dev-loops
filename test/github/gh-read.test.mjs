@@ -135,7 +135,7 @@ test("pr-list filters and returns the named fields", async () => {
   const queries = [];
   const page = (key, nodes) => (url, sent) => {
     queries.push(sent.variables);
-    return { data: key === "search" ? { search: { pageInfo: {}, nodes } } : { repository: { pullRequests: { pageInfo: {}, nodes } } } };
+    return { data: key === "search" ? { search: { pageInfo: { hasNextPage: false }, nodes } } : { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes } } } };
   };
   const listed = await ok(["pr-list", ...R, "--state", "closed", "--head", "a/b", "--base", "main", "--json", "title,number,author"], {
     "POST /graphql": page("repository", [{ number: 7, title: "t", author: { __typename: "Bot", login: "dependabot" } }]),
@@ -149,7 +149,7 @@ test("pr-list filters and returns the named fields", async () => {
 
 test("pr-list --search groups the terms and adds state:open only when they name no state", async () => {
   let q;
-  const routes = { "POST /graphql": (url, sent) => { q = sent.variables.q; return { data: { search: { pageInfo: {}, nodes: [] } } }; } };
+  const routes = { "POST /graphql": (url, sent) => { q = sent.variables.q; return { data: { search: { pageInfo: { hasNextPage: false }, nodes: [] } } }; } };
   for (const [search, state] of [
     ["a OR b", " state:open"], ["-is:merged", " state:open"], ['label:"is:closed"', " state:open"],
     ["is:closed", ""], ["x is:merged", ""], ["is:open", ""], ["state:closed", ""],
@@ -188,7 +188,7 @@ test("pr-list maps authors and owners as gh does", async () => {
   const fields = ["--json", "author,headRepositoryOwner,mergedBy"];
   const user = { id: "U", login: "u", name: null };
   const listed = await ok(["pr-list", ...R, ...fields], {
-    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: {}, nodes: [
+    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: [
       { author: null, headRepositoryOwner: null, mergedBy: null },
       { author: { login: "org" }, headRepositoryOwner: { id: "O", login: "org" }, mergedBy: user },
       { author: user, headRepositoryOwner: { id: "U", login: "u", name: "" }, mergedBy: null },
@@ -205,7 +205,7 @@ test("pr-list maps authors and owners as gh does", async () => {
 test("pr-list prints an empty text where GitHub has no name or description", async () => {
   const node = { assignees: { nodes: [{ login: "a", name: null }] }, labels: { nodes: [{ name: "l", description: null }] }, milestone: { number: 1, description: null, dueOn: null } };
   const listed = await ok(["pr-list", ...R, "--json", "assignees,labels,milestone"], {
-    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: {}, nodes: [node] } } } },
+    "POST /graphql": { data: { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: [node] } } } },
   });
   assert.deepEqual(listed.body().result, [{ assignees: [{ login: "a", name: "" }], labels: [{ name: "l", description: "" }], milestone: { number: 1, description: "", dueOn: null } }]);
 });
@@ -214,7 +214,7 @@ test("pr-list refuses an unknown field, an answer without a selected field and a
   const unknown = await cli(["pr-list", ...R, "--json", "number,comments"]);
   assert.match(unknown.error().error, /Unknown pull request field: comments\. Available fields: .*number/);
   assert.deepEqual(unknown.requests, []);
-  const missing = await cli(["pr-list", ...R], { "POST /graphql": { data: { repository: { pullRequests: { pageInfo: {}, nodes: [{ number: 7 }] } } } } });
+  const missing = await cli(["pr-list", ...R], { "POST /graphql": { data: { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: [{ number: 7 }] } } } } });
   assert.match(missing.error().error, /has no field headRefName/);
   const denied = await cli(["pr-list", ...R], { "POST /graphql": { data: null, errors: [{ type: "FORBIDDEN", message: "Resource not accessible" }] } });
   assert.equal(denied.code, 1);
