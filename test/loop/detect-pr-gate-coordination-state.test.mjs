@@ -181,47 +181,25 @@ function stubPrViewGh(responses) {
 const FULL_FIELDS = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
 const NARROW_FIELDS = "headRefOid,mergeable,mergeStateStatus";
 
-test("fetchPrFactsWithSettledMergeable re-polls with the narrow field list and keeps the first full payload", async () => {
-  const { fieldLists, runChild } = stubPrViewGh([
-    { headRefOid: "aaa", body: "b", files: [{ path: "x" }], mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "aaa", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
-  ]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 5 });
-  assert.deepEqual(fieldLists, [FULL_FIELDS, NARROW_FIELDS]);
-  assert.deepEqual(result, { headRefOid: "aaa", body: "b", files: [{ path: "x" }], mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
-});
-
-test("fetchPrFactsWithSettledMergeable does one full fetch when a re-poll sees a different head", async () => {
-  const { fieldLists, runChild } = stubPrViewGh([
-    { headRefOid: "aaa", body: "old", mergeable: "UNKNOWN" },
-    { headRefOid: "bbb", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
-    { headRefOid: "bbb", body: "new", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
-  ]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 5 });
-  assert.deepEqual(fieldLists, [FULL_FIELDS, NARROW_FIELDS, FULL_FIELDS]);
-  assert.equal(result.headRefOid, "bbb");
-  assert.equal(result.body, "new");
-});
-
-test("fetchPrFactsWithSettledMergeable stops re-polling at the cap and returns the still-UNKNOWN value (fail closed to recheck) (#980)", async () => {
+test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled value, a new head or the cap", async () => {
   const unknown = { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" };
-  const { fieldLists, runChild } = stubPrViewGh([unknown, unknown, unknown, unknown, unknown]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 2 });
-  // initial full fetch + 2 narrow re-polls
-  assert.deepEqual(fieldLists, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS]);
-  assert.equal(result.mergeable, "UNKNOWN");
-});
-
-test("fetchPrFactsWithSettledMergeable returns the new head, headMoved and stale markers when the last re-poll sees a new head", async () => {
-  const { fieldLists, runChild } = stubPrViewGh([
-    { headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" },
-    { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "aaa", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-    { headRefOid: "bbb", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
-  ]);
-  const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 3 });
-  assert.deepEqual(fieldLists, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS]);
-  assert.deepEqual(result, { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true });
+  const clean = (head, extra = {}) => ({ headRefOid: head, ...extra, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
+  const full = { headRefOid: "aaa", body: "b", files: [{ path: "x" }] };
+  for (const [responses, maxPolls, expectedFields, expected] of [
+    [[{ ...unknown, ...full }, clean("aaa")], 5, [FULL_FIELDS, NARROW_FIELDS], clean("aaa", full)],
+    // A new head seen by a re-poll with polls left costs one more full fetch.
+    [[{ headRefOid: "aaa", body: "old", mergeable: "UNKNOWN" }, clean("bbb"), clean("bbb", { body: "new" })], 5, [FULL_FIELDS, NARROW_FIELDS, FULL_FIELDS], clean("bbb", { body: "new" })],
+    // The cap returns the still-UNKNOWN value (fail closed to a recheck).
+    [[unknown, unknown, unknown, unknown, unknown], 2, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], unknown],
+    // A new head on the last re-poll is marked moved and stale.
+    [[{ headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" }, unknown, unknown, clean("bbb")], 3,
+      [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS], { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }],
+  ]) {
+    const { fieldLists, runChild } = stubPrViewGh(responses);
+    const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls });
+    assert.deepEqual(fieldLists, expectedFields);
+    assert.deepEqual(result, expected);
+  }
 });
 
 test("loadPrGateCoordinationContext fails closed on the cap-edge stale result before the toolchain guard", async () => {
@@ -2845,22 +2823,28 @@ Ship the lightweight path because reasons.
   assert.match(result.reason, /unexpected_closing_issue_reference/);
 });
 
-test("detect-pr-gate-coordination-state: issue-less draft PR whose body fails spec validation stays BLOCKED (fail closed)", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "gate-coord-test-"));
-  try {
-    const env = await writeGhStub(tmp, [
+// Each body is an issue-less draft PR without a usable spec: the detector stays blocked (fail closed).
+// The reason names the missing artifacts, never the handoff's Copilot-only draft stop, and a
+// cross-repo Closes reference resolves no same-repo issue.
+test("detect-pr-gate-coordination-state blocks an issue-less draft PR without a usable spec and names why", async () => {
+  for (const [body, matches, excludes] of [
+    ["Some notes about the change, no structured sections at all.", [/validate-pr-body-spec/, /missing_acceptance_criteria/], /linked issue/i],
+    ["Draft work in progress.", [/closes no resolvable same-repo issue/, /no promoted plan doc/], /closes no issue\b/],
+    ["Draft work in progress.\n\nCloses other/repo#5", [/closes no resolvable same-repo issue/], /closes no issue\b/],
+  ]) {
+    const env = writeGhStub(null, [
       {
-        stdout: JSON.stringify({
+        stdout: jsonLine({
           number: 10,
           state: "OPEN",
           isDraft: true,
           headRefOid: "abc1234567",
           mergeStateStatus: "CLEAN",
-          body: "Some notes about the change, no structured sections at all.",
+          body,
           closingIssuesReferences: [],
           reviews: [],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
-        }) + "\n",
+        }),
       },
       { stdout: "{\"users\":[]}\n" },
       { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
@@ -2869,103 +2853,17 @@ test("detect-pr-gate-coordination-state: issue-less draft PR whose body fails sp
       { stdout: "[]\n" },
     ]);
 
-    const result = await detectPrGateCoordinationState(
-      { repo: "owner/repo", pr: 10 },
-      buildMockRuntime(env),
-    );
-    assert.equal(result.ok, true);
-    assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
-    assert.equal(result.refinementArtifact?.status, "missing");
-    assert.equal(result.refinementArtifact?.finding, "missing_refinement_artifact");
-    assert.match(result.refinementArtifact?.reason, /validate-pr-body-spec/);
-    assert.match(result.refinementArtifact?.reason, /missing_acceptance_criteria/);
-    assert.doesNotMatch(result.refinementArtifact?.reason, /linked issue/i);
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
-});
-
-test("#2456: draft PR with no closing issue and no plan artifact reports the spec precondition naming the missing artifacts, not the pr_draft stop", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "gate-coord-test-"));
-  try {
-    const env = await writeGhStub(tmp, [
-      {
-        stdout: JSON.stringify({
-          number: 10,
-          state: "OPEN",
-          isDraft: true,
-          headRefOid: "abc1234567",
-          mergeStateStatus: "CLEAN",
-          body: "Draft work in progress.",
-          closingIssuesReferences: [],
-          reviews: [],
-          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
-        }) + "\n",
-      },
-      { stdout: "{\"users\":[]}\n" },
-      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
-      { stdout: jsonLine({ headRefOid: "abc1234567" }) },
-      { stdout: jsonLine([[]]) },
-      { stdout: "[]\n" },
-    ]);
-
-    const result = await detectPrGateCoordinationState(
-      { repo: "owner/repo", pr: 10 },
-      buildMockRuntime(env),
-    );
-    assert.equal(result.ok, true);
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-    const specReason = result.refinementArtifact?.reason;
-    assert.match(specReason, /closes no resolvable same-repo issue/);
-    assert.match(specReason, /no promoted plan doc/);
-    assert.match(result.reason, /closes no resolvable same-repo issue/);
-    // The handoff's Copilot-only draft stop is state "pr_draft" /
-    // stopState "draft_requires_ready_state_reentry"; the spec reason is distinct.
-    for (const handoffDraftStop of ["pr_draft", "draft_requires_ready_state_reentry"]) {
-      assert.notEqual(result.reason, handoffDraftStop);
-      assert(!result.reason.includes(handoffDraftStop));
-    }
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
-});
-
-test("#2456: issue-less draft PR with only a cross-repo Closes reference names no resolvable same-repo issue", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "gate-coord-test-"));
-  try {
-    const env = await writeGhStub(tmp, [
-      {
-        stdout: JSON.stringify({
-          number: 10,
-          state: "OPEN",
-          isDraft: true,
-          headRefOid: "abc1234567",
-          mergeStateStatus: "CLEAN",
-          body: "Draft work in progress.\n\nCloses other/repo#5",
-          closingIssuesReferences: [],
-          reviews: [],
-          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
-        }) + "\n",
-      },
-      { stdout: "{\"users\":[]}\n" },
-      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
-      { stdout: jsonLine({ headRefOid: "abc1234567" }) },
-      { stdout: jsonLine([[]]) },
-      { stdout: "[]\n" },
-    ]);
-
-    const result = await detectPrGateCoordinationState(
-      { repo: "owner/repo", pr: 10 },
-      buildMockRuntime(env),
-    );
-    assert.equal(result.ok, true);
-    const specReason = result.refinementArtifact?.reason;
-    assert.match(specReason, /closes no resolvable same-repo issue/);
-    assert.doesNotMatch(specReason, /closes no issue\b/);
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
+    const result = await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env));
+    assert.equal(result.ok, true, body);
+    assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED, body);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, body);
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE), body);
+    assert.equal(result.refinementArtifact?.status, "missing", body);
+    assert.equal(result.refinementArtifact?.finding, "missing_refinement_artifact", body);
+    for (const pattern of matches) assert.match(result.refinementArtifact?.reason, pattern, body);
+    assert.doesNotMatch(result.refinementArtifact?.reason, excludes, body);
+    assert.match(result.reason, matches[0], body);
+    assert.doesNotMatch(result.reason, /pr_draft|draft_requires_ready_state_reentry/, body);
   }
 });
 
