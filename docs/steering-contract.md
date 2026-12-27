@@ -132,6 +132,8 @@ here is safe: no mutation is in progress.
 | `ready_to_rerequest_review` | Between review cycles — all threads resolved, waiting for next pass |
 | `waiting_for_copilot_review` | Waiting on external state (Copilot) |
 | `waiting_for_ci` | Waiting on external state (CI checks) |
+| `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable` | Between steps — the Copilot loop goes on to `pre_approval_gate` |
+| `round_cap_reached` | Between steps — gate coordination picks the next step at the round cap |
 
 ### NEXT_POINT (queued for next safe point)
 
@@ -156,8 +158,6 @@ loop to steer.
 | `done` | `rejected_unsafe_now` — run already complete |
 | `review_request_unavailable` | `rejected_unsafe_now` — terminal error state |
 | `blocked_needs_user_decision` | `needs_human_decision` — human action required first |
-| `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` | `rejected_unsafe_now` — the loop has reached a terminal outcome |
-
 ---
 
 ## Durable run state
