@@ -147,7 +147,7 @@ export function removeGhBridge() {
 }
 
 /**
- * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`:`runChild(command, args)`
+ * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`: `runChild(command, args)`
  * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
  */
 export function installGhBridge(runChild) {
