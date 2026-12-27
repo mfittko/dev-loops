@@ -3,7 +3,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
+import { runGhStub } from "../_github-fake-preload.mjs";
 
 import { parseCiWatchCliArgs, runCli, watchCiStatus, watchCommitCiStatus } from "../../scripts/github/probe-ci-status.mjs";
 
@@ -44,7 +45,7 @@ async function withGhStub({ routes = [], shaSequence = null }, fn) {
     }
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}\n` };
   };
-  return fn({ ...process.env, [RUN_CHILD]: runChild });
+  return fn({ ...process.env, [RUN_CHILD]: useGhBridge(runChild) });
 }
 
 // check-runs route that reports in_progress on the first poll and success
@@ -1191,6 +1192,7 @@ async function withGhRunListStub(routes, fn, { expectedCommit } = {}) {
     await chmod(ghPath, 0o755);
     // The commit path ignores an injected runChild; the stub flag keeps this fake gh off the shared throttle.
     const env = { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
+    useGhBridge(runGhStub(ghPath));
     const result = await fn(env);
     if (expectedCommit !== undefined) {
       const invocations = (await readFile(argvLogPath, "utf8"))
@@ -1522,7 +1524,7 @@ test("watch-ci counts a new failing check-run on the REST head read instead of r
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
-  const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, { env: {}, ghCommand: "gh", runChild, delayImpl: async () => {}, now: () => 1_000 });
+  const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, { env: {}, ghCommand: "gh", runChild: useGhBridge(runChild), delayImpl: async () => {}, now: () => 1_000 });
   assert.equal(result.status, "failure");
   assert.deepEqual(result.failedChecks, [{ name: "test" }]);
 });

@@ -5,7 +5,8 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, s
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { afterEach, beforeEach, test } from "bun:test";
+import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
@@ -105,6 +106,11 @@ const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixe
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
+
+// The issue reads of a case answer from `stubGhRun` unless the case has a stub of its own.
+let restoreGitHub;
+beforeEach(() => { restoreGitHub = installGhBridge(stubGhRun).restore; });
+afterEach(() => restoreGitHub());
 
 // The CLI resolves the PR body + linked issue from GitHub itself (#1496), so
 // every in-process main() call needs a `gh` reader. This one answers with a PR

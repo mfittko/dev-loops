@@ -10,7 +10,7 @@ import { afterAll, test } from "bun:test";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
-import { initGitFixture, makeGhMock, runIdFreeEnv, runNode } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, runIdFreeEnv, runNode, useGhBridge } from "../_helpers.mjs";
 import {
   parseVerifyFixerDispositionCliArgs,
   verifyFixerDisposition,
@@ -799,7 +799,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
     if (scenario === "missing-report") await rm(output);
     if (scenario === "forged-source") await writeFile(f.plan.workOrder.requiredReads[0].path, "[]");
     let resolved = false, reads = 0; const posts = [];
-    const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: async (cmd, args, env, stdin) => {
+    const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: useGhBridge(async (cmd, args, env, stdin) => {
       if (cmd === "git") { const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
       if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && reads++ ? candidate : head, statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
       if (args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "gate" }) };
@@ -817,7 +817,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       if (args.at(-1)?.includes("/check-runs")) return { code: 0, stdout: JSON.stringify({ check_runs: ["red", "pending"].includes(scenario) ? [{ name: "unit", status: scenario === "red" ? "completed" : "in_progress", conclusion: scenario === "red" ? "failure" : null }] : [] }) };
       if (args.at(-1)?.includes("/status?")) return { code: 0, stdout: JSON.stringify({ state: "pending", statuses: [] }) };
       throw new Error(`unexpected call ${cmd} ${args.join(" ")}`);
-    } };
+    }) };
     const options = { repo: REPO, pr: PR, headSha: head, fixerPlan };
     if (scenario !== "miss" && scenario !== "base-merge" && !scenario.startsWith("miss-")) {
       const expected = repeated ? /thread_site_changed/ : { touch: /thread_site_changed/, "touch-diff-opts": /thread_site_changed/, "touch-inter-hunk": /thread_site_changed/, "touch-color-diff": /thread_site_changed/, "touch-color-ui": /thread_site_changed/, left: /thread_site_unverifiable/, behind: /not contained/, diverged: /not contained/, red: /ci_failed/, pending: /ci_pending/, "head-race": /live head changed/, "missing-report": /result_missing/, "forged-source": /the work order's threads .* differ from the sha256 the work order binds/ }[scenario];

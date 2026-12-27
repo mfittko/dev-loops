@@ -7,7 +7,6 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { apiRoot, assertProxyUsable, githubHost, resolveToken } from "./login.ts";
 import { pacing, rateLimitWait } from "./pacing-plugin.ts";
-import { assertGithubRequestStubbedInTestMode } from "./test-mode-write-guard.ts";
 
 // `pacing` is listed before `retry`, so its hooks also run for each repeat. `rateLimitWait` is listed
 // after it, so a request waits at most once across all repeats.
@@ -53,8 +52,6 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
   const root = baseUrl ?? apiRoot(host);
   const fake = !fetch && FAKE_FETCH in globalThis.fetch;
   if (!fetch && !fake) assertProxyUsable(new URL(root));
-  // Before the login read, so a test without a stub starts no `gh`.
-  assertGithubRequestStubbedInTestMode(new URL(root), Boolean(fetch) || fake);
   const GitHubOctokit = await loadOctokit();
   const { origin, host: rootHost } = new URL(root);
   const refusal = (message: string, recovery: string) => Object.assign(new Error(`${message} ${recovery}`), { code: "GH_API_ERROR", recovery });

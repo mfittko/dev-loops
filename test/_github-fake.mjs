@@ -18,13 +18,12 @@ export const FAKE_GITHUB_ENV = { GH_TOKEN: "fake-token", DEV_LOOPS_GH_STUB: "1" 
  * value, or a function of `(url, requestBody)`; a `Response` is returned as it is. An unknown route is a
  * 422, which the client does not repeat.
  */
-export function fakeGitHubFetch(source) {
+export function fakeGitHubFetch(routes) {
   const requests = [];
   const fetch = async (address, { method, body } = {}) => {
     const url = new URL(address);
     requests.push(`${method} ${url.pathname}${url.search}`);
     const key = `${method} ${url.pathname}`;
-    const routes = typeof source === "function" ? source() : source;
     const route = Object.hasOwn(routes, key) ? routes[key] : githubAnswer({ message: `fake GitHub: no route ${key}` }, 422);
     const answer = typeof route === "function" ? route(url, body ? JSON.parse(body) : undefined) : route;
     // Octokit pagination reads the address of the answer.
@@ -38,19 +37,8 @@ export const githubAnswer = (body, status = 200, type = "application/json") =>
 
 // --- CI and issue reads ------------------------------------------------------
 
+// The gh-wire client sends every request to a marked `globalThis.fetch`: no login and no pacing.
 const FAKE_FETCH = Symbol.for("dev-loops.fake-github");
-
-/**
- * Every gh-wire client of this process answers from `routes` until `restore`: no login, no pacing and no
- * request leaves the process. `routes` as for `fakeGitHubFetch`, or a function that returns them.
- */
-export function installFakeGitHub(routes) {
-  const real = globalThis.fetch;
-  const { fetch, requests } = fakeGitHubFetch(routes);
-  fetch[FAKE_FETCH] = true;
-  globalThis.fetch = fetch;
-  return { requests, restore: () => { globalThis.fetch = real; } };
-}
 
 // An issue in the shape of `gh issue view --json`, with a value for every field.
 const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => ({
@@ -70,39 +58,112 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
 });
 
 const pageOf = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+// The names of the top-level fields of the `... on Issue{}` selection.
+function selectedFields(query) {
+  let flat = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{")).replace(/\([^)]*\)/gu, "");
+  while (/\{[^{}]*\}/u.test(flat)) flat = flat.replace(/\{[^{}]*\}/gu, "");
+  return flat.match(/\w+/gu).join(",");
+}
+
+// The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
+function ghCommandOf(url, { query = "", variables = {} }) {
+  const path = url.pathname.slice(1);
+  const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
+  if (commit) {
+    const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
+    // `gh` returns all pages in one output, so a second page is empty.
+    if (url.searchParams.get("page") !== "1") return { body: { [key]: [] } };
+    return {
+      args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
+      answer: (stdout) => {
+        const payload = parsed(stdout);
+        const pages = Array.isArray(payload) ? payload : [payload];
+        return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
+  if (runs) {
+    return {
+      args: ["run", "list", "--repo", runs[1], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "name,status,conclusion"],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return Array.isArray(rows) ? { workflow_runs: rows } : {};
+      },
+    };
+  }
+  if (path !== "graphql") return undefined;
+  const repo = `${variables.owner}/${variables.name}`;
+  if (query.includes("statusCheckRollup")) {
+    return {
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        const contexts = Array.isArray(view?.statusCheckRollup) ? pageOf(view.statusCheckRollup) : null;
+        return { data: { repository: { pullRequest: { headRefOid: view?.headRefOid ?? "", commits: { nodes: [{ commit: { statusCheckRollup: contexts && { contexts } } }] } } } } };
+      },
+    };
+  }
+  if (query.includes("issueOrPullRequest(")) {
+    return {
+      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(query)],
+      answer: (stdout) => {
+        const issue = parsed(stdout);
+        const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);
+        return { data: { repository: { issue: found ? issueNode(issue) : null } } };
+      },
+    };
+  }
+  if (query.includes("search(type:ISSUE_ADVANCED") || query.includes("issues(first:")) {
+    const q = variables.q ?? "";
+    const state = variables.q === undefined ? (variables.states.length > 1 ? "all" : variables.states[0].toLowerCase()) : q.match(/state:(\w+)/u)?.[1] ?? "all";
+    const labels = [...q.matchAll(/label:"([^"]*)"/gu)].flatMap((match) => ["--label", match[1]]);
+    const search = q.match(/^\( (.*) \) /u)?.[1];
+    const slug = variables.q === undefined ? repo : q.match(/repo:(\S+)/u)[1];
+    return {
+      // The limit of the caller is not sent above 100.
+      args: ["issue", "list", "--repo", slug, "--state", state, "--limit", String(variables.first), "--json", "number,title,state,labels", ...labels, ...(search ? ["--search", search] : [])],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        // A missing field stays missing, so the client refuses the entry.
+        const nodes = Array.isArray(rows) ? pageOf(rows.map((row) => ({ ...row, labels: issueNode(row).labels }))) : {};
+        return { data: variables.q === undefined ? { repository: { issues: nodes } } : { search: nodes } };
+      },
+    };
+  }
+  return undefined;
+}
 
 /**
- * The routes of the CI and issue reads of one repository, from plain data. `pr` is `{ number, headRefOid }`
- * with `rollup` as its check names. `checkRuns`, `statuses`, `suites` and `runs` belong to every commit,
- * or are a function of the commit. A missing list is empty. `issues` are shaped as `gh issue view --json`.
+ * The CI and issue reads of this process answer from a `gh` stub until `restore`: `runChild(command, args)`
+ * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
  */
-export function githubReadRoutes({ repo, pr, rollup = [], checkRuns = [], statuses = [], suites = [], runs = [], issues = [], commits = [] }) {
-  const graphql = (_url, { query, variables }) => {
-    if (query.includes("statusCheckRollup")) {
-      if (variables.pr !== pr?.number) return githubAnswer({ errors: [{ message: `fake GitHub: no pull request ${variables.pr}` }] });
-      const contexts = pageOf(rollup.map((name) => ({ __typename: "CheckRun", name })));
-      return { data: { repository: { pullRequest: { headRefOid: pr.headRefOid, commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] } } } } };
+export function installGhBridge(runChild) {
+  const real = globalThis.fetch;
+  const fetch = async (address, { method, body, signal } = {}) => {
+    const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    const url = new URL(address);
+    const command = ghCommandOf(url, body ? JSON.parse(body) : {});
+    let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
+    if (!answer) {
+      const result = command ? await Promise.race([runChild("gh", command.args, {}), aborted]) :{ code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
+      // 422 is a status the client neither repeats nor waits for.
+      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message: result.stderr?.trim() || `exit code ${result.code}` }, 422);
     }
-    if (query.includes("issueOrPullRequest(")) {
-      const issue = issues.find((entry) => entry.number === variables.number);
-      return issue
-        ? { data: { repository: { issue: issueNode(issue) } } }
-        : { data: { repository: { issue: null } }, errors: [{ message: `Could not resolve to an issue or pull request with the number of ${variables.number}.` }] };
-    }
-    const nodes = pageOf(issues.map(issueNode));
-    return query.includes("search(") ? { data: { search: nodes } } : { data: { repository: { issues: nodes } } };
+    return Object.defineProperty(answer, "url", { value: url.href });
   };
-  const routes = { "POST /graphql": graphql };
-  if (pr) routes[`GET /repos/${repo}/pulls/${pr.number}`] = { head: { sha: pr.headRefOid } };
-  for (const sha of new Set([...commits, ...(pr ? [pr.headRefOid] : [])])) {
-    const commit = `GET /repos/${repo}/commits/${sha}`;
-    const rows = (list) => (typeof list === "function" ? list(sha) : list);
-    routes[`${commit}/check-runs`] = () => ({ check_runs: rows(checkRuns) });
-    routes[`${commit}/status`] = () => ({ statuses: rows(statuses) });
-    routes[`${commit}/check-suites`] = () => ({ check_suites: rows(suites) });
-  }
-  routes[`GET /repos/${repo}/actions/runs`] = (url) => ({ workflow_runs: typeof runs === "function" ? runs(url.searchParams.get("head_sha")) : runs });
-  return routes;
+  fetch[FAKE_FETCH] = true;
+  globalThis.fetch = fetch;
+  return { restore: () => { globalThis.fetch = real; } };
 }
 
 // --- state -----------------------------------------------------------------
@@ -309,7 +370,8 @@ export function installFakeGh(dir, state) {
   chmodSync(gh, 0o755);
   return {
     binDir,
-    read: () => ({
+    ghPath: gh,
+    read:() => ({
       ...JSON.parse(readFileSync(statePath, "utf8")),
       unknown: readFileSync(unknownPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
     }),

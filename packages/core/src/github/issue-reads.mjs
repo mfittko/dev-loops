@@ -1,8 +1,8 @@
 /**
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
-import { createGitHubClient, getIssue, listIssues } from "@dev-loops/gh-wire";
 import { parseRepoSlug } from "./repo-slug.mjs";
+import { createGitHubClient, getIssue, listIssues } from "./rest-reads.mjs";
 
 export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
 

@@ -4,7 +4,7 @@
 import {
   createGitHubClient, getPullRequestCheckRollup, getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
   listCommitStatuses, listCommitWorkflowRuns,
-} from "@dev-loops/gh-wire";
+} from "./rest-reads.mjs";
 import { isRateLimitError } from "./gh.mjs";
 import { parseRepoSlug } from "./repo-slug.mjs";
 

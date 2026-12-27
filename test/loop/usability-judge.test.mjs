@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll as after, test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 import { parseJudgeOutput, parseRunCosts } from "@dev-loops/core/loop/usability-judge";
 import { resolveUsabilityRuleCatalog } from "@dev-loops/core/loop/usability-rule-catalog";
 import { validateSpikeExplorationSections } from "../../scripts/refine/validate-spike-file.mjs";
@@ -144,7 +145,7 @@ function ghStub({ assignees = [], body = "Spec.", closing = [{ number: 7 }], prB
     if (args[1] === "edit") state.body = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
     return { code: 0, stdout: json ? JSON.stringify(json) : "", stderr: "" };
   };
-  return { run, calls, state };
+  return { run: useGhBridge(run), calls, state };
 }
 
 test("write seeds a spike from the confirmed cluster, marks the linked issue once and completes the run summary", async () => {
@@ -260,6 +261,7 @@ test("a failed issue edit keeps the summary and the held issues, and a second wr
     else bodies[issue] = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
     return { code: 0, stdout: json ? JSON.stringify(json) : "", stderr: "" };
   };
+  useGhBridge(run);
   await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run }), /on issue #8: [^]*Recovery: run write again/u);
   const partial = JSON.parse(readFileSync(path.join(write.runDir, "run-summary.json"), "utf8"));
   assert.deepEqual(partial.hold.map((h) => [h.issue, h.set]), [[7, true]]);

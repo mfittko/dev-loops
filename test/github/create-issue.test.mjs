@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
+import { onTestFinished, test } from "bun:test";
 
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
 import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
   const create = { code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr };
@@ -44,7 +44,8 @@ test("runCli: reports the overlapping open title, leaves out the unrelated one a
     candidates: [{ number: 7, title: "fix(hooks): the MERGE_PR_OWNER hook denies a read-only grep that names the merge script" }],
   });
   assert.deepEqual(calls.map((args) => args.slice(0, 2)), [["issue", "create"], ["issue", "list"]]);
-  assert.deepEqual(calls[1], ["issue", "list", "--repo", "o/n", "--state", "open", "--limit", "500", "--json", "number,title,state,labels"]);
+  // One page of the search holds 100 issues.
+  assert.deepEqual(calls[1], ["issue", "list", "--repo", "o/n", "--state", "open", "--limit", "100", "--json", "number,title,state,labels"]);
   const note = stderr.split("\n").filter((line) => line.includes("duplicate"));
   assert.equal(note.length, 1);
   assert.match(note[0], /#7 "fix\(hooks\): the MERGE_PR_OWNER/);
@@ -87,32 +88,23 @@ test("runCli: a failed list call still reports the created issue and skips the c
   assert.equal(code, 0);
   assert.equal(out.issueNumber, 42);
   assert.equal(out.duplicateCheck.ok, false);
-  assert.match(out.duplicateCheck.reason, /gh issue list failed: rate\s+limited/);
+  assert.match(out.duplicateCheck.reason, /^rate\s+limited/);
   const [, command] = out.duplicateCheck.recovery.match(/`dev-loops-run --repo-root \S+ scripts\/github\/list-issues\.mjs ([^`]+)`/);
   const listOptions = parseListIssuesCliArgs(command.split(" "));
   assert.deepEqual([listOptions.repo, listOptions.state, listOptions.limit], ["o/n", "open", 500]);
-  assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
+  assert.match(stderr, /^\[create-issue\] Duplicate check skipped: rate limited/m);
 });
 
-test("runCli: a list call killed at the deadline is reported as a timeout", async () => {
-  const { run: create } = stubGh();
-  // makeGhStub drops `timedOut`, so the list result is returned directly.
-  const run = async (command, args) => (args[1] === "list" ? { code: null, stdout: "", stderr: "", timedOut: true } : create(command, args));
+test("runCli: a list read past its 15 s deadline is reported as a timeout", async () => {
+  const { run } = stubGh();
+  // The list read never answers, and the 15 s deadline is shortened.
+  useGhBridge(() => new Promise(() => {}));
+  const timeout = AbortSignal.timeout;
+  onTestFinished(() => { AbortSignal.timeout = timeout; });
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 15_000 ? 20 : ms);
   const stdout = captureStream();
   await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run, stdout, stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
-  assert.equal(JSON.parse(stdout.get()).duplicateCheck.reason, "gh issue list failed: timed out after 15s");
-});
-
-test("runCli: only the list call runs under a deadline of at most 15 s", async () => {
-  const { run } = stubGh();
-  const budgets = [];
-  const spy = (command, args, env, stdinText, options) => {
-    budgets.push(options?.remainingMs?.());
-    return run(command, args, env);
-  };
-  await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run: spy, stdout: captureStream(), stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
-  assert.equal(budgets[0], undefined);
-  assert.ok(budgets[1] > 0 && budgets[1] <= 15_000);
+  assert.equal(JSON.parse(stdout.get()).duplicateCheck.reason, "issue list timed out after 15s");
 });
 
 test("runCli: --help documents duplicateCheck", async () => {

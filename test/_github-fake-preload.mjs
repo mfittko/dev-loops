@@ -1,33 +1,24 @@
 /**
- * Gives the fake GitHub to a command that a test starts as a process: `githubPreloadEnv` returns the
- * environment, and this module installs the fake there. The data is read from a JSON file at each request,
- * in the shape of `githubReadRoutes` or of the state of `installFakeGh`.
+ * Gives the fake GitHub to a command that a test starts as a process. `githubPreloadEnv` returns the
+ * environment of that process, and this module installs the fake there. The CI and issue reads answer
+ * from the `gh` stub at `ghPath`, never from a `gh` found on PATH.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { spawnSync } from "node:child_process";
 
-import { githubReadRoutes, installFakeGitHub } from "./_github-fake.mjs";
+import { installGhBridge } from "./_github-fake.mjs";
 
-const DATA_ENV = "DEV_LOOPS_FAKE_GITHUB";
+const STUB_ENV = "DEV_LOOPS_FAKE_GH";
 
-/**
- * The environment of a child process whose GitHub reads answer from `data`. `data` is written into `dir`,
- * or names an existing JSON file.
- */
-export function githubPreloadEnv(data, { dir, env = process.env } = {}) {
-  let file = data;
-  if (typeof data !== "string") {
-    file = path.join(dir, "github-reads.json");
-    writeFileSync(file, JSON.stringify(data));
-  }
-  return { ...env, [DATA_ENV]: file, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import=${import.meta.url}`.trim() };
-}
+export const githubPreloadEnv = (ghPath, env = process.env) => ({
+  ...env,
+  [STUB_ENV]: ghPath,
+  NODE_OPTIONS: `${(env.NODE_OPTIONS ?? "").replace(` --import=${import.meta.url}`, "")} --import=${import.meta.url}`,
+});
 
-// The state of `installFakeGh` holds one pull request and its checks.
-const fromState = (data) => (data.threads
-  ? { repo: data.repo, pr: data.pr, checkRuns: data.checks, rollup: data.checks.map((check) => check.name), issues: data.issues ?? [] }
-  : data);
+/** A `runChild` of the `gh` stub at `ghPath`. */
+export const runGhStub = (ghPath) => async (_command, args) => {
+  const { status, stdout, stderr } = spawnSync(ghPath, args, { encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
+  return { code: status, stdout, stderr };
+};
 
-if (process.env[DATA_ENV]) {
-  installFakeGitHub(() => githubReadRoutes(fromState(JSON.parse(readFileSync(process.env[DATA_ENV], "utf8")))));
-}
+if (process.env[STUB_ENV]) installGhBridge(runGhStub(process.env[STUB_ENV]));

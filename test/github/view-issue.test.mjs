@@ -43,12 +43,12 @@ test("viewIssue: passes the field list to gh and returns the object", async () =
 
 test("viewIssue: throws when gh fails", async () => {
   const { run } = stubGh(null, { code: 1, stderr: "no issue" });
-  await assert.rejects(() => viewIssue({ repo: "o/n", issue: 1354, fields: "state" }, { run }), /gh issue view failed: no issue/);
+  await assert.rejects(() => viewIssue({ repo: "o/n", issue: 1354, fields: "state" }, { run }), /no issue/);
 });
 
 test("viewIssue: throws when gh returns a non-object", async () => {
   const { run } = stubGh([1, 2]);
-  await assert.rejects(() => viewIssue({ repo: "o/n", issue: 1354, fields: "state" }, { run }), /did not return a JSON object/);
+  await assert.rejects(() => viewIssue({ repo: "o/n", issue: 1354, fields: "state" }, { run }), /The answer of GitHub has no field state/);
 });
 
 // Wiring: this command's parser + viewIssue operation compose through the shared
