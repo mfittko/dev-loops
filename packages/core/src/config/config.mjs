@@ -2703,8 +2703,8 @@ export const SCOPE_COUNT_EXCLUDE_GLOBS = Object.freeze([
 ]);
 
 export function isScopeCountExcluded(path) {
-  // matchesGlob rewrites backslashes, but git emits "/" separators, so a literal
-  // backslash is a filename character and must not widen the exclusion (fail closed).
+  // git emits "/" separators, so a literal backslash is a filename character, and
+  // such a name is never excluded (fail closed).
   const p = String(path);
   return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
@@ -2770,8 +2770,8 @@ export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyMan
   const withoutManifest = [...RISK_PATH_DENYLIST_DEFAULT.filter((g) => !MANIFEST_DENYLIST_GLOBS.includes(g)), ...extra];
   const exempt = new Set(Array.isArray(versionOnlyManifests) ? versionOnlyManifests : []);
   return changedFiles.some((f) => {
-    const posix = String(f).replace(/\\/g, "/");
-    return (exempt.has(posix) ? withoutManifest : full).some((pattern) => matchesGlob(posix, pattern));
+    const name = String(f);
+    return (exempt.has(name) ? withoutManifest : full).some((pattern) => matchesGlob(name, pattern));
   });
 }
 

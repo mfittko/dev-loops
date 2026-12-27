@@ -23,7 +23,7 @@
  * not contamination. Output shape and role/relatedTo semantics are documented
  * on {@link buildAdjacentBundle} below.
  */
-import { lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
@@ -55,7 +55,7 @@ const GENERATED_DIR_PREFIXES = [
  * @returns {"lockfile"|"generated"|"binary"|"minified"|null}
  */
 export function classifyStripReason(relPath) {
-  const posix = String(relPath).replace(/\\/g, "/");
+  const posix = String(relPath);
   const base = posix.split("/").pop() ?? posix;
 
   if (base === "bun.lock" || base === "package-lock.json" || base === "npm-shrinkwrap.json" || /-lock\.ya?ml$/.test(base) || base === "yarn.lock" || base === "pnpm-lock.yaml") {
@@ -163,7 +163,7 @@ export function resolveRelativeImport(fromRelPath, specifier, existing) {
 }
 
 function isSourceFile(relPath) {
-  const ext = path.posix.extname(String(relPath).replace(/\\/g, "/")).toLowerCase();
+  const ext = path.posix.extname(String(relPath)).toLowerCase();
   return SOURCE_EXTENSIONS.includes(ext);
 }
 
@@ -282,15 +282,12 @@ async function readGuardedFile(repoRoot, relPath) {
   const abs = safe.abs;
   let handle;
   try {
-    const link = await lstat(abs);
-    // Never read through a symlink leaf or a symlinked ancestor; only a real path inside the repo is read.
-    // Bun realpath fails on a backslash in a file name; the leaf is no link (lstat), so its directory is enough.
-    const real = path.basename(abs).includes("\\") ? path.dirname(abs) : abs;
-    if (
-      link.isSymbolicLink() ||
-      (await realpath(real)) !== path.join(await realpath(repoRoot), path.relative(path.resolve(repoRoot), real))
-    ) {
-      return { relPath, bytes: 0, missing: false, strip: "symlink" };
+    // Never read through a symlink leaf or a symlinked ancestor. lstat per segment,
+    // because Bun realpath fails on a backslash in a file or directory name.
+    let walked = path.resolve(repoRoot);
+    for (const segment of path.relative(walked, abs).split(path.sep)) {
+      walked = path.join(walked, segment);
+      if ((await lstat(walked)).isSymbolicLink()) return { relPath, bytes: 0, missing: false, strip: "symlink" };
     }
     const info = await stat(abs);
     if (!info.isFile()) {

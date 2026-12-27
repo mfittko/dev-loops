@@ -5,11 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
-import { analyzeDiff, analyzeT0, classifyFile, decodeGitDiffPathToken, diffHasSecuritySeam, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
+import { analyzeDiff, analyzeT0, classifyFile, compileClassifyRules, decodeGitDiffPathToken, diffHasSecuritySeam, isProsePath, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mjs";
-import { resolveGateAnglesDynamic } from "../../packages/core/src/config/config.mjs";
+import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mjs";
 import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mjs";
-import { buildAdjacentBundle } from "../../scripts/github/build-adjacent-bundle.mjs";
+import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mjs";
 import { captureDiffFromBase, parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mjs";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
 import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mjs";
@@ -25,6 +25,7 @@ const TABLE = [
   ["non-ASCII", "scripts/ümlaut-€-𝄞.mjs"],
   ["double quote", 'scripts/é"quoted".mjs'],
   ["backslash", "scripts/back\\slash.mjs"],
+  ["directory with a backslash", "scripts/back\\dir/inner.mjs"],
   ["control characters", "scripts/bell\u0007\r\ttab.mjs"],
   ["trailing space", "scripts/trailing.mjs "],
   ["rename", 'scripts/re"named é.mjs', "scripts/old name.mjs"],
@@ -184,6 +185,19 @@ describe("gate diff path text", () => {
     assert.equal(classifyFile("scripts/trailing.mjs "), "code");
     assert.notEqual(classifyFile("docs/note.md "), "code");
     assert.notEqual(classifyFile(".nvmrc "), "code");
+  });
+
+  it("reads a backslash in a name as a name character, never as a separator", () => {
+    assert.equal(matchesGlob("src\\a.mjs", "src/**"), false);
+    assert.equal(matchesGlob("src/a\\b.mjs", "src/*"), true);
+    assert.equal(isProsePath("docs\\articles\\a.html"), false);
+    assert.equal(isProsePath("skills\\docs/README.md"), true);
+    // A dev-loop config tail after a backslash is no config source, so it stays unknown.
+    assert.equal(classifyFile("x\\.devloops", compileClassifyRules({ extensions: { docs: [".adoc"] } })), "unknown");
+    assert.equal(classifyStripReason("dist\\a.mjs"), null);
+    assert.equal(classifyStripReason("x\\bun.lock"), null);
+    // The version-only exemption of one manifest must not reach the other name.
+    assert.equal(touchesRiskPath(["a/x\\y/package.json"], [], ["a/x/y/package.json"]), true);
   });
 
   it("an exclude glob matches a name with a line break", () => {

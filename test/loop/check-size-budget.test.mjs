@@ -100,9 +100,9 @@ test("matchesGlob: single '*' stays within one segment even with a trailing exte
   assert.equal(matchesGlob("app/models/sub/x.rb", "app/models/*.rb"), false);
 });
 
-test("matchesGlob: a backslash-separated candidate path matches a '/'-written pattern", () => {
-  assert.equal(matchesGlob("src\\billing\\charge.mjs", "src/billing/*"), true);
-  assert.equal(matchesGlob("src\\a\\b\\foo.js", "src/**/foo.js"), true);
+test("matchesGlob: a backslash in a candidate name is no separator", () => {
+  assert.equal(matchesGlob("src\\billing\\charge.mjs", "src/billing/*"), false);
+  assert.equal(matchesGlob("src/billing/a\\b.mjs", "src/billing/*"), true);
 });
 
 test("resolveFileTier: t1 pattern wins over t3, unmatched falls to default", () => {

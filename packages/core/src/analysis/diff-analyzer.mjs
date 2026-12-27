@@ -97,9 +97,10 @@ const SKILLS_DOCS_EXEMPT_RE = /^(skills\/docs|\x2eclaude\/skills\/docs)\//;
  */
 export function isProsePath(filePath) {
   // Exported trust-boundary guard: fail closed (false) on a non-string/empty
-  // argument rather than crashing in normalizeSep().
+  // argument rather than crashing.
   if (typeof filePath !== "string" || filePath.length === 0) return false;
-  const fp = normalizeSep(filePath);
+  // The exact git name: a backslash is part of it, so it cannot move a file into an exempt tree.
+  const fp = filePath;
   if (SKILLS_DOCS_EXEMPT_RE.test(fp)) return false;
   if (PROSE_PATH_RE.test(fp)) return true;
   if (NARRATIVE_DOC_RE.test(fp)) return true;
@@ -190,9 +191,10 @@ export function diffBlockPaths(blockLines) {
 // Glob-style path-pattern matching (shared by gates.size tier patterns and
 // `classify.paths`). A minimal shell-glob subset: "**/" matches zero-or-more
 // whole path segments, a lone "**" matches any suffix including "/", a single
-// "*" matches within one path segment, everything else is literal. Pattern and
-// candidate are separator-normalized; matching is anchored to the whole path
-// and case-sensitive. Compiled patterns are cached.
+// "*" matches within one path segment, everything else is literal. The pattern
+// is separator-normalized; the candidate is an exact git name, so a backslash in
+// it is a name character. Matching is anchored to the whole path and
+// case-sensitive. Compiled patterns are cached.
 // ---------------------------------------------------------------------------
 
 function escapeGlobLiteral(ch) {
@@ -229,7 +231,7 @@ function globToRegExp(pattern) {
 
 export function matchesGlob(filePath, pattern) {
   if (typeof filePath !== "string" || typeof pattern !== "string" || pattern.length === 0) return false;
-  return globToRegExp(pattern).test(normalizeSep(filePath));
+  return globToRegExp(pattern).test(filePath);
 }
 
 // ---------------------------------------------------------------------------
@@ -348,8 +350,9 @@ export function classifyFile(filePath, rules) {
     return "ci";
   }
   if (rules) {
-    if (isDevLoopConfigSourcePath(fp)) return "config";
-    // matchesGlob reads a backslash as a separator, so it must not see one here.
+    // Not isDevLoopConfigSourcePath: it splits on a backslash, and "config" is weaker than "unknown".
+    if (DEV_LOOP_CONFIG_SOURCE_RE.test(fp.trim())) return "config";
+    // A name with a backslash must not gain a kind from a repository path rule (fail closed).
     for (const rule of fp.includes("\\") ? [] : rules.paths) {
       if (matchesGlob(fp, rule.pattern)) return rule.kind;
     }
