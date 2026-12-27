@@ -102,6 +102,8 @@ function spawnChild(command, args, env, stdinText) {
     });
     let stdout = "";
     let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       stdout += String(chunk);
     });
