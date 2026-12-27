@@ -108,6 +108,8 @@ this graph, not by this reviewer-loop machine itself.
 - `single_reviewer` means detection was scoped to one reviewer identity and `reviewerLogin` is that normalized login
 - `all_reviewers` means no single requested reviewer was resolved and the detector intentionally aggregated reviewer state across the PR
 
+In `all_reviewers` scope, a submitted review by Copilot, a `COMMENTED` review with an empty body and a `COMMENTED` `draft_gate` or `pre_approval_gate` verdict do not count, and a review request to Copilot does not set `reviewRequested`.
+
 <!-- rule: REVIEWER-STATE-GATE-ANGLE-MAPPING -->
 `REVIEWER-STATE-GATE-ANGLE-MAPPING`: For `dev-loops`, the default pre-approval gate before calling a branch/PR
 review-complete, approval-ready, merge-ready, or ready for final handoff uses
