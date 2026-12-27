@@ -701,7 +701,7 @@ export function applyFormalRequestGuard(result, guardFacts) {
  * resolution (GATE-EXEC-BASE-REFRESH). The caller reads freshness only for the gated actions.
  */
 export function applyStaleBase(result, { freshness, base, currentHeadSha }) {
-  const baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base };
+  const baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base, ...(freshness.recovery && { recovery: freshness.recovery }) };
   if (freshness.error !== "base_stale_integrate_first") return { ...result, baseFreshness };
   return {
     ...result,

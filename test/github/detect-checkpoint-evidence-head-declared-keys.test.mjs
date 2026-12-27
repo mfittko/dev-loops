@@ -141,6 +141,27 @@ test("report-head-declared-keys reports an empty set when the head config does n
   }
 });
 
+test("report-head-declared-keys imports config.mts when the head holds only that file", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-mts-"));
+  try {
+    const config = path.join(dir, "packages/core/src/config");
+    await mkdir(config, { recursive: true });
+    await symlink(path.join(REPO_ROOT, "node_modules"), path.join(dir, "node_modules"));
+    await writeFile(path.join(dir, "package.json"), "{}", "utf8");
+    await writeFile(path.join(dir, ".devloops"), "version: 1\n", "utf8");
+    await writeFile(path.join(config, "config.mts"), "export async function loadDevLoopConfig(): Promise<{ errors: unknown[] }> { return { errors: [] }; }\n", "utf8");
+    // Plain node, as the CI job runs it.
+    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mjs");
+    const report = () => JSON.parse(execFileSync("node", [script, "--head-root", dir], { encoding: "utf8" }));
+    assert.deepEqual(report(), { declaredKeys: ["version"] });
+    // With both files the .mjs one still answers.
+    await writeFile(path.join(config, "config.mjs"), "export async function loadDevLoopConfig() { return { errors: [{ layer: \"devloops\" }] }; }\n", "utf8");
+    assert.deepEqual(report(), { declaredKeys: [] });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // Composition (AC7): the reporter's key paths must equal the base schema's unknownKeys paths,
 // including a key inside an array entry. The fake head schema loads cleanly, standing in for a
 // head schema that declares `newProp` on a gate angle entry; the base schema does not know it.

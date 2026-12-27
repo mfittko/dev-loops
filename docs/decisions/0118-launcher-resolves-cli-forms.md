@@ -8,6 +8,8 @@ Amends [0035](./0035-consumer-entry-npm-cli-only.md): the consumer still reaches
 
 Amended by [3920](./3920-main-worktree-decides-the-toolchain.md): step 1 of the resolution order honors a source checkout only under the main-worktree trust rule.
 
+Amended by [4612](./4612-npm-package-holding-the-launcher-is-the-installed-package.md): the installed package can be the npm package that holds the launcher.
+
 ## Context
 
 Inside a dev-loops checkout, `npx dev-loops@1.0.5 --version` printed `dev-loops 1.0.5-pre.1`. The root `package.json` was `dev-loops@1.0.5`, so npm treated the spec as satisfied and ran the global PATH binary. The generated forms then ran an older CLI than the checkout. That CLI did not know a newer `.devloops` key, dropped the whole `.devloops` layer, and the retrospective gate, the Copilot round cap, the mandatory angle set and the light-mode threshold changed without any error.

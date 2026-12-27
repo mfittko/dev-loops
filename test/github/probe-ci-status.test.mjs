@@ -202,6 +202,7 @@ test("watch-ci settles no-checks success only after the grace window", async () 
         { match: ["pr", "view"], stdout: prView("sha-a", []) },
         { match: ["check-runs"], stdout: checkRuns([]) },
         { match: ["/status"], stdout: statuses([]) },
+        { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [] }) },
       ],
     },
     async (env) => {
@@ -212,6 +213,142 @@ test("watch-ci settles no-checks success only after the grace window", async () 
       assert.equal(result.attempts, 2); // grace: not the first poll
     },
   );
+});
+
+// An unfinished workflow run has a check suite but no check run yet: never green.
+const suites = (...items) => JSON.stringify({ check_suites: items });
+const suite = (status, slug = "github-actions") => ({ status, app: { slug } });
+const checklessRoutes = (suitesRoute) => [
+  { match: ["pr", "view"], stdout: prView("sha-a", []) },
+  { match: ["check-runs"], stdout: checkRuns([]) },
+  { match: ["/status"], stdout: statuses([]) },
+  { match: ["commits/sha-a/check-suites"], ...suitesRoute },
+];
+const watch = (env, timeoutMs, extra = {}) =>
+  watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs }, fastDeps(env, extra));
+const outcome = ({ status, settled, ciStatus }) => ({ status, settled, ciStatus });
+const PENDING_SINGLE = { status: "pending", settled: false, ciStatus: "pending" };
+const PENDING_WATCH = { status: "timeout", settled: false, ciStatus: "pending" };
+
+for (const [label, stdout] of [
+  ["alone", suites(suite("pending"))],
+  ["beside a completed one", suites(suite("completed"), suite("in_progress"))],
+  // The real --paginate --slurp shape: one object per page.
+  ["on a second page", JSON.stringify([{ check_suites: [suite("completed")] }, { check_suites: [suite("in_progress")] }])],
+]) {
+  test(`watch-ci never settles a check-less head with an unfinished Actions suite ${label}`, async () => {
+    await withGhStub({ routes: checklessRoutes({ stdout }) }, async (env) => {
+      assert.deepEqual(outcome(await watch(env, 0)), PENDING_SINGLE);
+      assert.deepEqual(outcome(await watch(env, 100)), PENDING_WATCH);
+    });
+  });
+}
+
+test("watch-ci reports the real result of jobs that register after the grace", async () => {
+  let reads = 0;
+  const routes = checklessRoutes({ stdout: suites(suite("queued")) });
+  routes[1] = {
+    match: ["check-runs"],
+    stdout: () => {
+      const i = reads++;
+      if (i < 3) return checkRuns([]);
+      return checkRuns([i === 3
+        ? { status: "in_progress", conclusion: null, name: "ci" }
+        : { status: "completed", conclusion: "failure", name: "ci" }]);
+    },
+  };
+  await withGhStub({ routes }, async (env) => {
+    const result = await watch(env, 1000);
+    assert.deepEqual(outcome(result), { status: "failure", settled: true, ciStatus: "failure" });
+    assert.equal(result.attempts, 5);
+  });
+});
+
+for (const [label, listed] of [
+  ["no suite", []],
+  ["only completed Actions suites", [suite("completed")]],
+  ["a queued suite of another app", [suite("queued", "other-app")]],
+]) {
+  test(`watch-ci settles a check-less head with ${label}`, async () => {
+    await withGhStub({ routes: checklessRoutes({ stdout: suites(...listed) }) }, async (env) => {
+      const single = await watch(env, 0);
+      assert.deepEqual(outcome(single), { status: "success", settled: true, ciStatus: "none" });
+      assert.equal(single.attempts, 1);
+      const watched = await watch(env, 100);
+      assert.deepEqual(outcome(watched), { status: "success", settled: true, ciStatus: "none" });
+      assert.equal(watched.attempts, 2);
+    });
+  });
+}
+
+for (const [label, failed] of [
+  ["an HTTP 502", { stdout: "", stderr: "HTTP 502", exitCode: 1 }],
+  ["an unparseable answer", { stdout: "<html>" }],
+  ["an answer without check_suites", { stdout: "{}" }],
+  ["an empty page list", { stdout: "[]" }],
+]) {
+  test(`watch-ci keeps a check-less head pending on ${label} from check-suites`, async () => {
+    await withGhStub({ routes: checklessRoutes(failed) }, async (env) => {
+      assert.deepEqual(outcome(await watch(env, 0)), PENDING_SINGLE);
+      assert.deepEqual(outcome(await watch(env, 100)), PENDING_WATCH);
+    });
+  });
+}
+
+test("watch-ci reports a run that finishes between the check-runs read and the check-suites read", async () => {
+  let reads = 0;
+  const routes = checklessRoutes({ stdout: suites(suite("completed")) });
+  routes[1] = {
+    match: ["check-runs"],
+    stdout: () => checkRuns(reads++ === 0 ? [] : [{ status: "completed", conclusion: "failure", name: "lint" }]),
+  };
+  await withGhStub({ routes }, async (env) => {
+    const result = await watch(env, 0);
+    assert.deepEqual(outcome(result), { status: "failure", settled: true, ciStatus: "failure" });
+    assert.equal(result.attempts, 1);
+  });
+});
+
+test("watch-ci settles on the next successful check-suites read after a failed one", async () => {
+  let reads = 0;
+  const routes = checklessRoutes({ stdout: () => (reads++ === 0 ? "<html>" : suites()) });
+  await withGhStub({ routes }, async (env) => {
+    const result = await watch(env, 100);
+    assert.deepEqual(outcome(result), { status: "success", settled: true, ciStatus: "none" });
+    assert.equal(result.attempts, 3);
+  });
+});
+
+for (const [label, runs, commitStatuses, settled] of [
+  ["green", [{ status: "completed", conclusion: "success", name: "build" }], [], true],
+  ["failed", [{ status: "completed", conclusion: "failure", name: "build" }], [], true],
+  ["running", [{ status: "in_progress", conclusion: null, name: "build" }], [], false],
+  ["status-only", [], [{ state: "success", context: "external" }], true],
+]) {
+  test(`watch-ci reads no check suites for a ${label} head`, async () => {
+    const calls = [];
+    const routes = checklessRoutes({});
+    routes[1] = { match: ["check-runs"], stdout: ({ argv }) => { calls.push(argv); return checkRuns(runs); } };
+    routes[2] = { match: ["/status"], stdout: statuses(commitStatuses) };
+    routes[3] = { match: ["check-suites"], stdout: ({ argv }) => { calls.push(argv); return suites(); } };
+    await withGhStub({ routes }, async (env) => {
+      const result = await watch(env, 0);
+      assert.equal(result.settled, settled);
+      assert.equal(result.attempts, 1);
+      assert.equal(calls.length, 1);
+    });
+  });
+}
+
+test("watch-ci holds a gate-evidence-only head until its Actions suite completes", async () => {
+  let reads = 0;
+  const routes = checklessRoutes({ stdout: () => suites(suite(reads++ < 2 ? "in_progress" : "completed")) });
+  routes[1] = { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "gate-evidence-runner" }]) };
+  await withGhStub({ routes }, async (env) => {
+    const result = await watch(env, 100);
+    assert.deepEqual(outcome(result), { status: "success", settled: true, ciStatus: "none" });
+    assert.equal(result.attempts, 4);
+  });
 });
 
 test("watch-ci with headsNeverCheckless never settles a check-less head as success", async () => {
@@ -299,6 +436,7 @@ test("watch-ci single check (timeout-ms 0) settles no-checks success immediately
         { match: ["pr", "view"], stdout: prView("sha-a", []) },
         { match: ["check-runs"], stdout: checkRuns([]) },
         { match: ["/status"], stdout: statuses([]) },
+        { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [] }) },
       ],
     },
     async (env) => {
@@ -512,6 +650,9 @@ test("watch-ci --help prints usage and exits 0", async () => {
   assert(helpLong.stdout.includes("probe-ci-status.mjs"));
   assert(helpLong.stdout.includes("--repo"));
   assert(helpLong.stdout.includes("--timeout <seconds>"));
+  assert.match(helpLong.stdout, /unfinished GitHub Actions workflow run keeps a check-less head\s+pending/);
+  assert.match(helpLong.stdout, /ci\.headsNeverCheckless covers a head whose run never registers/);
+  assert.match(helpLong.stdout, /cancel\s+it,\s+then\s+re-run\s+it\.\s+A\s+cancel\s+alone\s+leaves\s+the\s+head\s+check-less,\s+and\s+it\s+then\s+settles\s+success/);
 
   const helpShort = await runNode(["-h"]);
   assert.equal(helpShort.code, 0);
@@ -815,6 +956,7 @@ test("watch-ci: a head with ONLY loop-derived entries settles success after grac
           { status: "in_progress", conclusion: null, name: "gate-evidence-runner" },
         ]) },
         { match: ["/status"], stdout: statuses([{ state: "pending", context: "gate-evidence" }]) },
+        { match: ["check-suites"], stdout: JSON.stringify({ check_suites: [{ status: "completed", app: { slug: "github-actions" } }] }) },
       ],
     },
     async (env) => {

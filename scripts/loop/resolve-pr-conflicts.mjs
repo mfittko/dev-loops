@@ -173,6 +173,8 @@ function spawnChild(command, args, { cwd, env, timeoutMs }) {
     let stderr = "";
     let timedOut = false;
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs) : null;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
     child.on("error", (error) => { clearTimeout(timer); reject(error); });

@@ -15,7 +15,6 @@ import {
   extractRuleModalities,
   evaluateAdrTripwire,
   runCli,
-  unquoteGitPath,
   parseCheckAdrTripwireCliArgs,
   parseNameStatus,
 } from "../../scripts/loop/check-adr-tripwire.mjs";
@@ -580,10 +579,10 @@ test("parseNameStatus: C-quoted tab path is unquoted, not truncated", () => {
   assert.deepEqual(files, [{ status: "M", path: "skills/docs/we\tird-contract.md", origPath: null }]);
 });
 
-test("unquoteGitPath: plain paths pass through, octal and quote escapes decode", () => {
-  assert.equal(unquoteGitPath("skills/docs/plain-contract.md"), "skills/docs/plain-contract.md");
-  assert.equal(unquoteGitPath(String.raw`"skills/docs/\303\251-contract.md"`), "skills/docs/\u00e9-contract.md");
-  assert.equal(unquoteGitPath('"skills/docs/a\\"b-contract.md"'), 'skills/docs/a"b-contract.md');
+test("parseNameStatus: plain paths pass through, octal, quote and control escapes decode", () => {
+  const rows = ["skills/docs/plain-contract.md", String.raw`"skills/docs/\303\251-contract.md"`, '"skills/docs/a\\"b-contract.md"', '"skills/docs/a\\rb.md"'];
+  assert.deepEqual(parseNameStatus(ns(rows.map((row) => `M\t${row}`))).map((f) => f.path),
+    ["skills/docs/plain-contract.md", "skills/docs/\u00e9-contract.md", 'skills/docs/a"b-contract.md', "skills/docs/a\rb.md"]);
 });
 
 test("a rename out of the contract surface yields no trigger (issue 3782)", () => {

@@ -64,7 +64,8 @@ export function explicitRepoProvenForeign(explicitRepo, managedRepoSlug) {
   // managed slug that bypassed the normalizer (e.g. a hostile `acme/widgets;id` test
   // double) can't be trusted to prove anything about the explicit `--repo` — fail
   // closed (the managed-repo guard still applies) rather than wave it through.
-  if (!isCleanRepoSlug(managedSlug) || !isCleanRepoSlug(explicit)) {
+  // A `.git` suffix may spell the managed repo, so such a name proves nothing.
+  if (!isCleanRepoSlug(managedSlug) || !isCleanRepoSlug(explicit) || explicit.endsWith(".git")) {
     return false;
   }
   return explicit !== managedSlug;
@@ -245,6 +246,16 @@ export function shellSegments(command) {
   }
   out.push(text.slice(last));
   return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** Each entry of `shellSegments(command)` with its start in `command`. @returns {{ segment: string, offset: number }[]} */
+function locatedShellSegments(command) {
+  let end = 0;
+  return shellSegments(command).map((segment) => {
+    const offset = command.indexOf(segment, end);
+    end = offset + segment.length;
+    return { segment, offset };
+  });
 }
 
 /** The filters a search may pipe into: none of them runs its input. */
@@ -458,6 +469,57 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
 }
 
 /**
+ * The repository one `gh <subcmd> <verb>` call names: the last `--repo`/`-R`, then an inline `GH_REPO=`.
+ * A pull request or issue URL anywhere in a word that is no flag or flag text must name the same repository
+ * (`create` takes no URL). Any other URL yields null, so a URL alone never proves a repository foreign.
+ * A call that cannot be read yields null or a value that is no clean owner/name, so it is never proven foreign.
+ * @param {string} command - The whole command, so a quoted separator cannot cut the call short.
+ * @param {string} segment - The call's segment, as `shellSegments` returns it.
+ * @param {number} offset - Where `segment` starts in `command`. @param {string} subcmd @param {string} verb
+ * @returns {string|null}
+ */
+function readGhTargetRepo(command, segment, offset, subcmd, verb) {
+  const text = command.slice(offset);
+  const { segments, spans, incomplete, incompleteAt } = tokenizeShellCommand(text);
+  if (!segments[0] || (incomplete && incompleteAt <= segments[0].end)) {
+    const raw = extractRepoFlagFromSubcmdSegment(segment, subcmd, verb);
+    return isCleanRepoSlug(raw) ? null : raw;
+  }
+  const call = segments[0].words;
+  // gh never receives here-string text, a heredoc delimiter or the words of a process substitution (`<(`, `>(`, zsh `=(`).
+  // Blank the tokenizer's quote spans at equal length: a regex mispairs the quotes nested in `"$(...)"`.
+  const bare = spans.reduce((t, { start, end }) => t.slice(0, start) + " ".repeat(end - start) + t.slice(end), text);
+  if (call.some((w) => unquotedText(bare.slice(w.start, w.end)).replaceAll("$(", "").includes("("))) return null;
+  const words = call.filter((w, i) => !w.op && !["<<", "<<<"].includes(call[i - 1]?.op)).map((w) => w.value);
+  let flag = null;
+  const urlRepos = [];
+  // Only the verb's flags without a value can precede another flag letter in a cluster; other letters start a value.
+  const boolLetters = verb === "merge" ? "[dmrs]*" : "[defw]*";
+  const attachedRepoFlag = new RegExp(`^-${boolLetters}R`);
+  // Every other flag that takes a value: its next word is neither a flag nor a pull request argument.
+  const valueLetters = verb === "merge" ? "[AbFt]" : "[aBbFHlmprTt]";
+  const valueFlag = new RegExp(`^(?:-${boolLetters}${valueLetters}|--(?:author-email|body|body-file|match-head-commit|subject|title|attach|base|head|milestone|parent|recover|template|type|(?:(?:add|remove)-)?(?:assignee|blocked-by|blocking|label|project|reviewer|sub-issue)))$`);
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word === "--repo" || word === "-R") flag = words[++i] ?? "";
+    else if (/^(?:--repo|-R)=/.test(word)) flag = word.slice(word.indexOf("=") + 1);
+    // An attached or clustered -R value.
+    else if (attachedRepoFlag.test(word)) return null;
+    else if (valueFlag.test(word)) i++;
+    else if (verb !== "create" && !word.startsWith("-")) {
+      for (const url of word.matchAll(/https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/gi)) urlRepos.push(url[1].toLowerCase());
+    }
+  }
+  const repo = flag === null ? extractGhRepoEnvAssignment(segment) : trimToNull(flag);
+  return urlRepos.every((urlRepo) => urlRepo === repo?.toLowerCase()) ? repo : null;
+}
+
+/** The repository of the first `gh pr <verb>` call in any shell segment, or null. */
+function readRepoOfFirstGhPrCall(command, verb) {
+  return extractRepoFlagsFromGhSubcmdVerbSegments(command, "pr", verb)[0]?.explicitRepo ?? null;
+}
+
+/**
  * Return one `{ segment, explicitRepo }` entry for EVERY `gh <subcmd> <verb>` segment (ignoring
  * --help/-h). Mirrors `extractRepoFlagsFromGhPrCreateSegments`.
  * @param {string} command @param {string} subcmd @param {string} verb
@@ -466,11 +528,11 @@ function extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) {
 function extractRepoFlagsFromGhSubcmdVerbSegments(command, subcmd, verb) {
   const re = ghSubcmdVerbRegex(subcmd, verb);
   const out = [];
-  for (const segment of shellSegments(command)) {
+  for (const { segment, offset } of locatedShellSegments(command)) {
     if (!re.test(segment)) continue;
     const remainder = segment.replace(re, "").trim();
     if (isHelpRemainder(remainder)) continue;
-    out.push({ segment, explicitRepo: extractRepoFlagFromSubcmdSegment(segment, subcmd, verb) });
+    out.push({ segment, explicitRepo: readGhTargetRepo(command, segment, offset, subcmd, verb) });
   }
   return out;
 }
@@ -503,7 +565,7 @@ export function commandContainsRawExternalWrite(command) {
  * Return `{ segment, explicitRepo }` for every raw external-write segment across all four verb
  * forms (`gh issue create` / `gh issue comment` / `gh issue edit` / `gh pr comment`). PreToolUse gate use only —
  * lets the gate decide in-scope-ness per segment so a leading out-of-scope write can't shield a
- * later in-scope one. `explicitRepo` is the segment's `--repo`/`-R` value or null.
+ * later in-scope one. See `readGhTargetRepo` for the value of `explicitRepo`.
  * @param {string} command @returns {{ segment: string, explicitRepo: string|null }[]}
  */
 export function extractRepoFlagsFromExternalWriteSegments(command) {
@@ -573,9 +635,10 @@ function extractPrNumberFromGhPrVerb(command, verb) {
   return extractPrNumberFromSegment(firstShellSegment(command), verb);
 }
 
-/** First-segment extractor for `gh pr <verb>` --repo flag — Pi extension public API. */
+/** First-segment reader of the target repository of a `gh pr <verb>` call — Pi extension public API. */
 function extractRepoFlagFromGhPrVerb(command, verb) {
-  return extractRepoFlagFromSubcmdSegment(firstShellSegment(command), "pr", verb);
+  const segment = firstShellSegment(command);
+  return ghPrVerbRegex(verb).test(segment) ? readGhTargetRepo(command.trim(), segment, 0, "pr", verb) : null;
 }
 
 /** @param {string} command @returns {boolean} */
@@ -629,7 +692,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrReadyAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "ready"), "pr", "ready");
+  return readRepoOfFirstGhPrCall(command, "ready");
 }
 
 /** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
@@ -639,7 +702,7 @@ export function extractPrNumberFromGhPrMergeAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrMergeAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "merge"), "pr", "merge");
+  return readRepoOfFirstGhPrCall(command, "merge");
 }
 
 /**
@@ -657,7 +720,7 @@ export function commandContainsGhPrCreate(command) {
 
 /** Extract repo flag from `gh pr create` in any shell segment — PreToolUse gate use only. */
 export function extractRepoFlagFromGhPrCreateAnywhere(command) {
-  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "create"), "pr", "create");
+  return readRepoOfFirstGhPrCall(command, "create");
 }
 
 /**
@@ -665,7 +728,7 @@ export function extractRepoFlagFromGhPrCreateAnywhere(command) {
  * --help/-h), not just the first. PreToolUse gate use only: the create-scope decision must
  * consider every create segment, so a leading out-of-scope create can't shield a later
  * in-scope raw create (`gh pr create --repo other/repo && gh pr create --fill`).
- * `explicitRepo` is the segment's `--repo`/`-R` value or null when none is present.
+ * See `readGhTargetRepo` for the value of `explicitRepo`.
  * @param {string} command @returns {{ segment: string, explicitRepo: string|null }[]}
  */
 export function extractRepoFlagsFromGhPrCreateSegments(command) {
@@ -980,13 +1043,13 @@ export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
   if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
   if (hasBodyWriteRunner(view)) return true;
   const res = [ghBodyWriterRegex("pr")];
-  const segments = shellSegments(command).map(unquoteFlagTokens);
-  return segments.some((segment) =>
+  return locatedShellSegments(command).some(({ segment: raw, offset }) =>
     res.some((re) => {
+      const segment = unquoteFlagTokens(raw);
       if (!re.test(segment)) return false;
-      // An explicit --repo/-R that is provably another repo is out of scope (fail closed otherwise).
+      // Out of scope only when the first flag and `readGhTargetRepo` both name a provably foreign repo (fail closed otherwise).
       const repoFlag = hasQuotePairingHazard(segment) ? null : /(?:^|\s)(?:--repo|-R)(?:=|\s+)(\S+)/.exec(stripQuotedLiterals(segment));
-      if (repoFlag && explicitRepoProvenForeign(repoFlag[1], managedSlug)) return false;
+      if (repoFlag && [repoFlag[1], readGhTargetRepo(command, raw, offset, "pr", "edit")].every((repo) => explicitRepoProvenForeign(repo, managedSlug))) return false;
       const flags = blankQuotedForFlags(segment.replace(re, " "));
       return /(?:^|\s)(?:--body(?:-file)?(?=[=\s]|$)|-[bF](?=[=\s]|\S|$))/.test(flags);
     }));
@@ -1431,6 +1494,22 @@ const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-
   if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
   return /^[\\'"?]$/.test(e) ? e : m;
 });
+
+/**
+ * COMMAND with each `.mts` script extension read as `.mjs`, so the Bash guard decides both names alike and its patterns name only `.mjs`. A non-string passes through.
+ * The guard reads shell write targets from the raw command, because those name real files.
+ * The one exception: the decision recorder is canonical only as written with `.mjs`, the spelling its `permissions.ask` rule matches.
+ * Quotes (also `$"` and `$'`), backslashes and line continuations after the dot do not hide the extension (`x.m"ts"`, `x.\mts`); they stay in the result.
+ * ponytail: ceiling: a letter written as an escape code (`x.m$'\x74's`) or assembled at run time is not rewritten.
+ * @param {string} command @returns {string}
+ */
+export function readScriptNames(command) {
+  return typeof command === "string" ? command.replace(SPLIT_MTS_T, (t) => (t === "T" ? "J" : "j")) : command;
+}
+
+/** The characters a shell removes from inside a word: line continuations, quotes, backslashes and the `$` of `$'...'` or `$"..."`. */
+const WORD_NOISE = String.raw`(?:\\\n|\$(?=["'])|["'\\])*`;
+const SPLIT_MTS_T = new RegExp(String.raw`(?<=\.${WORD_NOISE}m${WORD_NOISE})t(?=${WORD_NOISE}s(?![\w-]|\.\w))`, "gi");
 
 /**
  * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).

@@ -55,6 +55,8 @@ import {
   commandContainsCodeVerificationEntrypoint,
   commandRunsHarnessCli,
   commandKillsByPattern,
+  readScriptNames,
+  explicitRepoProvenForeign,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -324,7 +326,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
 export function decideBashGateDeny(facts = {}) {
-  const deny = decideBashGateDenyUnmarked(facts) ?? decideShellWriteDeny(facts ?? {});
+  const named = typeof facts?.command === "string" ? { ...facts, command: readScriptNames(facts.command), written: facts.command } : facts;
+  const deny = decideBashGateDenyUnmarked(named) ?? decideShellWriteDeny(facts ?? {});
   if (!deny) return deny;
   const { form, ...decision } = deny;
   return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };
@@ -496,9 +499,8 @@ function decideBashGateDenyUnmarked(facts) {
   // OPERATOR-DECISION-RECORDER: the recorder runs only through its `permissions.ask` rules, which match
   // one spelling (`dev-loops-run cli/index.mjs decision record ...`). A subagent never
   // runs it (the operator's approval prompt is for the main agent's call), and any other spelling would
-  // skip the ask rule.
-  const recorder = classifyDecisionRecorderCommand(command);
-  if (recorder !== null && (typeof role === "string" || !recorder.canonical)) {
+  // skip the ask rule. So `canonical` is judged on the command as written: `cli/index.mts` is denied too.
+  if (classifyDecisionRecorderCommand(command) !== null && (typeof role === "string" || !classifyDecisionRecorderCommand(injected.written)?.canonical)) {
     return {
       ruleId: "OPERATOR-DECISION-RECORDER",
       reason:
@@ -609,16 +611,15 @@ function decideBashGateDenyUnmarked(facts) {
     // The cwd repo IS the managed/target repo exactly when inManagedRepo.
     const cwdTargets = inManagedRepo;
     // Scope PER segment, mirroring the `gh pr create` block: in scope when no explicit --repo and
-    // cwd is the target, or an explicit --repo/-R equals the managed slug. An explicit repo that is
+    // cwd is the target, or an explicit --repo/-R in a managed context. An explicit repo that is
     // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
     // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
-    // (in scope). DENY if ANY external-write segment is in scope.
+    // (in scope). A value that is not a clean owner/name, such as a URL, is never proven foreign.
+    // DENY if ANY external-write segment is in scope.
     const anyWriteInScope = anyRepo || extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
-        : managedSlug !== null
-          ? seg.explicitRepo.toLowerCase() === managedSlug
-          : inManagedContext,
+        : inManagedContext && !explicitRepoProvenForeign(seg.explicitRepo, managedSlug),
     );
     if (!anyWriteInScope) return null;
     // Inline deny with no registered rule ID (see BASH_GATE_RULES).
@@ -702,15 +703,14 @@ function decideBashGateDenyUnmarked(facts) {
     // explicitly targets the repo, or (with no explicit --repo) the cwd is the repo. An explicit
     // `--repo <target>` is denied regardless of cwd — unless it is PROVEN foreign (managedSlug
     // resolves and differs); when managedSlug is unresolvable we cannot prove foreignness, so a
-    // managed context fails closed (in scope). DENY if ANY create segment is in scope — otherwise a
+    // managed context fails closed (in scope). A value that is not a clean owner/name, such as a
+    // URL, is never proven foreign. DENY if ANY create segment is in scope — otherwise a
     // leading out-of-scope create (`gh pr create --repo other/repo`) would short-circuit and shield
     // a later in-scope raw create (`&& gh pr create --fill`).
     const anyCreateInScope = extractRepoFlagsFromGhPrCreateSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
-        : managedSlug !== null
-          ? seg.explicitRepo.toLowerCase() === managedSlug
-          : inManagedContext,
+        : inManagedContext && !explicitRepoProvenForeign(seg.explicitRepo, managedSlug),
     );
     if (anyCreateInScope) {
       return {
@@ -733,7 +733,8 @@ function decideBashGateDenyUnmarked(facts) {
   const verb = isMerge ? "gh pr merge" : "gh pr ready";
   // Pass through only when EVERY gated verb segment is PROVEN foreign (explicit repo, managed slug
   // resolves, and demonstrably differs). A segment with no explicit repo, or an unresolvable managed
-  // slug, is NOT proven foreign — fail closed (preserves the fail-closed default). Mirrors the
+  // slug, is NOT proven foreign — fail closed (preserves the fail-closed default). A value that is
+  // not a clean owner/name, such as a URL, is never proven foreign. Mirrors the
   // per-segment `.some()` scoping on the create/external-write paths: a proven-foreign FIRST segment
   // must not shield a later managed segment (`gh pr merge --repo other/x 1 && gh pr merge 2`).
   const gatedVerbSegments = [
@@ -742,12 +743,7 @@ function decideBashGateDenyUnmarked(facts) {
   ];
   const allSegmentsProvenForeign =
     gatedVerbSegments.length > 0 &&
-    gatedVerbSegments.every(
-      (seg) =>
-        seg.explicitRepo != null &&
-        managedSlug !== null &&
-        seg.explicitRepo.toLowerCase() !== managedSlug,
-    );
+    gatedVerbSegments.every((seg) => explicitRepoProvenForeign(seg.explicitRepo, managedSlug));
   if (allSegmentsProvenForeign) {
     return null;
   }

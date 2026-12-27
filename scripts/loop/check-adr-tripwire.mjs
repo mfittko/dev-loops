@@ -56,7 +56,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
-import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
+import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
@@ -243,41 +243,12 @@ export function parseNameStatus(output) {
     const parts = line.split("\t");
     const status = parts[0] ?? "";
     if (parts.length >= 3) {
-      files.push({ status, path: unquoteGitPath(parts[2]), origPath: unquoteGitPath(parts[1]) });
+      files.push({ status, path: decodeGitDiffPathToken(parts[2]), origPath: decodeGitDiffPathToken(parts[1]) });
     } else if (parts.length === 2 && parts[1] !== "") {
-      files.push({ status, path: unquoteGitPath(parts[1]), origPath: null });
+      files.push({ status, path: decodeGitDiffPathToken(parts[1]), origPath: null });
     }
   }
   return files;
-}
-
-/**
- * Undo git's C-quoting of non-plain paths (a leading `"` with backslash
- * escapes — \t, \n, \" , \\, and \NNN octal). Plain paths pass through
- * unchanged; a quoted path that survives unquoting unchanged is impossible
- * (git only quotes when quoting is REQUIRED), so a decode bug cannot invert
- * into a silent false-negative on a plain path.
- */
-export function unquoteGitPath(p) {
-  if (typeof p !== "string" || !p.startsWith("\"") || !p.endsWith("\"") || p.length < 2) return p;
-  const body = p.slice(1, -1);
-  // git C-quotes raw BYTES: a multi-byte UTF-8 char arrives as a run of \NNN
-  // octal escapes, so decode through a byte buffer (named escapes become
-  // their single code points; everything else passes through as UTF-8).
-  const bytes = [];
-  for (let i = 0; i < body.length; i += 1) {
-    if (body[i] === "\\") {
-      const next = body[i + 1];
-      if (next === "t") { bytes.push(0x09); i += 1; continue; }
-      if (next === "n") { bytes.push(0x0a); i += 1; continue; }
-      if (next === "\\") { bytes.push(0x5c); i += 1; continue; }
-      if (next === '"') { bytes.push(0x22); i += 1; continue; }
-      const oct = /^([0-7]{3})/.exec(body.slice(i + 1));
-      if (oct) { bytes.push(parseInt(oct[1], 8)); i += 3; continue; }
-    }
-    for (const b of Buffer.from(body[i], "utf8")) bytes.push(b);
-  }
-  return Buffer.from(bytes).toString("utf8");
 }
 
 // ---------------------------------------------------------------------------

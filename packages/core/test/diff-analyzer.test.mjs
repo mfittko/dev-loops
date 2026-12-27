@@ -221,6 +221,23 @@ test("classifyFile: .github and dev-loop config sources ignore rules", () => {
   assert.equal(classifyFile("packages/core/src/config/extension-defaults.yaml", rules), "config");
 });
 
+test("classifyFile: a literal backslash in a name is no directory separator", () => {
+  const rules = compileClassifyRules({ paths: [{ pattern: "site/**", kind: "docs" }] });
+  for (const [name, kind] of [["docs/run", "docs"], ["test/run", "test"], [".github/run", "ci"], ["site/run", "docs"]]) {
+    assert.equal(classifyFile(name, rules), kind, name);
+  }
+  for (const name of ["docs\\run", "test\\run", ".github\\run", "site\\run"]) {
+    assert.equal(classifyFile(name, rules), "unknown", name);
+  }
+  assert.equal(classifyFile("scripts/back\\slash.mjs", rules), "code");
+
+  const codeDocs = compileClassifyRules({ paths: [{ pattern: "docs/app/**", kind: "code" }] });
+  for (const name of ["docs/app/a.html", "docs/app/a\\b.html"]) {
+    assert.equal(classifyFile(name, codeDocs), "code", name);
+  }
+  assert.equal(classifyFile("docs\\app\\run", codeDocs), "unknown");
+});
+
 test("compileClassifyRules: empty or missing config yields no rules", () => {
   assert.equal(compileClassifyRules(undefined), null);
   assert.equal(compileClassifyRules({}), null);

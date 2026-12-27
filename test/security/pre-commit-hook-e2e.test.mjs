@@ -111,6 +111,25 @@ test("pre-commit hook e2e: a planted literal credential WARNS with file/line/rul
   }
 });
 
+test("pre-commit hook e2e: a renamed checkout (.mts scripts) gets the same secret-scan warning", async () => {
+  const dir = await repoFixtureWithScanner();
+  const credentialValue = join("ghp_", "E".repeat(34), "f5");
+  try {
+    for (const rel of fs.readdirSync(path.join(dir, "scripts"), { recursive: true }).filter((name) => name.endsWith(".mjs"))) {
+      const file = path.join(dir, "scripts", rel);
+      fs.writeFileSync(file.replace(/\.mjs$/, ".mts"), fs.readFileSync(file, "utf8").replace(/(["']\.{1,2}\/[^"']+)\.mjs(["'])/g, "$1.mts$2"));
+      fs.rmSync(file);
+    }
+    const result = commitAttempt(dir, "config.sh", `export TOKEN="${credentialValue}"\n`);
+    assert.equal(result.blocked, false, `a hit must warn, not block: ${result.stderr}`);
+    assert.match(result.stderr, /secretlint-rule-github/);
+    assert.match(result.stderr, /secret-scan: candidates or a scanner error above/);
+    assert.ok(!result.stderr.includes(credentialValue));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test(`pre-commit hook e2e: ${GUARD_OVERRIDE_ENV}=1 does NOT silence the secret-scan warning`, async () => {
   const dir = await repoFixtureWithScanner();
   const credentialValue = join("ghp_", "D".repeat(34), "e4");
