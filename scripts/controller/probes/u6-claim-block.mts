@@ -1,21 +1,21 @@
-// U6: with a file in the place of `.pi/runner-coordination`, the claim commands of the released v1
-// launcher and of an old lane worktree fail and change nothing. It works in a disposable consumer
-// repository and a disposable clone. A fake `gh` (the fake GitHub of the round test) records each call
-// and each write. The merge command is not run.
-// Each command also runs without the block (the control), which shows how far it gets there.
+// U6: with a file in the place of `.pi/runner-coordination`, which writing commands of the released v1
+// still write? It runs them from the released launcher and from an old lane worktree, in a disposable
+// consumer repository and a disposable clone. A fake `gh` (the fake GitHub of the round test, which also
+// records each other write-shaped call) and a fake `git push` record the writes.
+// Each command also runs without the block (the control). A row whose control writes nothing proves nothing.
 // Run in a checkout (needs git and network for `npm install`):
 //   node scripts/controller/probes/u6-claim-block.mts [--released 1.3.0] [--source <git checkout>] [--work <folder>]
-import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { discard, must, options, repoRoot, report, run, scratch } from "./_probe.mts";
+import { discard, lines, must, options, repoRoot, report, run, scratch, script } from "./_probe.mts";
 
 const flags = options();
 const version = flags.released ?? "1.3.0";
 const dir = scratch("u6", flags.work);
 discard(dir);
-const fake = await import(pathToFileURL(path.join(repoRoot, "test/_github-fake.mjs")).href);
+const fakeUrl = pathToFileURL(path.join(repoRoot, "test/_github-fake.mjs")).href;
+const fake = await import(fakeUrl);
 const released = path.join(dir, "released");
 // The layout of an installed plugin: `bin/dev-loops-run` beside `node_modules/dev-loops`.
 mkdirSync(path.join(released, "bin"), { recursive: true });
@@ -26,91 +26,219 @@ const launcher = path.join(released, "bin/dev-loops-run");
 copyFileSync(path.join(installed, ".claude/bin/dev-loops-run"), launcher);
 
 const git = (cwd: string, ...args: string[]) => must("git", ["-C", cwd, "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+/** Puts the checkout on the PR branch, with its own bare origin whose base is one commit ahead. */
+function prBranch(cwd: string, name: string) {
+  const origin = path.join(dir, `${name}.git`);
+  must("git", ["init", "-q", "--bare", origin]);
+  git(cwd, "checkout", "-q", "-B", "probe");
+  // No Copilot rounds (the fake has no Copilot reviewer), a merge that an agent may run, posted findings.
+  writeFileSync(path.join(cwd, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\ngates:\n  postFindingsComments: true\n");
+  git(cwd, "add", "-f", ".devloops");
+  git(cwd, "commit", "-q", "--allow-empty", "-m", "probe config");
+  git(cwd, "remote", "remove", "origin");
+  git(cwd, "remote", "add", "origin", origin);
+  git(cwd, "commit", "-q", "--allow-empty", "-m", "base moved");
+  git(cwd, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD~1:refs/heads/probe");
+  git(cwd, "update-ref", "refs/probe/moved", "HEAD");
+  git(cwd, "reset", "-q", "--hard", "HEAD~1");
+  must("git", ["-C", origin, "symbolic-ref", "refs/pull/1/head", "refs/heads/probe"]);
+  git(cwd, "fetch", "-q", "origin");
+  git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  // The commands read the repository slug from a GitHub URL; an ssh stub serves it from the bare repository.
+  git(cwd, "config", "core.sshCommand", script(`${origin}.ssh`, `#!/bin/sh\nexec git upload-pack '${origin}'\n`));
+  git(cwd, "remote", "set-url", "origin", "git@github.com:probe/repo.git");
+}
 const consumer = path.join(dir, "consumer");
 must("git", ["init", "-q", consumer]);
 git(consumer, "commit", "-q", "--allow-empty", "-m", "probe");
-// The gate commands resolve the default branch before they read a claim.
-git(consumer, "update-ref", "refs/remotes/origin/main", "HEAD");
-git(consumer, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+git(consumer, "remote", "add", "origin", consumer); // replaced by prBranch
+prBranch(consumer, "consumer-origin");
 const clone = path.join(dir, "clone");
-must("git", ["clone", "-q",flags.source ?? repoRoot, clone]);
+must("git", ["clone", "-q", flags.source ?? repoRoot, clone]);
 const lane = path.join(clone, "tmp/lane");
 git(clone, "worktree", "add", "-q", "--detach", lane, `v${version}`);
+prBranch(lane, "lane-origin");
 symlinkSync(path.join(released, "node_modules"), path.join(clone, "node_modules"));
 mkdirSync(path.join(dir, "home"));
 
-const target = ["--repo", "probe/repo", "--pr", "1"];
-const coordination = (command: string, ...extra: string[]) => ["cli/index.mjs", "loop", "runner-coordination", command, ...target, ...extra];
-const verdict = (gate: string, head: string) => [
-  "scripts/github/upsert-checkpoint-verdict.mjs", ...target, "--head-sha", head, "--gate", gate,
-  "--verdict", "clean", "--findings-summary", "probe", "--inline-reason", "probe", "--next-action", "probe",
-  "--findings-severity-counts", '{"high":0,"medium":0,"low":0,"question":0,"nit":0}',
+// The round fake answers its own calls. Each other write-shaped call is recorded and answered with a stub.
+const bin = path.join(dir, "bin");
+mkdirSync(bin);
+const pushes = path.join(dir, "pushes");
+script(path.join(bin, "git"), `#!/bin/sh\ncase " $* " in *" push "*) echo "git $*" >> '${pushes}'; exit 0;; esac\nexec '${must("which", ["git"])}' "$@"\n`);
+const statePath = path.join(dir, "github.json");
+const threadNode = { id: "PRRC_1", databaseId: 1, body: "probe", createdAt: "2026-01-01T00:00:00Z", authorAssociation: "OWNER", viewerDidAuthor: true, pullRequestReview: null, author: { login: "viewer", __typename: "User" } };
+const issue = { number: 2, title: "probe", state: "OPEN", body: "- [ ] probe", url: "https://github.com/probe/repo/issues/2", labels: [], assignees: [], milestone: null };
+// Reads that the round fake does not know, by a pattern on the arguments.
+const reads: [string, unknown][] = [
+  ["issues/1/comments --paginate --jq", ""],
+  ["viewer\\{login\\}", { data: { viewer: { login: "viewer" }, repository: { defaultBranchRef: { name: "main" }, pullRequest: { state: "OPEN", isCrossRepository: false, headRef: { name: "probe" }, timelineItems: { nodes: [] } } } } }],
+  ["node\\(id: \\$id\\)", { data: { node: { id: "PRRT_1", isResolved: true, pullRequest: { number: 1, state: "OPEN", repository: { nameWithOwner: "probe/repo" } }, comments: { nodes: [{ author: { login: "copilot-pull-request-reviewer" }, pullRequestReview: null }] } } } }],
+  ["^api repos/probe/repo/issues/3$", { id: 3, number: 3 }],
+  ["^issue view 2 ", issue],
+  ["^run list (?!.*gate-evidence)",[{ databaseId: 1, attempt: 1, status: "completed", conclusion: "failure", headSha: "HEAD", name: "Gate evidence", workflowName: "Gate evidence" }]],
+  ["^run view ", { jobs: [{ name: "test", conclusion: "failure" }], status: "completed", conclusion: "failure" }],
+  ["issues/comments/500$", { id: 500, body: "probe", user: { login: "viewer" }, issue_url: "https://api.github.com/repos/probe/repo/issues/1" }],
+  ["^label list ", []],
+  ["^api repos/probe/repo$", { default_branch: "main" }],
 ];
-const commands = (head: string): [string, string[]][] => [
-  ...["status", "claim", "takeover", "assert", "release", "handoff"].map((name): [string, string[]] => [name, coordination(name, ...(name === "status" ? [] : ["--run-id", "probe-run"]))]),
-  ["assert --require-existing", coordination("assert", "--run-id", "probe-run", "--require-existing")],
-  ["gate evidence", ["scripts/github/detect-checkpoint-evidence.mjs", ...target]],
-  ["draft_gate verdict post", verdict("draft_gate", head)],
-  ["review verdict post", verdict("review", head)],
+script(path.join(bin, "gh"), `#!/usr/bin/env node
+// No \`require\` and no static import: the work folder decides which module system loads this file.
+Promise.all([import("node:fs"), import(${JSON.stringify(fakeUrl)})]).then(([fs, { answerGh }]) => {
+  const args = process.argv.slice(2), line = args.join(" ");
+  const stdin = args.includes("-") ? fs.readFileSync(0, "utf8") : "";
+  const state = JSON.parse(fs.readFileSync(${JSON.stringify(statePath)}, "utf8"));
+  const read = ${JSON.stringify(reads)}.find(([pattern]) => new RegExp(pattern).test(line));
+  let out;
+  try {
+    out = read ? JSON.parse(JSON.stringify(read[1]).replaceAll('"HEAD"', JSON.stringify(state.pr.headRefOid))) : answerGh(state, args, stdin);
+  } catch (error) {
+    if (/^(pr|issue|label) (create|edit|comment|close|reopen|merge|ready|review)|^run rerun|(-X|--method) (POST|PATCH|PUT|DELETE)|^api .*sub_issue|^api (?!graphql).* -f body=|\\bmutation\\b/.test(line + stdin)) {
+      state.writes.push({ type: (args[0] === "api" ? args.slice(0, 4) : args.slice(0, 2)).join(" ") });
+      const url = "https://github.com/probe/repo/pull/1";
+      out = args[0] === "api" ? { id: 1, node_id: "N_1", number: 2, html_url: url, body: "probe", data: {} } : url + "\\n";
+    } else {
+      fs.appendFileSync(${JSON.stringify(path.join(repoRoot, "tmp/u6-unknown.log"))}, line.slice(0, 300) + "\\n");
+      process.stderr.write(error.message + "\\n");
+      process.exitCode = 1;
+      return;
+    }
+  }
+  fs.writeFileSync(${JSON.stringify(statePath)}, JSON.stringify(state));
+  process.stdout.write(typeof out === "string" ? out : JSON.stringify(out));
+});
+`);
+
+const target = ["--repo", "probe/repo", "--pr", "1"];
+const repo = ["--repo", "probe/repo"];
+const gh = (name: string, ...args: string[]) => [`scripts/github/${name}.mjs`, ...args];
+const loop = (name: string, ...args: string[]) => [`scripts/loop/${name}.mjs`, ...args];
+const queue = (name: string, ...args: string[]) => [`scripts/projects/${name}.mjs`, ...repo, "--project", "1", ...args];
+const verdict = (gate: string) => gh("upsert-checkpoint-verdict", ...target, "--head-sha", "HEAD", "--gate", gate,
+  "--verdict", "clean", "--findings-summary", "probe", "--inline-reason", "probe", "--next-action", "probe",
+  "--findings-severity-counts", '{"high":0,"medium":0,"low":0,"question":0,"nit":0}');
+
+const REASON = "rejected: the probe only checks which command still writes here";
+// `must`: the command has to fail before its first write after the switch. `before` runs without the block first.
+type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean };
+const rows: Row[] = [
+  ...["status", "claim", "takeover", "assert", "release", "handoff"].map((name) => (
+    { name, must: true, args: ["cli/index.mjs", "loop", "runner-coordination", name, ...target, ...(name === "status" ? [] : ["--run-id", "probe-run"])] })),
+  { name: "gate evidence", must: true, args: gh("detect-checkpoint-evidence", ...target) },
+  { name: "draft_gate verdict", must: true, args: verdict("draft_gate") },
+  { name: "pre_approval_gate verdict", must: true, before: ["draft_gate verdict", "ready-for-review"], args: verdict("pre_approval_gate") },
+  { name: "review verdict", args: verdict("review") },
+  { name: "ready-for-review", must: true, before: ["draft_gate verdict"], args: gh("ready-for-review", ...target) },
+  { name: "restore-ready", must: true, before: ["draft_gate verdict"], args: gh("restore-ready", ...target) },
+  { name: "reconcile-draft-gate", must: true, draft: false, args: gh("reconcile-draft-gate", ...target) },
+  { name: "merge-pr", must: true, before: ["draft_gate verdict", "ready-for-review", "pre_approval_gate verdict"], args: gh("merge-pr", ...target, "--human-approved-by", "human") },
+  { name: "copilot-pr-handoff", must: true, draft: false, args: loop("copilot-pr-handoff", ...target) },
+  { name: "run-watch-cycle", must: true, draft: false, args: loop("run-watch-cycle", ...target) },
+  { name: "resolve-dev-loop-startup", must: true, args: loop("resolve-dev-loop-startup", "--pr", "1") },
+  { name: "reconcile-queue", must: true, args: queue("reconcile-queue") },
+  { name: "comment-issue", args: gh("comment-issue", ...repo, "--issue", "2", "--body", "probe") },
+  { name: "edit-comment", args: gh("edit-comment", ...repo, "--comment-id", "500", "--body", "probe") },
+  { name: "create-issue", args: gh("create-issue", ...repo, "--title", "probe", "--body", "probe") },
+  { name: "edit-issue", args: gh("edit-issue", ...repo, "--issue", "2", "--title", "probe") },
+  { name: "create-label", args: gh("create-label", ...repo, "--name", "gate:full") },
+  { name: "manage-sub-issues", args: gh("manage-sub-issues", "add", ...repo, "--issue", "2", "--child", "3") },
+  { name: "create-pr", args: gh("create-pr", ...repo, "--base", "main", "--head", "probe", "--title", "probe", "--body", "probe", "--lightweight") },
+  { name: "edit-pr", args: gh("edit-pr", ...target, "--title", "probe") },
+  { name: "close-pr", args: gh("close-pr", ...target, "--reason", "abandoned") },
+  { name: "convert-to-draft", draft: false, args: gh("convert-to-draft", ...target) },
+  { name: "tick-verified-checkboxes", args: gh("tick-verified-checkboxes", ...target, "--verified", "probe") },
+  { name: "offer-human-handoff", args: gh("offer-human-handoff", ...target, "--assign", "human") },
+  { name: "request-copilot-review", draft: false, args: gh("request-copilot-review", ...target) },
+  { name: "withdraw-copilot-review-request", draft: false, args: gh("withdraw-copilot-review-request", ...target) },
+  { name: "reply-resolve-review-thread", thread: true, args: gh("reply-resolve-review-thread", ...target, "--comment-id", "1", "--thread-id", "PRRT_1", "--body-file", "tmp/body.md", "--disposition", "rejected") },
+  { name: "reply-resolve-review-threads", thread: true, args: gh("reply-resolve-review-threads", ...target, "--message", REASON, "--disposition", "rejected", "--resolve") },
+  { name: "unresolve-review-thread", thread: true, args: gh("unresolve-review-thread", ...target, "--thread-id", "PRRT_1") },
+  { name: "post-gate-findings", args: gh("post-gate-findings", ...target, "--gate", "draft_gate", "--head-sha", "HEAD", "--findings", '[{"severity":"low","summary":"probe","angle":"correctness"}]') },
+  { name: "close-gate-findings", args: gh("close-gate-findings", "--ledger", "tmp/ledger.json") },
+  { name: "stage-reviewer-draft", args: gh("stage-reviewer-draft", ...target, "--review-file", "tmp/review.json") },
+  { name: "rerun-failed-ci", args: gh("rerun-failed-ci", ...target, "--head-sha", "HEAD", "--job", "test", "--reason", REASON) },
+  { name: "reconcile-gate-evidence-status", draft: false, args: gh("reconcile-gate-evidence-status", ...target) },
+  { name: "refresh-pr-base (git push)", args: loop("refresh-pr-base", ...target) },
+  { name: "resolve-pr-conflicts (git push)", args: loop("resolve-pr-conflicts", "--base", "main", "--push", "--no-verify") },
+  { name: "sync-item-status", args: queue("sync-item-status", "--item", "2", "--column", "Done") },
+  { name: "add-queue-item", args: queue("add-queue-item", "--item", "2") },
+  { name: "move-queue-item", args: queue("move-queue-item", "--item", "2", "--to-column", "Done") },
+  { name: "remove-queue-item", args: queue("remove-queue-item", "--item", "2") },
+  { name: "reorder-queue-item", args: queue("reorder-queue-item", "--item", "2") },
+  { name: "archive-done-items", args: queue("archive-done-items") },
+  { name: "ensure-queue-board", args: queue("ensure-queue-board") },
 ];
 
 // A PR body that passes as its own spec, so the draft_gate control can post.
 const body = ["Objective", "In scope", "Explicit non-goals", "Acceptance criteria", "Definition of done", "Open questions/risks"]
   .map((title) => `## ${title}\n\n- [ ] probe\n`)
-  .join("\n");
-
-/** Every file below `root` with a content hash, without git data, linked modules and `tmp/` logs. */
-function snapshot(root: string): string[] {
-  return readdirSync(root, { recursive: true, withFileTypes: true })
-    .map((entry) => ({ file: path.relative(root, path.join(entry.parentPath, entry.name)), entry }))
-    .filter(({ file }) => !/(^|\/)(\.git|node_modules|tmp)(\/|$)/.test(file))
-    .map(({ file, entry }) => `${file} ${entry.isFile() ? createHash("sha256").update(readFileSync(path.join(root, file))).digest("hex") : "-"}`)
-    .sort();
-}
+  .join("\n").replaceAll("- [ ]", "- [x]") + "\n- [ ] probe\n";
 
 // The error of a command that cannot use the claim store. The control must not show it.
 const claimError = /ENOTDIR|EEXIST|runner coordination/i;
-const claims: [string, boolean, string?][] = [];
+const claims: [string, boolean | null, string?][] = [];
+const stillWrites = new Map<string, string[]>();
 for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["old lane worktree", clone, lane]] as const) {
   const claimPath = path.join(root, ".pi/runner-coordination");
   const head = git(cwd, "rev-parse", "HEAD");
-  for (const [name, args] of commands(head)) {
-    const call = () => {
-      const github = fake.installFakeGh(path.join(dir, "github"), fake.createGitHubState({
+  mkdirSync(path.join(cwd, "tmp"), { recursive: true });
+  writeFileSync(path.join(cwd, "tmp/body.md"), `${REASON}\n`);
+  writeFileSync(path.join(cwd, "tmp/review.json"), JSON.stringify({ headSha: head, commit_id: head, body: "probe", comments: [] }));
+  writeFileSync(path.join(cwd, "tmp/ledger.json"), JSON.stringify({ repo: "probe/repo", pr: 1, gate: "draft_gate", headSha: head, verdict: "clean", findings: [] }));
+  for (const row of rows) {
+    const call = (blockClaims: boolean) => {
+      const state = fake.createGitHubState({
         repo: "probe/repo",
         pr: {
-          number: 1, title: "probe", body, state: "OPEN", isDraft: true, url: "https://github.com/probe/repo/pull/1",
+          number: 1, title: "probe", body, state: "OPEN", isDraft: row.draft ?? true, url: "https://github.com/probe/repo/pull/1",
           headRefName: "probe", headRefOid: head, baseRefName: "main", baseRefOid: head, isCrossRepository: false, labels: [],
           closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [],
         },
         checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
-      }));
-      const env = { PATH: `${github.binDir}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(dir, "home"), DEVLOOPS_RUN_ID: "probe-run", DEV_LOOPS_GH_STUB: "1" };
-      // A consumer repository names the script of the installed package by its absolute path, so that
-      // no checkout above the work folder can supply the code. A lane supplies its own by a relative path.
-      const entry = root === consumer ? path.join(installed, args[0] as string) : (args[0] as string);
-      const result = run(process.execPath, [launcher, "--repo-root", cwd, entry, ...args.slice(1)], { cwd, env });
-      const state = github.read();
+      });
+      if (row.thread) state.threads.push({ id: "PRRT_1", isResolved: false, isOutdated: false, path: "a", line: 1, comments: { pageInfo: { hasNextPage: false }, nodes: [threadNode] } });
+      writeFileSync(statePath, JSON.stringify(state));
+      // Only the commands that integrate the base need one that moved; a gate refuses such a head.
+      const base = row.name.endsWith("(git push)") ? "refs/probe/moved" : head;
+      git(cwd, "push", "-qf", path.join(dir, `${root === consumer ? "consumer" : "lane"}-origin.git`), `${base}:refs/heads/main`);
+      git(cwd, "fetch", "-qf", "origin");
+      const env = { PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(dir, "home"), DEVLOOPS_RUN_ID: "probe-run", DEV_LOOPS_GH_STUB: "1" };
+      const invoke = (args: string[]) => {
+        // A consumer repository names the script of the installed package by its absolute path, so that
+        // no checkout above the work folder can supply the code. A lane supplies its own by a relative path.
+        const entry = root === consumer ? path.join(installed, args[0] as string) : (args[0] as string);
+        return run(process.execPath, [launcher, "--repo-root", cwd, entry, ...args.slice(1).map((arg) => (arg === "HEAD" ? head : arg))], { cwd, env });
+      };
+      const recorded = () => [...(JSON.parse(run("cat", [statePath]).stdout).writes as { type: string }[]).map((write) => write.type), ...lines(pushes).map(() => "git push")];
+      rmSync(claimPath, { recursive: true, force: true });
+      mkdirSync(claimPath, { recursive: true });
+      for (const name of row.before ?? []) invoke((rows.find((other) => other.name === name) as Row).args);
+      if (blockClaims) {
+        rmSync(claimPath, { recursive: true, force: true });
+        writeFileSync(claimPath, "v2 owns the claims of this checkout\n");
+      }
+      rmSync(pushes, { force: true });
+      const seeded = recorded().length;
+      const result = invoke(row.args);
+      const writes = recorded().slice(seeded);
+      git(cwd, "reset", "-q", "--hard", head);
       const error = `${result.stderr}\n${result.stdout}`.split("\n").filter((line) => !line.startsWith("dev-loops-run: skipping")).join(" ").replaceAll(dir, "<work>").trim();
-      return { exit: result.exit, error, writes: state.writes.map((write: { type: string }) => write.type) as string[], unknown: state.unknown.length as number };
+      return { exit: result.exit, error, writes };
     };
-    rmSync(claimPath, { recursive: true, force: true });
-    mkdirSync(claimPath, { recursive: true });
-    const control = call();
-    rmSync(claimPath, { recursive: true, force: true });
-    writeFileSync(claimPath, "v2 owns the claims of this checkout\n");
-    const files = () => [...snapshot(cwd), ...(root === cwd ? [] : snapshot(path.join(root, ".pi")))];
-    const before = files();
-    const blocked = call();
-    const unchanged = files().join() === before.join();
-    const named = claimError.test(blocked.error);
-    const controlNamed = claimError.test(control.error);
-    claims.push([
-      `${where}: ${name} fails at the claim store and changes nothing`,
-      blocked.exit !== 0 && named && !controlNamed && unchanged && blocked.writes.length === 0,
-      `control: exit ${control.exit}, writes [${control.writes}], unknown gh ${control.unknown}${controlNamed ? ", claim error yes" : ""}; blocked: exit ${blocked.exit}, writes [${blocked.writes}], unknown gh ${blocked.unknown}, claim error ${named ? "yes" : "no"}, files ${unchanged ? "unchanged" : "CHANGED"}`,
-    ]);
-    if (!named) console.log(`${where} ${name}\n  control: ${control.error.slice(0, 500)}\n  blocked: ${blocked.error.slice(0, 500)}`);
+    const control = call(false);
+    const blocked = call(true);
+    const named = claimError.test(blocked.error) && !claimError.test(control.error);
+    const reached = control.writes.length > 0;
+    // A command that is not claim-bound and writes nothing without the block proves nothing about it.
+    const reads = row.args[0] === "cli/index.mjs" || row.name === "gate evidence";
+    const pass = blocked.writes.length > 0 ? false : reads ? named : reached ? true : null;
+    const label = `${where}: ${row.name} ${row.must ? "fails before its first write" : "writes nothing"}`;
+    claims.push([label, pass, `control: exit ${control.exit}, writes [${control.writes}]; blocked: exit ${blocked.exit}, writes [${blocked.writes}], claim error ${named ? "yes" : "no"}`]);
+    if (blocked.writes.length) stillWrites.set(row.name, [...(stillWrites.get(row.name) ?? []), where]);
+    if (!reached && !reads) appendFileSync(path.join(dir, "no-write.log"), `${where} ${row.name}: ${control.error.slice(0, 300)}\n`);
   }
 }
+for (const line of lines(path.join(dir, "no-write.log"))) console.log(`no control write: ${line}`);
+console.log("writers of released v1 without a row: apply-thread-judge, verify-fixer-disposition, ui-review-submit, record-operator-decision, promote-plan, exit-spike, run-queue, run-post-merge-actions, resolve-active-board-item");
+for (const [name, where] of stillWrites) console.log(`still writes: ${name} (${where.join(", ")})${rows.find((row) => row.name === name)?.must ? " MUST NOT" : ""}`);
 report("U6", { released: version, git: must("git", ["--version"]).replace("git version ", "") }, claims);
