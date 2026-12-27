@@ -10,6 +10,7 @@ import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-s
 import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
+import { classifyMergeability } from "@dev-loops/core/loop/copilot-loop-state";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
@@ -230,10 +231,11 @@ export function summarizeBranchRules(rules, statusCheckRollup, reviewDecision = 
 function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup = null, branchRules = null, baseRefName = null) {
   const m = typeof mergeable === "string" ? mergeable.toUpperCase() : null;
   const s = typeof mergeStateStatus === "string" ? mergeStateStatus.toUpperCase() : null;
-  if (m === "CONFLICTING" || s === "DIRTY" || s === "CONFLICTING") {
+  const mergeability = classifyMergeability({ mergeable: m, mergeStateStatus: s });
+  if (mergeability === "conflict" || s === "CONFLICTING") {
     return `❌ CONFLICTING${s ? ` (${s})` : ""} — resolve before any gate`;
   }
-  if (s === "BEHIND") {
+  if (mergeability === "behind") {
     return "⚠️ BEHIND — update branch from base before any gate";
   }
   if (m === "UNKNOWN") {
@@ -244,7 +246,7 @@ function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup =
     return `⚠️ INCOMPLETE — ruleset for ${baseRefName ?? "base"} unresolved; mergeability unknown`;
   }
   // BLOCKED is never mergeable: name what the ruleset projection knows.
-  if (s === "BLOCKED") {
+  if (mergeability === "blocked") {
     const reasons = [];
     if (branchRules?.missingRequiredChecks.length > 0) reasons.push(`ruleset-required check(s) not reported: ${branchRules.missingRequiredChecks.join(", ")}`);
     if (branchRules?.pendingRequiredChecks.length > 0) reasons.push(`required check(s) pending: ${branchRules.pendingRequiredChecks.join(", ")}`);

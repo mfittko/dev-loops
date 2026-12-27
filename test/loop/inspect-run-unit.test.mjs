@@ -144,7 +144,7 @@ test("composeRunInspectionSnapshot: live evidence + done → statusClass done, n
 });
 
 test("composeRunInspectionSnapshot: explicitTargetMissing uses hasLinkedPr false in lifecycle fallback", () => {
-  // Use a copilot state not in any COPILOT_INNER_STATE_MAP entry to force fallback
+  // Use a copilot state not in STATE_TABLE to force fallback
   const copilotEvidence = makeCopilotEvidence("some_unknown_state");
   const reviewerEvidence = makeReviewerEvidence("waiting_for_author_followup");
 
@@ -695,6 +695,45 @@ test("composeRunInspectionSnapshot: steering file exists but snapshot-mode evide
   assert.equal(snapshot.layers.steering.liveSteering.status, "unavailable");
   assert.equal(snapshot.layers.steering.liveSteering.reason, "live_steering_unavailable_source_mode");
   assert.equal("latestAcknowledgement" in snapshot.layers.steering, false);
+});
+
+test("composeRunInspectionSnapshot: a waiting run at a terminal safe point does not advertise live steering", () => {
+  const snapshot = composeRunInspectionSnapshot({
+    target: { repo: "owner/repo", pr: 55 },
+    inspectedAt: "2026-05-18T12:00:00Z",
+    outerState: "continue_current_wait",
+    outerAllowedTransitions: [],
+    outerAction: "continue_wait",
+    copilotEvidence: makeCopilotEvidence("review_request_unavailable"),
+    reviewerEvidence: makeReviewerEvidence("submitted_review"),
+    existingCheckpoint: null,
+    liveAvailability: { copilot: "ok", reviewer: "ok" },
+    steeringLocatorPath: "/tmp/run-1-steering.json",
+    steeringEvidence: { runId: "pr-55", schemaVersion: 1, effectiveStack: [], queuedEvents: [] },
+  });
+
+  assert.equal(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state");
+});
+
+test("composeRunInspectionSnapshot: live steering is not refused as terminal for the five handed-off states", () => {
+  for (const state of ["low_signal_converged", "round_cap_reached","round_cap_clean_fallback", "internal_tooling_direct_gate", "copilot_unavailable"]) {
+    const snapshot = composeRunInspectionSnapshot({
+      target: { repo: "owner/repo", pr: 55 },
+      inspectedAt: "2026-05-18T12:00:00Z",
+      outerState: "handoff_to_copilot_loop",
+      outerAllowedTransitions: [],
+      outerAction: "reenter_copilot_loop",
+      copilotEvidence: makeCopilotEvidence(state),
+      reviewerEvidence: makeReviewerEvidence("submitted_review"),
+      existingCheckpoint: null,
+      liveAvailability: { copilot: "ok", reviewer: "ok" },
+      steeringLocatorPath: "/tmp/run-1-steering.json",
+      steeringEvidence: { runId: "pr-55", schemaVersion: 1, effectiveStack: [], queuedEvents: [] },
+    });
+
+    assert.notEqual(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state", state);
+    assert.equal(snapshot.layers.steering.liveSteering.status, "available", state);
+  }
 });
 
 test("composeRunInspectionSnapshot: live authoritative terminal state does not advertise live steering", () => {
