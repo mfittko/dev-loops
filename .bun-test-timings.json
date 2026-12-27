@@ -264,7 +264,6 @@
     "packages/core/test/agent-stall.test.mjs": 3,
     "packages/core/test/bash-exit-one.test.mjs": 3,
     "packages/core/test/comment-id-guard.test.mjs": 3,
-    "packages/core/test/conductor-routing.test.mjs": 3,
     "packages/core/test/copilot-ci-status.test.mjs": 3,
     "packages/core/test/debt-cluster-contract.test.mjs": 3,
     "packages/core/test/debt-integration-seam.test.mjs": 3,
