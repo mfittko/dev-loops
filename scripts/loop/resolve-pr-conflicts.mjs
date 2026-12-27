@@ -11,9 +11,9 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { booleanFlagValue, requireTokenValue } from "../_cli-primitives.mjs";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
 
@@ -64,7 +64,7 @@ with --json; the default non-JSON success summary is unaffected.)
 Exit codes:
   0  Clean merge (incl. already up to date) or auto-resolved additive CHANGELOG / root lockfile
   1  Argument error, git failure, or UNRESOLVABLE conflict (fail closed)
-  2  Invalid --jq filter`.trim();
+  2  Invalid --jq filter or --fields list (a syntax error changes nothing)`.trim();
 
 const parseError = buildParseError(USAGE);
 
@@ -137,10 +137,10 @@ export function parseResolvePrConflictsCliArgs(argv) {
         break;
       }
       case "no-verify":
-        options.verify = false;
+        options.verify = !booleanFlagValue(token.value);
         break;
       case "push":
-        options.push = true;
+        options.push = booleanFlagValue(token.value);
         break;
       case "json":
         options.json = true;
@@ -569,6 +569,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (outputError !== undefined) return outputError;
   try {
     const result = await resolvePrConflicts(options, { env });
     if (options.json) {
