@@ -697,6 +697,24 @@ test("composeRunInspectionSnapshot: steering file exists but snapshot-mode evide
   assert.equal("latestAcknowledgement" in snapshot.layers.steering, false);
 });
 
+test("composeRunInspectionSnapshot: a waiting run at a terminal safe point does not advertise live steering", () => {
+  const snapshot = composeRunInspectionSnapshot({
+    target: { repo: "owner/repo", pr: 55 },
+    inspectedAt: "2026-05-18T12:00:00Z",
+    outerState: "continue_current_wait",
+    outerAllowedTransitions: [],
+    outerAction: "continue_wait",
+    copilotEvidence: makeCopilotEvidence("round_cap_reached"),
+    reviewerEvidence: makeReviewerEvidence("submitted_review"),
+    existingCheckpoint: null,
+    liveAvailability: { copilot: "ok", reviewer: "ok" },
+    steeringLocatorPath: "/tmp/run-1-steering.json",
+    steeringEvidence: { runId: "pr-55", schemaVersion: 1, effectiveStack: [], queuedEvents: [] },
+  });
+
+  assert.equal(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state");
+});
+
 test("composeRunInspectionSnapshot: live authoritative terminal state does not advertise live steering", () => {
   const copilotEvidence = makeCopilotEvidence("done");
   copilotEvidence.snapshot.prMerged = true;

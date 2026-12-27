@@ -2409,6 +2409,7 @@ test("isConflictingMergeState / isBehindBaseMergeState classify merge state", ()
 
 // [mergeable, mergeStateStatus, gate, merge precondition refused, handoff [conflicting, behind], info line]
 // null = not read; UNKNOWN = GitHub did not compute the value yet.
+// The rows pin the answers each caller gave before the shared classifier.
 const MERGEABILITY_ROWS = [
   [null, null, "proceed", true, [false, false], "unknown"],
   ["UNKNOWN", "UNKNOWN", "hold", true, [false, false], "⏳ UNKNOWN"],

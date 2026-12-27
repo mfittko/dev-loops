@@ -177,7 +177,7 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 2 | `copilotState === "done"` | `done_terminal` |
 | 3 | `copilotState === "no_pr"` | `stop_needs_human` (`pr_not_ready`) |
 | 4 | `copilotState === "review_request_unavailable"` | `stop_needs_human` (`review_unavailable`) |
-| 5 | `copilotState` is `"blocked_needs_user_decision"` or `"round_cap_reached"` | `stop_needs_human` (`copilot_blocked`) |
+| 5 | `copilotState === "blocked_needs_user_decision"` | `stop_needs_human` (`copilot_blocked`) |
 | 6 | `reviewerState === "blocked_needs_user_decision"` | `stop_needs_human` (`reviewer_blocked`) |
 | 7 | `copilotState === "pr_draft"` + `ownershipState === "live_owner"` | `stay_with_current_live_owner` |
 | 8 | `copilotState === "pr_draft"` | `handoff_to_copilot_loop` (`requiresLocalIsolation` passthrough when true) |
@@ -189,7 +189,8 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 14 | copilot wait state OR reviewer wait state | `continue_current_wait` |
 | 15 | copilot weak-active + `ownershipState === "live_owner"` | `stay_with_current_live_owner` |
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
-| 17 | anything else | `needs_reconcile` (`unknown_state`) |
+| 17 | `copilotState === "round_cap_reached"` | `stop_needs_human` (`copilot_blocked`) |
+| 18 | anything else | `needs_reconcile` (`unknown_state`) |
 
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
@@ -214,7 +215,7 @@ When `requiresLocalIsolation=true`, those local-execution states **MUST NOT** be
 
 The priority table above is hand-written. Its policy source is the JSON chart at `packages/core/src/loop/conductor-routing-statechart.json`, which uses the XState v5 key vocabulary (`id`, `initial`, `context`, `states`, `always`, `target`, `guard`, `meta`, `type`) and no runtime dependency.
 
-- The `route` state holds the `always` arrows in first-match order: pre-checks `0a`, `0b`, `0c`, then rules 1 to 17. The runner takes the first arrow whose guard holds. Rule 17 has no guard and is last.
+- The `route` state holds the `always` arrows in first-match order: pre-checks `0a`, `0b`, `0c`, then rules 1 to 18. The runner takes the first arrow whose guard holds. Rule 18 has no guard and is last.
 - Each arrow targets a final state named after a routing outcome. The final state's `meta` supplies `outerAction`, `loopFamily` and `entrypoint`. The arrow's `meta` supplies `rule`, `stopReason` and `preCheck`.
 - The guard predicates and the reason texts, keyed by rule, live in `packages/core/src/loop/conductor-routing.mjs`. `evaluateConductorRouting` normalizes the input, runs the chart and builds the envelope. Pre-check results carry empty `requiredArgs`.
 - Coverage invariants: no arrow is dead over the full input product, and the golden test (`packages/core/test/conductor-routing-golden.test.mjs`) pins every result of that product (27,648 inputs) against the fixture `packages/core/test/fixtures/conductor-routing-golden.json`.

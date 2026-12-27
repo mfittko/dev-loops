@@ -135,7 +135,7 @@ export const STATE_TABLE = Object.freeze({
   [STATE.WAITING_FOR_CI]: row("wait", "immediate", "feedback_resolution", "Wait for CI checks to complete or become available"),
   [STATE.BLOCKED_NEEDS_USER_DECISION]: row("blocked", "terminal", "feedback_resolution", "Report the blocked state to the user and stop; do not proceed without explicit authorization"),
   [STATE.DONE]: row("done", "terminal", "merge", "Loop is complete; confirm merge-readiness or close"),
-  [STATE.ROUND_CAP_REACHED]: row("blocked", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
+  [STATE.ROUND_CAP_REACHED]: row("round_capped", "terminal", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
   [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("weak_active", "immediate", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
   [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("weak_active", "immediate", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
   [STATE.COPILOT_UNAVAILABLE]: row("weak_active", "immediate", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),
@@ -143,7 +143,7 @@ export const STATE_TABLE = Object.freeze({
 
 /** The table row of a state, or null for a string that is no state. */
 export function copilotStateRow(state) {
-  return Object.hasOwn(STATE_TABLE, state) ? STATE_TABLE[state] : null;
+  return typeof state === "string" && Object.hasOwn(STATE_TABLE, state) ? STATE_TABLE[state] : null;
 }
 
 /** Recommended next action for each state. */
@@ -155,8 +155,9 @@ const CLEAN_MERGE_STATE_STATUSES = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE", "D
 
 /**
  * Classify GitHub's mergeability facts. The values are matched as given, so each
- * caller keeps its own normalization and its own policy on the result. A value
- * that was not read or not recognized is "unknown".
+ * caller keeps its own normalization and its own policy on the result. "clean"
+ * needs only one positive fact: MERGEABLE with a null or unrecognized status is
+ * "clean". With no positive fact and no other match the result is "unknown".
  *
  * @param {{ mergeable?: string|null, mergeStateStatus?: string|null }} [facts]
  * @returns {"conflict"|"behind"|"blocked"|"unknown"|"clean"}

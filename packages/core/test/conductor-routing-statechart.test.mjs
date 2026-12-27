@@ -30,7 +30,7 @@ test("chart is plain JSON, uses only the XState v5 key allowlist, and every guar
 
 test("route arrows follow the rule order and end in the 7 routing outcomes", () => {
   const arrows = chart.states.route.always;
-  const expectedRules = ["0a", "0b", "0c", ...Array.from({ length: 17 }, (_, i) => i + 1)];
+  const expectedRules = ["0a", "0b", "0c", ...Array.from({ length: 18 }, (_, i) => i + 1)];
   assert.deepEqual(arrows.map((a) => a.meta.rule), expectedRules);
   arrows.forEach((a, i) => assert.equal(a.guard === undefined, i === arrows.length - 1));
   const finals = Object.entries(chart.states).filter(([, s]) => s.type === "final").map(([n]) => n);

@@ -31,7 +31,8 @@
         { "target": "continue_current_wait", "guard": "anyWait", "meta": { "rule": 14 } },
         { "target": "stay_with_current_live_owner", "guard": "copilotWeakActiveAndLiveOwner", "meta": { "rule": 15 } },
         { "target": "handoff_to_copilot_loop", "guard": "copilotWeakActive", "meta": { "rule": 16 } },
-        { "target": "needs_reconcile", "meta": { "rule": 17, "stopReason": "unknown_state" } }
+        { "target": "stop_needs_human", "guard": "copilotRoundCapped", "meta": { "rule": 17, "stopReason": "copilot_blocked" } },
+        { "target": "needs_reconcile", "meta": { "rule": 18, "stopReason": "unknown_state" } }
       ]
     },
     "needs_reconcile": { "type": "final", "meta": { "outerAction": "stop" } },

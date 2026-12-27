@@ -25,6 +25,7 @@
 
 import { summarizeLoopInterpretation } from "./copilot-loop-state.mjs";
 import { isKnownOuterState } from "./conductor-routing.mjs";
+import { classifySafePoint } from "./steering.mjs";
 import { getAllowedTransitions, hasDevLoopEvidence, LIFECYCLE_PHASE_UNKNOWN, lifecyclePhaseForCopilotState, resolveLifecycleState } from "./lifecycle-state.mjs";
 
 // ---------------------------------------------------------------------------
@@ -121,13 +122,6 @@ function buildReviewerScope(snapshotLike) {
   };
 }
 
-const LIVE_STEERING_TERMINAL_STATES = new Set([
-  "no_pr",
-  "done",
-  "review_request_unavailable",
-  "blocked_needs_user_decision",
-]);
-
 function evaluateLiveSteeringAvailability({
   sourceMode,
   trust,
@@ -158,7 +152,7 @@ function evaluateLiveSteeringAvailability({
   if (
     statusClass === STATUS_CLASS.DONE
     || statusClass === STATUS_CLASS.BLOCKED
-    || LIVE_STEERING_TERMINAL_STATES.has(copilotCurrentState)
+    || classifySafePoint(copilotCurrentState) === "terminal"
   ) {
     return { status: "unavailable", reason: "live_steering_unavailable_terminal_state" };
   }

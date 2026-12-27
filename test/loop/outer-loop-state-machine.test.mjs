@@ -36,7 +36,8 @@ const ROUTES = {
   done: { routingOutcome: "done_terminal", outerAction: "done", loopFamily: null, entrypoint: null },
 };
 const IDLE = "waiting_for_review_request";
-const waitText = (state) => `Outer-loop wait state: copilot_state=${state}, reviewer_state=${IDLE}`;
+const SUBMITTED = "submitted_review";
+const waitText = (state, reviewer = IDLE) => `Outer-loop wait state: copilot_state=${state}, reviewer_state=${reviewer}`;
 const actionText = (state) => `Copilot loop requires action: copilot_state=${state}`;
 const capped = { copilotReviewPresent: true, copilotReviewRoundCount: 10 };
 
@@ -58,6 +59,10 @@ const STATE_ROWS = [
   ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
   ["round_cap_clean_fallback", capped, "copilot", null, actionText("round_cap_clean_fallback")],
   ["copilot_unavailable", { copilotRequestNotObservable: true }, "copilot", null, actionText("copilot_unavailable")],
+  // A submitted review puts the reviewer in a wait, which these states yield to.
+  ["low_signal_converged", { copilotReviewPresent: true, copilotReviewRoundCount: 4 }, "wait", null, waitText("low_signal_converged", SUBMITTED), SUBMITTED],
+  ["round_cap_clean_fallback", capped, "wait", null, waitText("round_cap_clean_fallback", SUBMITTED), SUBMITTED],
+  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "wait", null, waitText("round_cap_reached", SUBMITTED), SUBMITTED],
 ];
 
 async function withStateDir(fn) {
@@ -82,8 +87,12 @@ const cliArgs = (dir) => [
 test("outer-loop: recorded exit code, result and write order for each Copilot loop state", async () => {
   await withStateDir(async (dir, env) => {
     const checkpointPath = path.join(dir, "checkpoint", "outer-loop-state.json");
-    for (const [state, patch, route, stopReason, reason] of STATE_ROWS) {
+    for (const [state, patch, route, stopReason, reason, reviewerState = IDLE] of STATE_ROWS) {
       await rm(path.join(dir, "checkpoint"), { recursive: true, force: true });
+      await writeJson(path.join(dir, "reviewer.json"), {
+        prExists: true, prNumber: 47, prHeadSha: "abc123",
+        ...(reviewerState === SUBMITTED ? { submittedReviewPresent: true, submittedReviewCommitSha: "abc123" } : {}),
+      });
       await writeJson(path.join(dir, "copilot.json"), { ...MINIMAL_COPILOT_SNAPSHOT, ciStatus: "success", ...patch });
       const writes = [];
       let text = "";
@@ -109,7 +118,7 @@ test("outer-loop: recorded exit code, result and write order for each Copilot lo
         ok: true,
         outerAction,
         copilotState: state,
-        reviewerState: IDLE,
+        reviewerState,
         reviewerScope: { mode: "all_reviewers", reviewerLogin: null },
         ...(stopReason !== null ? { reason: stopReason } : {}),
         conductorRouting: {
@@ -131,7 +140,7 @@ test("outer-loop: recorded exit code, result and write order for each Copilot lo
           repo: "owner/repo",
           outerAction,
           copilotState: state,
-          reviewerState: IDLE,
+          reviewerState,
           reviewerScope: "all_reviewers",
           reviewerLogin: null,
           reason: stopReason,
