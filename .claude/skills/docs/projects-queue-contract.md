@@ -20,8 +20,7 @@ the source of truth.** This contract introduces no new local queue file (see
 
 ## Opt-in posture
 
-GitHub Projects is **optional**. Without a board, queue helpers fall back to positional
-argument ordering. Setting up a board is a one-time operator action, not a startup requirement.
+GitHub Projects is **optional**. Without a board, queue pickup fails closed. Setting up a board is a one-time operator action, not a startup requirement.
 
 Tooling never mutates project/field structure without explicit operator invocation of the
 bootstrap wrapper (`dev-loops-run cli/index.mjs queue ensure`; `dev-loops-run cli/index.mjs project ensure` is a back-compat
@@ -61,12 +60,13 @@ name (`"Status"`) and uses its field ID and option IDs in item mutations.
 <!-- rule: QUEUE-COLUMN-CANONICAL -->
 The Status field MUST contain these four columns; this is the single canonical definition of
 the board-column vocabulary — other queue docs reference it by ID instead of restating it.
-Tooling keys off the option **names**:
+Tooling keys off the option **names**. Each of `Next Up`, `In Progress` and `Done` counts under
+its default name or under the name that `queue.statusColumns` sets for it:
 
 | Column | Meaning |
 |---|---|
-| **Backlog** | Unprioritized intake. Default Status for newly added items. Position within Backlog carries **no scheduling meaning** — the driver never picks from Backlog. Promoting an item to Next Up is the deliberate prioritization step. |
-| **Next Up** | The **normative pickup order**. The driver picks **only** from this column, by POSITION ascending. |
+| **Backlog** | Unprioritized intake. Default Status for newly added items. Position within Backlog carries **no scheduling meaning** — the pickup path never picks from Backlog. Promoting an item to Next Up is the deliberate prioritization step. |
+| **Next Up** | The **normative pickup order**. The pickup path picks **only** from this column, by POSITION ascending. |
 | **In Progress** | Currently running through the dev-loop. |
 | **Done** | Completed (merged or explicitly closed). |
 
@@ -76,9 +76,12 @@ Status options.
 
 <!-- rule: QUEUE-COLUMN-NO-REMOVE -->
 Operators **MUST NOT remove or rename** the four conventional columns — tooling fails closed
-when expected columns are missing.
+when expected columns are missing. An operator may rename `Next Up`, `In Progress` or `Done`
+when `queue.statusColumns` names the new column.
 The authorized `--repair-rename` path below restores recognized equivalents to the canonical
-names; it does not rename a canonical column away.
+names; it does not rename a canonical column away. Do not run this option on a board that uses
+names from `queue.statusColumns`, because it does not read that key and can rename those columns
+back.
 
 ## Queue ordering
 
@@ -109,11 +112,11 @@ board validates preconditions first:
 
 | Situation | Behavior | Exit code |
 |---|---|---|
-| No board configured (not opted in) | Fall back to positional ordering; no board mutations | N/A (normal) |
+| No board configured (not opted in) | Queue pickup fails closed; no board mutations | 1 |
 | Board not found by title | Operation fails; no fallback to creation | 3 |
 | Board exists but Status field missing | Operation fails; manual reconciliation needed | 3 |
 | Board exists but Status field missing expected column | Operation fails; manual reconciliation needed | 3 |
-| GitHub API returns error | Operation fails; queue continues with next item | 2 |
+| GitHub API returns error | Operation fails; no fallback to Backlog | 2 |
 | Item not found on board (move/add operation) | Operation fails; no silent creation | 3 |
 
 ### Idempotent bootstrap exception
@@ -172,33 +175,10 @@ the operator reviews the reported candidates, the wrapper:
 <!-- rule: QUEUE-RENAME-CONFLICT-NO-MUTATION -->
 When multiple existing columns map to the same standard column, the wrapper **MUST** report an irreconcilable conflict in `repairs.conflicts` and **MUST NOT** perform any mutation. The operator must resolve the ambiguity manually.
 
-## Lifecycle status transitions
-
-When a queue board is configured, the queue driver may optionally write bounded Status transitions back to the board. This is **opt-in** and **fail-open**: if the board is absent, misconfigured, or the GitHub API fails, the queue run continues and reports the sync problem in the result.
-
-### Transition matrix
-
-| Queue event | Default target Status | Configurable override | Notes |
-|---|---|---|---|
-| Item picked up by `runQueue` | `In Progress` | none | Fired after the entry transitions to `running`. |
-| `runEntry` succeeds | `Done` | none | Fired when the entry reaches `done`. |
-| `runEntry` throws (any failure) | `Backlog` | `queue.nonSuccessStatus` | Fired before the entry is marked `failed`/`blocked`. |
-
-Board integration is active only when `.devloops` at repo root identifies a board
-(`tracker.board`, see [Configuration shape](#configuration-shape)). `queue.nonSuccessStatus`
-optionally overrides the non-success column.
-
-### Result shape
-
-The queue driver returns a `boardSync` array on each entry result, one element per attempted
-transition: `{ "ok": true, "skipped": false, "result": { "ok": true, "item": { "newColumn": "In Progress" } } }`.
-`move-queue-item.mjs` owns the inner `result` shape. When the board is not configured or the
-sync fails in fail-open mode, `skipped` is `true` and a `reason` explains why.
-
 ## Conductor board synchronization responsibility
 
 <!-- rule: QUEUE-BOARD-SYNC-CONTINUOUS -->
-When a queue board is configured, the conductor **MUST** keep the board synchronized with actual issue/PR state continuously — reconciling at each lifecycle transition and through periodic reconciliation — instead of waiting for a human to notice drift. This is the operating conductor's obligation, distinct from the queue driver's opt-in, fail-open automated Status writes in [Lifecycle status transitions](#lifecycle-status-transitions); it is normative for any conductor working the queue, including headless and cross-repository runs. Each trigger below has a required board effect:
+When a queue board is configured, the conductor **MUST** keep the board synchronized with actual issue/PR state continuously — reconciling at each lifecycle transition and through periodic reconciliation — instead of waiting for a human to notice drift. This is the operating conductor's obligation; it is normative for any conductor working the queue, including headless and cross-repository runs. Each trigger below has a required board effect:
 
 | Trigger | Required board effect |
 |---|---|
@@ -216,15 +196,13 @@ The conductor **MUST** perform every board read and column mutation through the 
 ## Queue pickup ordering
 
 <!-- rule: QUEUE-NEXTUP-SOURCE -->
-When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The driver **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance. The pickup layer keys off the literal `Next Up`, `In Progress` and `Done` names, so a `queue.statusColumns` override is not honored there (#1098).
+When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The pickup path **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance. The pickup path resolves the `Next Up` and `In Progress` names through `queue.statusColumns` and uses the default names when no override is set.
 
 ### Behavior (board configured)
 
-- `dev-loops-run cli/index.mjs queue run` first reconciles the board's `Next Up` items into `.pi/dev-loop-queue.json` (appending a queued entry for any `Next Up` issue not already present). The driver then queries `Next Up` by POSITION ascending before the first dispatch, and dispatches **only** those items, in that order.
-- An entry present in the local queue but **absent** from `Next Up` is **never** auto-picked. Working an item requires moving it to `Next Up` first.
-- <!-- rule: QUEUE-NEXTUP-EMPTY-FAIL-CLOSED --> **Empty `Next Up` (successful query, zero items) → fail closed.** The driver **MUST** idle/stop with an explicit, machine-readable outcome (`reason: "next-up-empty"`, message `"queue empty — prioritize Backlog items into Next Up"`) and **MUST NOT** fall back to Backlog or local order.
-- <!-- rule: QUEUE-BOARD-QUERY-FAIL-CLOSED --> **Board-query error (API/unreachable/unresolvable project) → surface and stop.** The driver **MUST** surface the error and stop (`reason: "board-query-error"`) and **MUST NOT** fall back to Backlog or local order. This is deliberately distinct from an empty `Next Up`: an outage never silently drains Backlog.
-- <!-- rule: QUEUE-NEXTUP-TARGET-MISSING-FAIL-CLOSED --> **`Next Up` target with no local queue entry → fail closed.** When the resolved `Next Up` order contains one or more targets absent from `.pi/dev-loop-queue.json` (membership reconcile not run/persisted, or the board changed between reconcile and this query), the driver **MUST** stop with an actionable outcome (`reason: "next-up-target-missing-locally"`, the offending numbers in `missingTargets`, message `"Next Up contains items with no local queue entry — run membership reconcile / re-add them"`) rather than silently filtering them out and returning an empty idle, and **MUST NOT** pick from Backlog.
+- An item **absent** from `Next Up` is **never** picked from the backlog. Working an item requires moving it to `Next Up` first.
+- <!-- rule: QUEUE-NEXTUP-EMPTY-FAIL-CLOSED --> **Empty `Next Up` (successful query, zero items) → fail closed.** The pickup path **MUST** idle/stop with an explicit, machine-readable outcome (`ok: false`, `source: "next-up"`, `reason: "queue empty — prioritize Backlog items into Next Up"`) and **MUST NOT** fall back to Backlog.
+- <!-- rule: QUEUE-BOARD-QUERY-FAIL-CLOSED --> **Board-query error (API/unreachable/unresolvable project) → surface and stop.** The pickup path **MUST** surface the error and stop and **MUST NOT** fall back to Backlog. This is deliberately distinct from an empty `Next Up`: an outage never silently drains Backlog.
 - <!-- rule: QUEUE-ENQUEUE-REFINEMENT-GATE --> **An issue MUST carry the refinement matrix before it enters `Next Up`.** When an enqueue resolves the target to the pickup column (`queue add --next-up`, or `--column` naming it), or the core move resolves it (`queue move` and `queue sync-status` to `Next Up`), it gates on the check the draft gate uses: `ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR` in [Artifact Authority Contract](artifact-authority-contract.md) (`detectIssueRefinementArtifact`). A linked refinement doc (`tmp/refinement/*.md`) remains a complete artifact on its own. A checklist-only or matrix-missing issue blocks with `missing_ac_dod_matrix`, an empty/identifier-only matrix with `malformed_ac_dod_matrix`, and a matrix without an explicit Non-goals section with `missing_explicit_non_goals`, each with guidance naming the missing/invalid artifact. A complete artifact whose spec changed after the latest grill results comment also blocks (or diverts under `--auto`) with `spec_changed_since_grill`, per `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL` in `docs/refinement-grill-state-graph.md`. `queue sync-status` is best-effort and exits 0, so it reports a block as a skipped result with the refinement message as `reason`, and the card stays in its column. The gate is issue-only: a PR targeting the pickup column is validated at the draft gate instead. Interactive enqueue **MUST** fail closed with `MISSING_REFINEMENT_ARTIFACT`, naming the missing sections. Headless (`--auto`) enqueue **MUST NOT** fail the run; it diverts the issue to the non-pickup park column (`nonSuccessBoardColumn`, which **MUST** differ from the pickup column) and records the diversion reason instead. The enqueue script enforces the gate and parks; the orchestration layer grills a parked issue (refiner / `loop-grill --auto`) and re-enqueues once refined. The draft gate remains the unconditional backstop for other enqueue paths.
 - <!-- rule: QUEUE-NEXT-UP-OWNERSHIP --> **A write of an issue into `Next Up` through the two sites below MUST check its assignees first.** The check runs directly after the refinement gate in `add-queue-item.mjs` and in the core move (`packages/core/src/projects/move-queue-item.mjs`), so it covers `queue add --next-up`, `queue move --to-column "Next Up"`, `queue sync-status` to `Next Up`, the grill results comment of `comment-issue.mjs` and the move of `queue reconcile`. An unassigned issue that is entering the pickup column gets `@me` through `edit-issue` before the board write. An issue assigned to the viewer alone or to `copilot-swe-agent` moves with no assignee write, so a re-run after an interrupted promotion completes the board write. A `copilot-swe-agent` assignee classifies the issue as Copilot-owned also when a human is co-assigned, as in the startup ownership gate, so that issue moves with no assignee write and no viewer login read. An issue assigned to another human, alone or alongside the viewer, is refused with code `ASSIGNED_TO_OTHER` (exit 4). The refusal makes no assignee, board, label or body write and no park-column divert under `--auto`. Its message names every other assignee, never the viewer, and the recovery: ask the assignee to unassign the issue, or review its PR through the read-only review route `loop startup --pr <pr> --review`, which the message prints in the `dev-loops` CLI form. An assignee read that fails, or a human assignee whose viewer login cannot be resolved, is also a refusal. A blocked or diverted enqueue makes no assignee write. `comment-issue.mjs` refuses a grill results comment on another human's issue before it posts (see "Single-contributor ownership gate" in [Public dev-loop contract](public-dev-loop-contract.md)); when the assignee changes after the post, it reports the promotion refusal as its one `board: grill-clean promotion failed:` stderr line and keeps the comment; `queue reconcile` reports it as one `ok: false` row and continues. Exempt: a move into any other column, a PR item, an unchanged move and `queue add` of a card already on the board with a Status. A present card with no Status is checked and claimed, because the command sets its Status to `Next Up`. `queue sync-status` is best-effort and exits 0, so it reports a refusal as a skipped result with `code: "ASSIGNED_TO_OTHER"` and its message as `reason`, and writes nothing to the board. The claim and the board write are two calls, and two concurrent promotions of one unassigned issue can co-assign two humans; the startup ownership gate then fails both closed (accepted). `DEVLOOPS_OWNERSHIP_BYPASS` does not apply, because a promotion writes. `PURPOSE-GUIDANCE-FIRST` answers: the harm is that the loop moves or claims another human's board card without notice; the agent recovers by switching to a read-only review route or by asking the assignee; guidance alone is not enough, because the later gates stop code work but do not undo a board move and the operator made this an authorization boundary. Decision: ADR 4048 (`docs/decisions/4048-next-up-promotion-ownership.md`).
 - <!-- rule: QUEUE-NEXT-UP-PRIORITY-ORDER --> **A card whose Status is written into `Next Up` MUST land by its priority label.** The placement helper `packages/core/src/projects/next-up-placement.mjs` ranks cards by priority level P0, P1, P2, P3 (default labels `prio:0` to `prio:3`; [ARTIFACT-PRIORITY-LEVELS](artifact-authority-contract.md#priority-levels)), then no priority label, and a card with several priority labels takes the highest. `queue add` and a core move with `cwd` read the labels from the `.devloops` `priorities` key and stop with `CONFIG_ERROR` before the Status write when the key is malformed; a move without `cwd` uses the default labels. The helper moves the card after the last other same-repository `Next Up` card of the same or a higher rank, or to the top when none exists, so arrival order holds inside a priority. The write sites are `queue add --next-up` and `queue add --column "Next Up"` (a new card, or a present card with no Status), the core move (`queue move`, `queue sync-status` and `queue reconcile`) and the grill results comment of `comment-issue.mjs`, which reach the helper through those two sites and make no separate `move-to-top` call. A write that leaves the Status unchanged, and a write into any other column, makes no position mutation. The placement runs after the Status write and is best effort: a board read or position failure keeps the Status write, does not fail the command and reports `placement: { ok: false, reason, recovery }` on the `queue add` result and the core move result (the grill results comment reports the reason on stderr; `queue reconcile` does not surface it). The `recovery` value is an `operator:` action that names `queue reorder` (`RECOVERY-COMMAND-REQUIRED`), and the reason names `queue reorder` as the manual fix. A later label change does not move the card by itself. `queue reorder by-priority` restores the order, keeps the order within a priority and undoes a manual order across priorities. The conductor runs it after it changes the priority label of a `Next Up` card. `queue reconcile` does not detect a misordered `Next Up`. Decision: ADR 4089 (`docs/decisions/4089-next-up-priority-order.md`), amended by ADR 4484 (`docs/decisions/4484-queue-reorder-by-priority.md`).
@@ -232,7 +210,7 @@ When a queue board is configured, `Next Up` is the **normative, fail-closed pick
 ### Live pickup path (`/dev-loops:loop-continue`)
 
 <!-- rule: QUEUE-LIVE-PICKUP-SOURCE -->
-Bare `/loop-continue` (in the dev-loops repo) / `/dev-loops:loop-continue` (in a consumer install) is the operator-facing pickup path; it **MUST** enforce the same `Next Up` normative source as the queue driver and **MUST NOT** pick from Backlog. It resolves a single continue target via `scripts/projects/resolve-active-board-item.mjs`:
+Bare `/loop-continue` (in the dev-loops repo) / `/dev-loops:loop-continue` (in a consumer install) is the operator-facing pickup path; it **MUST** enforce the `Next Up` normative source of `QUEUE-NEXTUP-SOURCE` and **MUST NOT** pick from Backlog. It resolves a single continue target via `scripts/projects/resolve-active-board-item.mjs`:
 
 - **Exactly one `In Progress` item →** continue it (`source: "in-progress"`).
 - **Multiple `In Progress` items →** fail closed (never guesses); the operator must pass an explicit `/dev-loops:loop-continue #N` (or `/loop-continue #N` in the dev-loops repo itself).
@@ -246,17 +224,12 @@ An unattended start without an operator number **MUST** run `queue reorder by-pr
 
 ### Carve-outs
 
-- **A single-issue/PR run never reaches this gating.** A specific `--issue`/`--pr` target goes through the dev-loop routing path, not the queue driver, so `Next Up` gating does not apply to it. The queue driver has no explicit-target flag; `Next Up` gating is unconditional for every item the driver picks.
-- **No board configured.** The driver keeps its local (topological/insertion) order from `.pi/dev-loop-queue.json`, and the legacy "Queue is empty" message applies when that file has no pending entries.
-
-### Example
-
-With a configured board, local queue entries `[#1, #2, #3]`, an entry `#4` that is **not** in `Next Up`, and board `Next Up` order `[#3, #1]`, the driver dispatches `#3` then `#1` and nothing else. If `Next Up` is empty, the driver idles with `"queue empty — prioritize Backlog items into Next Up"` and never touches Backlog.
+- **A single-issue/PR run never reaches this gating.** A specific `--issue`/`--pr` target goes through the dev-loop routing path, so `Next Up` gating does not apply to it.
 
 ## Configuration shape
 
-Queue board configuration lives under `.devloops` at repo root. All keys are optional;
-the queue path works without a board.
+Queue board configuration lives under `.devloops` at repo root. All keys are optional.
+Queue pickup needs a board and fails closed without one.
 
 ```yaml
 tracker:
@@ -267,10 +240,8 @@ tracker:
     title: "Dev Loop Queue"
 
 queue:
-  # Maximum parallel entries the queue may process concurrently.
+  # Accepted keys. No command reads them.
   maxParallel: 3
-
-  # Maximum retry attempts per entry for recoverable failures.
   reDispatchMaxRetries: 1
 
   # Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; 0 disables).
@@ -282,7 +253,7 @@ queue:
 
 - `tracker.board` is the only board key and the opt-in signal. The former `queue`-section
   board alias was removed at the v1.0.0 cut (ADR 0017). With no `number` and no `title`, the
-  Projects path is inactive: positional ordering applies and no board transitions run.
+  Projects path is inactive: queue pickup fails closed and no board transitions run.
 - `title` looks up the project by exact title under the repo owner. `number` looks it up
   directly and takes precedence when both are set.
 - When a board is set but the project does not exist, queue operations that depend on board
@@ -324,17 +295,15 @@ This contract explicitly does **not** define:
 
 ## Relationship to queue mode
 
-The queue-mode SPEC (`docs/specs/queue-mode/SPEC.md`) uses `.pi/dev-loop-queue.json` for
-durable entry lifecycle tracking. This contract adds an **optional** Projects-board scheduling
-input on top of it. When no board is configured, queue ordering falls back to positional
-arguments as the SPEC describes.
+Queue mode is retired (ADR 4654). `queue run` keeps its options and exit codes and has no
+effect: it reads no board and no queue file, and it writes no file. The queue-mode SPEC
+(`docs/specs/queue-mode/SPEC.md`) is a historical record.
 
 ## Setup
 
 One-time setup for the board that `dev-loops queue` helpers read and write. When configured,
 the board is **authoritative for queue membership and ordering**, not just status (see
-[Queue pickup ordering](#queue-pickup-ordering)). Add work through the board, not by
-hand-editing `.pi/dev-loop-queue.json`.
+[Queue pickup ordering](#queue-pickup-ordering)). Add work through the board.
 
 ### 1. Create the project board
 
@@ -382,32 +351,14 @@ To create the board manually via GitHub UI:
 
 After manual creation, the wrapper's idempotent re-run detects the existing board and Status field and emits the same machine-readable JSON payload.
 
-### Status sync is driven by the loop state
+### Column names
 
-The board **Status** column follows the dev-loop's own state machine. A pure mapping
-(`boardColumnForLoopState(loopState, mapping)` in
-`packages/core/src/loop/queue-board-sync.mjs`) resolves each loop/lifecycle state
-to a logical column, then to a configured display name.
-
-#### State → logical column (defaults)
-
-| Loop / lifecycle state | Logical column | Default display name |
-| --- | --- | --- |
-| `issue_opened`, `issue_intake`, `refinement`, `no_pr` | `next_up` | **Next Up** |
-| `pr_draft`, `implementation`, `local_implementation_active`, `pr_ready_no_feedback`, `waiting_for_copilot_review`, `ready_to_rerequest_review`, `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`, `waiting_for_ci`, `blocked_needs_user_decision`, other in-flight states | `in_progress` | **In Progress** |
-| `final_approval_ready`, `pre_approval_gate` | `ready_for_review` | **In Progress** (unless overridden, see below) |
-| `merged`, `issue_closed`, `done`, `merge` | `done` | **Done** |
-| _any unmapped state_ | `in_progress` | **In Progress** (safe default) |
-
-The mapping is **stateless**: it depends only on the current state, so a reverted state
-moves the column backward (a reopened merged PR maps back from **Done** to **In Progress**).
-An open draft PR (`pr_draft`) stays **In Progress**; the item returns to **Next Up** only
-when it reverts to a pre-PR state (`no_pr`). An explicit `queue reconcile` run also moves an
-In Progress item with an open PR and no live runner claim to **Next Up**. No "furthest reached" column is persisted.
+The lifecycle commands name their target column directly. An explicit `queue reconcile` run
+also moves an In Progress item with an open PR and no live runner claim to **Next Up**.
 
 #### Configuring column names (opt-in)
 
-Both overrides live under the opt-in `queue` section in `.devloops`; board sync itself is
+The override lives under the opt-in `queue` section in `.devloops`; board sync itself is
 enabled by a configured board (`tracker.board`). When no board is configured or sync is
 disabled, status sync is a **no-op** with **no GitHub API calls and no board mutations**.
 
@@ -421,22 +372,12 @@ queue:
   statusColumns:
     next_up: "Todo"
     in_progress: "Doing"
-    ready_for_review: "Ready for Review"   # opt-in column; otherwise final_approval_ready stays "In Progress"
+    ready_for_review: "Ready for Review"   # opt-in column; unset, it resolves to "In Progress"
     done: "Shipped"
-    on_hold: "Waiting"                     # no default; no loop state maps to it
+    on_hold: "Waiting"                     # no default
 ```
 
-`queue.stateColumnMap` remaps an individual loop state to a different logical
-column (rarely needed):
-
-```yaml
-tracker:
-  board:
-    number: 7
-queue:
-  stateColumnMap:
-    blocked_needs_user_decision: next_up
-```
+`queue.stateColumnMap` is an accepted key, and no command reads it.
 
 #### No-op behavior
 
@@ -587,13 +528,11 @@ has no tracker issue, so it appears on the board as a **PR item only**.
 
 ### Completion is reflected, never fabricated
 
-The queue runner is a **deterministic adapter** over the board, not the orchestration
-harness. It moves an item to **Done** (and marks the entry `done`) only as a reflection of a
-**real terminal signal** supplied by an orchestrator (e.g. the item's linked PR merged). When
-no orchestrator is wired into the current harness, `dev-loops-run cli/index.mjs queue run` is a **no-op**: it
-leaves every board column unchanged and reports `reason: "no-orchestrator"` (#913).
+An item moves to **Done** only as a reflection of a real terminal signal, for example its
+merged PR. `dev-loops-run cli/index.mjs queue run` is a **no-op**: it leaves
+every board column unchanged and reports `reason: "no-orchestrator"` (#913).
 
 ## See also
 
-- the queue-mode SPEC (`docs/specs/queue-mode/SPEC.md`) — full queue mode specification
+- the queue-mode SPEC (`docs/specs/queue-mode/SPEC.md`) — retired queue mode specification
 - Issue [#625](https://github.com/mfittko/dev-loops/issues/625) — parent epic

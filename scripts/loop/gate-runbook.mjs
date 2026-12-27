@@ -16,7 +16,7 @@ export const GATE_DOCS = [CONTRACT_FILE, "gate-coordinator-contract.md", "gate-c
 /** Each load-bearing template value: the contract phrase that owns it and the template phrase that projects it. */
 export const CONTRACT_PINS = [
   ["30s/60s/120s", "30s, 60s and 120s"],
-  ["planDispatchRetry", "planDispatchRetry"],
+  ["each later repeat waits 120s", "after 120s for each later repeat"],
   ["hard 4xx", "hard 4xx"],
   ["dispatch_escalated", "dispatch_escalated"],
   ["--findings-file <judge-pass --ledger-out>", '--findings-file "<F>/enriched-ledger.json"'],
@@ -28,7 +28,7 @@ export const CONTRACT_PINS = [
   ["wait-for-units --emit-plan <path> [--unit <scope>]", "gate wait-for-units --emit-plan"],
   ["--spec-authority <identity-path>", '--spec-authority "$G/$GATE-$H.spec-identity.json"'],
   ["--timeout 0", "--timeout 0"],
-  ["reduceConcurrency: true", "\`planDispatchRetry\` returns \`reduceConcurrency: true\`"],
+  ["after three failed", "After three failed attempts on a unit"],
   ["derives the prior heads with `gate prior-heads`", "gate prior-heads"],
   ["re-runs the judge at the current head", "rerun steps 11 to 13 once at the same head"],
   ["foreground one-at-a-time dispatch", "foreground one-at-a-time dispatch"],

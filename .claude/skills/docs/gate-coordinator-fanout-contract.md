@@ -39,7 +39,7 @@ Keep reviewer groups separate from `requestGroups`: the latter batch models/requ
 
 The gate coordinator dispatches one independent, fresh-context `review` agent per emitted unit via the plain Agent tool — releasing the wave's units together (under Pi: ONE call per wave, the wave rule below), never N separate blocking calls — each given its unit's compact `dispatchPrompt`, from which the reviewer pulls the bounded work order that references the neutral evidence and names its angles (the angle prompts are the keyed `angle:<name>` sections of the pinned review template). Never inherit the gate coordinator's, the dev-loop coordinator's, or a sibling reviewer's context. Follow the scoped angle-review mode of the review role template (`agents/templates/review.md`).
 
-Wave the emitted units under the emitter's `maxConcurrent` (`resolveFanoutEffectiveConcurrency`) in ONE call per wave — under Pi a single `subagent_workflow({ file, cwd, async: false, options: { timeoutMs } })` call whose script body returns ONE `runs.all([...])` with its own unique `key` per unit — then join that wave before releasing the next. Never issue N separate blocking per-unit calls for one wave. Pi's foreground guard rejects that shape. The configured default is 5, so a full shipped round (capacity 5 x 5 = 25 angles) packs into one wave (`GATE-EXEC-FANOUT-CAPACITY`). This repo configures 5, independent of `queue.maxParallel: 3`; `GATE-EXEC-DISPATCH-RETRY-BACKOFF` handles transient 429s, and if 429s rise, lower `queue.maxParallel` first and keep `maxConcurrent` at 5 so one round stays one wave. `gates.fanout.sequential: true` resolves to 1, so each reviewer completes and writes evidence before the next starts. Under the Claude harness the effective value is additionally capped at 5; Pi/unknown harnesses retain the configured value. These bounds never collapse independent review into inline review.
+Wave the emitted units under the emitter's `maxConcurrent` (`resolveFanoutEffectiveConcurrency`) in ONE call per wave — under Pi a single `subagent_workflow({ file, cwd, async: false, options: { timeoutMs } })` call whose script body returns ONE `runs.all([...])` with its own unique `key` per unit — then join that wave before releasing the next. Never issue N separate blocking per-unit calls for one wave. Pi's foreground guard rejects that shape. The configured default is 5, so a full shipped round (capacity 5 x 5 = 25 angles) packs into one wave (`GATE-EXEC-FANOUT-CAPACITY`). This repo configures 5. `GATE-EXEC-DISPATCH-RETRY-BACKOFF` handles transient 429s, and if 429s rise, start fewer runners at the same time and keep `maxConcurrent` at 5 so one round stays one wave. `gates.fanout.sequential: true` resolves to 1, so each reviewer completes and writes evidence before the next starts. Under the Claude harness the effective value is additionally capped at 5; Pi/unknown harnesses retain the configured value. These bounds never collapse independent review into inline review.
 
 If a dispatch still receives 429, follow `GATE-EXEC-DISPATCH-RETRY-BACKOFF` below and record the degradation in gate evidence/provenance. Never launch all units and rely on retries to impose the bound.
 
@@ -284,20 +284,18 @@ turn ends that `END-TURN-AND-AWAIT-WAKE` lists.
 <!-- rule: GATE-EXEC-DISPATCH-RETRY-BACKOFF -->
 `GATE-EXEC-DISPATCH-RETRY-BACKOFF`: A dispatch that fails on a transient provider error (429
 rate-limit, 5xx) MUST be retried on the SAME dispatch unit with exponential backoff
-(30s/60s/120s) rather than abandoned or re-planned, so the run continues instead of the whole
-drive dying and needing an orchestrator resume — safe because a reviewer's findings artifact is
-an idempotent single-write at a deterministic path (`GATE-EXEC-COLLECTABLE-DISPATCH`), so
-retrying the same unit can never double-write or corrupt fan-in. The pure helper `planDispatchRetry(attempt, errorClass)`
-(`@dev-loops/core/loop/gate-fanin`) returns the same 30s/60s/120s decision for a 429 or any 5xx,
-and the conductor MUST consult it rather than reinvent the schedule. Only after ~3 failed
-attempts on a unit (`planDispatchRetry`'s `reduceConcurrency: true`) does the conductor reduce
+(30s/60s/120s, and each later repeat waits 120s) rather than abandoned or re-planned, so the run
+continues instead of the whole drive dying and needing an orchestrator resume — safe because a
+reviewer's findings artifact is an idempotent single-write at a deterministic path
+(`GATE-EXEC-COLLECTABLE-DISPATCH`), so retrying the same unit can never double-write or corrupt
+fan-in. Only after three failed
+attempts on a unit does the conductor reduce
 concurrency (halve the active batch via `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch)
 — the round MUST NOT be aborted on a transient failure. A hard 4xx (e.g.
-`402 Insufficient Balance`) is never transient (`planDispatchRetry` returns
-`{ retry: false, escalate: true }`): the conductor MUST escalate to the supervisor/operator
+`402 Insufficient Balance`) is never transient: the conductor MUST escalate to the supervisor/operator
 immediately. A capacity error is a hard 4xx: the harness or provider reports exhausted credits,
 balance, quota or usage limit, with or without a status code. The status code may be 429; such
-an error is not passed to `planDispatchRetry` as a 429. This holds for the judge dispatch
+an error is not retried as a 429. This holds for the judge dispatch
 as well as for reviewer units. On a hard 4xx or a capacity error the gate coordinator MUST
 dispatch nothing more, join the units already running, then stop with the typed observation
 `dispatch_escalated`, which names the role (`review` or `judge`), the gate, the head and the
