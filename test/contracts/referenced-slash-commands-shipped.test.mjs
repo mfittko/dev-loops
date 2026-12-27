@@ -23,6 +23,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
+import { withFiles } from "../_helpers.mjs";
 import { flatDir, walkByExt } from "./_walk-helpers.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -33,11 +34,16 @@ function surfaceFiles(repoRoot) {
     ...flatDir(path.join(repoRoot, "commands"), ".md", []),
     ...flatDir(path.join(repoRoot, "agents"), ".md", []),
     ...walkByExt(path.join(repoRoot, ".claude"), [".md"], []),
-    ...walkByExt(path.join(repoRoot, "scripts"), [".mjs"], []),
-    ...walkByExt(path.join(repoRoot, "packages", "core", "src"), [".mjs"], []),
-    ...walkByExt(path.join(repoRoot, "cli"), [".mjs"], []),
+    ...walkByExt(path.join(repoRoot, "scripts"), [".mjs", ".mts"], []),
+    ...walkByExt(path.join(repoRoot, "packages", "core", "src"), [".mjs", ".mts"], []),
+    ...walkByExt(path.join(repoRoot, "cli"), [".mjs", ".mts"], []),
   ];
 }
+
+test("the slash-command scan lists .mts sources", () =>
+  withFiles({ "scripts/x.mts": "", "packages/core/src/y.mts": "" }, (root) => {
+    assert.deepEqual(surfaceFiles(root), [path.join(root, "scripts/x.mts"), path.join(root, "packages/core/src/y.mts")]);
+  }));
 
 // `.claude/commands/<name>.md` is the source-repo-local command doc where the
 // bare `/loop-*` form is the runnable command itself — the one allowlisted

@@ -63,9 +63,6 @@ dev-loops-run scripts/github/manage-sub-issues.mjs <command> \
   --repo <owner/name> --issue <parent-number> [options]
 ```
 
-In the `dev-loops` source repository the scripts directory is `scripts/` from the repo root.
-In normalized installed skill copies it may be `scripts/` inside the installed skill directory.
-
 ### List sub-issues
 
 ```sh

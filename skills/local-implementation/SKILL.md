@@ -79,7 +79,7 @@ For the `local_implementation` strategy, before any planning or implementation m
 node <dev-loops-package-root>/cli/index.mjs loop pre-flight-gate --expected-branch <working-branch> --check-subagents
 ```
 
-(source-repo fallback: `node scripts/loop/pre-flight-gate.mjs --expected-branch <working-branch> --check-subagents`)
+(source-repo fallback: `node <dev-loops-package-root>/scripts/loop/pre-flight-gate.mjs --expected-branch <working-branch> --check-subagents`)
 
 Before creating or reusing a worktree for local implementation, use the canonical lifecycle entrypoint (`WORKTREE-CREATE-PROVISION`, see [Worktree usage guidance](../docs/worktree-guidance.md#create-or-reuse--provision-ensure-worktreemjs)):
 
@@ -87,7 +87,7 @@ Before creating or reusing a worktree for local implementation, use the canonica
 node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n> [--base origin/<branch>]
 ```
 
-(source-repo fallback: `node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
+(source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n> [--base origin/<branch>]`)
 
 Pass the `--base` that startup printed, or `origin/<branch>` for the branch of the issue's `Base branch:` line.
 
@@ -136,7 +136,7 @@ Apply [Structural Quality](../docs/structural-quality.md) from the `deep` review
 
 Use `scripts/loop/detect-change-scope.mjs` to determine scope:
 ```sh
-node scripts/loop/detect-change-scope.mjs
+node <dev-loops-package-root>/scripts/loop/detect-change-scope.mjs
 ```
 
 ## Deterministic logging structure
@@ -278,7 +278,7 @@ Before variant fan-out, optionally run one bounded audit when the active phase w
 When used:
 - run one bounded audit before variant fan-out
 - write the audit artifact to `tmp/phases/phase-x/audit/refinement-audit-summary.json`
-- use `node scripts/loop/run-refinement-audit.mjs --paths ... --output tmp/phases/phase-x/audit/refinement-audit-summary.json`
+- use `node <dev-loops-package-root>/scripts/loop/run-refinement-audit.mjs --paths ... --output tmp/phases/phase-x/audit/refinement-audit-summary.json`
 - include a concise audit summary in each refiner input plan
 - keep the audit opt-in; do not turn it into a mandatory precondition
 - preserve prioritized findings, the highest-value follow-up candidates, and an explicit statement of what this phase will not rewrite or broaden in the merged plan and review artifacts
@@ -481,7 +481,7 @@ After the phase plan passes review:
 10. Update Implementation State (`docs/IMPLEMENTATION_STATE.md`).
 11. <!-- rule: LOCAL-COMMIT-BEFORE-EXIT --> **Exit validation gate — no uncommitted changes.** Run `git status --porcelain` before exiting. Revert unintended/speculative deltas; validate intended changes with the narrowest justified check, then commit. For a session that pushes and opens a PR (the scope step 11b defines) the first push is deferred to the pre-PR review step (11b); phase-doc-backed sessions eligible for local merge do not push. Recheck that status is empty before declaring phase completion. Dirty exit is a workflow defect, never clean completion. The `SubagentStop` hook refuses dirty exits under `tmp/worktrees/`.
 11b. <!-- rule: LOCAL-PRE-PR-REVIEW-BEFORE-PUSH --> **Pre-PR review pass (before the first push).** For any session that pushes and opens a PR — tracker-backed, issue-less `--lightweight` (PR-body-as-spec), or a phase-doc-backed session requiring full validation; only a phase-doc-backed session eligible for local merge is exempt — after the step-11 commit and before the branch's first push and PR creation, run the pre-PR review phase per [Pre-push review contract](../docs/pre-pr-review-contract.md): hand a mandatory developer-authored review brief to ONE fresh-context general-purpose reviewer, paired with the adversarial-enumeration checklist and the stale-surface scan per `PRE-PR-STALE-SURFACE-SWEEP`. Resolve the reviewer model via `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role pre-push-reviewer --harness <claude|pi>`: only exit 0 permits the dispatch (a refused or failed lookup stops it and is never read as null), and pass `model` only when non-null; on Claude dispatch the built-in `general-purpose` subagent with the brief as its prompt, on Pi dispatch one fresh subagent with the brief as its task (a general-purpose reviewer; the PR-bound `review` gate procedure does not apply). The reviewer returns findings only and MUST NOT edit the tree; the implementer applies the fixes. Apply findings in-tree, rerun the narrowest justified validation on the fixes (re-check after the final round), then commit them (follow-up commit or amend) so `git status --porcelain` is empty, and only THEN push once. After the final commit, write the review record as `PRE-PR-BEFORE-FIRST-PUSH` specifies; `pr create` (lightweight included) refuses without it. The pass is bounded to one reviewer per round and at most two rounds, is ephemeral (no PR/comment/thread/Copilot), and is NOT lifecycle-gate evidence. The full fan-out `draft_gate`/`pre_approval_gate` still runs afterward as the authority.
-12. For tracker-backed sessions, create the PR from the working branch against the resolved base branch — the branch of the issue's `Base branch:` line first, then `.devloops` `workflow.baseBranch` when configured, else the repo's auto-detected default branch (`resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; bare name, e.g. `main`) — never a hardcoded `--base main`: `node <dev-loops-package-root>/cli/index.mjs pr create --assignee @me --repo <owner/name> --base <resolved-base> --head <branch> --title "..." --body-file <body-file>` (fallback when the CLI helper is unavailable: `node <resolved-skill-scripts>/github/create-pr.mjs --repo <owner/name> --assignee @me --base <resolved-base> --head <branch> --title "..." --body-file <body-file>`); never raw `gh pr create`. Draft/assignment/`Closes #N` policy: [LOCAL-PR-CREATE-CANONICAL](#tracker-backed-local-implementation) above. A PR into a base other than the default branch names its issue with one `Refs #<n> [slice: <id>]` line and no closing keyword, instead of `Closes #N`; see [lanes on a base branch other than the default branch](../docs/worktree-guidance.md#lanes-on-a-base-branch-other-than-the-default-branch). For a phase-doc-backed session requiring full validation, use [plan-file promotion](../docs/local-planning.md#4-promote-to-a-single-draft-pr) instead so the committed phase doc remains the spec-of-record. At the PR gate, request any required local full-repository validation only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` on the clean, committed current HEAD and record its result.
+12. For tracker-backed sessions, create the PR from the working branch against the resolved base branch — the branch of the issue's `Base branch:` line first, then `.devloops` `workflow.baseBranch` when configured, else the repo's auto-detected default branch (`resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; bare name, e.g. `main`) — never a hardcoded `--base main`: `node <dev-loops-package-root>/cli/index.mjs pr create --assignee @me --repo <owner/name> --base <resolved-base> --head <branch> --title "..." --body-file <body-file>` (fallback when the CLI helper is unavailable: `node <dev-loops-package-root>/scripts/github/create-pr.mjs --repo <owner/name> --assignee @me --base <resolved-base> --head <branch> --title "..." --body-file <body-file>`); never raw `gh pr create`. Draft/assignment/`Closes #N` policy: [LOCAL-PR-CREATE-CANONICAL](#tracker-backed-local-implementation) above. A PR into a base other than the default branch names its issue with one `Refs #<n> [slice: <id>]` line and no closing keyword, instead of `Closes #N`; see [lanes on a base branch other than the default branch](../docs/worktree-guidance.md#lanes-on-a-base-branch-other-than-the-default-branch). For a phase-doc-backed session requiring full validation, use [plan-file promotion](../docs/local-planning.md#4-promote-to-a-single-draft-pr) instead so the committed phase doc remains the spec-of-record. At the PR gate, request any required local full-repository validation only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` on the clean, committed current HEAD and record its result.
 13. If authorized, merge the fully reviewed, locally validated phase branch back into local `main` only when a phase-doc-backed session needs no full-repository validation; otherwise proceed through the PR gate pipeline.
 14. If authorization for PR creation or merge is still pending (commit authorization is already enforced by the exit validation gate in step 11), mark the phase as `awaiting-finalization` rather than `completed`, and record exactly which finalization step is pending.
 

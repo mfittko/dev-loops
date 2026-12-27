@@ -33,7 +33,7 @@ them as open checks.
    atomic bump script — the **only supported bump path**:
 
    ```bash
-   node scripts/release/bump-version.mjs <version>
+   dev-loops-run scripts/release/bump-version.mjs <version>
    ```
 
    `<version>` is a bare full semver token including any prerelease suffix
@@ -241,8 +241,12 @@ NOT satisfy this gate.
 
 **Operator path for a stable cut:** post the approval comment on the release
 tracking issue (then the automated flow proceeds), or run the publish steps
-manually. Local pre-flight (optional but recommended before pushing the tag):
-`bun scripts/release/verify-release-approval.mjs --version <X.Y.Z> --repo
+manually. A manual publish first runs `dev-loops-run scripts/release/build-packages.mjs
+<new-dir>` in the source checkout, then publishes `<new-dir>/core` and
+`<new-dir>/dev-loops`. `<new-dir>` is an absolute path to a folder outside the
+checkout, because npm reads a relative path such as `out/core` as a GitHub
+repository. Local pre-flight (optional but recommended before pushing the tag):
+`dev-loops-run scripts/release/verify-release-approval.mjs --version <X.Y.Z> --repo
 <owner/name>`.
 
 ## What happens automatically
@@ -352,7 +356,7 @@ npm publish ./packages/gh-wire/dist --access public --tag pre
 npm view @dev-loops/gh-wire dist-tags
 ```
 
-The `--tag` value is the dist-tag of the version (`node scripts/release/resolve-npm-dist-tag.mjs --version <version>`; `0.1.0-pre.1` gives `pre`). Read the dist-tags: npm can also set `latest` on the first version of a new package, and a stable release later moves it.
+The `--tag` value is the dist-tag of the version (`dev-loops-run scripts/release/resolve-npm-dist-tag.mjs --version <version>`; `0.1.0-pre.1` gives `pre`). Read the dist-tags: npm can also set `latest` on the first version of a new package, and a stable release later moves it.
 
 Then add the trusted publisher on npmjs.com, in the package settings: GitHub Actions, organization or user `mfittko`, repository `dev-loops`, workflow `gh-wire-release.yml`, environment `npm-gh-wire`. Under "Allowed actions", also allow `npm publish`, because the workflow publishes directly. The new trusted publisher expires unless a publish succeeds within 2 days, so release the next prerelease through the workflow in that time.
 

@@ -66,7 +66,7 @@ The deterministic detector is a pure, harness-agnostic function in
 
 ## CLI probe
 
-`node scripts/loop/detect-agent-stall.mjs --repo <owner/name> [--pr <n>]
+`node <dev-loops-package-root>/scripts/loop/detect-agent-stall.mjs --repo <owner/name> [--pr <n>]
 [--status <path> | --session <path>] [--threshold-min <n>]
 [--pending-request] [--pending-marker <path>] [--run-id <id>] [--cwd <path>]
 [--last-action <text>]`

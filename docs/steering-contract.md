@@ -231,10 +231,12 @@ the loop next reaches an IMMEDIATE safe point (e.g. `ready_to_rerequest_review`)
 
 ## Operator usage
 
+Resolve `<dev-loops-package-root>` in the script commands below per the CLI invocation section of [dev-loop SKILL](../skills/dev-loop/SKILL.md).
+
 ### Submitting a directive
 
 ```sh
-node scripts/loop/steer-loop.mjs submit \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs submit \
   --repo <owner/name> \
   --pr <number> \
   --kind stop_at_next_safe_gate \
@@ -299,7 +301,7 @@ persisted contents.
 ### Inspecting steering state
 
 ```sh
-node scripts/loop/steer-loop.mjs status \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs status \
   --repo <owner/name> \
   --pr <number> \
   [--state-file .pi/steering/<owner>/<repo>/pr-<n>.json]
@@ -339,14 +341,14 @@ overlay. It re-interprets the Copilot snapshot with the persisted steering state
 and reports the result in its steering layer. `detect-copilot-loop-state.mjs`
 takes no steering flag. Steering persistence and queued-promotion ownership live
 under `scripts/loop/steer-loop.mjs`. The overlay does not promote queued steering.
-Call `node scripts/loop/steer-loop.mjs promote ... --loop-state <state>` when the
+Call `node <dev-loops-package-root>/scripts/loop/steer-loop.mjs promote ... --loop-state <state>` when the
 steering owner needs to reconcile queued steering at a known loop state.
 
 ### End-to-end workflow
 
 ```sh
 # 1. Submit steering mid-flight (loop is waiting for Copilot review)
-node scripts/loop/steer-loop.mjs submit \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs submit \
   --repo owner/repo \
   --pr 42 \
   --kind stop_at_next_safe_gate \
@@ -356,14 +358,14 @@ node scripts/loop/steer-loop.mjs submit \
 
 # 2. When the steering owner knows the loop is at a safe point, explicitly
 #    promote queued steering (if any)
-node scripts/loop/steer-loop.mjs promote \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs promote \
   --repo owner/repo \
   --pr 42 \
   --loop-state ready_to_rerequest_review \
   --state-file .pi/steering/owner/repo/pr-42.json
 
 # 3. Inspect the run with the steering file (read-only overlay)
-node scripts/loop/inspect-run.mjs \
+node <dev-loops-package-root>/scripts/loop/inspect-run.mjs \
   --repo owner/repo \
   --pr 42 \
   --steering-state-file .pi/steering/owner/repo/pr-42.json

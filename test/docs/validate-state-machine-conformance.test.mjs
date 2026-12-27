@@ -9,7 +9,7 @@ import {
   getRegisteredMachines,
   registerMachine,
   runMachineConformance,
-} from "../../scripts/docs/validate-state-machine-conformance.mjs";
+} from "./_state-machine-conformance.mjs";
 
 // ---------------------------------------------------------------------------
 // L3 invariants: generic engine unit tests (positive via the real reference
@@ -244,7 +244,7 @@ At minimum:
 `;
 
 test("parseRequiredTransitions reads top-level bullets and applies abstract-row mappings", async () => {
-  const { parseRequiredTransitions } = await import("../../scripts/docs/validate-state-machine-conformance.mjs");
+  const { parseRequiredTransitions } = await import("./_state-machine-conformance.mjs");
   const parsed = parseRequiredTransitions(FIXTURE_DOC, {
     abstractRows: new Map([["any open slice->`c`", [["b", "c"]]]]),
   });
@@ -252,12 +252,12 @@ test("parseRequiredTransitions reads top-level bullets and applies abstract-row 
 });
 
 test("parseRequiredTransitions throws on an unmapped abstract row (loud, never dropped)", async () => {
-  const { parseRequiredTransitions } = await import("../../scripts/docs/validate-state-machine-conformance.mjs");
+  const { parseRequiredTransitions } = await import("./_state-machine-conformance.mjs");
   assert.throws(() => parseRequiredTransitions(FIXTURE_DOC), /unmapped abstract transition row/);
 });
 
 test("doc-content mutation test: perturbing the doc's transition bullets is caught end to end", async () => {
-  const { parseRequiredTransitions } = await import("../../scripts/docs/validate-state-machine-conformance.mjs");
+  const { parseRequiredTransitions } = await import("./_state-machine-conformance.mjs");
   const checks = new Map([
     ["a->b", { status: "verified", verify: () => ({ ok: true, result: {} }) }],
     ["b->c", { status: "verified", verify: () => ({ ok: true, result: {} }) }],
@@ -428,7 +428,7 @@ test("reviewer-loop-state adversarial probe: submission failure fails closed eve
 });
 
 test("fix-loop-state pins two known_gap edges for C19 recovery admission; slice 4 and slice 5 edges are verified", async () => {
-  const { FIX_LOOP_KNOWN_GAPS } = await import("../../scripts/docs/validate-state-machine-conformance.mjs");
+  const { FIX_LOOP_KNOWN_GAPS } = await import("./_state-machine-conformance.mjs");
   assert.ok(!FIX_LOOP_KNOWN_GAPS.has("delivery_incomplete->disposition_complete"));
   assert.deepEqual([...FIX_LOOP_KNOWN_GAPS.keys()].sort(), [
     "head_moved->full_gate_round",

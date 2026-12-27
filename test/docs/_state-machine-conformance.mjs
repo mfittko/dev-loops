@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * validate-state-machine-conformance.mjs — L2/L3 state-machine conformance +
+ * _state-machine-conformance.mjs — L2/L3 state-machine conformance +
  * invariant harness.
  *
  * L2 (doc <-> code conformance): for a registered machine, every transition the
@@ -58,7 +58,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../../scripts/_core-helpers.mjs";
 import { evaluatePrGateCoordination, PR_CHECKPOINT, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { isTypedOrKnownGap } from "@dev-loops/core/loop/gate-no-dead-end";
 import { DISPOSITION, interpretLoopState, STATE, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
@@ -67,9 +67,9 @@ import { interpretReviewerLoopState, REVIEWER_STATE, REVIEWER_TRANSITIONS } from
 import { interpretRefinementGrillState, GRILL_STATE, GRILL_TRANSITIONS } from "@dev-loops/core/loop/refinement-grill-state";
 import { interpretFixLoopState, FIX_LOOP_STATE, FIX_LOOP_TRANSITIONS } from "@dev-loops/core/loop/fix-loop-state";
 import { PR_LIFECYCLE_STATES, PR_LIFECYCLE_TERMINAL_STATES, PR_LIFECYCLE_TRANSITIONS } from "@dev-loops/core/loop/pr-lifecycle";
-import { DEV_LOOP_GATE, DEV_LOOP_ROUTE_KIND, PUBLIC_DEV_LOOP_GATE_CONTRACT, DEV_LOOP_PUBLIC_INTENT, DEV_LOOP_TARGET_KIND, DEV_LOOP_ACTOR, DEV_LOOP_STATUS, DEV_LOOP_AUTHORIZATION, DEV_LOOP_TARGET_PREFERENCE, INTERNAL_DEV_LOOP_STRATEGY, evaluatePublicDevLoopRouting } from "@dev-loops/core/loop/public-dev-loop-routing";
+import { DEV_LOOP_GATE, DEV_LOOP_ROUTE_KIND, PUBLIC_DEV_LOOP_GATE_CONTRACT, DEV_LOOP_PUBLIC_INTENT, DEV_LOOP_TARGET_KIND, DEV_LOOP_ACTOR, DEV_LOOP_STATUS, DEV_LOOP_AUTHORIZATION, DEV_LOOP_TARGET_PREFERENCE, INTERNAL_DEV_LOOP_STRATEGY, resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
 
-const USAGE = `Usage: validate-state-machine-conformance.mjs [--help]
+const USAGE = `Usage: _state-machine-conformance.mjs [--help]
 
 Run the L2 (doc <-> code) conformance check and L3 (completeness/safety/liveness)
 graph invariants for every registered state machine.
@@ -1146,7 +1146,7 @@ registerMachine({
 // expanded below to concrete edges into all gates.
 //
 // Code side: packages/core/src/loop/public-dev-loop-routing.mjs exports DEV_LOOP_GATE,
-// PUBLIC_DEV_LOOP_GATE_CONTRACT, and evaluatePublicDevLoopRouting. Non-terminal vs terminal is
+// PUBLIC_DEV_LOOP_GATE_CONTRACT, and resolveAuthoritativeStartupResumeBundle. Non-terminal vs terminal is
 // DERIVED from the gate contract's routeKind (route/wait = non-terminal; stop/needs_reconcile =
 // terminal), so a gate reclassification surfaces here instead of drifting silently. Each edge is
 // checked by calling the real evaluator with a fixture (drawn from the routing unit tests) that
@@ -1196,23 +1196,37 @@ function publicDevLoopPrState(overrides = {}) {
 }
 const PUBLIC_DEV_LOOP_GITHUB_FIRST = DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST;
 
+// The startup command's authoritative facts, filled in from the fixture's state.
+function publicDevLoopBundle(input) {
+  const state = input.currentState;
+  const kind = state?.target.kind;
+  const artifact = state?.status === DEV_LOOP_STATUS.DONE ? "merged" : "open";
+  return resolveAuthoritativeStartupResumeBundle({
+    artifactState: kind === DEV_LOOP_TARGET_KIND.PR ? artifact : "not_applicable",
+    issueLinkageResolution: !state || kind === DEV_LOOP_TARGET_KIND.ISSUE ? "resolved_no_open_pr" : undefined,
+    loopState: "active",
+    targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST,
+    ...input,
+  });
+}
+
 // One fixture per reachable gate. Inputs are drawn from the routing unit tests
 // (packages/core/test/public-dev-loop-routing-routing.test.mjs) — no invented behavior.
 const PUBLIC_DEV_LOOP_GATE_TO_FIXTURE = new Map([
-  [DEV_LOOP_GATE.STOP_BLOCKED_OR_NOT_AUTHORIZED, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.BLOCKED }), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.STOP_DONE_TERMINAL, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.DONE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED }), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.FINAL_APPROVAL, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.MAINTAINER, nextActor: DEV_LOOP_ACTOR.MAINTAINER, status: DEV_LOOP_STATUS.APPROVAL_READY, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED }), gateReviewEvidence: PUBLIC_DEV_LOOP_CLEAN_PREAPPROVAL_EVIDENCE, targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.WAITING_FOR_MERGE_AUTHORIZATION, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.MAINTAINER, nextActor: DEV_LOOP_ACTOR.MAINTAINER, status: DEV_LOOP_STATUS.MERGE_READY, authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION }), gateReviewEvidence: PUBLIC_DEV_LOOP_CLEAN_PREAPPROVAL_EVIDENCE, targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.WAIT_WATCH, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.WAITING }), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.LOCAL_IMPLEMENTATION, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: { target: { kind: DEV_LOOP_TARGET_KIND.LOCAL_BRANCH, branch: "feature/issue-86" }, ownership: DEV_LOOP_ACTOR.LOCAL, nextActor: DEV_LOOP_ACTOR.LOCAL, status: DEV_LOOP_STATUS.ACTIVE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED } })],
-  [DEV_LOOP_GATE.ISSUE_INTAKE, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 }, targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.EXTERNAL_PR_FOLLOWUP, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 91 }, ownership: DEV_LOOP_ACTOR.EXTERNAL_HUMAN, nextActor: DEV_LOOP_ACTOR.REVIEWER }), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.REVIEWER_FIXER, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.REVIEWER, nextActor: DEV_LOOP_ACTOR.REVIEWER }), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({}), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.UI_REVIEW, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 }, currentState: publicDevLoopPrState({}), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.UX_REFINE, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 }, currentState: { target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 }, ownership: DEV_LOOP_ACTOR.LOCAL, nextActor: DEV_LOOP_ACTOR.LOCAL, status: DEV_LOOP_STATUS.ACTIVE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED }, targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.REVIEW, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 }, currentState: publicDevLoopPrState({}), targetPreference: PUBLIC_DEV_LOOP_GITHUB_FIRST })],
-  [DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE, () => evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 } })],
+  [DEV_LOOP_GATE.STOP_BLOCKED_OR_NOT_AUTHORIZED, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.BLOCKED }) })],
+  [DEV_LOOP_GATE.STOP_DONE_TERMINAL, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.DONE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED }) })],
+  [DEV_LOOP_GATE.FINAL_APPROVAL, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.MAINTAINER, nextActor: DEV_LOOP_ACTOR.MAINTAINER, status: DEV_LOOP_STATUS.APPROVAL_READY, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED }), gateReviewEvidence: PUBLIC_DEV_LOOP_CLEAN_PREAPPROVAL_EVIDENCE })],
+  [DEV_LOOP_GATE.WAITING_FOR_MERGE_AUTHORIZATION, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.MAINTAINER, nextActor: DEV_LOOP_ACTOR.MAINTAINER, status: DEV_LOOP_STATUS.MERGE_READY, authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION }), gateReviewEvidence: PUBLIC_DEV_LOOP_CLEAN_PREAPPROVAL_EVIDENCE })],
+  [DEV_LOOP_GATE.WAIT_WATCH, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ status: DEV_LOOP_STATUS.WAITING }) })],
+  [DEV_LOOP_GATE.LOCAL_IMPLEMENTATION, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: { target: { kind: DEV_LOOP_TARGET_KIND.LOCAL_BRANCH, branch: "feature/issue-86" }, ownership: DEV_LOOP_ACTOR.LOCAL, nextActor: DEV_LOOP_ACTOR.LOCAL, status: DEV_LOOP_STATUS.ACTIVE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED } })],
+  [DEV_LOOP_GATE.ISSUE_INTAKE, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE, issue: 86, issueReadiness: "ready", issueAssignmentState: "unassigned" })],
+  [DEV_LOOP_GATE.EXTERNAL_PR_FOLLOWUP, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 91 }, ownership: DEV_LOOP_ACTOR.EXTERNAL_HUMAN, nextActor: DEV_LOOP_ACTOR.REVIEWER }) })],
+  [DEV_LOOP_GATE.REVIEWER_FIXER, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({ ownership: DEV_LOOP_ACTOR.REVIEWER, nextActor: DEV_LOOP_ACTOR.REVIEWER }) })],
+  [DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT, currentState: publicDevLoopPrState({}) })],
+  [DEV_LOOP_GATE.UI_REVIEW, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI, currentState: publicDevLoopPrState({}) })],
+  [DEV_LOOP_GATE.UX_REFINE, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, currentState: { target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 }, ownership: DEV_LOOP_ACTOR.LOCAL, nextActor: DEV_LOOP_ACTOR.LOCAL, status: DEV_LOOP_STATUS.ACTIVE, authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED } })],
+  [DEV_LOOP_GATE.REVIEW, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR, currentState: publicDevLoopPrState({}) })],
+  [DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE, () => publicDevLoopBundle({ intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR })],
 ]);
 
 const PUBLIC_DEV_LOOP_ROUTING_TRANSITION_CHECKS = new Map();

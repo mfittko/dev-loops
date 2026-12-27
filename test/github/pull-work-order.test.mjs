@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
@@ -474,6 +474,11 @@ test("codeTreeSkewNote quotes the emitter root, says the identity code may diffe
     await writeExecutionIndex(good, { executionIdentity: execution, workOrderRef: "review:o/r#7:x", workOrderDigest: "sha256:0", emitterRoot: emitter });
     const note = await codeTreeSkewNote({ execution, tmpRoots: [bad, good], script: "scripts/github/pull-work-order.mjs", args: execution, env: "E=1 " });
     assert.ok(note.includes(`E=1 node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mjs"))} ${execution}`), note);
+    // An emitter that holds the script as `.mts` only: the printed command names that file.
+    await mkdir(path.join(emitter, "scripts/github"), { recursive: true });
+    await writeFile(path.join(emitter, "scripts/github/probe.mts"), "", "utf8");
+    const sourceNote = await codeTreeSkewNote({ execution, tmpRoots: [good], script: "scripts/github/probe.mjs" });
+    assert.ok(sourceNote.includes(shellQuote(path.join(emitter, "scripts/github/probe.mts"))), sourceNote);
     // The printed command runs as written from a separate consumer cwd and keeps that cwd (#2662 review).
     await mkdir(path.join(emitter, "scripts/github"), { recursive: true });
     await writeFile(path.join(emitter, "scripts/github/pull-work-order.mjs"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), env: process.env.E }));\n", "utf8");
@@ -729,6 +734,9 @@ test("pullDelegationTarget: no delegation for the own checkout, a non-dev-loops 
     assert.equal(pullDelegationTarget(DELEGATE_ID, tmp(c), { env: {} }), null);
     await seedDelegateCheckout(c);
     assert.equal(pullDelegationTarget(DELEGATE_ID, tmp(c), { env: {} }), null);
+    // A checkout that holds the pull script as `.mts` only still serves the pull.
+    await rename(path.join(a, "scripts/github/pull-work-order.mjs"), path.join(a, "scripts/github/pull-work-order.mts"));
+    assert.equal(pullDelegationTarget(DELEGATE_ID, tmp(a), { env: {} }), a);
   }))));
 });
 

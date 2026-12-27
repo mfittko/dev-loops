@@ -72,6 +72,12 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
   assert.equal(ghCalled, false);
 });
 
+test("a call without a timeout in a .mts file is reported", async () => {
+  const file = "scripts/loop/thing.mts";
+  const { out } = await lint({ head: { [file]: 'spawnSync("a");\n' } });
+  assert.deepEqual(out.findings, [{ file, line: 1, callee: "spawnSync" }]);
+});
+
 test("ac:1 passes calls with timeout, timeoutMs and multi-line options", async () => {
   const text = 'spawnSync("a", [], { timeout: 1 });\nexecFileSync("b", [], { timeout: 1 });\nrunChild("c", [], {\n  cwd,\n  timeoutMs: 1,\n});\nfunction runChild(cmd, args) {\n}\n';
   const { status, out } = await lint({ head: { [F]: text } });

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { BARE_DEV_LOOPS_NS_SOURCE } from "../../packages/core/src/claude/asset-generation.mjs";
 import { cliError, renderCliText } from "../../packages/core/src/loop/cli-command.mjs";
+import { isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const REMEDY = "run `dev-loops pr restore-ready --repo o/r --pr 7` then `dev-loops gate upsert-verdict --gate x`; see `dev-loops queue` and dev-loops gate.";
@@ -45,30 +46,35 @@ test("cliError renders the message per harness", () => {
   }
 });
 
-const listFiles = (dirs, ext) => {
+const listFiles = (dirs, keep, root = repoRoot) => {
   const files = [];
   const walk = (d) => {
-    for (const e of fs.readdirSync(path.join(repoRoot, d), { withFileTypes: true })) {
+    for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
       const rel = path.join(d, e.name);
       if (e.isDirectory()) walk(rel);
-      else if (e.name.endsWith(ext)) files.push(rel);
+      else if (keep(e.name)) files.push(rel);
     }
   };
-  for (const dir of dirs) if (fs.existsSync(path.join(repoRoot, dir))) walk(dir);
+  for (const dir of dirs) if (fs.existsSync(path.join(root, dir))) walk(dir);
   return files;
 };
-const DOC_FILES = ["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], ".md")];
-const hitsOf = (files, re) => files.filter((f) => re.test(fs.readFileSync(path.join(repoRoot, f), "utf8")));
+const DOC_FILES = ["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], (name) => name.endsWith(".md"))];
+const hitsOf = (files, re, root = repoRoot) => files.filter((f) => re.test(fs.readFileSync(path.join(root, f), "utf8")));
+const CD_RE = /\bcd\s+\S+\s+&&\s+dev-loops-run\b/;
+const cdHits = (root) => hitsOf(listFiles(["scripts", "packages/core/src"], isSourceModule, root), CD_RE, root);
 
 test("Claude-rendered text names no bare `dev-loops <ns>` call", () => {
   assert.doesNotMatch(renderCliText(REMEDY, { env: CLAUDE }), new RegExp(BARE_DEV_LOOPS_NS_SOURCE));
 });
 
 test("no agent-facing doc or emitter names a `cd <checkout> &&` prefix before dev-loops-run", () => {
-  const CD_RE = /\bcd\s+\S+\s+&&\s+dev-loops-run\b/;
-  const files = [...DOC_FILES, ...listFiles(["scripts", "packages/core/src"], ".mjs")];
-  assert.deepEqual(hitsOf(files, CD_RE), []);
+  assert.deepEqual([...hitsOf(DOC_FILES, CD_RE), ...cdHits()], []);
 });
+
+test("the launcher scan reports a .mts file with a `cd <checkout> &&` prefix", () =>
+  withFiles({ "scripts/a.mts": "// cd /x && dev-loops-run cli/index.mjs\n", "scripts/README.md": "cd /x && dev-loops-run a\n" }, (root) => {
+    assert.deepEqual(cdHits(root), [path.join("scripts", "a.mts")]);
+  }));
 
 test("AGENTS.md names no launcher without --repo-root", () => {
   assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, "AGENTS.md"), "utf8"), /dev-loops-run cli\/index\.mjs/);

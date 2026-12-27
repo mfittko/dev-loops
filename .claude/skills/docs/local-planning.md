@@ -65,7 +65,7 @@ The operator sequence for one plan file, in the order the shipped helper scripts
 Author a plan with the four [base authoring sections](#base-authoring-sections) and check it with the [Validator](#validator):
 
 ```
-node scripts/refine/validate-plan-file.mjs --input docs/phases/phase-<n>.md --json
+dev-loops-run scripts/refine/validate-plan-file.mjs --input docs/phases/phase-<n>.md --json
 ```
 
 ### 2. Start the local-planning session
@@ -73,7 +73,7 @@ node scripts/refine/validate-plan-file.mjs --input docs/phases/phase-<n>.md --js
 Hand the plan to startup with `--plan-file` (mutually exclusive with `--issue`, `--pr`, and `--input`):
 
 ```
-node scripts/loop/resolve-dev-loop-startup.mjs --plan-file docs/phases/phase-<n>.md
+dev-loops-run scripts/loop/resolve-dev-loop-startup.mjs --plan-file docs/phases/phase-<n>.md
 ```
 
 A main session starts the plan by emitting the coordinator work order with `scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --plan-file docs/phases/phase-<n>.md` and dispatching its printed `dispatchPayload` unchanged (`MAIN-CLAUDE-DISPATCH-MODEL`). The context carries the resolved path as `startup.planFile`, the unit is keyed by a hash of that path, and the coordinator runs the command above.
@@ -85,7 +85,7 @@ Startup validates the plan and threads an intake state onto its output. A plan w
 The refine step writes the refiner output back into the same plan file:
 
 ```
-node scripts/refine/refine-plan-file.mjs --plan-file docs/phases/phase-<n>.md --payload <payload.json>
+dev-loops-run scripts/refine/refine-plan-file.mjs --plan-file docs/phases/phase-<n>.md --payload <payload.json>
 ```
 
 `refinePlanFileInPlace` appends the `Acceptance criteria`, `Definition of done`, `Size estimate`, `Coverage matrix`, and `Docs-grill findings` sections, then advances the intake state to `plan_refined_ready_for_promotion` and stops at the `local_human_review` checkpoint. The docs-grill runs as a step within refinement: each finding is classified with `classifyDocsGrillFinding` (see the [Docs-Grill Step](./docs-grill-step.md)) and the dispositions are recorded into the plan. The `Size estimate` rules are in [Size estimate (refinement)](#size-estimate-refinement). The step makes no GitHub or network call; the human reviews the refined plan before anything is promoted.
@@ -95,7 +95,7 @@ node scripts/refine/refine-plan-file.mjs --plan-file docs/phases/phase-<n>.md --
 Once the human approves the refined plan, promote it:
 
 ```
-node scripts/refine/promote-plan.mjs --plan-file docs/phases/phase-<n>.md
+dev-loops-run scripts/refine/promote-plan.mjs --plan-file docs/phases/phase-<n>.md
 ```
 
 Promotion is PR-first: it commits the plan doc and opens exactly one draft PR via the canonical PR wrapper, and mints no GitHub issue. It records the plan↔PR link bidirectionally — the PR body references the committed plan-doc path, and the plan's front-matter gains a `prNumber:` entry. When the plan carries a `Size estimate` section, its full body is carried into the PR body verbatim for the post-hoc `gates.size` budget. The committed plan doc is the spec-of-record; the draft PR enters the standard draft → pre-approval → human-merge flow. Promotion is idempotent: re-running on a plan that already carries `prNumber` resolves to `already_promoted` and opens nothing.
@@ -134,7 +134,7 @@ dispatch order without mutating the board.
 Validation passes:
 
 ```
-$ node scripts/refine/validate-plan-file.mjs --input docs/phases/phase-42.md --json
+$ dev-loops-run scripts/refine/validate-plan-file.mjs --input docs/phases/phase-42.md --json
 { "checker": "validate-plan-file", "ok": true, "errors": [] }
 ```
 
@@ -143,7 +143,7 @@ $ node scripts/refine/validate-plan-file.mjs --input docs/phases/phase-42.md --j
 Startup reads the plan and reports the intake state. With the four base sections present and no refinement sections yet, the state is `new_plan_needs_refinement`:
 
 ```
-$ node scripts/loop/resolve-dev-loop-startup.mjs --plan-file docs/phases/phase-42.md
+$ dev-loops-run scripts/loop/resolve-dev-loop-startup.mjs --plan-file docs/phases/phase-42.md
 # ... startup output carries planFileIntakeState: "new_plan_needs_refinement"
 ```
 

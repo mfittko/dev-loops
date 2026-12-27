@@ -100,7 +100,7 @@ jobs:
         run: |
           keys='{"declaredKeys":[]}'
           ok=false
-          out="$(node trusted/scripts/github/report-head-declared-keys.mjs --head-root head 2>/dev/null | head -n1 | head -c 65536)" && printf '%s' "$out" | jq -e '.declaredKeys | length > 0' >/dev/null && keys="$out" && ok=true
+          out="$(node trusted/.claude/bin/dev-loops-run --repo-root trusted scripts/github/report-head-declared-keys.mjs --head-root "$GITHUB_WORKSPACE/head" 2>/dev/null | head -n1 | head -c 65536)" && printf '%s' "$out" | jq -e '.declaredKeys | length > 0' >/dev/null && keys="$out" && ok=true
           delim="EOF_$(openssl rand -hex 16)"
           {
             echo "declared_keys<<${delim}"
@@ -254,7 +254,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          keys="$(node scripts/github/fetch-head-declared-keys.mjs --repo "${{ github.repository }}" --pr "${{ steps.pr.outputs.number }}" --head-sha "${{ steps.pr.outputs.head_sha }}" | head -n1 | head -c 65536)"
+          keys="$(node .claude/bin/dev-loops-run scripts/github/fetch-head-declared-keys.mjs --repo "${{ github.repository }}" --pr "${{ steps.pr.outputs.number }}" --head-sha "${{ steps.pr.outputs.head_sha }}" | head -n1 | head -c 65536)"
           delim="EOF_$(openssl rand -hex 16)"
           {
             echo "declared_keys<<${delim}"
@@ -316,7 +316,7 @@ jobs:
           set +e
           base_args=()
           if [ -n "$PR_BASE_REF" ]; then base_args=(--base-ref-name "$PR_BASE_REF"); fi
-          node scripts/github/detect-checkpoint-evidence.mjs \
+          node .claude/bin/dev-loops-run scripts/github/detect-checkpoint-evidence.mjs \
             --repo "${{ github.repository }}" \
             --pr "${{ steps.pr.outputs.number }}" \
             --head-declared-keys="$HEAD_DECLARED_KEYS" \
@@ -454,7 +454,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          keys="$(node scripts/github/fetch-head-declared-keys.mjs --repo "${{ github.repository }}" --pr "${{ steps.pr.outputs.number }}" --head-sha "${{ steps.pr.outputs.head_sha }}" | head -n1 | head -c 65536)"
+          keys="$(node .claude/bin/dev-loops-run scripts/github/fetch-head-declared-keys.mjs --repo "${{ github.repository }}" --pr "${{ steps.pr.outputs.number }}" --head-sha "${{ steps.pr.outputs.head_sha }}" | head -n1 | head -c 65536)"
           delim="EOF_$(openssl rand -hex 16)"
           {
             echo "declared_keys<<${delim}"
@@ -491,7 +491,7 @@ jobs:
           set +e
           base_args=()
           if [ -n "$PR_BASE_REF" ]; then base_args=(--base-ref-name "$PR_BASE_REF"); fi
-          node scripts/github/detect-checkpoint-evidence.mjs \
+          node .claude/bin/dev-loops-run scripts/github/detect-checkpoint-evidence.mjs \
             --repo "${{ github.repository }}" \
             --pr "${{ steps.pr.outputs.number }}" \
             --head-declared-keys="$HEAD_DECLARED_KEYS" \

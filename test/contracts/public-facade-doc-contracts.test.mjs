@@ -250,7 +250,7 @@ test("copilot-pr-followup mandates upsert helper command for gate comments", asy
 
   assertRuleOwned("COPILOT-FOLLOWUP-GATE-COMMENT-CANONICAL", "skills/copilot-pr-followup/SKILL.md");
   assert.match(copilotFollowupSkill, /COPILOT-FOLLOWUP-GATE-COMMENT-CANONICAL/);
-  assert.match(copilotFollowupSkill, /node\s+<resolved-skill-scripts>\/github\/upsert-checkpoint-verdict\.mjs/i);
+  assert.match(copilotFollowupSkill, /node\s+<dev-loops-package-root>\/scripts\/github\/upsert-checkpoint-verdict\.mjs/i);
   assert.match(copilotFollowupSkill, /--head-sha\s+<current_head_sha>/);
   assert.match(copilotFollowupSkill, /--findings-ledger\s+<findings-log-path>/);
   assert.match(copilotFollowupSkill, /--gate\s+<draft_gate\|pre_approval_gate>/);
@@ -360,9 +360,9 @@ test("skill docs enforce self-assignment and draft-first rules for create comman
   ]);
 
   // copilot-pr-followup routes PR creation through the canonical create-pr wrapper
-  assert.match(copilotFollowupSkill, /`node <resolved-skill-scripts>\/github\/create-pr\.mjs/i);
+  assert.match(copilotFollowupSkill, /`node <dev-loops-package-root>\/scripts\/github\/create-pr\.mjs/i);
   assert.match(copilotFollowupSkill, /issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me/i);
-  assert.match(copilotFollowupSkill, /node <resolved-skill-scripts>\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
+  assert.match(copilotFollowupSkill, /node <dev-loops-package-root>\/scripts\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assert.doesNotMatch(copilotFollowupSkill, /gh pr create --draft --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assertRuleOwned("OPS-DRAFT-FIRST-PR", "skills/docs/copilot-loop-operations.md");
   assert.match(copilotFollowupSkill, /OPS-DRAFT-FIRST-PR/);

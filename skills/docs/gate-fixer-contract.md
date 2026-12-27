@@ -58,7 +58,7 @@ is the durable record of what the gate found and what was decided, and the visib
 comment is a summary for auditability, not a replacement for it.
 
 ```sh
-node scripts/github/write-gate-findings-log.mjs \
+node <dev-loops-package-root>/scripts/github/write-gate-findings-log.mjs \
   --repo <owner/name> \
   --pr <number> \
   --gate <draft_gate|pre_approval_gate> \
