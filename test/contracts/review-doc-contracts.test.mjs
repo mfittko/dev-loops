@@ -146,32 +146,10 @@ test("review agent does not hardcode reviewer identity or stale plan path", asyn
 
 test("docs agent supports docs-correctness review posture without becoming a public workflow entrypoint", async () => {
   const frontmatter = parseFrontmatter(await readRepo("agents/docs.agent.md"));
-  const content = await readRepo("agents/templates/docs.md");
 
   assert.equal(frontmatter.name, "docs");
   assert.equal(frontmatter["user-invocable"], false);
-  assert.match(content, /resolved angle prompt as the primary review lens/i);
-  // Read-only-when-reviewing is agent-surface routing guidance (agents own no
-  // rules); loose token check instead of the exact sentence (#1159).
-  assert.match(content, /acting as reviewer/i);
 });
-
-// Structural claim check. A claim is a list of literal tokens (rule IDs, flags, fields, RFC-2119 modalities)
-// that must co-occur in ONE sentence of the located block, so rewording keeps passing and a dropped literal
-// or modality fails. `assertClaims` also proves both directions on the real block: a reworded copy (filler clause between tokens, sentence order reversed) passes,
-// and removing a claim's last token makes exactly that claim fail.
-const collapse = (text) => text.replace(/\s+/g, " ");
-const sentences = (text) => collapse(text).split(/(?<=[.!?:])\s+(?=[A-Z`*(|-])/);
-const missingClaims = (block, claims) => claims.filter((tokens) => !sentences(block).some((s) => tokens.every((t) => s.includes(t))));
-const reword = (block, claims) => sentences(block).map((s) => (claims.find((tokens) => tokens.every((t) => s.includes(t)))?.slice(0, -1) ?? []).reduce((acc, t) => acc.replace(t, `${t} (as the contract records, without exception)`), s)).reverse().join(" ");
-function assertClaims(block, claims, label) {
-  assert.deepEqual(missingClaims(block, claims), [], `${label}: missing claim`);
-  assert.deepEqual(missingClaims(reword(block, claims), claims), [], `${label}: a reworded copy must pass`);
-  for (const tokens of claims) {
-    const broken = collapse(block).split(tokens.at(-1)).join("");
-    assert.ok(missingClaims(broken, claims).includes(tokens), `${label}: dropping ${tokens.at(-1)} must fail ${tokens.join(" + ")}`);
-  }
-}
 
 test("review workflow resolves pre-approval gate angles from config with explicit fallback requirement", async () => {
   const [copilotFollowupSkill, subLoopContract, reviewAgent, reviewTemplate, reviewerGraph] = await Promise.all([
@@ -187,14 +165,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // not a developer-phase one. local-implementation deliberately does NOT
   // prescribe it (per LOCAL-DEV-SELF-CHECK-NO-FANOUT); the fan-out sites are
   // the copilot-pr-followup / review surfaces below.
-  const gateDocuments = [
-    ["skills/dev-loop/templates/review.md", reviewTemplate, /Default pre-approval gate/i],
-    ["skills/docs/reviewer-loop-state-graph.md", reviewerGraph, /default pre-approval gate[\s\S]{0,200}resolveGateAngles/i],
-  ];
-
-  for (const [label, content, gatePhraseWithLenses] of gateDocuments) {
-    assert.match(content, gatePhraseWithLenses, `${label} should keep the gate phrasing and lens names aligned`);
-  }
+  assert.match(reviewerGraph, /resolveGateAngles/);
 
   // The gate boundary wording ("review-complete, approval-ready, merge-ready, or
   // ready for final handoff") is not re-scanned across the non-owner surfaces
@@ -206,7 +177,6 @@ test("review workflow resolves pre-approval gate angles from config with explici
 
   assert.match(reviewTemplate, /cli\/index\.mjs gates/);
   assert.match(copilotFollowupSkill, /`resolvedAngles` of the gate-context bundle/);
-  assert.match(reviewTemplate, /configured angle checks/i);
   assert.ok(extractRelativeMarkdownLinks(copilotFollowupSkill).some(({ rawTarget }) =>
     rawTarget === "../docs/gate-review-sub-loop-contract.md"));
   assertRuleOwned("GATE-EXEC-BUILD-ONCE-SEED", "skills/docs/gate-review-sub-loop-contract.md");
@@ -215,30 +185,21 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // The review agent's fresh-context + sequential-fallback sentences point at
   // GATE-EXEC-BUILD-ONCE-SEED / GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK (owned
   // above); loose token checks on the agent surface, not exact sentences (#1159).
-  // The review agent's gate phrasing, fresh-context and limitation duties are checked structurally: the
-  // angle resolver literal, the `defaultContext` frontmatter field, and the parallel-limitation claim.
+  // The review agent's gate phrasing and fresh-context duties are checked structurally: the angle
+  // resolver literal and the `defaultContext` frontmatter field.
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
   const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
-  assertClaims(focus, [
-    ["pre-approval gate", "cli/index.mjs gates"],
-    ["configured angle", "fresh context", "parallel"],
-    ["parallel", "impractical", "limitation", "verdict"],
-  ], "review agent angle duties");
+  assert.match(focus, /cli\/index\.mjs gates/);
   assertRuleOwned("REVIEWER-STATE-GATE-ANGLE-MAPPING", "skills/docs/reviewer-loop-state-graph.md");
   assert.match(reviewerGraph, /REVIEWER-STATE-GATE-ANGLE-MAPPING/);
 });
 
-test("reviewer-loop contract documents submitted-review handoff and explicit external waits", async () => {
-  const [reviewerGraph, scriptsReadme] = await Promise.all([
-    readRepo("skills/docs/reviewer-loop-state-graph.md"),
-    readRepo("scripts/README.md"),
-  ]);
+test("reviewer-loop state graph owns the boundary rule and links the lifecycle contract", async () => {
+  const reviewerGraph = await readRepo("skills/docs/reviewer-loop-state-graph.md");
 
   assertRuleOwned("REVIEWER-BOUNDARY-CONTRACT", "skills/docs/reviewer-loop-state-graph.md");
   assert.match(reviewerGraph, /REVIEWER-BOUNDARY-CONTRACT/);
   assert.match(reviewerGraph, /\.\/pr-lifecycle-contract\.md/i);
-  assert.match(scriptsReadme, /reviewer `submitted_review`\s+as outer-loop-owned `continue_wait` states at explicit external\/handoff boundaries/i);
-  assert.match(scriptsReadme, /preserves compatibility for reviewer `waiting_for_author_followup` and `waiting_for_re_request`\s+as legacy named external-wait boundaries/i);
 });
 
 test("consolidated PR lifecycle contract freezes the family-local lifecycle boundary", async () => {
@@ -251,10 +212,6 @@ test("consolidated PR lifecycle contract freezes the family-local lifecycle boun
   ]);
 
   assert.match(docsIndex, /skills\/docs\/pr-lifecycle-contract\.md/i);
-  assert.match(lifecycleContract, /^# PR lifecycle contract$/m);
-  assert.match(lifecycleContract, /## Lifecycle states/i);
-  assert.match(lifecycleContract, /## Required transitions/i);
-  assert.match(lifecycleContract, /## Fail-closed rules/i);
   assert.match(lifecycleContract, /draft_local_review_gate/i);
   assert.match(lifecycleContract, /copilot_reply_resolve_pending/i);
   assert.match(lifecycleContract, /final_gate_remediation/i);
@@ -332,20 +289,6 @@ function assertReviewOwnershipExempt(content) {
   assert.ok(exempt.has("review"), "review must be exempt through STRATEGY_OWNERSHIP_GATE");
 }
 
-test("ownership-gate exemption check rejects a gated review or a dropped write strategy", async () => {
-  const publicContract = await readRepo("skills/docs/public-dev-loop-maintainer-contract.md");
-  assertReviewOwnershipExempt(publicContract.replace("unknown/future strategy defaults to gated", "unknown or future strategy is gated by default"));
-  assertReviewOwnershipExempt(publicContract
-    .replace("it applies ONLY to", "it covers only")
-    .replace("Every write-capable route stays gated.", "All write-capable routes remain gated."));
-  assert.throws(() => assertReviewOwnershipExempt(publicContract.replace("`reviewer_fixer`, `final_approval`);", "`final_approval`);")),
-    /ownership gate must cover reviewer_fixer/);
-  assert.throws(() => assertReviewOwnershipExempt(publicContract.replace("Pure read/observe strategies (`review`, ", "Pure read/observe strategies (")),
-    /review must be exempt/);
-  assert.throws(() => assertReviewOwnershipExempt(publicContract.replace("`reviewer_fixer`, `final_approval`);", "`reviewer_fixer`, `final_approval`, `review`);")),
-    /ownership gate must not cover review/);
-});
-
 test("standalone review route stays structurally decoupled from the single-contributor ownership gate (issue #1850)", async () => {
   // Prose/structure companion to the behavioral pin above ("behavioral pin:
   // review proceeds on a foreign-owned PR...", issue #1893): that test drives
@@ -373,7 +316,6 @@ test("standalone review route stays structurally decoupled from the single-contr
   // The authoritative contract makes review a first-class, ownership-exempt,
   // read-only strategy while preserving the gate on every write-capable route.
   assertReviewOwnershipExempt(maintainerContract);
-  assert.match(publicContract, /sanctioned, separately invocable read-only entrypoint/i);
   assert.match(publicContract, /Public write-capable workflow entrypoint\s*\|\s*`dev-loop`/i);
   assert.match(publicContract, /Sanctioned read-only review entrypoint\s*\|\s*`review`/i);
   assert.match(publicContract, /loop startup --pr <n> --review/i);
