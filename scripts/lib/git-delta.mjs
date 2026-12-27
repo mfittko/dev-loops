@@ -342,7 +342,7 @@ export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 10
   const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
   const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
   const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
-  const runGit = (args) => execFileSync("git", [...isolation, ...args], {
+  const runGit = (args) => execFileSync("git", [...isolation, ...args], { // spawn-timeout:allow local git diff, bounded by maxBuffer; a timeout would add a refusal
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
@@ -404,7 +404,7 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
   }
   let actualHead;
   try {
-    actualHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    actualHead = execFileSync("git", ["rev-parse", "HEAD"], { // spawn-timeout:allow local rev-parse, no network or prompt
       cwd: repoRoot,
       encoding: "utf8",
       // See gitEnvNoDirOverrides: an inherited GIT_DIR/GIT_WORK_TREE would
@@ -435,7 +435,7 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
  */
 export function reviewedWorktreeRoot(headSha, { repoRoot }) {
   try {
-    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
     const declared = String(headSha).trim().toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
     return git("rev-parse", "--show-toplevel");
