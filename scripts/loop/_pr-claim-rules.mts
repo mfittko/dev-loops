@@ -1,7 +1,7 @@
 // The claim rules as pure functions: a rule reads the current claim and returns the answer and the next claim.
 // A claim of a run by hand keeps the v1 rules. A controller claim has no expiry and outlives its runs.
 import { isClaimGeneration, ownerVerdictSuffix, RUNNER_OWNERSHIP_ERROR as ERROR } from "./_pr-runner-coordination.mjs";
-import { describeRunnerLiveness } from "./_stale-runner-detection.mjs";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
 
 export type Target = { repo: string; issue?: number; pr?: number };
 export type ActiveRun = { runId: string; claimedAt: string; updatedAt: string };
@@ -43,15 +43,25 @@ function write(status: string, next: Claim): Decision {
 function keep(status: string, claim: Claim | null = null): Decision {
   return { result: { ok: true, status, activeRun: claim?.activeRun ?? null, previousRun: claim?.previousRun ?? null } };
 }
-function foreign(error: string, claim: Claim, { target, now, maxAgeMs }: Request, runId: string): Decision {
+/** As in v1, a max age that is not positive means the environment value or the default. */
+function liveness(claim: Claim, { now, maxAgeMs }: Request) {
+  return describeRunnerLiveness(claim, { now: Date.parse(now), maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }) });
+}
+function foreign(error: string, claim: Claim, request: Request, runId: string): Decision {
+  const { target, now, maxAgeMs } = request;
   const owner = claim.activeRun?.runId;
   if (claim.kind === "controller") {
     return refuse(error, `${label(target)} is held by the controller (current run: ${owner ?? "none"}), so run ${runId} is refused. ${CONTROLLER_RECOVERY}`, claim);
   }
   if (!owner) return refuse(error, `${label(target)} has no active owner; run ${runId} must stop.`, claim);
-  const suffix = target.pr === undefined
-    ? ` ${describeRunnerLiveness(claim, { now: Date.parse(now), maxAgeMs }).staleReason}. Wait for it or ask the operator.`
-    : ownerVerdictSuffix(claim, target.repo, target.pr, runId, { now, maxAgeMs });
+  let suffix: string;
+  if (target.pr === undefined) {
+    const { stale, staleReason } = liveness(claim, request);
+    // A dead run never releases, so waiting does not help.
+    suffix = ` ${staleReason}. ${stale ? "Claim the issue again with mode takeover." : "Wait for it or ask the operator."}`;
+  } else {
+    suffix = ownerVerdictSuffix(claim, target.repo, target.pr, runId, { now, maxAgeMs });
+  }
   return refuse(error, `${label(target)} is owned by run ${owner}, so run ${runId} is refused.${suffix}`, claim);
 }
 const fresh = (runId: string, now: string): ActiveRun => ({ runId, claimedAt: now, updatedAt: now });
@@ -90,12 +100,12 @@ export const claimRule = withRunId((claim, request, runId) => {
 
 /** The controller claims a target for a new run. It takes a run by hand over only when that run is dead. */
 export const controllerClaimRule = withRunId((claim, request, runId) => {
-  const { now, maxAgeMs } = request;
+  const { now } = request;
   const active = claim?.activeRun;
   if (claim && claim.kind === "run" && active) {
     // As in v1, a corrupt timestamp is no evidence that the owner is dead.
     const dated = Number.isFinite(Date.parse(active.claimedAt)) && Number.isFinite(Date.parse(active.updatedAt));
-    if (!dated || !describeRunnerLiveness(claim, { now: Date.parse(now), maxAgeMs }).stale) {
+    if (!dated || !liveness(claim, request).stale) {
       return foreign(ERROR.ACTIVE_RUN_EXISTS, claim, request, runId);
     }
   }
@@ -134,12 +144,21 @@ export function dropRule(claim: Claim | null, target: Target): Decision {
   return { result: { ok: true, status: "dropped", activeRun: null }, next: null };
 }
 
-/** The claim of an issue covers the pull request that its owner opens. `other` is the claim that holds that PR now. */
-export function bindPrRule(claim: Claim | null, other: Claim | null, request: Request): Decision {
+/**
+ * The claim of an issue covers the pull request that its owner opens. `other` is the claim that holds that PR now,
+ * and `boundPr` the PR that the issue claim covers already.
+ */
+export function bindPrRule(claim: Claim | null, other: Claim | null, request: Request, boundPr: number | null): Decision {
   const runId = trimmed(request.runId);
   if (!claim) return refuse(ERROR.OWNERSHIP_MISSING, `${label(request.target)} has no claim. Claim the issue before the pull request.`);
   if (claim.activeRun?.runId !== runId) return foreign(ERROR.OWNERSHIP_LOST, claim, request, runId);
-  if (other && (other.kind === "controller" || other.activeRun)) {
+  if (boundPr !== null && boundPr !== request.target.pr) {
+    const { repo, issue, pr } = request.target;
+    return refuse(ERROR.ACTIVE_RUN_EXISTS, `${label({ repo, issue })} already covers PR ${boundPr}, so PR ${pr} is refused. Drop the claim first.`, claim);
+  }
+  // The claim of the same run is no refusal, except a controller claim that would become a claim by hand.
+  const own = other?.activeRun?.runId === runId && (other.kind === "run" || claim.kind === "controller");
+  if (other && !own && (other.kind === "controller" || other.activeRun)) {
     return foreign(ERROR.ACTIVE_RUN_EXISTS, other, { ...request, target: { repo: request.target.repo, pr: request.target.pr } }, runId);
   }
   return keep("bound", claim);

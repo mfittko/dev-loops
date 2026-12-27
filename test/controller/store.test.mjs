@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -24,6 +24,8 @@ afterEach(async () => {
 function tempRoot() {
   const root = mkdtempSync(path.join(tmpdir(), "claim-store-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  // Without its own .git, a TMPDIR inside a checkout would resolve to that checkout's real database.
+  mkdirSync(path.join(root, ".git"));
   return root;
 }
 const dbFile = (root) => path.join(root, ".pi", "controller", "controller.db");
@@ -53,7 +55,7 @@ function sql(file, statement) {
 
 /** Starts a Node child, and resolves with its first output line. The cleanup kills it. */
 async function child(source, ...args) {
-  const proc = spawn("node", ["--input-type=module", "-e", source, ...args], { stdio: ["ignore", "pipe", "inherit"], timeout: 30_000 });
+  const proc = spawn("node", ["--expose-gc", "--input-type=module", "-e", source, ...args], { stdio: ["ignore", "pipe", "inherit"], timeout: 30_000 });
   const exited = new Promise((resolve) => proc.on("close", resolve));
   const kill = async () => {
     proc.kill("SIGKILL");
@@ -68,13 +70,19 @@ async function child(source, ...args) {
 }
 const STORE_URL = new URL("../../scripts/controller/store.mts", import.meta.url).href;
 const CONTROLLER = `const { startController } = await import(${JSON.stringify(STORE_URL)});
-try { startController(process.argv[1]); console.log("running"); setInterval(() => {}, 1000); }
+try {
+  startController(process.argv[1]); // the result is dropped on purpose: the lock must survive a garbage collection
+  gc();
+  setImmediate(() => { gc(); console.log("running"); });
+  setInterval(() => {}, 1000);
+}
 catch (error) { console.log(error.message); }`;
 
-test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestamps", () => {
+/** Rows of [name, rule, current claim, request, status or error, message]. */
+const claimCases = () => {
   const takeover = { runId: "b", mode: "takeover", now: SOON };
   const corrupt = held("run", "a", "never");
-  const rows = [
+  return [
     ["free target", claimRule, null, { runId: "b" }, "claimed_new"],
     ["own claim", claimRule, held("run", "b"), { runId: " b " }, "refreshed"],
     ["no run id", claimRule, null, { runId: " " }, "run_id_required"],
@@ -92,11 +100,34 @@ test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestam
     ["controller over a live run by hand", controllerClaimRule, held("run", "a"), { runId: "c" }, "active_run_exists"],
     ["controller over a stale run by hand", controllerClaimRule, held("run", "a"), { runId: "c", now: LATE }, "taken_over"],
     ["controller over corrupt timestamps", controllerClaimRule, corrupt, { runId: "c" }, "active_run_exists"],
+    // As in v1, a max age of 0 or NaN means the default, not "every run is stale".
+    ["controller, max age 0", controllerClaimRule, held("run", "a"), { runId: "c", maxAgeMs: 0 }, "active_run_exists"],
+    ["controller, max age NaN", controllerClaimRule, held("run", "a"), { runId: "c", now: LATE, maxAgeMs: Number.NaN }, "taken_over"],
+    ["live owner of an issue", claimRule, held("run", "a"), { runId: "b", target: ISSUE }, "active_run_exists", /Wait for it/],
+    ["stale owner of an issue", claimRule, held("run", "a"), { runId: "b", now: LATE, target: ISSUE }, "active_run_exists", /^(?!.*Wait).*stale owner run a.*takeover/s],
   ];
-  for (const [name, rule, current, request, outcome, message] of rows) {
-    const { result } = rule(current, { target: PR, now: SOON, ...request });
-    assert.equal(result.status ?? result.error, outcome, name);
-    if (message) assert.match(result.message, message, name);
+};
+
+function check(name, result, outcome, message) {
+  assert.equal(result.status ?? result.error, outcome, name);
+  if (message) assert.match(result.message, message, name);
+}
+
+test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestamps", () => {
+  for (const [name, rule, current, request, outcome, message] of claimCases()) {
+    check(name, rule(current, { target: PR, now: SOON, ...request }).result, outcome, message);
+  }
+});
+
+test("store: the same claim cases against stored claims", () => {
+  const { root, store } = confirmedStore();
+  for (const [name, rule, current, { target = PR, ...request }, outcome, message] of claimCases()) {
+    sql(dbFile(root), "DELETE FROM claims");
+    if (current) {
+      sql(dbFile(root), `INSERT INTO claims (repo, issue, pr, kind, active_run) VALUES ('o/r', ${target.issue ?? "NULL"}, ${target.pr ?? "NULL"}, '${current.kind}', '${JSON.stringify(current.activeRun)}')`);
+    }
+    const op = rule === claimRule ? "claim" : "controllerClaim";
+    check(name, store[op](target, { now: SOON, ...request }), outcome, message);
   }
 });
 
@@ -153,6 +184,50 @@ test("store: a claim for an issue also covers the pull request that its run open
   const refused = store.claim(PR, { runId: "hand", now: SOON });
   assert.equal(refused.error, "ownership_lost");
   assert.match(refused.message, /`status`.*`resume`/);
+  const second = store.bindPr(ISSUE, 9, { runId: "a" });
+  assert.equal(second.error, "active_run_exists");
+  assert.match(second.message, /PR 7.*PR 9.*[Dd]rop/);
+  assert.equal(store.read(PR).activeRun.runId, "a", "PR 7 stays covered");
+});
+
+test("store: a run binds the pull request that it already claimed itself", () => {
+  const { store } = confirmedStore();
+  store.claim(ISSUE, { runId: "a", now: T0 });
+  store.claim(PR, { runId: "a", now: T0 });
+  assert.equal(store.bindPr(ISSUE, 7, { runId: "a" }).status, "bound");
+  assert.deepEqual(store.read(PR), store.read(ISSUE));
+});
+
+test("store: a failed write reports the file and the first error", () => {
+  const { root, store } = confirmedStore();
+  sql(dbFile(root), "CREATE TRIGGER t BEFORE INSERT ON claims BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END");
+  assert.throws(() => store.claim(PR, { runId: "a" }), /controller\.db.*disk full.*run the command again/s);
+});
+
+test("store: an index that disagrees with its table is damage, also when only integrity_check sees it", () => {
+  const { root, controller, store } = confirmedStore();
+  store.controllerClaim(PR, { runId: "a", now: T0 });
+  controller.release();
+  const db = new DatabaseSync(dbFile(root));
+  const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_claims_2'").get();
+  const { page_size: size } = db.prepare("PRAGMA page_size").get();
+  db.close();
+  const bytes = readFileSync(dbFile(root));
+  assert.equal(bytes[rootpage * size - 1], 7, "the last byte of the only (repo, pr) entry is the pr number");
+  bytes[rootpage * size - 1] = 8;
+  writeFileSync(dbFile(root), bytes);
+  // SQLite reports this with the extended code SQLITE_CORRUPT_INDEX.
+  assert.throws(() => store.drop({ repo: "o/r", pr: 8 }), /damaged.*Start the controller/s);
+  assert.match(start(root).notice, /damaged/);
+});
+
+test("a damaged or unreadable lock file refuses the start and names the recovery", () => {
+  for (const damage of [(file) => writeFileSync(file, "not a database ".repeat(100)), (file) => mkdirSync(file)]) {
+    const root = tempRoot();
+    mkdirSync(path.dirname(dbFile(root)), { recursive: true });
+    damage(path.join(path.dirname(dbFile(root)), "controller.lock.db"));
+    assert.throws(() => startController(root), /controller\.lock\.db cannot be taken.*delete this file/s);
+  }
 });
 
 test("store: a corrupt claim row and an unknown schema version refuse with their recovery", () => {
@@ -201,8 +276,20 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
   const damage = {
     lost: (file) => rmSync(file),
     damaged: (file) => writeFileSync(file, "not a database ".repeat(100)),
+    // A valid header with a damaged page.
+    "damaged page": (file) => {
+      const bytes = readFileSync(file);
+      bytes.fill(0xff, 4096, 8192);
+      writeFileSync(file, bytes);
+    },
+    // An empty file with a journal of a creation that a crash ended.
+    "empty file": (file) => {
+      writeFileSync(file, "");
+      writeFileSync(`${file}-journal`, "leftover");
+    },
   };
-  for (const [reason, break_] of Object.entries(damage)) {
+  for (const [name, break_] of Object.entries(damage)) {
+    const reason = name.startsWith("damaged") ? "damaged" : "lost";
     const { root, controller, store } = confirmedStore();
     store.claim(PR, { runId: "a", now: T0 });
     controller.release();
@@ -219,8 +306,9 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
     }
     next.store.confirmNoEarlierRuns();
     assert.equal(next.store.claim(PR, { runId: "b", now: T0 }).status, "claimed_new");
-    const kept = readdirSync(path.dirname(dbFile(root))).filter((name) => name.includes(".damaged-"));
-    assert.equal(kept.length, reason === "damaged" ? 1 : 0);
+    const kept = readdirSync(path.dirname(dbFile(root))).filter((entry) => /\.damaged-\d+$/.test(entry));
+    assert.equal(kept.length, name === "lost" ? 0 : 1, name);
+    assert.equal(existsSync(`${dbFile(root)}-journal`), false, name);
   }
 });
 

@@ -10,7 +10,7 @@ import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
   type Claim, type Decision, type Request, type Result, type Target,
 } from "../loop/_pr-claim-rules.mts";
-import { acquireControllerLock } from "./lock.mts";
+import { acquireControllerLock, sqliteCode } from "./lock.mts";
 
 export const SCHEMA_VERSION = 1;
 const SCHEMA = `
@@ -24,7 +24,7 @@ const START = "Start the controller, which creates a new one.";
 const CONFIRM = "Check that no command of an earlier run is left, and confirm with `resume`.";
 
 type Options = Omit<Request, "target" | "now"> & { now?: string };
-type Row = { id: number; claim: Claim };
+type Row = { id: number; pr: number | null; claim: Claim };
 
 const databasePath = (cwd: string): string => path.join(resolveRepoCoordinationRoot(cwd), ".pi", "controller", "controller.db");
 
@@ -42,7 +42,11 @@ function transaction<T>(file: string, fn: (db: DatabaseSync) => T): T {
       db.exec("COMMIT");
       return result;
     } catch (error) {
-      db.exec("ROLLBACK"); // under Bun, `close` alone can leave the transaction open
+      try {
+        db.exec("ROLLBACK"); // under Bun, `close` alone can leave the transaction open
+      } catch {
+        // SQLite already rolled back, for example on a full disk. The first error is the real one.
+      }
       throw error;
     }
   } finally {
@@ -65,9 +69,14 @@ function withDatabase<T>(file: string, fn: (db: DatabaseSync) => T): T {
       return fn(db);
     });
   } catch (error) {
-    if (!DAMAGE_CODES.includes((error as { errcode?: number }).errcode ?? 0)) throw error;
-    throw new Error(`The claim database ${file} is damaged (${(error as Error).message}). ${START}`);
+    if (DAMAGE_CODES.includes(sqliteCode(error))) throw new Error(`The claim database ${file} is damaged (${(error as Error).message}). ${START}`);
+    throw sqliteCode(error) ? unusableError(file, error) : error;
   }
+}
+
+/** A SQLite error names no file. */
+function unusableError(file: string, error: unknown): Error {
+  return new Error(`The claim database ${file} cannot be used (${(error as Error).message}). Fix the cause and run the command again.`, { cause: error });
 }
 
 function meta(db: DatabaseSync, key: string): string | undefined {
@@ -89,13 +98,13 @@ function normalizeTarget({ repo, issue, pr }: Target): Target {
 
 function find(db: DatabaseSync, file: string, { repo, issue, pr }: Target): Row | null {
   const column = pr === undefined ? "issue" : "pr";
-  const row = db.prepare(`SELECT id, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
-    .get(repo, (pr ?? issue) as number) as { id: number; kind: string; active_run: string | null; previous_run: string | null } | undefined;
+  const row = db.prepare(`SELECT id, pr, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
+    .get(repo, (pr ?? issue) as number) as { id: number; pr: number | null; kind: string; active_run: string | null; previous_run: string | null } | undefined;
   if (!row) return null;
   try {
     const activeRun = JSON.parse(row.active_run ?? "null") as Claim["activeRun"];
     if ((row.kind !== "run" && row.kind !== "controller") || (activeRun !== null && !activeRun.runId)) throw new Error("unknown claim content");
-    return { id: row.id, claim: { kind: row.kind, activeRun, previousRun: JSON.parse(row.previous_run ?? "null") as Claim["previousRun"] } };
+    return { id: row.id, pr: row.pr, claim:{ kind: row.kind, activeRun, previousRun: JSON.parse(row.previous_run ?? "null") as Claim["previousRun"] } };
   } catch (error) {
     throw new Error(`The claim of ${repo} ${column} ${pr ?? issue} is corrupt (${(error as Error).message}). Stop the controller and move ${file} away. The controller then creates a new database and asks you to confirm that no run is left.`);
   }
@@ -143,7 +152,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
       const prTarget = normalizeTarget({ repo: issue.repo, pr });
       const other = find(db, file, prTarget);
       const foreignClaim = other && other.id !== row?.id ? other : null;
-      const decision = bindPrRule(row?.claim ?? null, foreignClaim?.claim ?? null, { ...request, target: { ...request.target, pr } });
+      const decision = bindPrRule(row?.claim ?? null, foreignClaim?.claim ?? null, { ...request, target: { ...request.target, pr } }, row?.pr ?? null);
       if (decision.result.ok && row) {
         if (foreignClaim) save(db, prTarget, foreignClaim, null);
         db.prepare("UPDATE claims SET pr = ? WHERE id = ?").run(pr, row.id);
@@ -158,19 +167,21 @@ export function openClaimStore(cwd: string = process.cwd()) {
 /** Why the controller needs a new database, or null when the present one is usable. */
 function unusable(file: string): "lost" | "damaged" | null {
   if (!existsSync(file)) return "lost";
-  const db = new DatabaseSync(file);
+  let db: DatabaseSync | undefined;
   try {
+    db = new DatabaseSync(file, { timeout: 5000 });
     const version = userVersion(db);
     if (version !== 0 && version !== SCHEMA_VERSION) throw versionError(file, version);
-    if ((db.prepare("PRAGMA quick_check").get() as { quick_check: string }).quick_check !== "ok") return "damaged";
+    // Not `quick_check`: it does not compare an index with its table.
+    if ((db.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check !== "ok") return "damaged";
     if (version === SCHEMA_VERSION) return null;
     // Version 0 with no table is an empty file, or a creation that a crash ended.
     return db.prepare("SELECT 1 FROM sqlite_master").get() ? "damaged" : "lost";
   } catch (error) {
-    if (DAMAGE_CODES.includes((error as { errcode?: number }).errcode ?? 0)) return "damaged";
-    throw error;
+    if (DAMAGE_CODES.includes(sqliteCode(error))) return "damaged";
+    throw sqliteCode(error) ? unusableError(file, error) : error;
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
