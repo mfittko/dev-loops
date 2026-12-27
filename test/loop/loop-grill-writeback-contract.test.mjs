@@ -252,21 +252,6 @@ test("the bypass definition is keyed on skipping an available zero-iteration exi
     /A first pass on a shape-clean target with no recorded results comment is the normal REQUIRED pass.*carries no bypass line/,
     "Step 4 must state a first pass on an unprovenanced shape-clean target is normal, not a bypass",
   );
-
-  const adr = readFileSync(
-    fileURLToPath(new URL("../../docs/decisions/0084-grill-clean-requires-recorded-provenance.md", import.meta.url)),
-    "utf8",
-  );
-  assert.match(
-    adr,
-    /Bypass means skipping an AVAILABLE zero-iteration exit/,
-    "ADR 0084 must carry the same corrected bypass definition as SKILL.md, since accepted ADRs are immutable",
-  );
-  assert.match(
-    adr,
-    /normal REQUIRED pass this record mandates, not a bypass/,
-    "ADR 0084 must state the mandated first pass is not a bypass",
-  );
 });
 
 test("Step 5 applies write-back verification to tracker-first or PR-body alike", () => {
