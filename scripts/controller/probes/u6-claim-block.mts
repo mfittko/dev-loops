@@ -31,6 +31,9 @@ function prBranch(cwd: string, name: string) {
   const origin = path.join(dir, `${name}.git`);
   must("git", ["init", "-q", "--bare", origin]);
   git(cwd, "checkout", "-q", "-B", "probe");
+  // The commands run with an empty HOME and can make a merge commit.
+  git(cwd, "config", "user.name", "probe");
+  git(cwd, "config", "user.email", "probe@example.invalid");
   // No Copilot rounds (the fake has no Copilot reviewer), a merge that an agent may run, posted findings.
   writeFileSync(path.join(cwd, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\ngates:\n  postFindingsComments: true\n  requireFanoutEvidence: false\n");
   git(cwd, "add", "-f", ".devloops");
