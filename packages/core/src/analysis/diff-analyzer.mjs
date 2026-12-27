@@ -97,9 +97,10 @@ const SKILLS_DOCS_EXEMPT_RE = /^(skills\/docs|\x2eclaude\/skills\/docs)\//;
  */
 export function isProsePath(filePath) {
   // Exported trust-boundary guard: fail closed (false) on a non-string/empty
-  // argument rather than crashing in normalizeSep().
+  // argument rather than crashing.
   if (typeof filePath !== "string" || filePath.length === 0) return false;
-  const fp = normalizeSep(filePath);
+  // The exact git name: a backslash is part of it, so it cannot move a file into an exempt tree.
+  const fp = filePath;
   if (SKILLS_DOCS_EXEMPT_RE.test(fp)) return false;
   if (PROSE_PATH_RE.test(fp)) return true;
   if (NARRATIVE_DOC_RE.test(fp)) return true;
@@ -132,12 +133,68 @@ function normalizeSep(filePath) {
 }
 
 // ---------------------------------------------------------------------------
+// Git path text: the decoder that the readers of the gate diff use
+// ---------------------------------------------------------------------------
+
+const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * Decode a path token from git output. Git quotes a path (`"..."`) that holds a
+ * `"`, a `\`, a control character or, under `core.quotePath`, a non-ASCII byte,
+ * and C-escapes the content. Whitespace is part of a name: only the one TAB that
+ * git appends to a `---`/`+++` path is removed.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function decodeGitDiffPathToken(raw) {
+  const token = typeof raw === "string" ? raw.replace(/\t$/, "") : "";
+  if (token.length < 2 || !token.startsWith('"') || !token.endsWith('"')) return token;
+  const parts = [];
+  for (const [text, octal, escape] of token.slice(1, -1).matchAll(/\\([0-7]{3})|\\([abtnvfr"\\])|[^\\]+|\\/g)) {
+    if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
+    else if (escape) parts.push(Buffer.from([C_ESCAPES[escape]]));
+    else parts.push(Buffer.from(text, "utf8"));
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
+/** A `diff --git`/`---`/`+++` token without its one-letter prefix (`a/`, `b/`, mnemonic). */
+const headerTokenPath = (token) => decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
+
+/**
+ * The old and new path of one diff file block, read from its header lines (before
+ * the first `@@`). `rename`/`copy` lines and `---`/`+++` override the
+ * `diff --git` line, which is ambiguous for unquoted paths with spaces.
+ * @param {string[]} blockLines — starts with the `diff --git ` line
+ * @returns {{ oldPath: string|null, newPath: string|null }}
+ */
+export function diffBlockPaths(blockLines) {
+  const header = blockLines[0] ?? "";
+  // The `s` flag: an unquoted U+2028 in a name is no line end to git.
+  const same = /^diff --git a\/(.*) b\/\1$/s.exec(header);
+  const tokens = same
+    ? [`a/${same[1]}`, `b/${same[1]}`]
+    : (/^diff --git ("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/s.exec(header)?? /^diff --git (a\/.*) (b\/.*)$/s.exec(header))?.slice(1);
+  let [oldPath, newPath] = tokens ? tokens.map(headerTokenPath) : [null, null];
+  for (const line of blockLines.slice(1)) {
+    if (line.startsWith("@@")) break;
+    const moved = /^(?:rename|copy) (from|to) (.+)$/s.exec(line);
+    if (moved?.[1] === "from") oldPath = decodeGitDiffPathToken(moved[2]);
+    else if (moved) newPath = decodeGitDiffPathToken(moved[2]);
+    else if (line.startsWith("--- ") && line.slice(4).trim() !== "/dev/null") oldPath = headerTokenPath(line.slice(4));
+    else if (line.startsWith("+++ ") && line.slice(4).trim() !== "/dev/null") newPath = headerTokenPath(line.slice(4));
+  }
+  return { oldPath, newPath };
+}
+
+// ---------------------------------------------------------------------------
 // Glob-style path-pattern matching (shared by gates.size tier patterns and
 // `classify.paths`). A minimal shell-glob subset: "**/" matches zero-or-more
 // whole path segments, a lone "**" matches any suffix including "/", a single
-// "*" matches within one path segment, everything else is literal. Pattern and
-// candidate are separator-normalized; matching is anchored to the whole path
-// and case-sensitive. Compiled patterns are cached.
+// "*" matches within one path segment, everything else is literal. The pattern
+// is separator-normalized; the candidate is an exact git name, so a backslash in
+// it is a name character. Matching is anchored to the whole path and
+// case-sensitive. Compiled patterns are cached.
 // ---------------------------------------------------------------------------
 
 function escapeGlobLiteral(ch) {
@@ -167,14 +224,14 @@ function globToRegExp(pattern) {
       re += escapeGlobLiteral(ch);
     }
   }
-  const compiled = new RegExp(`^${re}$`);
+  const compiled = new RegExp(`^${re}$`, "s"); // a line break is part of a name
   globPatternCache.set(normalizedPattern, compiled);
   return compiled;
 }
 
 export function matchesGlob(filePath, pattern) {
   if (typeof filePath !== "string" || typeof pattern !== "string" || pattern.length === 0) return false;
-  return globToRegExp(pattern).test(normalizeSep(filePath));
+  return globToRegExp(pattern).test(filePath);
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +278,8 @@ export function compileClassifyRules(classifyConfig) {
 }
 
 export function analyzeT0(nameStatusOutput, rules) {
-  const lines = nameStatusOutput.trim().split("\n").filter(Boolean);
+  // No trim of the output: the last row's name can end in whitespace.
+  const lines = nameStatusOutput.split("\n").map((line) => line.replace(/\r$/, "")).filter(Boolean);
   const files = [];
   let renameCount = 0;
   // Prose arming is scoped to content-carrying rows: a pure deletion (`D`) has
@@ -234,7 +292,8 @@ export function analyzeT0(nameStatusOutput, rules) {
     const parts = line.split("\t");
     const status = parts[0];
     const rawPath = parts.length >= 3 ? parts[2] : parts[1];
-    const path = normalizeSep(rawPath);
+    // A quoted token is git's literal name, so a backslash in it is no separator.
+    const path = rawPath.startsWith('"') ? decodeGitDiffPathToken(rawPath) : normalizeSep(rawPath);
     if (!path) continue;
 
     files.push(path);
@@ -273,11 +332,12 @@ export function analyzeT0(nameStatusOutput, rules) {
  * @param {string} filePath
  * @param {ClassifyRules|null} [rules] — repository rules: first matching `paths`
  *   entry, then `extensions`, then the built-in tables. `.github/` paths and
- *   dev-loop config sources ignore the rules.
+ *   dev-loop config sources ignore the rules. A backslash is part of the name.
  * @returns {FileCategory}
  */
 export function classifyFile(filePath, rules) {
-  const fp = normalizeSep(filePath);
+  // Whitespace at the end of a name does not change its file kind.
+  const fp = filePath.trimEnd();
   const base = fp.split("/").pop();
   // Extension excludes a leading-dot dotfile (`.nvmrc` → "", not ".nvmrc"), so
   // runtime-version dotfiles never match an extension table and fall through to
@@ -289,7 +349,8 @@ export function classifyFile(filePath, rules) {
     return "ci";
   }
   if (rules) {
-    if (isDevLoopConfigSourcePath(fp)) return "config";
+    // Not isDevLoopConfigSourcePath: it splits on a backslash, and "config" is weaker than "unknown".
+    if (DEV_LOOP_CONFIG_SOURCE_RE.test(fp.trim())) return "config";
     for (const rule of rules.paths) {
       if (matchesGlob(fp, rule.pattern)) return rule.kind;
     }
@@ -427,12 +488,12 @@ export function diffHasSecuritySeam(diffOutput, rules) {
     // "---"/"+++" line is content (a removed "-- x" renders as "--- x").
     if (line.startsWith("diff --git ")) { inHunk = false; continue; }
     if (!inHunk && line.startsWith("--- ")) {
-      const p = line.slice(4).trim().replace(/^a\//, "");
+      const p = decodeGitDiffPathToken(line.slice(4)).replace(/^a\//, "");
       fromPath = p === "/dev/null" ? null : p;
       continue;
     }
     if (!inHunk && line.startsWith("+++ ")) {
-      const p = line.slice(4).trim().replace(/^b\//, "");
+      const p = decodeGitDiffPathToken(line.slice(4)).replace(/^b\//, "");
       const effective = p === "/dev/null" ? fromPath : p;
       currentFileIsCode = effective != null && classifyFile(effective, rules) === "code";
       continue;

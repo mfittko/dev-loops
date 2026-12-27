@@ -8,6 +8,33 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, renameSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
+// --- package interface ------------------------------------------------------
+
+/** The environment of a client that uses `fakeGitHubFetch`: no login read and no pacing. */
+export const FAKE_GITHUB_ENV = { GH_TOKEN: "fake-token", DEV_LOOPS_GH_STUB: "1" };
+
+/**
+ * The `fetch` of a gh-wire client, answered by route and never by order. A route is `"GET /path"` with a
+ * value, or a function of `(url, requestBody)`; a `Response` is returned as it is. An unknown route is a
+ * 422, which the client does not repeat.
+ */
+export function fakeGitHubFetch(routes) {
+  const requests = [];
+  const fetch = async (address, { method, body } = {}) => {
+    const url = new URL(address);
+    requests.push(`${method} ${url.pathname}${url.search}`);
+    const key = `${method} ${url.pathname}`;
+    const route = Object.hasOwn(routes, key) ? routes[key] : githubAnswer({ message: `fake GitHub: no route ${key}` }, 422);
+    const answer = typeof route === "function" ? route(url, body ? JSON.parse(body) : undefined) : route;
+    // Octokit pagination reads the address of the answer.
+    return Object.defineProperty(answer instanceof Response ? answer.clone() : githubAnswer(answer), "url", { value: url.href });
+  };
+  return { fetch, requests };
+}
+
+export const githubAnswer = (body, status = 200, type = "application/json") =>
+  new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": type } });
+
 // --- state -----------------------------------------------------------------
 
 export function createGitHubState({ repo, pr, checks }) {

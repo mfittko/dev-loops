@@ -1,1 +1,0 @@
-- The orchestrator decides questions that a rule or fact settles and records them; each operator question now carries a recommended answer (#4580)

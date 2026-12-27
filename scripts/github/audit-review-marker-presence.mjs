@@ -7,7 +7,7 @@
  * to post its verdict through `upsert-checkpoint-verdict.mjs --gate review
  * --findings-ledger <path>`, which stamps the posted PR review with the
  * `dev-loops:gate-findings-review review <headSha> round=<n>` marker
- * (`buildReviewHeaderMarker`, `_gate-finding-surface.mjs`) and attaches every
+ * (`buildReviewHeaderMarker`, `_verdict-body.mts`) and attaches every
  * locatable finding as an inline comment. Nothing stops a caller from instead
  * posting a raw `gh pr review`/`gh api .../reviews` comment for the same
  * round — no ledger, no marker, no inline comments — and nothing has flagged

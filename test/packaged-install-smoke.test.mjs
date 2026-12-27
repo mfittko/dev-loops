@@ -12,7 +12,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,13 +33,17 @@ const build = (out, repo, env) => execFileSync("node", [BUILD_SCRIPT, out, ...(r
 // The tracked files of a package's published folders, under the names they must have in the tarball.
 function expectedPackList(dir) {
   const from = path.join(REPO_ROOT, dir);
-  const tops = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files.map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
+  const entries = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files;
+  const tops = entries.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
+  // npm pack drops what a `!` entry names.
+  const excluded = entries.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
   const tracked = trackedFiles(from);
   const under = (file, top) => file === top || file.startsWith(`${top}/`);
   // The build reduces entries with the same expression, so an unmatched one would be missing on both sides.
   for (const top of tops) assert.ok(tracked.some((file) => under(file, top)), `${dir}/package.json files entry reduced to "${top}" matches no tracked file`);
   return tracked
     .filter((file) => file === "package.json" || tops.some((top) => under(file, top)))
+    .filter((file) => !excluded.some((top) => under(file, top)))
     .map((file) => file.replace(/\.mts$/, ".mjs"))
     .sort();
 }
@@ -144,6 +148,9 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       throw err;
     }
 
+    // Only the public-site build reads the diagram library, so the package leaves it out.
+    assert.ok(!existsSync(path.join(installDir, "node_modules/dev-loops/scripts/loop/inspect-run-viewer/vendor")), "the packed package must not hold the diagram library");
+
     // 3. Import every @dev-loops/core export-map entry from a probe script run
     // with cwd inside the install dir, so bare-specifier resolution happens
     // against the INSTALLED tree, not the monorepo.
@@ -218,8 +225,17 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(jitiDir, "package.json"), "{}");
     execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", `jiti@${JITI_VERSION}`], { cwd: jitiDir, env: npmEnv });
     writeFileSync(path.join(jitiDir, "load.mjs"), `
+      import { realpathSync } from "node:fs";
+      import { registerHooks } from "node:module";
+      import { fileURLToPath } from "node:url";
       import { createJiti } from "jiti";
-      const jiti = createJiti(import.meta.url, { moduleCache: false, tryNative: false });
+      // jiti hands .mjs files to Node and keeps the files it loads itself in its cache: record both.
+      const native = [];
+      registerHooks({ load: (url, context, nextLoad) => {
+        if (url.startsWith("file:")) native.push(fileURLToPath(url));
+        return nextLoad(url, context);
+      } });
+      const jiti = createJiti(import.meta.url, { tryNative: false });
       const tree = process.argv[2];
       const names = { commands: [], events: [] };
       const extension = await jiti.import(tree + "/extension/index.ts", { default: true });
@@ -228,7 +244,10 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
         if (key === "on") names.events.push(name);
       } }));
       const { PRE_PR_READY_GATE_SCRIPT } = await jiti.import(tree + "/extension/post-merge-update.ts");
-      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT }));
+      const root = realpathSync(tree);
+      const modules = [...new Set([...native, ...Object.keys(jiti.cache)])].filter((file) => file.startsWith(root + "/"))
+        .map((file) => file.slice(root.length + 1)).filter((file) => !file.startsWith("node_modules/")).sort();
+      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT, modules }));
     `);
     const gitTree = path.join(tmpRoot, "git-tree");
     for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true, verbatimSymlinks: true });
@@ -238,6 +257,12 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       const loaded = JSON.parse(execFileSync("node", [path.join(jitiDir, "load.mjs"), tree], { cwd: jitiDir, env, timeout: 60_000 }).toString());
       assert.deepEqual(loaded.commands, ["dev-loops"], tree);
       assert.deepEqual(loaded.events, ["agent_end", "session_shutdown", "session_start", "tool_call", "tool_result", "user_bash"], tree);
+      // Of the run viewer, the extension loads the lifecycle manager and its leaves, never the server.
+      assert.deepEqual(loaded.modules.filter((file) => file.includes("inspect-run") || file.startsWith("cli/")), [
+        "scripts/loop/inspect-run-viewer/constants.mjs",
+        "scripts/loop/inspect-run-viewer/listener.mjs",
+        "scripts/loop/inspect-run-viewer/managed-instance.mjs",
+      ], `${tree}: ${loaded.modules.join(" ")}`);
       assert.match(execFileSync("bash", ["-c", `${loaded.gate} --help`], { cwd: jitiDir, env, timeout: 60_000 }).toString(), /pre-pr-ready-gate/, tree);
     }
 
@@ -288,6 +313,8 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     for (const args of [
       ["loop", "pre-flight-gate", "--help"],
       ["loop", "ensure-worktree", "--help"],
+      // Loads the viewer's static import graph without the diagram library.
+      ["inspect", "viewer", "--help"],
       ["issue", "edit", "--help"],
       ["issue", "create", "--help"],
       // Every ui-review stage plus the visual-grill capture, not a sampled
@@ -322,6 +349,51 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       assert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND/, `dev-loops ${args.join(" ")} failed to resolve @dev-loops/core`);
       assert.match(output, /Usage/i, `dev-loops ${args.join(" ")} printed no Usage/help output`);
     }
+
+    // A Pi or Codex install has no `dev-loops-run` of its own, so each child gets a PATH without any launcher.
+    const nodeBin = path.join(tmpRoot, "node-bin");
+    mkdirSync(nodeBin);
+    symlinkSync(execFileSync("node", ["-p", "process.execPath"]).toString().trim(), path.join(nodeBin, "node"));
+    const installedPkg = realpathSync(path.join(installDir, "node_modules/dev-loops"));
+    const barePath = [nodeBin, "/usr/bin", "/bin"].join(path.delimiter);
+    // The installed viewer serves its page without the diagram library; PATH holds no `gh`, so no GitHub call leaves the test.
+    const viewerProbe = path.join(installDir, "viewer-probe.mjs");
+    writeFileSync(viewerProbe, `
+      import { createInspectRunViewerServer } from "./node_modules/dev-loops/scripts/loop/inspect-run-viewer.mjs";
+      const server = createInspectRunViewerServer({});
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { status } = await fetch("http://127.0.0.1:" + server.address().port + "/");
+      server.closeAllConnections();
+      server.close();
+      if (status !== 200) throw new Error("viewer page status " + status);
+    `);
+    execFileSync("node", [viewerProbe], { cwd: installDir, env: { ...process.env, PATH: nodeBin }, timeout: 60_000 });
+    const pointerRepo = path.join(tmpRoot, "pointer-consumer");
+    mkdirSync(pointerRepo);
+    const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
+    execFileSync("git", ["init", "--quiet"], { cwd: pointerRepo, env: pointerEnv });
+    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mjs"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
+    const [, pointer] = /^Run `(dev-loops-run [^`]+)`/.exec(emitted.dispatchPrompt);
+
+    // Load the installed extension, then run the pointer in a child shell that inherits only its PATH.
+    const piProbe = path.join(installDir, "pi-probe.mjs");
+    writeFileSync(piProbe, `
+      import { spawnSync } from "node:child_process";
+      import register from "./node_modules/dev-loops/extension/index.ts";
+      register({ on() {}, registerCommand() {} });
+      const res = spawnSync("sh", ["-c", process.argv[2]], { cwd: process.argv[3], encoding: "utf8", timeout: 60000 });
+      process.stdout.write(res.stdout);
+      process.stderr.write(res.stderr);
+      process.exit(res.status ?? 1);
+    `);
+    const pulled = spawnSync(process.execPath, [piProbe, pointer, pointerRepo], { cwd: installDir, env: pointerEnv, encoding: "utf8", timeout: 90_000 });
+    assert.equal(pulled.status, 0, `${pointer}: ${pulled.stderr}${pulled.stdout}`);
+    assert.match(pulled.stdout, /# Coordinator work order/);
+
+    // The documented Codex setup: the installed `.claude/bin` on PATH, `dev-loops-run` by name.
+    const byName = spawnSync("dev-loops-run", ["scripts/github/pull-work-order.mjs", "--role", "developer"], { cwd: pointerRepo, env: { ...pointerEnv, PATH: [path.join(installedPkg, ".claude/bin"), barePath].join(path.delimiter) }, encoding: "utf8", timeout: 60_000 });
+    assert.equal(byName.status, 0, `${byName.error?.message ?? ""}${byName.stderr}${byName.stdout}`);
+    assert.ok(byName.stdout.split("\n").includes(`toolchainRoot: ${installedPkg}`), byName.stdout.slice(0, 500));
 
     // 6. Run UI review provision (server start included) and teardown from the
     // installed tree against a throwaway consumer repo that is its own origin.

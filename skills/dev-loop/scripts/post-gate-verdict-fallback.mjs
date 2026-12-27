@@ -158,7 +158,7 @@ function collapseWhitespace(value) {
 // on (see packages/core/src/github/copilot-helpers.mjs's isGateMachineArtifactBody)
 // so a free-text field can never quote one at column 0 of a rendered verdict comment
 // and get the whole comment mistaken for a machine artifact by the shared summarizers.
-// Hand-copied from scripts/github/upsert-checkpoint-verdict.mjs's
+// Hand-copied from scripts/github/_gate-finding-text.mjs's
 // encodeMachineArtifactMarkerDelimiters — this fallback is zero-dep and cannot import it.
 // ISSUE/PR-ID GUARD (zero-dep inline copy of packages/core/src/github/comment-id-guard.mjs,
 // which this fallback cannot import — it ships in the plugin without @dev-loops/core). A
@@ -280,7 +280,7 @@ function encodeMachineArtifactMarkerDelimiters(value) {
 // column 0 of its own logical line and match a field regex. Applied AFTER
 // truncation/marker-delimiter-encoding so the blockquote markers never count
 // against the field's length budget or get re-encoded. Hand-copied from
-// scripts/github/upsert-checkpoint-verdict.mjs's blockquoteContinuationLines —
+// scripts/github/_gate-finding-text.mjs's blockquoteContinuationLines —
 // this fallback is zero-dep and cannot import it.
 function blockquoteContinuationLines(value) {
   const lines = String(value).split(/\r?\n/u);
@@ -427,7 +427,7 @@ const MAX_FINDINGS_SUMMARY_LENGTH = 2000;
 
 /**
  * Render the visible gate-review comment body in the same parser-stable
- * format used by `scripts/github/upsert-checkpoint-verdict.mjs`'s
+ * format used by `scripts/github/_verdict-body.mts`'s
  * `renderGateReviewCommentBody`. Mirrors that helper's shape so the existing
  * detectors can still parse gate name and head SHA out of fallback comments.
  */

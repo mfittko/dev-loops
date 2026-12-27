@@ -29,7 +29,9 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     });
     let stdout = "";
     let stderr = "";
+    child.stderr.setEncoding("utf8");
     if (captureStdout) {
+      child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
         process.stdout.write(chunk);

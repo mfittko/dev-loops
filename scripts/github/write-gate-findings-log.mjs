@@ -6,10 +6,10 @@ import { createHash } from "node:crypto";
 import { verifyZeroUnitCarryProvenance } from "./_carried-angles.mjs";
 import { configuredFanoutGroupNames, expandDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { booleanFlagValue, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { resolveFindingsInput } from "./_findings-input.mjs";
 import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
@@ -259,7 +259,7 @@ function validateFindingsArray(parsed, flagLabel) {
       entry.disposition = UNJUDGED_DISPOSITION;
     }
     // net-reduction disposition policy: the explicit operator-visibility signal for a "low" finding —
-    // see buildFindingMarker's doc (_gate-finding-surface.mjs) for the full
+    // see buildFindingMarker's doc (_gate-finding-text.mjs) for the full
     // contract. Boolean-only; absent/false is the conservative default.
     if ("operatorVisible" in f) {
       if (typeof f.operatorVisible !== "boolean") {
@@ -716,7 +716,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       continue;
     }
     if (token.name === "full-label") {
-      options.fullLabel = true;
+      options.fullLabel = booleanFlagValue(token.value);
       continue;
     }
     if (token.name === "judge-verdict") {
@@ -737,7 +737,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       continue;
     }
     if (token.name === "rejudge-same-round") {
-      options.rejudgeSameRound = true;
+      options.rejudgeSameRound = booleanFlagValue(token.value);
       continue;
     }
     if (token.name === "spec-authority") {
@@ -1546,6 +1546,11 @@ async function main() {
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
     return;
   }
   try {

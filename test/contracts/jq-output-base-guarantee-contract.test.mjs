@@ -26,13 +26,14 @@
 // every command *uses* that shared contract.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { resolveScriptPath } from "../../cli/index.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
 import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -551,3 +552,137 @@ test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --js
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+// The commands that change files, branches or GitHub state outside a single gh write. Each row
+// builds a state that the command changes when the output flags are valid (the control test).
+const gitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+};
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, env: gitEnv, encoding: "utf8" });
+
+async function initRepo(dir) {
+  const origin = path.join(dir, "origin.git");
+  const repo = path.join(dir, "repo");
+  git(dir, "init", "--bare", "-b", "main", origin);
+  git(dir, "clone", origin, repo);
+  await writeFile(path.join(repo, ".gitignore"), "tmp/\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-m", "init");
+  git(repo, "push", "origin", "HEAD:main");
+  git(repo, "fetch", "origin");
+  return repo;
+}
+
+const HEAD_SHA = "a".repeat(40);
+const steerArgs = ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"];
+
+const STATE_CHANGING_COMMANDS = [
+  ["loop/resolve-pr-conflicts.mjs", "merge", async (dir) => {
+    const repo = await initRepo(dir);
+    git(repo, "checkout", "-b", "feature");
+    git(repo, "commit", "--allow-empty", "-m", "feature");
+    git(repo, "checkout", "main");
+    git(repo, "commit", "--allow-empty", "-m", "base moved");
+    git(repo, "push", "origin", "main");
+    git(repo, "checkout", "feature");
+    return ["--base", "main", "--repo-root", repo, "--no-verify"];
+  }],
+  ["github/write-gate-findings-log.mjs", "ledger write", async (dir) => {
+    await initRepo(dir);
+    return ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", HEAD_SHA, "--verdict", "clean", "--findings", "[]", "--execution-mode", "inline_single_agent", "--inline-reason", "r", "--tmp-root", path.join(dir, "out")];
+  }],
+  ["github/retire-gate-round.mjs", "sentinel move", async (dir) => {
+    await mkdir(path.join(dir, "tmp"));
+    await writeFile(path.join(dir, "tmp", `checkpoint-context-sentinel-draft-gate-x-${HEAD_SHA}.json`), "{}\n");
+    return ["--gate", "draft_gate", "--head-sha", HEAD_SHA, "--reason", "r", "--no-findings-artifacts", "--tmp-root", path.join(dir, "tmp")];
+  }],
+  ["loop/run-post-merge-actions.mjs", "action run", async (dir) => {
+    const repo = await initRepo(dir);
+    await writeFile(path.join(repo, ".devloops"), "version: 1\npostMerge:\n  actions:\n    - name: mark\n      run: touch ran\n");
+    return ["--repo-root", repo];
+  }],
+  ["loop/ensure-worktree.mjs", "worktree add", async (dir) => {
+    const repo = await initRepo(dir);
+    return ["--repo-root", repo, "--issue", "1"];
+  }],
+  ["loop/cleanup-worktree.mjs", "worktree remove", async (dir) => {
+    const repo = await initRepo(dir);
+    git(repo, "worktree", "add", "-b", "issue-1", path.join(repo, "tmp/worktrees/dev-loops/issue-1"));
+    return ["--repo-root", repo, "--issue", "1"];
+  }],
+  ["loop/steer-loop.mjs", "submit", async () => steerArgs],
+  ["loop/steer-loop.mjs", "promote", async (dir, scriptPath) => {
+    const queued = await runNode(scriptPath, [...steerArgs, "--loop-state", "unresolved_feedback_present"], { cwd: dir });
+    assert.equal(queued.code, 0, queued.stderr);
+    return ["promote", "--run-id", "r", "--loop-state", "waiting_for_ci"];
+  }],
+];
+
+// Every file outside .git with its content, plus the refs and worktrees of the fixture repo.
+async function snapshot(dir) {
+  const files = [];
+  async function visit(current) {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "origin.git") continue;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        files.push(`${path.relative(dir, full)}/`);
+        await visit(full);
+      } else files.push(`${path.relative(dir, full)}=${await readFile(full, "utf8")}`);
+    }
+  }
+  await visit(dir);
+  const refs = ["repo", "origin.git"].filter((name) => existsSync(path.join(dir, name)))
+    .map((name) => git(path.join(dir, name), "for-each-ref") + git(path.join(dir, name), "worktree", "list"));
+  return { files: files.sort(), refs };
+}
+
+async function runStateRow(relPath, setup, extra, verify) {
+  await withTempDir(async (tempDir) => {
+    const dir = await realpath(tempDir);
+    const scriptPath = path.join(scriptsRoot, relPath);
+    const args = await setup(dir, scriptPath);
+    await writeFile(path.join(dir, "gh"), `#!/bin/sh\n: > "${path.join(dir, "gh-called")}"\nexit 97\n`, { mode: 0o755 });
+    const env = { ...gitEnv, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
+    const before = await snapshot(dir);
+    const result = await runNode(scriptPath, [...args, ...extra], { cwd: dir, env });
+    verify(result, before, await snapshot(dir));
+  });
+}
+
+for (const [relPath, label, setup] of STATE_CHANGING_COMMANDS) {
+  test(`${relPath} (${label}): changes state with valid output flags`, async () => {
+    await runStateRow(relPath, setup, ["--jq", "."], (result, before, after) => {
+      assert.equal(result.code, 0, result.stderr);
+      assert.notDeepEqual(after, before, `control row changed nothing: ${result.stderr}`);
+    });
+  });
+  for (const [flag, value] of [["--jq", "bogus!!"], ["--fields", "a.b"]]) {
+    test(`${relPath} (${label}): a wrong ${flag} exits 2 and changes nothing`, async () => {
+      await runStateRow(relPath, setup, [flag, value], (result, before, after) => {
+        assert.equal(result.code, 2, result.stderr);
+        assert.ok(result.stderr.includes(`${flag} (BASE-JQ-OUTPUT-GUARANTEE)`), result.stderr);
+        assert.deepEqual(after, before);
+      });
+    });
+  }
+}
+
+const PR_ARGS = ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", HEAD_SHA, "--verdict", "clean", "--findings", "[]"];
+const BOOLEAN_OFF_ROWS = [
+  ["loop/resolve-pr-conflicts.mjs", "parseResolvePrConflictsCliArgs", [], "--push", "push", false],
+  ["loop/resolve-pr-conflicts.mjs", "parseResolvePrConflictsCliArgs", [], "--no-verify", "verify", true],
+  ["github/write-gate-findings-log.mjs", "parseWriteGateFindingsLogCliArgs", PR_ARGS, "--full-label", "fullLabel", false],
+  ["github/write-gate-findings-log.mjs", "parseWriteGateFindingsLogCliArgs", PR_ARGS, "--rejudge-same-round", "rejudgeSameRound", false],
+];
+
+for (const [relPath, parser, base, flag, key, off] of BOOLEAN_OFF_ROWS) {
+  test(`${relPath}: ${flag}=false switches the option off`, async () => {
+    const parse = (await import(`../../scripts/${relPath}`))[parser];
+    assert.equal(parse([...base, flag])[key], !off);
+    assert.equal(parse([...base, `${flag}=false`])[key], off);
+    assert.equal(parse([...base, flag, `${flag}=false`])[key], off);
+  });
+}

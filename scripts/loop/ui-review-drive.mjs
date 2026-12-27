@@ -194,7 +194,7 @@ export function attachPageListeners(page) {
  * review-input payload: JS `pageerror`s become `consoleErrors`, error responses
  * and failed requests become `failedRequests`. Returns null when the slice is
  * empty, so an errorless state emits a deterministic JSON null (mirroring the
- * snapshot/axe best-effort policy) rather than an empty envelope. */
+ * axe best-effort policy) rather than an empty envelope. */
 export function toPerStateConsolePayload(events = {}) {
   const consoleErrors = (events.pageErrors ?? []).map((e) => ({
     message: e.message ?? null,
@@ -376,7 +376,7 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
       axeSkipLogged = true;
       log(paths.axeSkipReason);
     }
-    return { ok: true, screenshotPath: paths.screenshotPath, statePath: paths.statePath, snapshotPath: paths.snapshotPath, axePath: paths.axePath, consolePath: paths.consolePath, ...(paths.axeSkipReason && { axeSkipReason: paths.axeSkipReason }) };
+    return { ok: true, screenshotPath: paths.screenshotPath, statePath: paths.statePath, snapshotPath: paths.snapshotPath, axePath: paths.axePath, consolePath: paths.consolePath, ...(paths.axeSkipReason && { axeSkipReason: paths.axeSkipReason }), ...(paths.snapshotSkipReason && { snapshotSkipReason: paths.snapshotSkipReason }) };
   };
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "@dev-loops/core",
-  "version": "1.4.0-pre.1",
+  "version": "1.4.0-pre.2",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -33,6 +33,7 @@
     "./github/pr-reads": "./src/github/pr-reads.mjs",
     "./github/pr-writes": "./src/github/pr-writes.mjs",
     "./github/repo-slug": "./src/github/repo-slug.mjs",
+    "./github/rest-reads": "./src/github/rest-reads.mjs",
     "./github/review-threads": "./src/github/review-threads.mjs",
     "./github/test-mode-write-guard": "./src/github/test-mode-write-guard.mjs",
     "./loop/async-start-contract": "./src/loop/async-start-contract.mjs",

@@ -15,6 +15,7 @@ import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/g
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 
 import {
   assertWorktreeAtHead,
@@ -72,6 +73,7 @@ import {
   renderReviewEarlierItems,
   renderPrBodyRead,
   renderScopedBriefingVariant,
+  resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
@@ -1254,7 +1256,7 @@ test("CLI fails closed to the untriered set when the labels read errors", async 
 });
 
 // GATE-EXEC-PROPORTIONALITY (checkFloors wiring): a docs-classified diff
-// under a shipped risk-path floor entry (docs/decisions/**) matches the same
+// under a shipped risk-path floor entry (the decision-record entry) matches the same
 // "docs-only" tier makeDocsOnlyDiffRepo's sibling above exercises. The
 // CLI's --base-derived floor check forces full_fanout dispatch but leaves the
 // mandatory-complete tier angle set intact.
@@ -7779,6 +7781,9 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
       await mainImpl(argv, { repoRoot: clone, run: stubGhRun });
       assert.equal(process.exitCode, 1);
       assert.match(errText, /base_stale_integrate_first[^]*newer base commit[^]*resolve-pr-conflicts/u);
+      const { recovery } = await checkBaseFreshness({ base: "main", head: headSha, cwd: clone, trusted: true });
+      assert.match(recovery, /resolve-pr-conflicts\.mjs --base main --push/u);
+      assert.equal(JSON.parse(errText.trim().split("\n").at(-1)).recovery, recovery);
     } finally {
       process.stderr.write = realWrite;
       process.exitCode = before;
@@ -9842,6 +9847,28 @@ test("a closure round after a base merge and a PR-own change holds the PR-own ch
   }
 });
 
+test("a closure round diffs every changed file when one name is not valid UTF-8", async () => {
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await writeFile(path.join(repoRoot, "src/caller.mjs"), 'import { changed } from "./changed.mjs";\nchanged();\nchanged();\n', "utf8");
+    git(repoRoot, ["add", "-A"]);
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repoRoot, input: "x\n" }).toString().trim();
+    // The byte 0xff reaches git on stdin: a Node argument string cannot carry it, and some filesystems cannot hold the name.
+    execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: repoRoot, input: Buffer.concat([Buffer.from(`100644 ${blob}\tsrc/odd`), Buffer.from([0xff]), Buffer.from(".mjs\n")]) });
+    git(repoRoot, ["commit", "-q", "-m", "PR-own change with an odd name"]);
+    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    await seedClosedRounds(repoRoot, 76, ["1".repeat(40), headSha], "pre_approval_gate");
+    const built = await runPreApprovalContext(repoRoot, 76, newHead, "origin/main");
+    assert.notEqual(built.exitCode, 1, built.out);
+    const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 76, gate: "pre_approval_gate", headSha: newHead })), "utf8");
+    assert.match(diff, /src\/caller\.mjs/);
+    assert.match(diff, /src\/odd\uFFFD\.mjs/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 for (const gate of ["pre_approval_gate", "draft_gate"]) {
   test(`a ${gate} closure diff holds the PR-own hunk of a file the base merge also changed in another hunk (issue 3668)`, async () => {
     const { repoRoot } = await makeBaseDiffRepo();
@@ -10821,14 +10848,14 @@ test("review full round: a delta that only merged a base change into a PR-change
 });
 
 for (const [pr, name] of [[110, 'src/a"b.mjs'], [111, "src/trailing-space.mjs "]]) {
-  test(`review full round: a changed file named ${JSON.stringify(name)} runs the full PR diff with the reason delta_not_computable`, async () => {
+  test(`review follow-up: a changed file named ${JSON.stringify(name)} stays in the PR-own delta`, async () => {
     const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n", [name]: "export const odd = 1;\n" }));
     try {
       const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha);
       assert.notEqual(exitCode, 1, out);
       const artifact = await reviewContextOf(repoRoot, pr, newHead);
-      assert.equal(artifact.scope.followUpRound, undefined);
-      assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
+      assert.ok(artifact.scope.followUpRound);
+      assert.ok(artifact.scope.changedFiles.includes(name));
       const diff = await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${newHead}.filtered.diff`), "utf8");
       assert.match(diff, /export const odd = 1;/);
     } finally {
@@ -10848,6 +10875,23 @@ test("review full round: a PR-own delta that cannot be computed runs the full PR
     assert.equal(artifact.scope.followUpRound, undefined);
     assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
     assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a changed file with a name that is not valid UTF-8 returns delta_not_computable", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "follow-up-utf8-"));
+  try {
+    initGitFixture(repoRoot, { branch: "main" });
+    const fromHead = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+    runGitFixture(repoRoot, ["update-ref", "refs/remotes/origin/main", fromHead]);
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repoRoot, input: "x\n" }).toString().trim();
+    // The byte 0xff reaches git on stdin: a Node argument string cannot carry it, and some filesystems cannot hold the name.
+    execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: repoRoot, input: Buffer.concat([Buffer.from(`100644 ${blob}\todd`), Buffer.from([0xff]), Buffer.from(".mjs\n")]) });
+    runGitFixture(repoRoot, ["commit", "-q", "-m", "odd name"]);
+    const result = await resolveReviewFollowUp({ repoRoot, prBase: "main", latest: { headSha: fromHead }, reviewAngles: [] });
+    assert.deepEqual(result, { reason: "delta_not_computable" });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

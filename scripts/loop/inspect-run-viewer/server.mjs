@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ import {
   INSPECTION_GRAPH_BROWSER_ASSET_PATH,
   INSPECTION_GRAPH_BROWSER_ASSET_ROUTE,
 } from "./constants.mjs";
-import { normalizeCliRepoOption } from "./cli.mjs";
+import { listListeningPidsForPort, normalizeCliRepoOption } from "./listener.mjs";
 import { renderHandoffEnvelopeSection } from "./handoff-envelope-renderer.mjs";
 import { renderLoopIterationMetrics } from "./status.mjs";
 import { escapeHtml } from "./shared.mjs";
@@ -294,43 +295,25 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
   return dedupeRepoSlugOptions(repos).sort((left, right) => left.localeCompare(right));
 }
 
-export function formatInspectRunViewerUrl(host, port) {
-  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-  return new URL(`http://${formattedHost}:${port}`).toString().replace(/\/$/, "");
-}
+// node or bun, debugger flags, then the script it runs. Other flags may take the script as their value.
+const VIEWER_COMMAND_LINE = /^((?:.*?\/)?(?:node|bun))(?:\s+--inspect(?:-brk|-wait)?(?:=\S+)?)*\s+((?:\/.*?\/|\S*\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
 
-function isLsofNoListenerResult(error) {
-  if (!error || error.code !== 1) {
-    return false;
-  }
-
-  const stderr = typeof error.stderr === "string" ? error.stderr.trim() : "";
-  return stderr.length === 0;
-}
-
-export function isMissingLsofError(error) {
-  return error?.code === "ENOENT"
-    && (error?.path === "lsof" || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? "")));
-}
-
-export async function listListeningPidsForPort(port, { execFileImpl = execFile } = {}) {
+// A failed or empty read is no proof of a viewer.
+async function isViewerProcess(pid, execFileImpl) {
   try {
-    const { stdout } = await execFileImpl("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"]);
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => Number(line.trim()))
-      .filter((pid) => Number.isInteger(pid) && pid > 0);
-  } catch (error) {
-    if (isLsofNoListenerResult(error)) {
-      return [];
-    }
-    throw error;
+    const { stdout } = await execFileImpl("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
+    // ps joins arguments with spaces, so a path with a space counts only when that absolute file exists.
+    const paths = VIEWER_COMMAND_LINE.exec(stdout.trim())?.slice(1);
+    return paths !== undefined && paths.every((file) => !/\s/.test(file) || (file.startsWith("/") && existsSync(file)));
+  } catch {
+    return false;
   }
 }
 
 export async function restartExistingPortListener(
   port,
   {
+    execFileImpl = execFile,
     listListeningPidsImpl = listListeningPidsForPort,
     killProcessImpl = (pid, signal) => process.kill(pid, signal),
     sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -343,7 +326,17 @@ export async function restartExistingPortListener(
     return [];
   }
 
+  // Check every listener before the first signal. An unverified process that left the port gets none.
+  const viewers = [];
   for (const pid of pids) {
+    if (await isViewerProcess(pid, execFileImpl)) {
+      viewers.push(pid);
+    } else if ((await listListeningPidsImpl(port)).includes(pid)) {
+      throw new Error(`--restart stopped nothing: process ${pid} on port ${port} is not an inspect-run viewer, or its command line cannot be read. Stop that program or choose another --port.`);
+    }
+  }
+
+  for (const pid of viewers) {
     try {
       killProcessImpl(pid, "SIGTERM");
     } catch (error) {
@@ -357,7 +350,7 @@ export async function restartExistingPortListener(
   while (Date.now() < deadline) {
     const remainingListeners = (await listListeningPidsImpl(port)).filter((pid) => pid !== process.pid);
     if (remainingListeners.length === 0) {
-      return pids;
+      return viewers;
     }
     await sleepImpl(pollIntervalMs);
   }

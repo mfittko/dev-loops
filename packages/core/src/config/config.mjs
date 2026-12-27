@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, decodeGitDiffPathToken, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -322,7 +322,7 @@ const ChangelogConfig = z.strictObject({
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
 
 export const CiConfig = z.strictObject({
-  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace."),
+  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace, unless a GitHub Actions workflow run of it is unfinished: that keeps the head pending. Set the key to cover a head whose run never registers."),
 }).describe("CI watcher facts about this repository.");
 
 export const ValidationConfig = z
@@ -2654,6 +2654,7 @@ export const RISK_PATH_DENYLIST_DEFAULT = Object.freeze([
   "scripts/loop/detect-change-scope.m*s",
   "scripts/github/detect-checkpoint-evidence.m*s",
   "scripts/github/upsert-checkpoint-verdict.m*s",
+  "scripts/github/_verdict-body.m*s",
   "scripts/github/emit-fanout-dispatch.m*s",
   "scripts/loop/consolidate-fanin.m*s",
   "scripts/**/*gate*",
@@ -2704,8 +2705,8 @@ export const SCOPE_COUNT_EXCLUDE_GLOBS = Object.freeze([
 ]);
 
 export function isScopeCountExcluded(path) {
-  // matchesGlob rewrites backslashes, but git emits "/" separators, so a literal
-  // backslash is a filename character and must not widen the exclusion (fail closed).
+  // git emits "/" separators, so a literal backslash is a filename character, and
+  // such a name is never excluded (fail closed).
   const p = String(path);
   return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
@@ -2771,8 +2772,8 @@ export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyMan
   const withoutManifest = [...RISK_PATH_DENYLIST_DEFAULT.filter((g) => !MANIFEST_DENYLIST_GLOBS.includes(g)), ...extra];
   const exempt = new Set(Array.isArray(versionOnlyManifests) ? versionOnlyManifests : []);
   return changedFiles.some((f) => {
-    const posix = String(f).replace(/\\/g, "/");
-    return (exempt.has(posix) ? withoutManifest : full).some((pattern) => matchesGlob(posix, pattern));
+    const name = String(f);
+    return (exempt.has(name) ? withoutManifest : full).some((pattern) => matchesGlob(name, pattern));
   });
 }
 
@@ -3494,7 +3495,7 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
     const renameSources = diff.nameStatusOutput.split("\n")
       .map((line) => line.split("\t"))
       .filter((parts) => parts.length >= 3 && parts[0].startsWith("R"))
-      .map((parts) => parts[1].replace(/\\/g, "/"))
+      .map((parts) => decodeGitDiffPathToken(parts[1]))
       .filter((p) => p && !t0.files.includes(p));
     changedFiles = [...t0.files, ...renameSources];
     filesChanged = changedFiles.length;

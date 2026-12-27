@@ -100,9 +100,9 @@ test("matchesGlob: single '*' stays within one segment even with a trailing exte
   assert.equal(matchesGlob("app/models/sub/x.rb", "app/models/*.rb"), false);
 });
 
-test("matchesGlob: a backslash-separated candidate path matches a '/'-written pattern", () => {
-  assert.equal(matchesGlob("src\\billing\\charge.mjs", "src/billing/*"), true);
-  assert.equal(matchesGlob("src\\a\\b\\foo.js", "src/**/foo.js"), true);
+test("matchesGlob: a backslash in a candidate name is no separator", () => {
+  assert.equal(matchesGlob("src\\billing\\charge.mjs", "src/billing/*"), false);
+  assert.equal(matchesGlob("src/billing/a\\b.mjs", "src/billing/*"), true);
 });
 
 test("resolveFileTier: t1 pattern wins over t3, unmatched falls to default", () => {
@@ -184,8 +184,8 @@ test("runtime pins: four-file runtime upgrade passes without unclassified source
   assert.deepEqual(result.reasons, []);
 });
 
-test("runtime pins: exact normalized basenames have zero accounting under existing classify rules", () => {
-  for (const file of [".nvmrc", ".node-version", ".ruby-version", ".python-version", ".tool-versions", "services/app/.node-version", "services\\app\\.node-version", "test/.node-version"]) {
+test("runtime pins: exact basenames have zero accounting under existing classify rules", () => {
+  for (const file of [".nvmrc", ".node-version", ".ruby-version", ".python-version", ".tool-versions", "services/app/.node-version", "test/.node-version"]) {
     for (const rules of [null, { paths: [{ pattern: "**", kind: "code" }], extensions: new Map() }]) {
       const result = computeSizeBudget({ nameStatusOutput: `M\t${file}\n`, numstatOutput: numstatZ([[100, 0, file]]), rules });
       assert.equal(result.outcome, "pass", file);
@@ -195,6 +195,10 @@ test("runtime pins: exact normalized basenames have zero accounting under existi
   const result = computeSizeBudget({ nameStatusOutput: "M\truntime.node-version\n", numstatOutput: numstatZ([[1, 0, "runtime.node-version"]]) });
   assert.equal(result.outcome, "escalate");
   assert.ok(result.reasons.some((reason) => /SIZE-RUNTIME-PIN-ACCOUNTING/.test(reason)));
+  for (const file of ["services\\app\\.node-version", "x\\.nvmrc"]) {
+    const backslash = computeSizeBudget({ nameStatusOutput: `M\t${file}\n`, numstatOutput: numstatZ([[100, 0, file]]) });
+    assert.equal(backslash.outcome, "escalate", file);
+  }
 });
 
 test("vendored and generated hook mirrors add 0 logic; look-alike paths still count", () => {

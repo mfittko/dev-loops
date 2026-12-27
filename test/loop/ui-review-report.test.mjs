@@ -476,6 +476,34 @@ test("buildReviewInput: an incomplete drive leads with the incomplete line and n
   assert.equal(buildReviewInput({ findings: [], headSha: HEAD_SHA }).verdict, "APPROVE");
 });
 
+const skipped = (dir) => ({ screenshotPath: `/out/named-states/${dir}/screenshot.png`, snapshotSkipReason: "snapshot: no body" });
+
+test("buildReviewInput: one note names the states without a snapshot, the shared reason once, and the verdict stays", () => {
+  const states = [skipped("one"), { screenshotPath: "/out/named-states/two/screenshot.png" }, skipped("three")];
+  const input = buildReviewInput({ findings: [], headSha: HEAD_SHA, states });
+  assert.equal(input.verdict, "APPROVE");
+  assert.deepEqual(input.summaryFindings.slice(1), [
+    { message: "No accessibility snapshot for 2 of 3 states: one, three. Reason: snapshot: no body", severity: "note" },
+  ]);
+  assert.equal(buildReviewInput({ findings: [], headSha: HEAD_SHA, states: [states[1]] }).summaryFindings.length, 1);
+});
+
+test("runCli --dry-run: the diagnose states reach the missing-snapshot note", async () => {
+  const dir = tempDir("ui-review-runcli-snapshot-");
+  const diagPath = path.join(dir, "diagnose.json");
+  writeFileSync(diagPath, JSON.stringify({ pr: { headSha: HEAD_SHA }, findings: [], states: [skipped("one")] }));
+  const reviewFile = path.join(dir, "review.json");
+  const sink = { write: () => true };
+  await runCli(
+    ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "report.html"), "--review-file", reviewFile, "--dry-run"],
+    { stdout: sink, stderr: sink, env: {}, loadLiveHead: () => HEAD_SHA, postReview: () => { throw new Error("dry run must not post"); } },
+  );
+  process.exitCode = 0;
+  const written = JSON.parse(readFileSync(reviewFile, "utf8"));
+  assert.equal(written.verdict, "APPROVE");
+  assert.match(written.summaryFindings[1].message, /for 1 of 1 states: one\./);
+});
+
 test("runCli --dry-run: a driveIncomplete diagnose writes a COMMENT review input with the incomplete line first", async () => {
   const dir = tempDir("ui-review-runcli-incomplete-");
   const diagPath = path.join(dir, "diagnose.json");

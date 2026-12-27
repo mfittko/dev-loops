@@ -84,6 +84,7 @@ import {
   rawBodyWriteApiTargetsProtectedPath,
   rawBodyWriteCommandView,
   rawBodyWriteSegments,
+  readScriptNames,
   shellWriteTargets,
   tokenizeShellCommand,
   UNRESOLVABLE_WORD_RE,
@@ -96,7 +97,9 @@ import { readHookInput, emitDeny, emitAllow, denyOnThrow } from "./_hook-io.mjs"
 denyOnThrow();
 
 const input = readHookInput();
-const command = input?.tool_input?.command;
+const rawCommand = input?.tool_input?.command;
+// Every name rule reads `x.mts` as `x.mjs`; shell write targets, the merge-owner grant and `decideBashGate` get the command as written.
+const command = readScriptNames(rawCommand);
 // Claude exposes `agent_type` only inside a subagent; null in the main agent. Scopes the
 // external-write guard (raw `gh issue comment` etc. is blocked only from a subagent).
 const agentType = typeof input?.agent_type === "string" ? input.agent_type : null;
@@ -334,7 +337,7 @@ const enforceCoordinator = process.env.DEVLOOPS_COORDINATOR_READONLY === "1";
 // A `direct` one also counts outside every repository and this hook's toolchain root (ADR 3600).
 const toolchainRoot = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$/.test(agentType ?? "") || (enforceCoordinator && /(?:^|:)(?:dev-loop|gate-coordinator)$/.test(agentType ?? "")))
-  ? shellWriteTargets(command).flatMap((target) => {
+  ? shellWriteTargets(rawCommand).flatMap((target) => {
     if (target.unresolvable) return [{ ...target, repoMutation: true, existingFile: false }];
     // This local catch keeps the specific shell-write deny when statSync throws here (ENAMETOOLONG, ELOOP, EACCES).
     // A launcher `run` target (`dev-loops-run tmp/...`) resolves against a checkout root, not cwd, so it needs no classification.
@@ -359,7 +362,7 @@ const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$
   : [];
 
 const bashGateFacts = {
-  command,
+  command: rawCommand,
   shellWrites,
   repoSlug,
   managedRepoSlug,
@@ -401,6 +404,6 @@ if (writeKind === "body") {
 if (typeof command === "string" && !("agent_id" in input) && !("agent_type" in input) && commandNamesMergeScript(command)) {
   // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
   // A copy of the environment lets a test redirect the grant through the approval-directory override.
-  try { writeMergeOwnerGrant(command, { ...process.env }); } catch {}
+  try { writeMergeOwnerGrant(rawCommand, { ...process.env }); } catch {}
 }
 emitAllow();

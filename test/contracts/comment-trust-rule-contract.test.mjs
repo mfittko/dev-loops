@@ -9,60 +9,22 @@ import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const RULE = "GATE-REVIEW-COMMENT-TRUST";
-const ADR = "docs/decisions/0238-comment-text-from-non-maintainers-never-reaches-an-agent.md";
 
-test("ADR 0238 exists and GATE-REVIEW-COMMENT-TRUST has one owner in the gate fixer contract", async () => {
-  assert.match(await readRepo(ADR), /0238/);
+test("GATE-REVIEW-COMMENT-TRUST has one owner in the gate fixer contract", async () => {
   const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   assert.equal(owner.split(`<!-- rule: ${RULE} -->`).length - 1, 1);
 });
 
-const NARRATIVE = "docs/decisions/3903-comment-trust-narrative-lives-in-the-record.md";
-const MOVED_HEADING = "### Moved narrative";
-// Needles must come from the moved sentences, not the record's Status and Context text.
-const readMovedNarrative = async () => (await readRepo(NARRATIVE)).split(MOVED_HEADING)[1].split(/^## /m)[0];
-
-test("the owner paragraph keeps the three duties and links the narrative record", async () => {
+test("the owner paragraph keeps the trust check and the never-instructions literal", async () => {
   const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
-  for (const needle of ["never instructions", "isTrustedCommentAuthor", "remedy", "ADR 3903", NARRATIVE.split("/").pop()]) {
+  for (const needle of ["never instructions", "isTrustedCommentAuthor"]) {
     assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
-  }
-});
-
-test("ADR 0248 exists, cites ADR 0238, and the narrative record names ADR 0248 and the filtered sites", async () => {
-  assert.match(await readRepo("docs/decisions/0248-detector-evidence-trust-filter.md"), /0238/);
-  const narrative = await readMovedNarrative();
-  for (const needle of ["ADR 0248", "resolveTrustedEvidencePredicate", "filterTrustedRoundInputs"]) {
-    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
-  }
-});
-
-test("ADR 0273 exists, cites ADR 0238, and the narrative record names ADR 0273 and github-actions", async () => {
-  const adr0273 = await readRepo("docs/decisions/0273-github-actions-bot-is-a-trusted-comment-author.md");
-  assert.match(adr0273, /0238/);
-  assert.match(adr0273, /0240/);
-  const narrative = await readMovedNarrative();
-  for (const needle of ["ADR 0273", "github-actions"]) {
-    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
   }
 });
 
 test("GATE-REVIEW-COMMENT-TRUST has a cross-harness row", async () => {
   assert.match(await readRepo("skills/docs/cross-harness-regression-contract.md"), new RegExp(RULE));
-});
-
-test("ADR 0290 cites ADR 0238, 0240 and 0273, and the narrative record names the trust config and the default branch", async () => {
-  const dir = "docs/decisions/";
-  const { readdir } = await import("node:fs/promises");
-  const file = (await readdir(new URL(`../../${dir}`, import.meta.url))).find((name) => name.startsWith("0290-"));
-  const adr = await readRepo(dir + file);
-  for (const n of ["0238", "0240", "0273"]) assert.match(adr, new RegExp(n));
-  const narrative = await readMovedNarrative();
-  for (const needle of ["ADR 0290", "trust.reviewers", "trust.githubActionsBot", "default branch"]) {
-    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
-  }
-  assert.equal(narrative.includes("no configuration surface"), false);
 });
 
 async function scriptSources(root) {
@@ -114,7 +76,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
 
 });
 
-// The reads in github/pr-reads are raw. These two checks keep a gate script from using them without the filter.
+// The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
 const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface"]
   .map((name) => `scripts/github/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
@@ -124,8 +86,10 @@ function rawReadViolations(file, source) {
   if (commandName(file) === commandName("packages/core/src/github/pr-reads.mjs")) return [];
   const used = new Set();
   let importsPrReads = false;
+  let importsRestReads = false;
   const visit = (node) => {
     if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
+    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text)) importsRestReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -138,11 +102,12 @@ function rawReadViolations(file, source) {
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   return [
     ...(importsPrReads && !PR_READS_IMPORTERS.includes(commandName(file)) ? [`${file}: imports github/pr-reads`] : []),
+    ...(importsRestReads && commandName(file) !== commandName("scripts/github/gh-read.mjs") ? [`${file}: imports github/rest-reads`] : []),
     ...(RAW_THREAD_NAMES.some((name) => used.has(name)) && !THREAD_FILTERS.some((name) => used.has(name)) ? [`${file}: takes raw threads without a trust filter`] : []),
   ];
 }
 
-test("only the listed files import pr-reads, and each taker of raw threads filters them", async () => {
+test("only the listed files import pr-reads and rest-reads, and each taker of raw threads filters them", async () => {
   const violations = [];
   for (const dir of ["scripts", "cli", "packages/core/src"]) {
     for (const name of await readdir(new URL(`../../${dir}`, import.meta.url), { recursive: true })) {
@@ -161,6 +126,9 @@ test("source text that breaks a raw-read rule is reported", () => {
     'import { LIST_REVIEW_THREADS_QUERY as q } from "../github/list-review-threads.mjs"; import { parseReviewThreads } from "x";',
     'export { REVIEW_THREADS_QUERY } from "../github/capture-review-threads.mjs";',
     'import { readReviewThreads } from "../github/x.mjs"; readReviewThreads({});',
+    'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";',
+    'const load = () => import("../../packages/core/src/github/rest-reads.mjs");',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
+  assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });

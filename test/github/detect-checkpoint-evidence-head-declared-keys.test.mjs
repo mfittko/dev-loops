@@ -1,4 +1,4 @@
-// docs/decisions/0234: a PR head that adds a config key only its own schema
+// ADR 0234: a PR head that adds a config key only its own schema
 // knows must not fail the trusted default-branch gate-evidence run with config_load_failed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -137,6 +137,27 @@ test("report-head-declared-keys reports an empty set when the head config does n
     assert.deepEqual(await reportHeadDeclaredKeys(dir), []);
   } finally {
     await rm(okDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("report-head-declared-keys imports config.mts when the head holds only that file", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-mts-"));
+  try {
+    const config = path.join(dir, "packages/core/src/config");
+    await mkdir(config, { recursive: true });
+    await symlink(path.join(REPO_ROOT, "node_modules"), path.join(dir, "node_modules"));
+    await writeFile(path.join(dir, "package.json"), "{}", "utf8");
+    await writeFile(path.join(dir, ".devloops"), "version: 1\n", "utf8");
+    await writeFile(path.join(config, "config.mts"), "export async function loadDevLoopConfig(): Promise<{ errors: unknown[] }> { return { errors: [] }; }\n", "utf8");
+    // Plain node, as the CI job runs it.
+    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mjs");
+    const report = () => JSON.parse(execFileSync("node", [script, "--head-root", dir], { encoding: "utf8" }));
+    assert.deepEqual(report(), { declaredKeys: ["version"] });
+    // With both files the .mjs one still answers.
+    await writeFile(path.join(config, "config.mjs"), "export async function loadDevLoopConfig() { return { errors: [{ layer: \"devloops\" }] }; }\n", "utf8");
+    assert.deepEqual(report(), { declaredKeys: [] });
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
