@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { access, open, readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, readJsonIfExists } from "../_core-helpers.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -296,13 +297,15 @@ async function readFirstLineIfExists(filePath, chunkSize = 4096) {
     handle = await open(filePath, "r");
     let position = 0;
     let collected = "";
+    // Holds back the first bytes of a character that crosses the read buffer.
+    const decoder = new StringDecoder("utf8");
     while (true) {
       const buffer = Buffer.alloc(chunkSize);
       const { bytesRead } = await handle.read(buffer, 0, chunkSize, position);
       if (bytesRead === 0) {
         return collected.length > 0 ? collected : null;
       }
-      const chunk = buffer.toString("utf8", 0, bytesRead);
+      const chunk = decoder.write(buffer.subarray(0, bytesRead));
       const newlineIndex = chunk.search(/\r?\n/u);
       if (newlineIndex >= 0) {
         return `${collected}${chunk.slice(0, newlineIndex)}`;
