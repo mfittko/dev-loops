@@ -495,7 +495,7 @@ test("STATIC_SPECIFIER_RE catches every static form and no dynamic one", () => {
   assert.deepEqual(specifiers('export { webkit } from "@playwright/test";'), ["@playwright/test"]);
   assert.deepEqual(specifiers('export * from "@playwright/test";'), ["@playwright/test"]);
   assert.deepEqual(specifiers('import {\n  webkit,\n} from "@playwright/test";'), ["@playwright/test"]);
-  // The minified form, which a shipped vendor bundle can legitimately contain.
+  // The minified form.
   assert.deepEqual(specifiers('import{webkit}from"@playwright/test";'), ["@playwright/test"]);
 
   // Dynamic forms — the sanctioned way to load an optional peer.
