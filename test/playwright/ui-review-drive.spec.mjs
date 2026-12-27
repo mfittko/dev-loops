@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { existsSync, appendFileSync, writeFileSync } from "node:fs";
+import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { test, expect } from "@playwright/test";
@@ -7,6 +7,7 @@ import { test, expect } from "@playwright/test";
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
 import {
   attachPageListeners,
+  makeRunStep,
   openServerLogTail,
 } from "../../scripts/loop/ui-review-drive.mjs";
 import { startFixtureServer, stopFixtureServer } from "./harness/webkit-smoke-harness.mjs";
@@ -50,6 +51,35 @@ function makeFixtureApp(logPath) {
     res.end("ok");
   });
 }
+
+// Real WebKit, no page mock: a mock that still has a removed Playwright API hides a null snapshot.
+test("webkit drive writes an accessibility snapshot with boxes, or a typed reason", async ({ page }, testInfo) => {
+  const { server, url } = await startFixtureServer(() =>
+    createServer((req, res) => {
+      const svg = req.url === "/drawing";
+      res.writeHead(200, { "content-type": svg ? "image/svg+xml" : "text/html" });
+      res.end(svg
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+        : "<!doctype html><title>t</title><h1>Decks</h1>");
+    }));
+  try {
+    const runStep = makeRunStep({ page, outputDir: testInfo.outputDir });
+    const drive = (path) => runStep({ appUrl: url, flow: { name: "a11y" }, step: { name: path, action: "goto", path }, index: 0 });
+    const readSnapshot = (outcome) => JSON.parse(readFileSync(outcome.snapshotPath, "utf8"));
+
+    const html = await drive("/page");
+    expect(readSnapshot(html)).toEqual([expect.stringMatching(/^- heading "Decks" \[level=1\] \[box=\d+,\d+,\d+,\d+\]$/)]);
+    expect(html).not.toHaveProperty("snapshotSkipReason");
+
+    const svg = await drive("/drawing");
+    expect(svg.ok).toBe(true);
+    expect(readSnapshot(svg)).toEqual({ skipped: true, reason: expect.stringMatching(/^snapshot: /) });
+    expect(svg.snapshotSkipReason).toBe(readSnapshot(svg).reason);
+    expect(existsSync(svg.axePath) && existsSync(svg.statePath)).toBe(true);
+  } finally {
+    await stopFixtureServer(server);
+  }
+});
 
 test("webkit drive harness captures a swallowed error response via the response listener AND the server-log tail", async ({ page }, testInfo) => {
   // Write artifacts under Playwright's per-test outputDir so CI artifact

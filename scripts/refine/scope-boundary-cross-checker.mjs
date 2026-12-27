@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { formatCliError } from "../_core-helpers.mjs";
+import { readSpecSectionBodies } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   DEFAULT_USAGE_SUFFIX,
   extractSection,
@@ -43,7 +44,7 @@ function extractOwnershipClaims(issue) {
 }
 
 function extractNonGoalDelegations(issue) {
-  const nonGoals = extractSection(issue.body, "Non-goals") ?? "";
+  const nonGoals = readSpecSectionBodies(issue.body).nonGoals ?? "";
   const delegations = [];
   for (const line of nonGoals.split(/\r?\n/gu)) {
     const match = /not\s+(.+?)\s*(?:->|→)\s*#?(\d+)\b/iu.exec(line);
