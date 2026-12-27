@@ -121,7 +121,7 @@ const verdict = (gate: string) => gh("upsert-checkpoint-verdict", ...target, "--
 
 const REASON = "rejected: the probe only checks which command still writes here";
 // `must`: the command has to fail before its first write after the switch. `before` runs without the block first.
-type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean };
+type Row = { name: string; args: string[]; must?: boolean; before?: string[]; draft?: boolean; thread?: boolean; copilot?: boolean };
 const rows: Row[] = [
   ...["status", "claim", "takeover", "assert", "release", "handoff"].map((name) => (
     { name, must: true, args: ["cli/index.mjs", "loop", "runner-coordination", name, ...target, ...(name === "status" ? [] : ["--run-id", "probe-run"])] })),
@@ -133,9 +133,9 @@ const rows: Row[] = [
   { name: "restore-ready", must: true, before: ["draft_gate verdict"], args: gh("restore-ready", ...target) },
   { name: "reconcile-draft-gate", must: true, draft: false, args: gh("reconcile-draft-gate", ...target) },
   { name: "merge-pr", must: true, before: ["draft_gate verdict", "ready-for-review", "pre_approval_gate verdict"], args: gh("merge-pr", ...target, "--human-approved-by", "human") },
-  { name: "copilot-pr-handoff", must: true, draft: false, args: loop("copilot-pr-handoff", ...target) },
-  { name: "run-watch-cycle", must: true, draft: false, args: loop("run-watch-cycle", ...target) },
-  { name: "resolve-dev-loop-startup", must: true, args: loop("resolve-dev-loop-startup", "--pr", "1") },
+  { name: "copilot-pr-handoff", must: true, draft: false, copilot: true, args: loop("copilot-pr-handoff", ...target) },
+  { name: "run-watch-cycle", must: true, draft: false, copilot: true, args: loop("run-watch-cycle", ...target) },
+  { name: "resolve-dev-loop-startup", must: true, args: loop("resolve-dev-loop-startup", "--pr", "1", "--claim") },
   { name: "reconcile-queue", must: true, args: queue("reconcile-queue") },
   { name: "comment-issue", args: gh("comment-issue", ...repo, "--issue", "2", "--body", "probe") },
   { name: "edit-comment", args: gh("edit-comment", ...repo, "--comment-id", "500", "--body", "probe") },
@@ -149,7 +149,7 @@ const rows: Row[] = [
   { name: "convert-to-draft", draft: false, args: gh("convert-to-draft", ...target) },
   { name: "tick-verified-checkboxes", args: gh("tick-verified-checkboxes", ...target, "--verified", "probe") },
   { name: "offer-human-handoff", args: gh("offer-human-handoff", ...target, "--assign", "human") },
-  { name: "request-copilot-review", draft: false, args: gh("request-copilot-review", ...target) },
+  { name: "request-copilot-review", draft: false, copilot: true, args: gh("request-copilot-review", ...target) },
   { name: "withdraw-copilot-review-request", draft: false, args: gh("withdraw-copilot-review-request", ...target) },
   { name: "reply-resolve-review-thread", thread: true, args: gh("reply-resolve-review-thread", ...target, "--comment-id", "1", "--thread-id", "PRRT_1", "--body-file", "tmp/body.md", "--disposition", "rejected") },
   { name: "reply-resolve-review-threads", thread: true, args: gh("reply-resolve-review-threads", ...target, "--message", REASON, "--disposition", "rejected", "--resolve") },
@@ -161,7 +161,7 @@ const rows: Row[] = [
   { name: "reconcile-gate-evidence-status", draft: false, args: gh("reconcile-gate-evidence-status", ...target) },
   { name: "refresh-pr-base (git push)", args: loop("refresh-pr-base", ...target) },
   { name: "resolve-pr-conflicts (git push)", args: loop("resolve-pr-conflicts", "--base", "main", "--push", "--no-verify") },
-  { name: "sync-item-status", args: queue("sync-item-status", "--item", "2", "--column", "Done") },
+  { name: "sync-item-status", args: ["scripts/projects/sync-item-status.mjs", ...repo, "--item", "2", "--to-column", "Done"] },
   { name: "add-queue-item", args: queue("add-queue-item", "--item", "2") },
   { name: "move-queue-item", args: queue("move-queue-item", "--item", "2", "--to-column", "Done") },
   { name: "remove-queue-item", args: queue("remove-queue-item", "--item", "2") },
@@ -195,11 +195,17 @@ for (const [where, root, cwd] of [["released launcher", consumer, consumer], ["o
         pr: {
           number: 1, title: "probe", body, state: "OPEN", isDraft: row.draft ?? true, url: "https://github.com/probe/repo/pull/1",
           headRefName: "probe", headRefOid: head, baseRefName: "main", baseRefOid: head, isCrossRepository: false, labels: [],
-          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [], assignees: [], mergedAt: null,
+          closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", files: [], assignees: [{ login: "viewer" }], mergedAt: null,
         },
         checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
       });
       if (row.thread) state.threads.push({ id: "PRRT_1", isResolved: false, isOutdated: false, path: "a", line: 1, comments: { pageInfo: { hasNextPage: false }, nodes: [threadNode] } });
+      // A merge needs a fresh human approval of the head; a Copilot command needs a product file and open rounds.
+      if (row.name === "merge-pr") state.reviews.push({ id: 99, node_id: "PRR_99", body: "", commit_id: head, state: "APPROVED", submitted_at: "2027-01-01T00:00:00Z", html_url: state.pr.url, user: { login: "human", type: "User" }, author_association: "OWNER" });
+      if (row.copilot) {
+        state.pr.files.push({ path: "src/probe.mjs", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+probe" });
+        writeFileSync(path.join(cwd, ".devloops"), "version: 1\n");
+      }
       writeFileSync(statePath, JSON.stringify(state));
       // Only the commands that integrate the base need one that moved; a gate refuses such a head.
       const base = row.name.endsWith("(git push)") ? "refs/probe/moved" : head;
