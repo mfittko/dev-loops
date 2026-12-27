@@ -111,6 +111,7 @@ const claimCases = () => {
 function check(name, result, outcome, message) {
   assert.equal(result.status ?? result.error, outcome, name);
   if (message) assert.match(result.message, message, name);
+  if (result.ok === false) assert.match(result.recovery, /\S/, name);
 }
 
 test("claim rules: takeover pin, stale claim, foreign owner and corrupt timestamps", () => {
@@ -238,7 +239,7 @@ test("store: a corrupt claim row and an unknown schema version refuse with their
   controller.release();
   sql(dbFile(root), "PRAGMA user_version = 99");
   for (const open of [() => openClaimStore(root).read(PR), () => startController(root)]) {
-    assert.throws(open, /schema version 99.*requires version 1.*Update/s);
+    assert.throws(open, { message: /schema version 99.*requires version 1.*Update/s, recovery: /^operator: Update/ });
   }
 });
 
@@ -303,6 +304,7 @@ test("a lost or damaged database is replaced, resumes nothing and waits for the 
       const refused = next.store[op](PR, { runId: "a", now: T0 });
       assert.equal(refused.error, "unconfirmed_runs", op);
       assert.match(refused.message, /confirm with `resume`/, op);
+      assert.match(refused.recovery, /^operator: .*`resume`/, op);
     }
     next.store.confirmNoEarlierRuns();
     assert.equal(next.store.claim(PR, { runId: "b", now: T0 }).status, "claimed_new");

@@ -10,7 +10,7 @@ import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
   type Claim, type Decision, type Request, type Result, type Target,
 } from "../loop/_pr-claim-rules.mts";
-import { acquireControllerLock, sqliteCode } from "./lock.mts";
+import { acquireControllerLock, operatorRefusal, sqliteCode } from "./lock.mts";
 
 export const SCHEMA_VERSION = 1;
 const SCHEMA = `
@@ -29,7 +29,7 @@ type Row = { id: number; pr: number | null; claim: Claim };
 const databasePath = (cwd: string): string => path.join(resolveRepoCoordinationRoot(cwd), ".pi", "controller", "controller.db");
 
 function versionError(file: string, version: number): Error {
-  return new Error(`${file} has schema version ${version}, and this dev-loops requires version ${SCHEMA_VERSION}. Update the installed dev-loops package.`);
+  return operatorRefusal(`${file} has schema version ${version}, and this dev-loops requires version ${SCHEMA_VERSION}.`, "Update the installed dev-loops package.");
 }
 
 /** Runs `fn` in one transaction. A crash before the commit leaves the last complete state. */
@@ -60,23 +60,23 @@ function userVersion(db: DatabaseSync): number {
 
 /** A command reads and writes an existing database of the known schema version only. */
 function withDatabase<T>(file: string, fn: (db: DatabaseSync) => T): T {
-  if (!existsSync(file)) throw new Error(`There is no claim database at ${file}. ${START}`);
+  if (!existsSync(file)) throw operatorRefusal(`There is no claim database at ${file}.`, START);
   try {
     return transaction(file, (db) => {
       const version = userVersion(db);
-      if (version === 0) throw new Error(`There is no claim database in ${file}. ${START}`);
+      if (version === 0) throw operatorRefusal(`There is no claim database in ${file}.`, START);
       if (version !== SCHEMA_VERSION) throw versionError(file, version);
       return fn(db);
     });
   } catch (error) {
-    if (DAMAGE_CODES.includes(sqliteCode(error))) throw new Error(`The claim database ${file} is damaged (${(error as Error).message}). ${START}`);
+    if (DAMAGE_CODES.includes(sqliteCode(error))) throw operatorRefusal(`The claim database ${file} is damaged (${(error as Error).message}).`, START);
     throw sqliteCode(error) ? unusableError(file, error) : error;
   }
 }
 
 /** A SQLite error names no file. */
 function unusableError(file: string, error: unknown): Error {
-  return new Error(`The claim database ${file} cannot be used (${(error as Error).message}). Fix the cause and run the command again.`, { cause: error });
+  return operatorRefusal(`The claim database ${file} cannot be used (${(error as Error).message}).`, "Fix the cause and run the command again.", { cause: error });
 }
 
 function meta(db: DatabaseSync, key: string): string | undefined {
@@ -106,7 +106,7 @@ function find(db: DatabaseSync, file: string, { repo, issue, pr }: Target): Row 
     if ((row.kind !== "run" && row.kind !== "controller") || (activeRun !== null && !activeRun.runId)) throw new Error("unknown claim content");
     return { id: row.id, pr: row.pr, claim:{ kind: row.kind, activeRun, previousRun: JSON.parse(row.previous_run ?? "null") as Claim["previousRun"] } };
   } catch (error) {
-    throw new Error(`The claim of ${repo} ${column} ${pr ?? issue} is corrupt (${(error as Error).message}). Stop the controller and move ${file} away. The controller then creates a new database and asks you to confirm that no run is left.`);
+    throw operatorRefusal(`The claim of ${repo} ${column} ${pr ?? issue} is corrupt (${(error as Error).message}).`, `Stop the controller and move ${file} away. The controller then creates a new database and asks you to confirm that no run is left.`);
   }
 }
 
@@ -129,7 +129,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
     const request: Request = { ...options, target: normalizeTarget(target), now: options.now ?? new Date().toISOString() };
     return withDatabase(file, (db) => {
       if (meta(db, "runs_confirmed") !== "1") {
-        return { ok: false, error: "unconfirmed_runs", message: `The claim database is new, so runs from before it can still work. ${CONFIRM}` };
+        return { ok: false, error: "unconfirmed_runs", message: `The claim database is new, so runs from before it can still work. ${CONFIRM}`, recovery: `operator: ${CONFIRM}` };
       }
       return fn(db, find(db, file, request.target), request).result;
     });
@@ -205,7 +205,7 @@ export function startController(cwd: string = process.cwd(), { now = new Date().
   const file = databasePath(cwd);
   mkdirSync(path.dirname(file), { recursive: true });
   const release = acquireControllerLock(path.join(path.dirname(file), "controller.lock.db"));
-  if (!release) throw new Error(`A controller already runs for this checkout.${holderHint(file)} Use it, or stop it before you start another one.`);
+  if (!release) throw operatorRefusal(`A controller already runs for this checkout.${holderHint(file)}`, "Use it, or stop it before you start another one.");
   try {
     const reason = unusable(file);
     if (reason) {
