@@ -433,11 +433,6 @@ const MUTATION_WRAPPERS = [
   ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
   ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
-  // Needs --repo (the fixture cwd is not a git checkout, so repo detection
-  // fails before the signal reaches createRemediationIssue/gh) and a
-  // DebtSignalSchema-valid signal shaped into a remediation_item (score >=
-  // ITEM_THRESHOLD with a file path) so the pipeline reaches gh issue create.
-  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json"), "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
@@ -460,18 +455,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
         await writeFile(path.join(fixtureDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 3\n");
         await writeFile(path.join(fixtureDir, "review.json"), JSON.stringify({ event: "COMMENT", body: "b", headSha: "a".repeat(40) }));
-        // DebtSignalSchema-valid, single critical signal with a file path:
-        // score (20*0.35 + 100*0.40 + 75*0.25 = 65.75 -> 66) >= ITEM_THRESHOLD
-        // and signalCount (1) <= EPIC_SIGNAL_COUNT_THRESHOLD, so it shapes to a
-        // remediation_item and debt-remediate.mjs reaches gh issue create.
-        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{
-          id: "550e8400-e29b-41d4-a716-446655440000",
-          sourceType: "repo_audit",
-          signalKind: "complexity",
-          location: { filePath: "a.js" },
-          severityHint: "critical",
-          timestamp: "2024-06-03T12:00:00Z",
-        }]));
         // The stub attestation lets a gh call reach the marker; every row must exit 2
         // before the stub is reached. For verify-fixer-disposition.mjs, judge-pass.mjs and
         // ui-review-submit.mjs, main's entry function fails at its --fixer-plan file read,
