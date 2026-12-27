@@ -48,6 +48,13 @@ test("the bound template pull from a fixer is allowed and records the template b
   });
 });
 
+test("the hook records the context binding for a pull-work-order.mts line", async () => {
+  await withRepo(async (root) => {
+    assert.equal(bash(root, `${PULL.replace(".mjs", ".mts")} ${ID}`).decision, "allow");
+    assert.equal(existsSync(markerPath(root, ENTRY, false)), true);
+  });
+});
+
 test("the lookup form, a modified bound pull and a mismatched role record no binding", async () => {
   await withRepo(async (root) => {
     assert.equal(bash(root, `${PULL} --role fixer`).decision, "allow");
