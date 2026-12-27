@@ -909,42 +909,6 @@ function pickFence(text) {
   return "`".repeat(Math.max(3, longest + 1));
 }
 
-// ---------------------------------------------------------------------------
-// AC8 — prefix hunk-collapse: a run of unified-diff hunks that is PROVABLY one
-// pure single-token substitution (every changed-line pair in every hunk of the
-// run replaces the SAME old token with the SAME new token, nothing else)
-// collapses to one summary line. Fail-closed: any hunk not provably pure — an
-// unequal add/remove count, a change that touches more than one token, or a
-// second distinct substitution — renders in full. The collapsed text is only
-// measured to select the inline/pointer mode and is never written to a
-// briefing file; the persisted diff files are never touched, so a reviewer
-// always reads the byte-exact filtered diff.
-// ---------------------------------------------------------------------------
-
-/**
- * File-header line prefixes AC8 collapse treats as carrying no reviewable
- * metadata of their own (identity/line-number bookkeeping only). Any header
- * line NOT matching one of these — `old mode`/`new mode`, `new file
- * mode`/`deleted file mode`, `similarity index`/`rename from`/`rename to`,
- * `Binary files ... differ`, etc. — makes the whole block's header
- * non-trivial (see {@link hasNonTrivialFileHeader}).
- */
-const TRIVIAL_HEADER_LINE_PREFIXES = ["diff --git ", "index ", "--- ", "+++ "];
-
-/**
- * A block's header is non-trivial when it carries any line beyond the bare
- * `diff --git`/`index`/`---`/`+++` identity lines — a mode change, a rename,
- * a similarity-index line, or a binary marker. Such a block is excluded from
- * AC8 collapse entirely (fail-closed): its metadata is not itself a hunk, so
- * hunk-purity analysis alone would never see it, and collapsing its hunks
- * would silently drop that metadata from the rendered prefix.
- * @param {string} header
- * @returns {boolean}
- */
-function hasNonTrivialFileHeader(header) {
-  return header.split("\n").some((line) => !TRIVIAL_HEADER_LINE_PREFIXES.some((prefix) => line.startsWith(prefix)));
-}
-
 /**
  * Split a unified diff into per-file blocks: `{ path, header, hunks }`, where
  * `header` is the file's own preamble (`diff --git`/`index`/`---`/`+++`, and
@@ -1004,210 +968,6 @@ export function parseDiffFileBlocks(diffOutput) {
   }
   closeBlock();
   return blocks;
-}
-
-/**
- * Compute the single differing token between two diff lines (prefix strip,
- * blank strip, keeping context/pairing 1:1), or `null` when the lines differ
- * by anything other than one contiguous whitespace-free run SITTING ON A
- * TOKEN BOUNDARY. Purity is token-level, not character-level: a run whose
- * neighboring character (in either line, on either side) is a word character
- * is a fragment of a larger identifier, not a whole token — `grossAmount` ->
- * `netAmount` and `grossRate` -> `netRate` both reduce to the character-level
- * run "gross" -> "net", but neither is a whole-token substitution (the "A"/"R"
- * immediately follows), so both return null here rather than being treated as
- * the SAME substitution. Used to decide whether a removed/added line pair is a
- * pure single-token substitution.
- * @param {string} oldLine
- * @param {string} newLine
- * @returns {{ oldToken: string, newToken: string }|null}
- */
-function singleTokenDiff(oldLine, newLine) {
-  if (oldLine === newLine) return null;
-  const maxPrefix = Math.min(oldLine.length, newLine.length);
-  let prefix = 0;
-  while (prefix < maxPrefix && oldLine[prefix] === newLine[prefix]) prefix++;
-  const maxSuffix = maxPrefix - prefix;
-  let suffix = 0;
-  while (
-    suffix < maxSuffix &&
-    oldLine[oldLine.length - 1 - suffix] === newLine[newLine.length - 1 - suffix]
-  ) suffix++;
-  const oldToken = oldLine.slice(prefix, oldLine.length - suffix);
-  const newToken = newLine.slice(prefix, newLine.length - suffix);
-  if (oldToken.length === 0 || newToken.length === 0) return null;
-  if (/\s/.test(oldToken) || /\s/.test(newToken)) return null;
-  const isWordChar = (ch) => typeof ch === "string" && /\w/.test(ch);
-  if (
-    isWordChar(oldLine[prefix - 1]) || isWordChar(oldLine[oldLine.length - suffix]) ||
-    isWordChar(newLine[prefix - 1]) || isWordChar(newLine[newLine.length - suffix])
-  ) {
-    return null;
-  }
-  return { oldToken, newToken };
-}
-
-/**
- * Analyze one hunk's raw text (the `@@ ... @@` line plus body) for AC8
- * purity: every changed line must belong to a removed/added pair (equal
- * counts, paired by position — the common shape for a line-level
- * substitution), and every pair must be the SAME single-token substitution.
- * Any other shape (unequal add/remove counts, a multi-token or whitespace
- * change, an inconsistent pair) fails closed to impure. A `\ No newline at
- * end of file` marker is paired with the `+`/`-` line it immediately
- * follows rather than skipped unconditionally: it stays pure only when BOTH
- * sides carry the same count of these markers (the file simply has no EOF
- * newline, unchanged by the edit) — an unpaired marker means one side
- * gained or lost the trailing newline, a real content change, and fails
- * closed like any other impure shape.
- * @param {string} hunkText
- * @returns {{ pure: boolean, token: {oldToken: string, newToken: string}|null }}
- */
-function analyzeHunkPurity(hunkText) {
-  const removed = [];
-  const added = [];
-  let removedNoNewlineMarkers = 0;
-  let addedNoNewlineMarkers = 0;
-  let lastPolarity = null;
-  for (const line of hunkText.split("\n")) {
-    if (line.startsWith("@@")) { lastPolarity = null; continue; }
-    if (line.startsWith("\\ No newline")) {
-      if (lastPolarity === "+") addedNoNewlineMarkers++;
-      else if (lastPolarity === "-") removedNoNewlineMarkers++;
-      else return { pure: false, token: null }; // marker with no preceding +/- line — fail closed
-      continue;
-    }
-    if (line.startsWith("+")) { added.push(line.slice(1)); lastPolarity = "+"; continue; }
-    if (line.startsWith("-")) { removed.push(line.slice(1)); lastPolarity = "-"; continue; }
-    if (line.startsWith(" ") || line === "") { lastPolarity = null; continue; }
-    return { pure: false, token: null }; // unrecognized line shape — fail closed
-  }
-  if (removed.length === 0 || added.length === 0 || removed.length !== added.length) {
-    return { pure: false, token: null };
-  }
-  if (removedNoNewlineMarkers !== addedNoNewlineMarkers) {
-    return { pure: false, token: null }; // EOF-newline status differs between sides — fail closed
-  }
-  let token = null;
-  for (let i = 0; i < removed.length; i++) {
-    const diff = singleTokenDiff(removed[i], added[i]);
-    if (!diff) return { pure: false, token: null };
-    if (token === null) token = diff;
-    else if (diff.oldToken !== token.oldToken || diff.newToken !== token.newToken) return { pure: false, token: null };
-  }
-  return { pure: true, token };
-}
-
-/**
- * Below this many hunks, a "pure" run stays uncollapsed and renders in full —
- * a lone semantic one-token change (e.g. a single renamed constant) must keep
- * its file, line, and real identifiers visible; collapsing exists to absorb
- * large mechanical runs, not to hide a single hunk's own diff.
- */
-const MIN_COLLAPSE_RUN_LENGTH = 2;
-
-/** Cap on file paths named in a collapsed-run summary line before "+N more". */
-const COLLAPSED_SUMMARY_MAX_FILES = 8;
-
-/**
- * Format the AC8 collapsed-run summary line, naming the affected file paths
- * (capped, with a "+N more" tail) so a reviewer can still tell WHERE the
- * mechanical run landed without reading the byte-exact diff. `scope.diffPath`
- * names the artifact JSON field where that byte-exact original lives, not a
- * rendered path value — every reviewer's context artifact carries that
- * pointer regardless of which briefing variant they were seeded with.
- * @param {{ hunkCount: number, filePaths: string[], oldToken: string, newToken: string }} input
- * @returns {string}
- */
-function collapsedHunkSummaryLine({ hunkCount, filePaths, oldToken, newToken }) {
-  const shown = filePaths.slice(0, COLLAPSED_SUMMARY_MAX_FILES);
-  const overflow = filePaths.length - shown.length;
-  const fileList = shown.join(", ") + (overflow > 0 ? `, +${overflow} more` : "");
-  return `[collapsed: ${hunkCount} hunks across ${filePaths.length} files (${fileList}) — pure substitution "${oldToken}" → "${newToken}"; byte-exact diff at scope.diffPath]`;
-}
-
-/**
- * Collapse every run of consecutive, provably-pure, identical-substitution
- * hunks in a unified diff into one summary line each (AC8), but only when the
- * run spans at least {@link MIN_COLLAPSE_RUN_LENGTH} hunks — a run of exactly
- * one hunk renders in full instead, unchanged. A run may span file boundaries
- * (an intervening file header with no surviving hunks of its own still
- * flushes/breaks the run — see the write-gate-context tests for the pinned
- * behavior); a file with at least one hunk that breaks the run keeps its
- * header, emitted once, immediately before that hunk. Non-qualifying diffs
- * round-trip byte-identically — including a diff carrying a PREAMBLE before
- * its first `diff --git ` line (e.g. `git show`/`git format-patch` output,
- * never the sanctioned `git diff` capture path): parseDiffFileBlocks has no
- * representation for pre-first-header bytes, so collapsing would silently
- * drop them; fail open to the untouched input instead. A block whose header
- * is non-trivial ({@link hasNonTrivialFileHeader} — a mode change, rename, or
- * binary marker) never collapses even when every hunk in it is otherwise
- * pure: collapsing would render only the summary line and drop that
- * metadata, which no reviewer could then notice from the prefix alone. Pure
- * function: same input always yields the same output (prefix-hash
- * determinism).
- * @param {string} diffOutput
- * @returns {string}
- */
-export function collapsePureSubstitutionRuns(diffOutput) {
-  if (typeof diffOutput !== "string" || diffOutput.length === 0) return diffOutput ?? "";
-  const firstLine = diffOutput.split("\n").find((l) => l.length > 0);
-  if (firstLine !== undefined && !firstLine.startsWith("diff --git ")) return diffOutput;
-  const blocks = parseDiffFileBlocks(diffOutput);
-  if (blocks.length === 0) return diffOutput;
-  const out = [];
-  let run = null; // { token, entries: [{ block, hunkText }] }
-  const headerEmittedFor = new Set(); // blocks whose header is already in `out`
-  const emitHeaderOnce = (block) => {
-    if (headerEmittedFor.has(block)) return;
-    out.push(block.header);
-    headerEmittedFor.add(block);
-  };
-  const flush = () => {
-    if (!run) return;
-    if (run.entries.length < MIN_COLLAPSE_RUN_LENGTH) {
-      // Below the collapse floor — render every buffered hunk in full,
-      // byte-identically to a diff that was never collapsed.
-      for (const { block, hunkText } of run.entries) {
-        emitHeaderOnce(block);
-        out.push(hunkText);
-      }
-    } else {
-      const uniqueBlocks = [...new Set(run.entries.map((e) => e.block))];
-      out.push(collapsedHunkSummaryLine({
-        hunkCount: run.entries.length,
-        filePaths: uniqueBlocks.map((b) => b.path).filter((p) => typeof p === "string" && p.length > 0),
-        oldToken: run.token.oldToken, newToken: run.token.newToken,
-      }));
-    }
-    run = null;
-  };
-  for (const block of blocks) {
-    if (block.hunks.length === 0) {
-      flush();
-      emitHeaderOnce(block);
-      continue;
-    }
-    const blockHeaderIsTrivial = !hasNonTrivialFileHeader(block.header);
-    for (const hunkText of block.hunks) {
-      const analysis = analyzeHunkPurity(hunkText);
-      const pure = analysis.pure && blockHeaderIsTrivial;
-      if (pure && run && run.token.oldToken === analysis.token.oldToken && run.token.newToken === analysis.token.newToken) {
-        run.entries.push({ block, hunkText });
-        continue;
-      }
-      if (pure) {
-        flush();
-        run = { token: analysis.token, entries: [{ block, hunkText }] };
-        continue;
-      }
-      flush();
-      emitHeaderOnce(block);
-      out.push(hunkText);
-    }
-  }
-  flush();
-  return out.join("\n");
 }
 
 /**
@@ -1349,18 +1109,17 @@ export function renderBriefingPrefix({
 // The diff section body shared by the evidence file and the changed-files
 // variant: the filtered diff is the hash-bound required `diff` read, so these
 // files only point at it and disclose its size, never repeat its bytes.
-// `filteredBytes` is the size of the pointed-at file; `collapsedBytes` only
-// explains the inline/pointer mode choice (AC8).
+// `filteredBytes` is the size of the pointed-at file.
 // writeGateContext persists the filtered diff newline-terminated, so the
 // disclosed size counts that newline and equals the `diff` read's `bytes`.
 function persistedDiffBytes(text) {
   return Buffer.byteLength(text, "utf8") + (text.endsWith("\n") ? 0 : 1);
 }
 
-function renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, collapsedBytes, filteredBytes, diffPaths }) {
+function renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredBytes, diffPaths }) {
   if (!hasDiffText) return ["(no diff text captured for this bundle)"];
   const sizeNote = prefixMode === "pointer"
-    ? `Filtered diff: ${filteredBytes} bytes. Its collapsed size (${collapsedBytes} bytes) exceeds the ${capBytes}-byte inline cap — pointer mode.`
+    ? `Filtered diff: ${filteredBytes} bytes, above the ${capBytes}-byte inline cap — pointer mode.`
     : `Filtered diff: ${filteredBytes} bytes.`;
   return [
     `${sizeNote} Filtered diff paths:`,
@@ -1496,10 +1255,9 @@ export function renderBriefingEvidence({
   capBytes = BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
 }) {
   const hasDiffText = typeof diffOutput === "string" && diffOutput.length > 0;
-  // AC8: the inline/pointer mode is measured on the collapsed diff
-  // (provably-pure hunk runs folded); the disclosed "Filtered diff" size is
-  // the persisted filtered file's bytes (persistedDiffBytes).
-  const diffBytes = hasDiffText ? Buffer.byteLength(collapsePureSubstitutionRuns(diffOutput), "utf8") : 0;
+  // The mode is measured on the filtered diff text; the disclosed size is the
+  // persisted file's bytes (persistedDiffBytes).
+  const diffBytes = hasDiffText ? Buffer.byteLength(diffOutput, "utf8") : 0;
   const prefixMode = hasDiffText && diffBytes > capBytes ? "pointer" : "inline";
 
   const lines = [];
@@ -1518,7 +1276,7 @@ export function renderBriefingEvidence({
   lines.push(`## Diff at reviewed head (${headSha})`);
   lines.push("");
   const filteredBytes = hasDiffText ? persistedDiffBytes(diffOutput) : 0;
-  for (const line of renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, collapsedBytes: diffBytes, filteredBytes, diffPaths })) lines.push(line);
+  for (const line of renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredBytes, diffPaths })) lines.push(line);
   lines.push("");
   lines.push("## Changed files + adjacent-code summary");
   lines.push("");
@@ -1630,10 +1388,9 @@ export function renderScopedBriefingVariant(scope, {
   const hasDiffText = typeof diffOutput === "string" && diffOutput.length > 0;
   lines.push(`## Diff at reviewed head (${headSha})`);
   lines.push("");
-  const diffBytes = hasDiffText ? Buffer.byteLength(collapsePureSubstitutionRuns(diffOutput), "utf8") : 0;
-  const prefixMode = diffBytes > capBytes ? "pointer" : "inline";
+  const prefixMode = hasDiffText && Buffer.byteLength(diffOutput, "utf8") > capBytes ? "pointer" : "inline";
   const filteredBytes = hasDiffText ? persistedDiffBytes(diffOutput) : 0;
-  for (const line of renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, collapsedBytes: diffBytes, filteredBytes, diffPaths: filteredDiffPaths })) lines.push(line);
+  for (const line of renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredBytes, diffPaths: filteredDiffPaths })) lines.push(line);
   if (scope === "docs-only") {
     const { docFiles, unparsedCount } = hasDiffText ? listDocFilesInDiff(diffOutput, rules) : { docFiles: [], unparsedCount: 0 };
     lines.push("");
