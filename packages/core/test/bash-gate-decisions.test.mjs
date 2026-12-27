@@ -1376,3 +1376,8 @@ test("a detach word in a quoted search pattern is data in a compound command, a 
   }
 });
 
+test("quoted body text is no --repo flag of a subagent pr comment", () => {
+  const command = `gh pr comment 5 --repo other/tool --body "see --repo ${TARGET} now"`;
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null);
+});
+
