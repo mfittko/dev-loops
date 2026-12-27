@@ -191,6 +191,8 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
 | 17 | anything else | `needs_reconcile` (`unknown_state`) |
 
+The states `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable` are Copilot weak-active: they yield to a reviewer wait and otherwise route to the Copilot loop (rules 15 and 16).
+
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
 At `round_cap_reached` the router sends the PR to the Copilot loop. The next step follows `GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [gate-review-sub-loop-contract.md](gate-review-sub-loop-contract.md): gate coordination waits for CI, sends open threads to the fixer or reports a blocker.

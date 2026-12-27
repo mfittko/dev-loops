@@ -37,7 +37,7 @@ import { readSuppressionMarker } from "./_post-convergence-review-suppression.mj
 // The compare API caps `files` at 300 entries per page; a returned list AT
 // that cap may be truncated, so a >=300-file delta is never "provably
 // pure-doc" from one page.
-const COMPARE_FILES_PAGE_CAP = 300;
+export const COMPARE_FILES_PAGE_CAP = 300;
 
 // The changed-file PATHS between two heads, via a single gh compare call.
 // Returns null on ANY uncertainty so the caller re-opens the round: a thrown
