@@ -343,6 +343,8 @@ test("a focus defer on the fingerprint of a written inline clean log resolves th
 test("3652: a relative --operator-focus-file resolves once against cwd for every reader", async () => {
   const options = { operatorFocusFile: "focus.json", repo: REPO, pr: PR, gate: "pre_approval_gate" };
   // The refusal for a non-draft gate runs after the path is resolved, so the mutated option shows the one resolution.
-  await upsertCheckpointVerdict(options, { env: runIdFreeEnv(), ghCommand: "gh", runChild: async () => ({ code: 1, stdout: "", stderr: "" }) }).catch(() => {});
+  await withTempDir(async (coordinationSnapshotRoot) => {
+    await upsertCheckpointVerdict(options, { env: runIdFreeEnv(), ghCommand: "gh", coordinationSnapshotRoot, runChild: async () => ({ code: 1, stdout: "", stderr: "" }) }).catch(() => {});
+  });
   assert.equal(options.operatorFocusFile, path.resolve("focus.json"));
 });
