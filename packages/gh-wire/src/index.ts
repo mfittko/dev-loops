@@ -1,4 +1,51 @@
 export {
+  GH_CALL_LOG_ENV,
+  classifyGhCall,
+  execFileSyncRecorded,
+  ghAsync,
+  ghSync,
+  recordGhCall,
+  resolveGhCallLogPath,
+  spawnRecorded,
+  summarizeGhCallLog,
+  summarizeGhCalls,
+  type GhCallOutcome,
+  type GhCallSummary,
+} from "./gh-call-log.ts";
+export {
+  DEFAULT_GH_MIN_INTERVAL_MS,
+  SYNC_SLOT_TIMEOUT_MS,
+  acquireSlot,
+  configureGhThrottle,
+  ghExecFileSync,
+  isUnpaced,
+  resetThrottleCache,
+  resolveIntervalMs,
+  resolveMainRoot,
+  takeGhSlot,
+  takeGhSlotSync,
+  type ExecFile,
+  type GhThrottleSettings,
+  type SlotOptions,
+  type TakeGhSlotOptions,
+} from "./gh-throttle.ts";
+export {
+  SECONDARY_RATE_LIMIT_BACKOFF_MS,
+  flattenPaginatedSlurp,
+  ghCommandFailed,
+  ghGraphql,
+  ghJson,
+  isGhTransportError,
+  isRateLimitError,
+  isSecondaryRateLimitError,
+  parseJsonText,
+  rateLimitedError,
+  rateLimitedResult,
+  resolveOwner,
+  withGraphqlRateLimitWait,
+  withSecondaryLimitBackoff,
+} from "./gh.ts";
+export {
   dedupeRepoSlugOptions,
   detectRepoSlug,
   isSafeRepoSegment,
@@ -11,4 +58,6 @@ export {
   type RepoSlug,
   type RepoSlugOptions,
 } from "./repo-slug.ts";
+export { assertGhSuccess, runChild, type ChildResult, type RunChild, type RunChildOptions } from "./run-child.ts";
+export { GH_STUB_ATTESTATION_ENV, assertGithubWriteStubbedInTestMode, isLiveExecutor } from "./test-mode-write-guard.ts";
 export { WRITE_RESULTS, type WriteResult } from "./write-result.ts";

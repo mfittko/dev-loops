@@ -4,3 +4,8 @@
 
 - First prerelease: the `WRITE_RESULTS` constant and the `WriteResult` type for the five results of a GitHub write.
 - Repo slug functions (`isSafeRepoSegment`, `parseRepoSlug`, `parseRepoSlugParts`, `normalizeRepoSlug`, `tryNormalizeRepoSlug`, `repoSlugEquals`, `dedupeRepoSlugOptions`, `parseGitHubRemoteSlug`, `detectRepoSlug`) and the types `RepoSlug` and `RepoSlugOptions`.
+- The child runner (`runChild`, `assertGhSuccess`) and the types `ChildResult`, `RunChild` and `RunChildOptions`.
+- The `gh` helpers (`ghJson`, `ghGraphql`, `resolveOwner`, `parseJsonText`, `flattenPaginatedSlurp`, `ghCommandFailed`, the rate-limit and transport-error functions, `withSecondaryLimitBackoff`, `withGraphqlRateLimitWait`, `SECONDARY_RATE_LIMIT_BACKOFF_MS`).
+- The call log (`ghSync`, `ghAsync`, `execFileSyncRecorded`, `spawnRecorded`, `recordGhCall`, `classifyGhCall`, `resolveGhCallLogPath`, `summarizeGhCalls`, `summarizeGhCallLog`, `GH_CALL_LOG_ENV`) and its types.
+- The throttle (`acquireSlot`, `takeGhSlot`, `takeGhSlotSync`, `ghExecFileSync`, `configureGhThrottle`, `resolveMainRoot`, `resolveIntervalMs`, `resetThrottleCache`, `isUnpaced`, `DEFAULT_GH_MIN_INTERVAL_MS`, `SYNC_SLOT_TIMEOUT_MS`) and its types.
+- The test-mode write guard (`assertGithubWriteStubbedInTestMode`, `isLiveExecutor`, `GH_STUB_ATTESTATION_ENV`).
