@@ -8,13 +8,26 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
-import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, NO_APPROVAL_KEY_ENV, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
+import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
 const TOOL_ROOT = path.resolve(import.meta.dirname, "../..");
 const REPO = "o/r";
 const PR = 7;
 const GATE = "draft_gate";
+
+// No host git config, ssh command, repository override or session marker reaches a command or a fixture git call.
+const CLEAN_ENV = runIdFreeEnv({
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_SSH_COMMAND: undefined, GIT_DIR: undefined, GIT_WORK_TREE: undefined,
+  [NATIVE_PI_SESSION_MARKER]: undefined,
+});
+
+function git(cwd, args) {
+  const result = spawnSync("git", args, { cwd, env: CLEAN_ENV, encoding: "utf8", timeout: 30_000 });
+  assert.equal(result.status, 0, `git ${args.join(" ")}\n${result.stderr}`);
+  return result.stdout.trim();
+}
 
 // One repository for all scenarios; each scenario works on its own copy.
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "gate-round-")));
@@ -26,14 +39,14 @@ initGitFixture(seed, { branch: "main", commit: null });
 writeFileSync(path.join(seed, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\nautonomy:\n  humanMergeOnly: false\n");
 writeFileSync(path.join(seed, ".gitignore"), "tmp/\n");
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 1;\n");
-runGitFixture(seed, ["add", "-A"]);
-runGitFixture(seed, ["commit", "-qm", "base"]);
+git(seed, ["add", "-A"]);
+git(seed, ["commit", "-qm", "base"]);
 addLocalOrigin(seed);
-runGitFixture(seed, ["checkout", "-qb", "feature"]);
+git(seed, ["checkout", "-qb", "feature"]);
 writeFileSync(path.join(seed, "value.mjs"), "export const value = 2;\n");
-runGitFixture(seed, ["commit", "-qam", "change"]);
-runGitFixture(seed, ["push", "-q", "origin", "feature"]);
-const HEAD = runGitFixture(seed, ["rev-parse", "HEAD"]);
+git(seed, ["commit", "-qam", "change"]);
+git(seed, ["push", "-q", "origin", "feature"]);
+const HEAD = git(seed, ["rev-parse", "HEAD"]);
 
 /** A work tree and a fake GitHub with one draft pull request; `run` and `json` call the real commands in it. */
 function createWorld(name) {
@@ -45,14 +58,16 @@ function createWorld(name) {
   const originGitDir = path.join(work, ".git", "fake-origin.git");
   const ssh = path.join(work, ".git", "fake-ssh.sh");
   writeFileSync(ssh, `#!/bin/sh\ncase "$*" in *receive-pack*) exec git receive-pack '${originGitDir}';; *) exec git upload-pack '${originGitDir}';; esac\n`, { mode: 0o755 });
-  runGitFixture(work, ["config", "core.sshCommand", ssh]);
-  runGitFixture(work, ["remote", "set-url", "origin", `git@github.com:${REPO}.git`]);
+  git(work, ["config", "core.sshCommand", ssh]);
+  git(work, ["remote", "set-url", "origin", `git@github.com:${REPO}.git`]);
+  git(work, ["--git-dir", originGitDir, "symbolic-ref", `refs/pull/${PR}/head`, "refs/heads/feature"]);
   const github = installFakeGh(dir, createGitHubState({
     repo: REPO,
     pr: {
       number: PR, title: "change", body: DEFAULT_TEST_PR_BODY, state: "OPEN", isDraft: true,
       url: `https://github.com/${REPO}/pull/${PR}`, headRefName: "feature", headRefOid: HEAD, baseRefName: "main", isCrossRepository: false,
       labels: [], closingIssuesReferences: [], author: { login: "author" }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+      // shortcut: the file patches stay as written and do not follow later pushes; derive them from the origin when a command needs them current.
       files: [{ path: "value.mjs", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;" }],
     },
     checks: [{ id: 1, name: "test", status: "completed", conclusion: "success" }],
@@ -60,7 +75,7 @@ function createWorld(name) {
   github.update((state) => {
     state.originGitDir = originGitDir;
   });
-  const env = runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
+  const env = { ...CLEAN_ENV, PATH: `${github.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
   const run = (script, args, exit = 0) => {
     const result = spawnSync("node", [path.join(TOOL_ROOT, script), ...args], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
     // A command may swallow a failed gh call, so the fake's own list is checked too.
@@ -80,7 +95,7 @@ function createWorld(name) {
  */
 function reviewRound(world, { gate = GATE, findings = {}, contextArgs = [], emitArgs = [], faninArgs = [] } = {}) {
   const { work, run, json } = world;
-  const head = runGitFixture(work, ["rev-parse", "HEAD"]);
+  const head = git(work, ["rev-parse", "HEAD"]);
   const round = ["--repo", REPO, "--pr", String(PR), "--gate", gate, "--head-sha", head];
   const file = (suffix) => path.join(work, "tmp", "gate-context", "o-r", `pr-${PR}`, `${gate}-${head}.${suffix}`);
   run("scripts/loop/resolve-validation.mjs", ["--profile", "auto", ...round, "--base", "main"]);
@@ -188,10 +203,10 @@ test("the fake answers a review thread query only for its own repository and pul
 
 /** Commits the work tree and pushes it; the fake takes the pull request head from the origin. */
 function commitAndPush(r, message) {
-  runGitFixture(r.work, ["add", "-A"]);
-  runGitFixture(r.work, ["commit", "-qm", message]);
-  runGitFixture(r.work, ["push", "-q", "origin", "feature"]);
-  return runGitFixture(r.work, ["rev-parse", "HEAD"]);
+  git(r.work, ["add", "-A"]);
+  git(r.work, ["commit", "-qm", message]);
+  git(r.work, ["push", "-q", "origin", "feature"]);
+  return git(r.work, ["rev-parse", "HEAD"]);
 }
 
 describe("gate round through the real commands", () => {
@@ -270,20 +285,23 @@ describe("gate round through the real commands", () => {
 
   test("a base merge and the ready flip keep the clean draft verdict", () => {
     const r = drafted;
-    runGitFixture(r.work, ["checkout", "-q", "main"]);
+    git(r.work, ["checkout", "-q", "main"]);
     writeFileSync(path.join(r.work, "other.mjs"), "export const other = 1;\n");
-    runGitFixture(r.work, ["add", "-A"]);
-    runGitFixture(r.work, ["commit", "-qm", "other work"]);
-    runGitFixture(r.work, ["push", "-q", "origin", "main"]);
-    runGitFixture(r.work, ["checkout", "-q", "feature"]);
+    git(r.work, ["add", "-A"]);
+    git(r.work, ["commit", "-qm", "other work"]);
+    git(r.work, ["push", "-q", "origin", "main"]);
+    git(r.work, ["checkout", "-q", "feature"]);
+    const before = r.github.read().writes.length;
     const refreshed = r.json("scripts/loop/refresh-pr-base.mjs", ["--repo", REPO, "--pr", String(PR)]);
     assert.equal(refreshed.pushed, true);
     assert.equal(refreshed.preMergeHead, r.head);
-    assert.equal(refreshed.headSha, runGitFixture(r.work, ["rev-parse", "HEAD"]));
+    assert.equal(refreshed.headSha, git(r.work, ["rev-parse", "HEAD"]));
+    assert.notEqual(refreshed.headSha, r.head);
 
-    const before = r.github.read().writes.length;
     r.run("scripts/github/ready-for-review.mjs", ["--repo", REPO, "--pr", String(PR)]);
-    assert.deepEqual(writeTypes(r, before), ["ready"]);
+    // The refresh records the carried head; then the flip.
+    assert.deepEqual(writeTypes(r, before), ["comment", "ready"]);
+    assert.ok(r.github.read().writes[before].body.includes(refreshed.headSha));
     assert.equal(r.github.read().pr.isDraft, false);
   }, 120_000);
 
@@ -317,12 +335,18 @@ describe("gate round through the real commands", () => {
     reviewed = r;
   }, 120_000);
 
+  const humanApproval = (id, commitId) => (state) => state.reviews.push({
+    id, node_id: `PRR_${id}`, body: "", commit_id: commitId, state: "APPROVED", submitted_at: "2027-01-01T00:00:00Z",
+    html_url: `${state.pr.url}#pullrequestreview-${id}`, user: { login: "human", type: "User" }, author_association: "OWNER",
+  });
   const merge = (r, exit) => JSON.parse(r.run("scripts/github/merge-pr.mjs", ["--repo", REPO, "--pr", String(PR), "--human-approved-by", "human"], exit));
 
   test("a merge without a fresh human approval is refused", () => {
     const r = reviewed;
     r.run("scripts/github/ready-for-review.mjs", ["--repo", REPO, "--pr", String(PR)]);
-    postVerdict(regate(r, "pre_approval_gate", approving.head, runGitFixture(r.work, ["rev-parse", "HEAD"])).next);
+    postVerdict(regate(r, "pre_approval_gate", approving.head, git(r.work, ["rev-parse", "HEAD"])).next);
+    // An approval of an older head does not count.
+    r.github.update(humanApproval(98, approving.head));
     const before = r.github.read().writes.length;
     const refused = merge(r, 1);
     assert.equal(refused.merged, false);
@@ -333,11 +357,8 @@ describe("gate round through the real commands", () => {
 
   test("a merge with a human approval of the head is done", () => {
     const r = gated;
-    const head = runGitFixture(r.work, ["rev-parse", "HEAD"]);
-    r.github.update((state) => state.reviews.push({
-      id: 99, node_id: "PRR_99", body: "", commit_id: head, state: "APPROVED", submitted_at: "2027-01-01T00:00:00Z",
-      html_url: `${state.pr.url}#pullrequestreview-99`, user: { login: "human", type: "User" }, author_association: "OWNER",
-    }));
+    const head = git(r.work, ["rev-parse", "HEAD"]);
+    r.github.update(humanApproval(99, head));
     const before = r.github.read().writes.length;
     const merged = merge(r, 0);
     assert.deepEqual([merged.merged, merged.approvalVia, merged.headSha], [true, "approved_review", head]);

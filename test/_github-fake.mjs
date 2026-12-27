@@ -48,7 +48,10 @@ function selectionOf(query, field) {
 function project(value, tree) {
   if (tree === null || value === null) return value;
   if (Array.isArray(value)) return value.map((entry) => project(entry, tree));
-  return Object.fromEntries(Object.entries(tree).filter(([key]) => key in value).map(([key, sub]) => [key, project(value[key], sub)]));
+  return Object.fromEntries(Object.entries(tree).map(([key, sub]) => {
+    if (!(key in value)) throw new Error(`fake gh: unknown selected field: ${key}`);
+    return [key, project(value[key], sub)];
+  }));
 }
 
 export function answerGh(state, args, stdin) {
@@ -100,6 +103,16 @@ export function answerGh(state, args, stdin) {
         id: review.node_id, isMinimized: review.minimized === true, viewerDidAuthor: review.user.login === VIEWER.login, body: review.body,
       }))) });
     }
+    if (args.includes(`number=${state.pr.number}`) && /^query=query\(\$owner:String!, \$name:String!, \$number:Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$number\)\s*\{\s*id,?\s+isDraft\b/.test(query)) {
+      const { isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body, closingIssuesReferences } = state.pr;
+      return inPr({ id: "PR_1", isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body,
+        closingIssuesReferences: page(closingIssuesReferences) });
+    }
+    if (query.includes("convertPullRequestToDraft(") && args.includes("pullRequestId=PR_1")) {
+      state.pr.isDraft = true;
+      state.writes.push({ type: "draft" });
+      return { data: { convertPullRequestToDraft: { pullRequest: { id: "PR_1", isDraft: true } } } };
+    }
   }
   const reply = args.join(" ").match(`^api -X POST repos/${state.repo}/pulls/${state.pr.number}/comments/(\\d+)/replies --input -$`);
   if (group === "api" && reply) {
@@ -134,19 +147,6 @@ export function answerGh(state, args, stdin) {
     state.writes.push({ type: "review", commit_id, body, comments });
     return review;
   }
-  if (group === "api" && verb === "graphql") {
-    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (args.includes(`number=${state.pr.number}`) && /^query=query\(\$owner:String!, \$name:String!, \$number:Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$number\)\s*\{\s*id,?\s+isDraft\b/.test(query)) {
-      const { isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body, closingIssuesReferences } = state.pr;
-      return inPr({ id: "PR_1", isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body,
-        closingIssuesReferences: page(closingIssuesReferences) });
-    }
-    if (query.includes("convertPullRequestToDraft(") && args.includes("pullRequestId=PR_1")) {
-      state.pr.isDraft = true;
-      state.writes.push({ type: "draft" });
-      return { data: { convertPullRequestToDraft: { pullRequest: { id: "PR_1", isDraft: true } } } };
-    }
-  }
   if (group === "api" && args.length === 6 && args.slice(1, 5).join(" ") === `-X POST repos/${state.repo}/issues/${state.pr.number}/comments -f` && args[5].startsWith("body=")) {
     const id = 500 + state.comments.length;
     const comment = {
@@ -158,6 +158,7 @@ export function answerGh(state, args, stdin) {
     return comment;
   }
   if (args.join(" ") === `pr merge ${state.pr.number} --repo ${state.repo} --squash --match-head-commit ${state.pr.headRefOid}`) {
+    if (state.pr.isDraft || state.pr.state !== "OPEN") throw new Error("fake gh: merge of a draft or non-open pull request");
     state.pr.state = "MERGED";
     state.pr.mergeCommit = { oid: state.pr.headRefOid };
     state.writes.push({ type: "merge", headSha: state.pr.headRefOid });
@@ -167,8 +168,7 @@ export function answerGh(state, args, stdin) {
     state.writes.push({ type: "comment", body: args[6] });
     return `${state.pr.url}#issuecomment-${500 + state.writes.length}\n`;
   }
-  const ready = `pr ready ${state.pr.number} --repo ${state.repo}`;
-  if (args.join(" ") === ready) {
+  if (args.join(" ") === `pr ready ${state.pr.number} --repo ${state.repo}`) {
     state.pr.isDraft = false;
     state.writes.push({ type: "ready" });
     return "";
@@ -231,17 +231,17 @@ const unknownCallsPath = (statePath) => `${statePath}.unknown`;
 export function runFakeGh(statePath) {
   const args = process.argv.slice(2);
   const stdin = args.includes("-") ? readFileSync(0, "utf8") : "";
-  const before = readFileSync(statePath, "utf8");
-  const state = JSON.parse(before);
-  // As on GitHub, a push moves the head of the pull request.
-  if (state.originGitDir) {
-    const git = (...gitArgs) => execFileSync("git", ["--git-dir", state.originGitDir, ...gitArgs], { encoding: "utf8", timeout: 30_000 }).trim();
-    [state.pr.headRefOid, state.pr.baseRefOid] = git("rev-parse", state.pr.headRefName, state.pr.baseRefName).split("\n");
-    git("update-ref", `refs/pull/${state.pr.number}/head`, state.pr.headRefOid);
-  }
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  let before = JSON.stringify(state);
   let code = 0;
   let out = "";
   try {
+    // As on GitHub, a push moves the head of the pull request.
+    if (state.originGitDir) {
+      const refs = ["--git-dir", state.originGitDir, "rev-parse", state.pr.headRefName, state.pr.baseRefName];
+      [state.pr.headRefOid, state.pr.baseRefOid] = execFileSync("git", refs, { encoding: "utf8", timeout: 30_000 }).trim().split("\n");
+      before = JSON.stringify(state);
+    }
     out = answerGh(state, args, stdin);
   } catch (error) {
     appendFileSync(unknownCallsPath(statePath), `${JSON.stringify(args.join(" "))}\n`);
