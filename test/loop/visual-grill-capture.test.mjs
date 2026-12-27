@@ -309,7 +309,7 @@ test("captureDescriptorScreen: fails closed if the walk can't start on the app o
 
 test("captureDescriptorScreen: two consecutive steps with the same name keep the final bundle (prune doesn't delete it)", async () => {
   const outputDir = tempDir();
-  // Both steps resolve to the same named-state dir; pruning the predecessor must
+  // The second step gets its own named-state dir; pruning the predecessor must
   // NOT delete the surviving final bundle (which would return a dangling path).
   const result = await captureDescriptorScreen(
     { repoRoot: "/r", appUrl: "http://app.test", outputDir, descriptor: { name: "s", steps: [

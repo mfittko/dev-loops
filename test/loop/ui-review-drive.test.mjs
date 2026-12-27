@@ -773,6 +773,47 @@ test("makeRunStep: a declared interactionState slugs the capture (route names it
   assert.equal(JSON.parse(readFileSync(errored.statePath, "utf8")).interactionState, "error");
 });
 
+// Each screenshot writes the URL the page is at, so an overwritten directory shows the wrong step's bytes.
+async function driveFlows(flows) {
+  let at = "";
+  const page = {
+    goto: async (url) => { at = url; },
+    screenshot: async (options) => writeFileSync(options.path, at),
+  };
+  const r = await driveUiReview(
+    { appUrl: "http://app", login: {}, flows },
+    { authenticate: async () => ({ ok: true, detail: "ok" }), runStep: makeRunStep({ page, outputDir: tempDir() }), getCapturedEvents: () => ({}) },
+  );
+  return {
+    dirs: r.steps.map((s) => path.basename(path.dirname(s.statePath))),
+    pixels: r.steps.map((s) => readFileSync(s.screenshotPath, "utf8")),
+  };
+}
+const openStep = (route, extra = {}) => ({ name: "open", action: "goto", path: route, ...extra });
+
+test("driveUiReview + real makeRunStep: two flows with the same step name keep their own evidence", async () => {
+  const r = await driveFlows([{ name: "a", steps: [openStep("/a")] }, { name: "b", steps: [openStep("/b")] }]);
+  assert.deepEqual(r.dirs, ["open-default-none", "open-b-2-default-none"]);
+  assert.deepEqual(r.pixels, ["http://app/a", "http://app/b"]);
+});
+
+test("driveUiReview + real makeRunStep: two steps of one flow with the same name keep their own evidence", async () => {
+  const r = await driveFlows([{ name: "a", steps: [openStep("/1"), openStep("/2")] }]);
+  assert.deepEqual(r.dirs, ["open-default-none", "open-a-2-default-none"]);
+  assert.deepEqual(r.pixels, ["http://app/1", "http://app/2"]);
+});
+
+test("driveUiReview + real makeRunStep: the same name at another interaction state keeps the plain directory name", async () => {
+  const r = await driveFlows([{ name: "a", steps: [openStep("/1"), openStep("/2", { interactionState: "error" })] }]);
+  assert.deepEqual(r.dirs, ["open-default-none", "open-default-error"]);
+});
+
+test("driveUiReview + real makeRunStep: an added name that an earlier step already uses is extended again", async () => {
+  const r = await driveFlows([{ name: "a", steps: [openStep("/1", { name: "open a 3" }), openStep("/2"), openStep("/3")] }]);
+  assert.deepEqual(r.dirs, ["open-a-3-default-none", "open-default-none", "open-a-3-a-3-default-none"]);
+  assert.deepEqual(r.pixels, ["http://app/1", "http://app/2", "http://app/3"]);
+});
+
 test("makeRunStep: a capture failure still advances the attribution cursor — the next step's console.json does not inherit the prior step's events (no misattribution)", async () => {
   const outputDir = tempDir();
   const handlers = {};
