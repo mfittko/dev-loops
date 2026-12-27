@@ -91,7 +91,7 @@ The public routing helpers in `packages/core/src/loop/public-dev-loop-routing.mj
 ```js
 evaluateRetrospectiveGate({
   checkpointState,  // one of RETROSPECTIVE_CHECKPOINT_STATE
-  proposedRouting,  // result from resolveAuthoritativeStartupResumeBundle()
+  proposedRouting,  // routed result that resolveAuthoritativeStartupResumeBundle() passes in before it builds the bundle
 })
 ```
 

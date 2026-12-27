@@ -216,7 +216,7 @@ export function resolveCheckpointStateFromArtifact(artifact, { hasNewerMergeSinc
  *
  * @param {object} input
  * @param {string} input.checkpointState - One of the RETROSPECTIVE_CHECKPOINT_STATE values
- * @param {object} input.proposedRouting - The routing result from resolveAuthoritativeStartupResumeBundle
+ * @param {object} input.proposedRouting - The routed result that resolveAuthoritativeStartupResumeBundle passes in before it builds the bundle
  * @returns {object} The original or replacement routing result
  */
 export function evaluateRetrospectiveGate({ checkpointState, proposedRouting } = {}) {

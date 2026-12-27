@@ -606,7 +606,7 @@ test("inspect_state reports the canonical state without switching public entrypo
   assert.equal(result.contractTrace.publicEntrypoint, PUBLIC_DEV_LOOP_ENTRYPOINT);
 });
 
-test("missing intent preserves requested durable_auto execution-mode metadata", () => {
+test("missing current state preserves requested durable_auto execution-mode metadata", () => {
   const result = resolveBundle({
     mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
   });

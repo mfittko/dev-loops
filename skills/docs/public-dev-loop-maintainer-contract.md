@@ -92,7 +92,7 @@ The following parameter/state combinations fail closed to `needs_reconcile` inst
 |---|---|
 | "auto dev loop" | `dev-loop --intent continue_current --mode durable_auto` |
 | "run dev loop on PR 88" | `dev-loop --intent continue_on_pr` (startup selector: `loop startup --pr 88`) |
-| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target-preference prefer_local` (startup selector: `loop startup --issue 42`, which prefers local only with `strategy: local-first` in `.devloops`) |
+| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target-preference prefer_local` (startup selector: `loop startup --issue 42`, which prefers local when the resolved `strategy` is `local-first`, the shipped default) |
 | "just inspect current state" | `dev-loop --intent inspect_state` |
 | "review PR 88" | `dev-loop --intent review_pr` (startup selector: `loop startup --pr 88 --review`) |
 | "review PR 88 in a UI loop" | `dev-loop --intent review_pr_ui` (startup selector: `loop startup --pr 88 --ui-review`) |
