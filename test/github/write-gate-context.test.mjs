@@ -10430,7 +10430,6 @@ test("a draft_gate conflicted merge-only head after cap round 2 stays a full rou
   }
 });
 
-// Issue 3589 and 3588: the direct focus file clears round_cap_reached in resolveScopedFinalRound, as the issued fixer plan does, and a routed step 3 passes it.
 test("a malformed --operator-focus-file refuses on a draft_gate round and writes no context (GATE-EXEC-OPERATOR-FOCUS)", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
