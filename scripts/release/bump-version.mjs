@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../lib/direct-run.mjs";
 import { parseCliTokens } from "../_cli-primitives.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { emitResult } from "../lib/jq-output.mjs";
 import { extractFullVersion } from "./assert-core-dependency-version.mjs";
 import { extractChangelogSection } from "./extract-changelog-section.mjs";
@@ -78,6 +79,7 @@ function writeJson(file, value) {
 export function run(command, args, cwd, silent = false) {
   const result = spawnSync(command, args, {
     cwd,
+    env: gitEnvNoDirOverrides(),
     stdio: silent ? ["ignore", "pipe", "pipe"] : ["ignore", 2, 2],
     ...(silent ? { maxBuffer: Infinity } : {}),
     encoding: "utf8",

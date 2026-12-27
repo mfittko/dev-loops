@@ -13,6 +13,15 @@ import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatc
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
 import { formatCliError } from "../scripts/_core-helpers.mjs";
+import { installGhBridge } from "./_github-fake.mjs";
+import { githubPreloadEnv } from "./_github-fake-preload.mjs";
+
+// The CI and issue reads answer from `runChild` until the current test ends (`_gh-call-log-preload.mjs`
+// removes the bridge). Returns `runChild`.
+export function useGhBridge(runChild) {
+  installGhBridge(runChild);
+  return runChild;
+}
 
 // The spawned result shape without a child process, for a case that reads only the exit code, output and files.
 // `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
@@ -298,6 +307,7 @@ export function makeGhMock(entries = [], {
       stderr: entry.stderr ?? "",
     };
   };
+  useGhBridge(runChild);
   return { runChild, calls };
 }
 
@@ -382,6 +392,7 @@ export function makeGhStub(entries = [], { repeatLastOnOverflow = false } = {}) 
     }
     return toResult(entries[counter++]);
   };
+  useGhBridge(run);
   return { run, calls };
 }
 
@@ -820,7 +831,7 @@ export async function writeGhStub(tempDir, entries = [], {
   await chmod(ghPath, 0o755);
 
   const env = {
-    ...runIdFreeEnv(),
+    ...(commandName === "gh" ? githubPreloadEnv(ghPath, runIdFreeEnv()) : runIdFreeEnv()),
     PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
     // Attest to the test-mode GitHub-write guard (issue #2216) that `gh` is
     // stubbed at the process boundary, so a subprocess that reaches a write

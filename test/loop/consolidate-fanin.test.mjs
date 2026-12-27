@@ -119,50 +119,30 @@ test("parseConsolidateFaninCliArgs parses required + optional args", () => {
   assert.equal(result.prChecklist, "clean");
 });
 
-test("parseConsolidateFaninCliArgs rejects a whitespace-only --ledger-out value", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--ledger-out", "   "]),
-    /non-empty path/,
-  );
-});
-
-// --out and --ledger-out must never resolve to the same path: the withheld
-// tier writes --ledger-out first, then rm()s --out, so an identical path
-// would delete the ledger it just wrote while still returning ok:true — a
-// success envelope over zero durable evidence, the exact class of failure
-// this CLI exists to eliminate. Compared as RESOLVED paths, not raw strings,
-// so "./out.json" vs "out.json" is caught too.
-test("parseConsolidateFaninCliArgs rejects --out and --ledger-out resolving to the same path (#1513)", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/same.json", "--ledger-out", "/tmp/same.json"]),
-    /--out and --ledger-out must not resolve to the same path/,
-  );
-});
-
-test("parseConsolidateFaninCliArgs rejects --out and --ledger-out that resolve to the same path via different spellings (#1513)", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/dir/../same.json", "--ledger-out", "/tmp/same.json"]),
-    /--out and --ledger-out must not resolve to the same path/,
-  );
-});
-
-// --out/--ledger-out must not resolve to a direct TOP-LEVEL sibling of
-// --findings-dir's own artifacts: the withheld tier rm()s --out outright
-// (deleting a real artifact if it were aliased in), and a .json write
-// directly under --findings-dir would be picked up as a per-angle findings
-// artifact by the NEXT consolidation of that same directory.
-test("parseConsolidateFaninCliArgs rejects --out resolving to a direct top-level sibling inside --findings-dir", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/x/out.json"]),
-    /--out must not resolve to a direct sibling of the artifacts inside --findings-dir/,
-  );
-});
-
-test("parseConsolidateFaninCliArgs rejects --ledger-out resolving to a direct top-level sibling inside --findings-dir", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--ledger-out", "/tmp/x/ledger.json"]),
-    /--ledger-out must not resolve to a direct sibling of the artifacts inside --findings-dir/,
-  );
+// --out must never resolve to --ledger-out (the withheld tier rm()s --out after it writes the ledger), and neither
+// may be a top-level sibling of the artifacts in --findings-dir. Paths are compared resolved.
+test("parseConsolidateFaninCliArgs refuses each malformed argv", () => {
+  const SAME = /--out and --ledger-out must not resolve to the same path/;
+  const LIST = (flag) => new RegExp(`${flag} must be a JSON array of non-empty angle-name strings`);
+  for (const [name, args, message] of [
+    ["blank --ledger-out", ["--ledger-out", "   "], /non-empty path/],
+    ["blank --out", ["--out", "   "], /non-empty path/],
+    ["blank --emit-plan", ["--emit-plan", "  ", "--gate", "review", "--head-sha", EMIT_HEAD], /--emit-plan requires a non-empty path/],
+    ["same --out and --ledger-out", ["--out", "/tmp/same.json", "--ledger-out", "/tmp/same.json"], SAME],
+    ["same path, other spelling", ["--out", "/tmp/dir/../same.json", "--ledger-out", "/tmp/same.json"], SAME],
+    ["--out beside the artifacts", ["--out", "/tmp/x/out.json"], /--out must not resolve to a direct sibling of the artifacts inside --findings-dir/],
+    ["--ledger-out beside the artifacts", ["--ledger-out", "/tmp/x/ledger.json"], /--ledger-out must not resolve to a direct sibling of the artifacts inside --findings-dir/],
+    ["invalid --gate", ["--gate", "bogus_gate"], /draft_gate, pre_approval_gate, review/],
+    ["non-JSON --carried-angles", ["--carried-angles", "not json"], /--carried-angles must be a JSON array/],
+    ["object --carried-angles", ["--carried-angles", '{"angle":"docs"}'], LIST("--carried-angles")],
+    ["empty --carried-angles name", ["--carried-angles", '["docs",""]'], LIST("--carried-angles")],
+    ["non-JSON --resolved-angles", ["--resolved-angles", "not json"], /--resolved-angles must be a JSON array/],
+    ["object --resolved-angles", ["--resolved-angles", '{"angle":"dry"}'], LIST("--resolved-angles")],
+    ["empty --resolved-angles name", ["--resolved-angles", '["dry",""]'], LIST("--resolved-angles")],
+  ]) {
+    assert.throws(() => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", ...args]), message, name);
+  }
+  assert.throws(() => parseConsolidateFaninCliArgs([]), /findings-dir/);
 });
 
 // A same-named SIBLING directory ("/tmp/x-2") must not be mistaken for a
@@ -181,17 +161,6 @@ test("parseConsolidateFaninCliArgs allows --out in a sibling directory that mere
 test("parseConsolidateFaninCliArgs allows --out/--ledger-out in a subdirectory of --findings-dir", () => {
   assert.doesNotThrow(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/x/out/findings.json", "--ledger-out", "/tmp/x/out/ledger.json"]),
-  );
-});
-
-test("parseConsolidateFaninCliArgs rejects missing --findings-dir", () => {
-  assert.throws(() => parseConsolidateFaninCliArgs([]), /findings-dir/);
-});
-
-test("parseConsolidateFaninCliArgs rejects invalid --gate", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "bogus_gate"]),
-    /draft_gate, pre_approval_gate, review/,
   );
 });
 
@@ -1138,13 +1107,6 @@ test("parseConsolidateFaninCliArgs parses --emit-plan with its --gate/--head-sha
   assert.equal(result.emitPlan, "/tmp/plan.json");
 });
 
-test("parseConsolidateFaninCliArgs rejects an empty --emit-plan value", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--emit-plan", "  ", "--gate", "review", "--head-sha", EMIT_HEAD]),
-    /--emit-plan requires a non-empty path/,
-  );
-});
-
 // The pairing check lives in consolidateGateFanin's guard so programmatic and
 // CLI callers receive the same validation.
 test("parseConsolidateFaninCliArgs no longer pairs --emit-plan at parse time (the guard owns the pair check)", () => {
@@ -1925,42 +1887,12 @@ test("parseConsolidateFaninCliArgs refuses a plan file whose identity differs fr
   }
 });
 
-test("parseConsolidateFaninCliArgs rejects unparseable/non-array/empty-string --carried-angles", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carried-angles", "not json"]),
-    /--carried-angles must be a JSON array/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carried-angles", '{"angle":"docs"}']),
-    /--carried-angles must be a JSON array of non-empty angle-name strings/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carried-angles", '["docs",""]']),
-    /--carried-angles must be a JSON array of non-empty angle-name strings/,
-  );
-});
-
 test("parseConsolidateFaninCliArgs parses --resolved-angles", () => {
   const result = parseConsolidateFaninCliArgs([
     "--findings-dir", "/tmp/x",
     "--resolved-angles", '["correctness","dry"]',
   ]);
   assert.deepEqual(result.resolvedAngles, ["correctness", "dry"]);
-});
-
-test("parseConsolidateFaninCliArgs rejects unparseable/non-array/empty-string --resolved-angles", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--resolved-angles", "not json"]),
-    /--resolved-angles must be a JSON array/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--resolved-angles", '{"angle":"dry"}']),
-    /--resolved-angles must be a JSON array of non-empty angle-name strings/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--resolved-angles", '["dry",""]']),
-    /--resolved-angles must be a JSON array of non-empty angle-name strings/,
-  );
 });
 
 // #1783: checkFanoutAngleCoverage's own mandatory-angle check misses a wrong
@@ -2149,83 +2081,30 @@ test("consolidateGateFanin upserts every carried angle clean with no findings", 
   });
 });
 
-// Fail-closed: a "clean" carry must never smuggle findings through — that would
-// hide a real finding behind an approval-looking entry.
-test("consolidateGateFanin refuses a --carry-forward-plan entry declaring clean with non-empty findings", async () => {
+// A "clean" carry must never smuggle findings through, with or without a prevVerdict.
+test("consolidateGateFanin refuses a --carry-forward-plan entry with findings or a non-clean prevVerdict", async () => {
+  const PAYLOAD = /carries a "findings" payload \(non-empty array\)/;
+  const smuggled = [{ severity: "must-fix", summary: "smuggled" }];
   await withMinimalConfigRepoRoot(async (repoRoot) => {
     await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "clean", findings: [{ severity: "must-fix", summary: "smuggled" }] }],
-        }),
-        /carries a "findings" payload \(non-empty array\)/,
-      );
-    });
-  });
-});
-
-// Fail-closed, the same defect from the omitted-field side: a plan entry
-// carrying real findings but NO prevVerdict at all must not fall through the
-// `entry.prevVerdict !== undefined` gate and get upserted as a clean/[] entry
-// — that would silently convert an open finding into a pass, the exact class
-// this whole contract exists to forbid.
-test("consolidateGateFanin refuses a --carry-forward-plan entry with findings but no prevVerdict", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), findings: [{ severity: "must-fix", summary: "smuggled" }] }],
-        }),
-        /carries a "findings" payload \(non-empty array\)/,
-      );
-    });
-  });
-});
-
-// Fail-closed, the malformed-payload variant of the same omitted-field gap:
-// a plan entry with NO prevVerdict whose "findings" is present but not a
-// well-formed non-empty array (a string/object payload, not an array at all)
-// must not fall through to the clean/[] default either — only the exact
-// non-empty-array shape is caught by the check above, so a malformed
-// findings payload without prevVerdict would otherwise slip past silently.
-test("consolidateGateFanin refuses a --carry-forward-plan entry with malformed (non-array) findings and no prevVerdict", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), findings: "not-an-array" }],
-        }),
-        /carried\[0\] carries a "findings" payload \(string\)/,
-      );
-    });
-  });
-});
-
-test("consolidateGateFanin refuses a --carry-forward-plan entry with a malformed prevVerdict", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "somehow-clean" }],
-        }),
-        /prevVerdict must be "clean"/,
-      );
+      for (const [name, entry, message] of [
+        ["clean with findings", { prevVerdict: "clean", findings: smuggled }, PAYLOAD],
+        ["findings without prevVerdict", { findings: smuggled }, PAYLOAD],
+        ["non-array findings without prevVerdict", { findings: "not-an-array" }, /carried\[0\] carries a "findings" payload \(string\)/],
+        ["malformed prevVerdict", { prevVerdict: "somehow-clean" }, /prevVerdict must be "clean"/],
+      ]) {
+        await assert.rejects(
+          () => consolidateGateFanin({
+            findingsDir: dir,
+            gate: "draft_gate",
+            repoRoot,
+            carriedAngles: ["correctness"],
+            carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), ...entry }],
+          }),
+          message,
+          name,
+        );
+      }
     });
   });
 });
@@ -2296,80 +2175,34 @@ test("consolidateGateFanin suppresses the carried upsert for a case-drifted/delt
   });
 });
 
-// must-fix (gate-evidence, consolidate-fanin.mjs:641): a gate's configured
-// MANDATORY angle can never legitimately appear in a carry-forward plan
-// (resolve-angle-carry-forward.mjs always forces it into mustRerun), so
-// naming one in --carried-angles can only be a fabricated or stale list —
-// refuse it even when a (necessarily fabricated) plan entry claims it.
-test("consolidateGateFanin refuses a --carried-angles entry that is the gate's configured MANDATORY angle", async () => {
+// A mandatory angle and an always-include angle can never carry, whatever a plan claims.
+test("consolidateGateFanin refuses a carried angle that is mandatory, always-include, unmapped or absent from the plan", async () => {
+  const never = (angle) => new RegExp(`${angle}.*never legitimately carry forward|can never legitimately carry forward.*${angle}`, "s");
   await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-      async (dir) => {
+    await withFindingsDir({ "scope.json": { angle: "scope", verdict: "clean", findings: [] } }, async (dir) => {
+      for (const [gate, carried, planned, message] of [
+        ["draft_gate", "pr-description", "pr-description", /MANDATORY angles.*pr-description|pr-description.*MANDATORY/s],
+        ["draft_gate", "gate-evidence", "gate-evidence", never("gate-evidence")],
+        ["draft_gate", "renderer-security", "renderer-security", never("renderer-security")],
+        ["pre_approval_gate", "pr-description", "pr-description", never("pr-description")],
+        // The presence proof is the exact name: a sibling of the same base key does not vouch.
+        ["draft_gate", "coverage", "coverage-delta-at-abc1234", /coverage.*not present in the carry-forward plan/s],
+        ["draft_gate", "totally-bogus-unmapped-angle", "totally-bogus-unmapped-angle", /totally-bogus-unmapped-angle.*no declared review surface|no declared review surface.*totally-bogus-unmapped-angle/s],
+        ["draft_gate", "correctness", "coverage", /not present in the carry-forward plan/],
+      ]) {
         await assert.rejects(
           () => consolidateGateFanin({
             findingsDir: dir,
-            gate: "draft_gate",
+            gate,
             repoRoot,
-            carriedAngles: ["pr-description"],
-            carryForwardPlan: JSON.parse(carryForwardPlanJson(["pr-description"])).carried,
+            carriedAngles: [carried],
+            carryForwardPlan: JSON.parse(carryForwardPlanJson([planned])).carried,
           }),
-          /MANDATORY angles.*pr-description|pr-description.*MANDATORY/s,
+          message,
+          `${gate} ${carried}`,
         );
-      },
-    );
-  });
-});
-
-// must-fix (gate-evidence/correctness, round 2): the ALWAYS_INCLUDE surface
-// (gate-evidence, renderer-security, pr-description) is refused UNCONDITIONALLY
-// — angleReviewSurface returns { kind: "always" } for these regardless of the
-// gate's CONFIGURED mandatoryAngles set, so checking only mandatoryAngles (as a
-// prior version did) let a plan naming gate-evidence/renderer-security mint a
-// clean entry at draft_gate, where neither is configured mandatory.
-test("consolidateGateFanin refuses gate-evidence and renderer-security for draft_gate even though neither is a configured mandatory angle there", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    for (const angle of ["gate-evidence", "renderer-security"]) {
-      await withFindingsDir(
-        { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-        async (dir) => {
-          await assert.rejects(
-            () => consolidateGateFanin({
-              findingsDir: dir,
-              gate: "draft_gate",
-              repoRoot,
-              carriedAngles: [angle],
-              carryForwardPlan: JSON.parse(carryForwardPlanJson([angle])).carried,
-            }),
-            new RegExp(`${angle}.*never legitimately carry forward|can never legitimately carry forward.*${angle}`, "s"),
-          );
-        },
-      );
-    }
-  });
-});
-
-// Same predicate, at pre_approval_gate: pr-description is not in THIS repo's
-// configured preApproval mandatoryAngles (acceptance-criteria/yagni/
-// contradiction-lens/pr-checklist are), but it is still hardcoded
-// ALWAYS_INCLUDE and must still be refused.
-test("consolidateGateFanin refuses pr-description for pre_approval_gate even though it is not that gate's configured mandatory angle", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-      async (dir) => {
-        await assert.rejects(
-          () => consolidateGateFanin({
-            findingsDir: dir,
-            gate: "pre_approval_gate",
-            repoRoot,
-            carriedAngles: ["pr-description"],
-            carryForwardPlan: JSON.parse(carryForwardPlanJson(["pr-description"])).carried,
-          }),
-          /pr-description.*never legitimately carry forward|can never legitimately carry forward.*pr-description/s,
-        );
-      },
-    );
+      }
+    });
   });
 });
 
@@ -2403,76 +2236,6 @@ test("consolidateGateFanin refuses a case-drifted configured mandatory angle fro
   } finally {
     await rm(dir0, { recursive: true, force: true });
   }
-});
-
-// Copilot round (exact-name plan proof): a carried sibling sharing the base
-// key (coverage-delta-at-<sha>) must NOT vouch for a name the plan never
-// carried — the presence proof is exact-name, not base-collapsed.
-test("consolidateGateFanin refuses a carried angle whose only plan sibling shares the base key", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-      async (dir) => {
-        await assert.rejects(
-          () => consolidateGateFanin({
-            findingsDir: dir,
-            gate: "draft_gate",
-            repoRoot,
-            carriedAngles: ["coverage"],
-            carryForwardPlan: JSON.parse(carryForwardPlanJson(["coverage-delta-at-abc1234"])).carried,
-          }),
-          /coverage.*not present in the carry-forward plan/s,
-        );
-      },
-    );
-  });
-});
-
-// An unmapped/unknown angle name (angleReviewSurface -> { kind: "unknown" })
-// must also be refused — resolve-angle-carry-forward.mjs's own producer never
-// carries such a name either (fail-closed default), so a plan claiming
-// otherwise can only be fabricated.
-test("consolidateGateFanin refuses an unmapped/unknown --carried-angles entry", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-      async (dir) => {
-        await assert.rejects(
-          () => consolidateGateFanin({
-            findingsDir: dir,
-            gate: "draft_gate",
-            repoRoot,
-            carriedAngles: ["totally-bogus-unmapped-angle"],
-            carryForwardPlan: JSON.parse(carryForwardPlanJson(["totally-bogus-unmapped-angle"])).carried,
-          }),
-          /totally-bogus-unmapped-angle.*no declared review surface|no declared review surface.*totally-bogus-unmapped-angle/s,
-        );
-      },
-    );
-  });
-});
-
-// must-fix (gate-evidence, consolidate-fanin.mjs:641): a carried name absent
-// from the proven carry-forward plan is refused — the plan is the evidence
-// that an angle was actually resolved as carried, not just typed in.
-test("consolidateGateFanin refuses a --carried-angles entry absent from the carry-forward plan's carried list", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-      async (dir) => {
-        await assert.rejects(
-          () => consolidateGateFanin({
-            findingsDir: dir,
-            gate: "draft_gate",
-            repoRoot,
-            carriedAngles: ["correctness"],
-            carryForwardPlan: JSON.parse(carryForwardPlanJson(["coverage"])).carried, // plan proves "coverage", not "correctness"
-          }),
-          /not present in the carry-forward plan/,
-        );
-      },
-    );
-  });
 });
 
 test("consolidateGateFanin fails closed when --carried-angles is given without --gate or --carry-forward-plan (parser bypassed)", async () => {
@@ -2972,13 +2735,6 @@ test("--repo-root fails closed on a nonexistent directory and an empty value", a
   );
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--repo-root", "   "]),
-    /non-empty path/,
-  );
-});
-
-test("--out rejects a whitespace-only value at parse time", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "   "]),
     /non-empty path/,
   );
 });

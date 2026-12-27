@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, test } from "bun:test";
-import { runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runIdFreeEnv, useGhBridge, withLaneRunContext, runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -57,9 +57,9 @@ const EMPTY_THREADS = JSON.stringify({
   },
 });
 
-function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns = [] } = {}) {
+function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns = [], headLimited = false } = {}) {
   let reviewRequested = requested;
-  return async (_command, args) => {
+  return useGhBridge(async (_command, args) => {
     const has = (value) => args.includes(value);
     const contains = (value) => args.some((arg) => arg.includes(value));
     const success = (payload = "") => ({
@@ -80,7 +80,9 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
       return success({ check_runs: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     }
     if (contains("/commits/newsha/status")) return success({ statuses: [] });
+    if (headLimited && args.some((arg) => arg.endsWith("/pulls/17"))) return success({ head: { sha: "newsha" } });
     if (args[0] === "pr" && args[1] === "view") {
+      if (headLimited) return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
       if (args.some((arg) => arg.includes("headRefName"))) {
         return success({ headRefName: "copilot/session-branch" });
       }
@@ -96,7 +98,7 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
     if (args[0] === "run" && args[1] === "list") return success(workflowRuns);
     if (args[0] === "run" && args[1] === "watch") return success();
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${args.join(" ")}\n` };
-  };
+  });
 }
 
 const WATCH_ARGS = { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 1_800_000 };
@@ -373,6 +375,20 @@ test("runWatchCycle preserves unresolved_feedback loopDisposition for fix states
   assert.equal(result.cycleDisposition, "needs_followup");
   assert.equal(result.terminal, false);
   assert.equal(result.watchStatus, undefined);
+});
+
+test("execution-record telemetry: toolCalls counts the reads of the real CI watch", async () => {
+  // The baseline head, the head of the one poll, its check runs and its statuses. A rate-limited
+  // GraphQL head read adds its REST request to each of the two head reads.
+  for (const [headLimited, toolCalls] of [[false, 4], [true, 6]]) {
+    makeWatchCycleGhRunner({ headLimited });
+    const result = await runWatchCycle(
+      { repo: "owner/repo", pr: 17 },
+      { env: SINGLE_RUNNER_ENV, runHandoffImpl: ciWaitHandoff({ currentHeadSha: "b".repeat(40) }) },
+    );
+    assert.equal(result.watchStatus, "success");
+    assert.equal(result.executionRecord.metrics.toolCalls, toolCalls);
+  }
 });
 
 test("runWatchCycle routes a waiting_for_ci boundary to the provider-agnostic CI watcher", async () => {

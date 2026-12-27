@@ -150,7 +150,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
   if (outputError !== undefined) return outputError;
 
-  const run = deps.run ?? ((cmd, args) => runChild(cmd, args));
+  const run = deps.run ?? ((cmd, args, env) => runChild(cmd, args, env));
   const ghCommand = deps.ghCommand ?? "gh";
 
   // Apply mode: operator confirmed an assignee/reviewer.

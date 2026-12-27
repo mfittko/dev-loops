@@ -19,7 +19,7 @@ import { viewPr } from "../github/view-pr.mjs";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mjs";
 import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, runKillable, stripAnsi } from "./run-gate-validation.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mjs";
 import { readDefaultBranchConfig } from "./standing-authorization.mjs";
@@ -183,7 +183,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
   // An exception writes a typed artifact only when the head check confirmed
   // the requested head and a re-check at the throw still confirms it: a suite
   // may have moved HEAD before a later step threw.
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   const readHead = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).trim().toLowerCase();
   let headConfirmed = false;
   try {

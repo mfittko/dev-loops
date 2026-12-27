@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import {
   isUnderWorktreePath, parseMainWorktreePath, isMainCheckout,
 } from "@dev-loops/core/loop/worktree-guard";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -59,7 +60,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   };
 
   const git = async (args) => {
-    const result = await runChild(gitCommand, args, env, undefined, { cwd });
+    const result = await runChild(gitCommand, args, gitEnvNoDirOverrides(env), undefined, { cwd });
     if (result.code !== 0) throw new Error(result.stderr.trim() || `${gitCommand} exited with code ${result.code}`);
     return result.stdout;
   };

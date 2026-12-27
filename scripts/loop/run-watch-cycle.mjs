@@ -513,6 +513,10 @@ export async function runWatchCycle(
     toolCallCount += 1;
     return runChild(...args);
   };
+  // The CI reads go through the client and start no child, so they report their own count here.
+  countedRunChild.countCalls = (count) => {
+    toolCallCount += count;
+  };
   // watchWorkflowRun spawns `gh run watch` directly (it needs a persistent
   // streaming child with timeout-triggered SIGTERM, which the buffered
   // runChild seam above does not support), so it is counted through its own

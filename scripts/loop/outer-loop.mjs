@@ -10,6 +10,7 @@ import {
 } from "./_checkpoint-paths.mjs";
 import { readExistingCheckpoint } from "./_checkpoint-io.mjs";
 import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import {
   buildPrLocalIdentityStopRouting,
   evaluateConductorRouting,
@@ -162,10 +163,11 @@ export function parseOuterLoopCliArgs(argv) {
   return options;
 }
 async function checkGitStatus({ env = process.env, gitCommand = "git" } = {}) {
+  const gitEnv = gitEnvNoDirOverrides(env);
   const [statusResult, headRefResult, headShaResult] = await Promise.all([
-    runChild(gitCommand, ["status", "--porcelain"], env),
-    runChild(gitCommand, ["rev-parse", "--abbrev-ref", "HEAD"], env),
-    runChild(gitCommand, ["rev-parse", "HEAD"], env),
+    runChild(gitCommand, ["status", "--porcelain"], gitEnv),
+    runChild(gitCommand, ["rev-parse", "--abbrev-ref", "HEAD"], gitEnv),
+    runChild(gitCommand, ["rev-parse", "HEAD"], gitEnv),
   ]);
   const isDirty = statusResult.code === 0
     ? statusResult.stdout.trim().length > 0

@@ -27,6 +27,7 @@ import { assertWorktreeAtHead } from "../lib/git-delta.mjs";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { viewPr } from "../github/view-pr.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { isInstallableOnHost, parseBunLock, rootWorkspaceDependencyNames } from "../release/assert-core-dependency-version.mjs";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
 import { verificationCommandSegments } from "@dev-loops/core/loop/bash-command-classify";
@@ -350,7 +351,8 @@ export async function buildValidationArtifact(
 
   // The changelog validator reads the PR title from DEVLOOPS_PR_TITLE. A failed or
   // empty read leaves it unset so the check falls back to commit subjects (stricter).
-  const { DEVLOOPS_PR_TITLE: _inherited, ...baseEnv } = env;
+  // The suites run in repoRoot, so an inherited git directory variable must not reach them.
+  const { DEVLOOPS_PR_TITLE: _inherited, ...baseEnv } = gitEnvNoDirOverrides(env);
   const prTitle = await Promise.resolve(readPrTitle({ repo, pr }, env)).then(
     (t) => (typeof t === "string" && t.trim() !== "" ? t : null),
     () => null,

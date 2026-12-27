@@ -32,6 +32,8 @@ test("parseListIssuesCliArgs: rejects invalid state", () => {
 test("parseListIssuesCliArgs: collects repeated --label", () => {
   const out = parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug", "--label", "p1"]);
   assert.deepEqual(out.labels, ["bug", "p1"]);
+  assert.deepEqual(parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug, p1"]).labels, ["bug", "p1"]);
+  assert.throws(() => parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug,"]), /--label must be a non-empty string/);
 });
 
 test("parseListIssuesCliArgs: rejects non-positive --limit", () => {
@@ -61,7 +63,7 @@ test("listIssues: drops entries missing a required field so the shape stays well
     { number: 10, title: "ok", state: "OPEN", labels: [] },
     { number: null, title: "no number", state: "OPEN", labels: [] },
     { number: 12, title: 42, state: "OPEN", labels: [] },
-    { number: 13, title: "no state", labels: [] },
+    { number: 13, title: "no state", state: null, labels: [] },
   ]);
   const result = await listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run });
   assert.deepEqual(result.issues, [{ number: 10, title: "ok", state: "open", labels: [] }]);
@@ -69,7 +71,7 @@ test("listIssues: drops entries missing a required field so the shape stays well
 
 test("listIssues: throws when gh fails", async () => {
   const { run } = stubGh(null, { code: 1, stderr: "rate limited" });
-  await assert.rejects(() => listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run }), /gh issue list failed: rate limited/);
+  await assert.rejects(() => listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run }), /rate limited/);
 });
 
 // Wiring: this command's parser + listIssues operation compose through the shared

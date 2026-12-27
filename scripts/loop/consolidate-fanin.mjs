@@ -48,6 +48,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
@@ -981,9 +982,9 @@ export async function detectMisplacedFindingsDiagnostic(findingsDir, repoRoot) {
   try {
     let gitDir;
     try {
-      gitDir = execFileSync("git", ["-C", resolvedRepoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+      gitDir = execFileSync("git", ["-C", resolvedRepoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", env: gitEnvNoDirOverrides() }).trim();
     } catch {
-      gitDir = path.resolve(resolvedRepoRoot, execFileSync("git", ["-C", resolvedRepoRoot, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim());
+      gitDir = path.resolve(resolvedRepoRoot, execFileSync("git", ["-C", resolvedRepoRoot, "rev-parse", "--git-common-dir"], { encoding: "utf8", env: gitEnvNoDirOverrides() }).trim());
     }
     primaryRoot = path.dirname(gitDir);
   } catch {

@@ -15,9 +15,9 @@ export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, up
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
  * `scripts/github/*.mjs` (view/create/edit/comment/list-issue,
  * detect-linked-issue-pr) so the CLI scripts and core callers share one
- * implementation of gh-command construction. The CLI scripts keep their own
- * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list `gh`
- * calls and `./issue-writes.mjs` the create, edit and comment writes; this
+ * implementation of the reads and of gh-command construction. The CLI scripts keep their own
+ * arg parsing/USAGE/runCli. `./issue-reads.mjs` owns the view and list reads and
+ * `./issue-writes.mjs` the create, edit and comment writes; this
  * module re-exports the create, edit and comment-edit writes, wraps the comment
  * post in `commentIssue` with the reference guard, normalizes the list, and owns
  * the linked-PR and ownership reads. Mirrors the
@@ -93,8 +93,8 @@ export function normalizeIssue(raw) {
   };
 }
 
-export async function listIssues(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
-  const entries = await readIssueList(options, { env, ghCommand, run });
+export async function listIssues(options, runtime = {}) {
+  const entries = await readIssueList(options, runtime);
   return { ok: true, issues: entries.map(normalizeIssue).filter((issue) => issue !== null) };
 }
 

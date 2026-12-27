@@ -37,12 +37,12 @@ const connection = (value: any): any[] => needList(value, "nodes");
 // `gh` prints an empty text where GraphQL answers null.
 const withText = (key: string) => (row: any) => ({ ...row, [key]: row[key] ?? "" });
 
-interface PrField {
+export interface Field {
   select?: string;
   map?: (value: any) => unknown;
 }
 
-const PR_FIELD_TABLE: Record<string, PrField> = {
+export const PR_FIELDS: Record<string, Field> = {
   ...Object.fromEntries(
     [
       "additions", "baseRefName", "baseRefOid", "body", "changedFiles", "closed", "closedAt", "createdAt", "deletions",
@@ -66,20 +66,24 @@ const PR_FIELD_TABLE: Record<string, PrField> = {
   milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },
 };
 
-const PR_FIELD_NAMES: readonly string[] = Object.keys(PR_FIELD_TABLE).sort();
-
-export function prSelection(fields: readonly string[]): string {
-  const unknown = fields.filter((name) => !Object.hasOwn(PR_FIELD_TABLE, name));
-  if (unknown.length > 0) {
-    throw new Error(`Unknown pull request field: ${unknown.join(", ")}. Available fields: ${PR_FIELD_NAMES.join(", ")}`);
-  }
-  return fields.map((name) => PR_FIELD_TABLE[name].select ?? name).join(" ");
+/** The selection and the mapping of the named fields of one object. */
+export function fieldTable(noun: string, table: Record<string, Field>) {
+  return {
+    select(fields: readonly string[]): string {
+      const unknown = fields.filter((name) => !Object.hasOwn(table, name));
+      if (unknown.length > 0) {
+        throw new Error(`Unknown ${noun} field: ${unknown.join(", ")}. Available fields: ${Object.keys(table).sort().join(", ")}`);
+      }
+      return fields.map((name) => table[name].select ?? name).join(" ");
+    },
+    // `gh` prints the fields in alphabetical order.
+    map(node: any, fields: readonly string[]): Record<string, unknown> {
+      return Object.fromEntries([...fields].sort().map((name) => {
+        const value = need(node, name);
+        return [name, table[name].map?.(value) ?? value];
+      }));
+    },
+  };
 }
 
-export function mapPr(node: any, fields: readonly string[]): Record<string, unknown> {
-  // `gh` prints the fields in alphabetical order.
-  return Object.fromEntries([...fields].sort().map((name) => {
-    const value = need(node, name);
-    return [name, PR_FIELD_TABLE[name].map?.(value) ?? value];
-  }));
-}
+export const { select: prSelection, map: mapPr } = fieldTable("pull request", PR_FIELDS);

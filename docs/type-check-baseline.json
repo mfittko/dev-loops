@@ -63,6 +63,5 @@
   "packages/core/src/projects/board-access.mjs": 3,
   "packages/core/src/projects/list-queue-items.mjs": 1,
   "packages/core/src/projects/move-queue-item.mjs": 3,
-  "packages/core/src/projects/resolve-project.mjs": 1,
-  "packages/core/src/tracker/github-adapter.mjs": 1
+  "packages/core/src/projects/resolve-project.mjs": 1
 }

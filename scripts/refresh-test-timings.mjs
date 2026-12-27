@@ -6,6 +6,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 
 import { discoverRepositoryTests, resolveBunTestParallelism, runBunTest } from "./run-bun-test.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
 const TIMINGS_PATH = ".bun-test-timings.json";
 const execFileAsync = promisify(execFile);
@@ -18,7 +19,7 @@ export async function refreshTestTimings({
   renameFile = rename,
   removeFile = (file) => rm(file, { force: true }),
   resolveInventory = discoverRepositoryTests,
-  resolveCommit = async () => (await execFileAsync("git", ["rev-parse", "HEAD"], { env })).stdout.trim(),
+  resolveCommit = async () => (await execFileAsync("git", ["rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(env) })).stdout.trim(),
   tempPath = `${TIMINGS_PATH}.tmp-${process.pid}-${Date.now()}`,
 } = {}) {
   const inventory = await resolveInventory();

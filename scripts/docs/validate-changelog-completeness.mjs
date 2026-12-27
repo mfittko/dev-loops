@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { createGitClient as createDocGitClient, resolveBaseRef } from "./_doc-git-client.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfigStrict, resolveClassifyRules, selectConfigSource } from "@dev-loops/core/config";
 import {
@@ -185,7 +186,7 @@ export function createGitClient(root, exec = promisify(execFile)) {
     ...createDocGitClient(root, exec),
     async assertHeadInputs() {
       const bodies = new Map();
-      const { stdout } = await exec("git", ["ls-tree", "-rz", "HEAD", "--", CHANGELOG_PATH, FRAGMENTS_DIR], { cwd: root });
+      const { stdout } = await exec("git", ["ls-tree", "-rz", "HEAD", "--", CHANGELOG_PATH, FRAGMENTS_DIR], { cwd: root, env: gitEnvNoDirOverrides() });
       const entries = new Map(stdout.split("\0").filter(Boolean).map((row) => {
         const tab = row.indexOf("\t");
         return [row.slice(tab + 1), row.slice(0, tab).split(" ")];
@@ -208,7 +209,7 @@ export function createGitClient(root, exec = promisify(execFile)) {
         if (!stat?.isFile() || type !== "blob" || !["100644", "100755"].includes(mode)) {
           throw new Error(`${file}: validation input differs from HEAD; commit regular changelog inputs before retrying`);
         }
-        const { stdout: committed } = await exec("git", ["cat-file", "blob", oid], { cwd: root, encoding: "buffer" });
+        const { stdout: committed } = await exec("git", ["cat-file", "blob", oid], { cwd: root, env: gitEnvNoDirOverrides(), encoding: "buffer" });
         const body = committed.toString("utf8");
         const checkout = await readFile(path.join(root, file), "utf8");
         // Only newline conversion may differ; validation below uses the blob.

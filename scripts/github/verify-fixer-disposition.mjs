@@ -13,7 +13,7 @@ import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { listRestPrReviews } from "./_gate-finding-surface.mjs";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { captureParsedReviewThreads, replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
@@ -456,8 +456,7 @@ function buildLiveThreads(parsed) {
 // Historical coordinates belong to the authenticated root, never the live (possibly shifted) line.
 // ADR 0330: X to H holding only a proven base-only merge leaves a thread site unchanged; the check runs at most once per call.
 export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }, { env, ghCommand, runChild }) {
-  const gitEnv = { ...env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_DIFF_OPTS"]) delete gitEnv[key];
+  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_DIFF_OPTS: undefined };
   const quietGit = (...args) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv).catch(() => ({ code: 1, stdout: "" }));
   let carry = null;
   const carried = () => carry ??= (async () => {
@@ -605,8 +604,13 @@ async function verifyFixerDispositionCore(
     if (current.code !== 0 || JSON.parse(current.stdout).headRefOid !== options.headSha) throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
   }
   if (source) {
+    // A used-up limit leaves the checks unreadable, so it refuses ci_unknown and keeps its code and reset time.
+    const observeCi = (headSha) => observeHeadCiSignals({ repo: options.repo, headSha, prVisibleCheckNames }, runtime).catch((error) => {
+      if (error?.code !== "RATE_LIMITED") throw error;
+      throw Object.assign(new Error(`ci_unknown: GitHub rate limit exceeded, reset time ${error.resetAt ?? "not reported"}; checks at ${headSha} are unreadable; resolve no thread, hand back ci_unknown`), { code: error.code, resetAt: error.resetAt });
+    });
     // A red head resolves nothing: the fixer hands back ci_failed with these check names.
-    const ci = await observeHeadCiSignals({ repo: options.repo, headSha: options.headSha, prVisibleCheckNames }, runtime);
+    const ci = await observeCi(options.headSha);
     const failed = [...(ci.checkRuns.visibleSignal?.failureDetails ?? []), ...ci.statuses.statusFailures.map((s) => s.name)];
     if (failed.length > 0) throw new Error(`ci_failed: checks are red at ${options.headSha} (${failed.join(", ")}); resolve no thread, hand back ci_failed with these check names`);
     // Fail closed: only an observed, settled-green head may resolve threads.
@@ -620,7 +624,7 @@ async function verifyFixerDispositionCore(
     // A pushed head can look check-less before its checks register: the order head shows whether the PR runs CI at all.
     let orderHeadRunsCi = false, orderCiUnreadable = false;
     if (emptyHead && orderHeadSha !== options.headSha) {
-      const orderCi = await observeHeadCiSignals({ repo: options.repo, headSha: orderHeadSha, prVisibleCheckNames }, runtime);
+      const orderCi = await observeCi(orderHeadSha);
       orderCiUnreadable = !orderCi.checkRuns.ok || !orderCi.statuses.ok;
       orderHeadRunsCi = !orderCiUnreadable && (orderCi.checkRuns.nonLoopDerivedCount > 0 || orderCi.statuses.nonLoopDerivedCount > 0);
     }

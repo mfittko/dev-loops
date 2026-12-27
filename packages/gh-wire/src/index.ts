@@ -45,7 +45,18 @@ export {
   withGraphqlRateLimitWait,
   withSecondaryLimitBackoff,
 } from "./gh.ts";
+export { gitEnvNoDirOverrides } from "./git-env.ts";
 export { readThreadPages, type ThreadConnection } from "./reads.ts";
+export {
+  getPullRequestCheckRollup,
+  getPullRequestHeadSha,
+  listCommitCheckRuns,
+  listCommitCheckSuites,
+  listCommitStatuses,
+  listCommitWorkflowRuns,
+  type CommitTarget,
+} from "./ci-reads.ts";
+export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,

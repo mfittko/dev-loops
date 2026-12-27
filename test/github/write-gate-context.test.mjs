@@ -5,14 +5,15 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, s
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { beforeEach, test } from "bun:test";
+import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
-import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
@@ -85,6 +86,9 @@ const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixe
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
+
+// The issue reads of a case answer from `stubGhRun` unless the case has a stub of its own.
+beforeEach(() => installGhBridge(stubGhRun));
 
 // The CLI resolves the PR body + linked issue from GitHub itself (#1496), so
 // every in-process main() call needs a `gh` reader. This one answers with a PR
@@ -346,7 +350,7 @@ async function runMain(input, { repoRoot }) {
 // gh stub whose `pr view --json labels` answer is injectable, for the
 // derive-gate:full-from-live-labels CLI path.
 function stubGhRunWithLabels(labelsAnswer) {
-  return async function run(_command, args) {
+  return useGhBridge(async function run(_command, args) {
     if (args[0] === "pr" && args[1] === "view") {
       const jsonFields = args[args.indexOf("--json") + 1] ?? "";
       if (jsonFields.includes("labels")) {
@@ -361,7 +365,7 @@ function stubGhRunWithLabels(labelsAnswer) {
       return { code: 0, stdout: JSON.stringify({ body: "stub issue body" }), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `stubGhRunWithLabels: unexpected gh call: ${args.join(" ")}` };
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -4169,7 +4173,7 @@ function specStubRun({
   prFails = false,
   issueFails = false,
 } = {}) {
-  return async (_command, args) => {
+  return useGhBridge(async (_command, args) => {
     if (args[0] === "pr" && args[1] === "view") {
       if (prFails) return { code: 1, stdout: "", stderr: "gh: could not resolve PR" };
       return { code: 0, stdout: JSON.stringify({ body: prBody, closingIssuesReferences: closing, baseRefName: "main" }), stderr: "" };
@@ -4186,7 +4190,7 @@ function specStubRun({
       return { code: 0, stdout: JSON.stringify({ body }), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` };
-  };
+  });
 }
 
 test("resolvePrSpecContext fetches the live PR body and the closing issue's body+ref when no flags are given (prose-only issue -> linked-issue-unrefined)", async () => {

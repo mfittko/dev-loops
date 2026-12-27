@@ -23,16 +23,9 @@ import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "../_cli-primitives.mjs";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
+import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 
-// Scrub GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR for every git call in this module: an inherited
-// pointer to a DIFFERENT repo overrides `cwd` outright, so `git rev-parse` /
-// `git worktree list` would resolve that repo instead of the checkout under
-// operation — mis-anchoring the ledger for the writer AND letting the merge-time
-// reader (resolveLedgerCheckouts) enumerate the wrong repo and report missing
-// provenance.
-export function gitEnvNoDirOverrides(env = process.env) {
-  return { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined };
-}
+export { gitEnvNoDirOverrides };
 
 export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {
   // A checkout root is already authoritative and needs no `git rev-parse`.
