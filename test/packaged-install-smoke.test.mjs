@@ -33,13 +33,17 @@ const build = (out, repo, env) => execFileSync("node", [BUILD_SCRIPT, out, ...(r
 // The tracked files of a package's published folders, under the names they must have in the tarball.
 function expectedPackList(dir) {
   const from = path.join(REPO_ROOT, dir);
-  const tops = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files.map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
+  const entries = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files;
+  const tops = entries.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
+  // npm pack drops what a `!` entry names.
+  const excluded = entries.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
   const tracked = trackedFiles(from);
   const under = (file, top) => file === top || file.startsWith(`${top}/`);
   // The build reduces entries with the same expression, so an unmatched one would be missing on both sides.
   for (const top of tops) assert.ok(tracked.some((file) => under(file, top)), `${dir}/package.json files entry reduced to "${top}" matches no tracked file`);
   return tracked
     .filter((file) => file === "package.json" || tops.some((top) => under(file, top)))
+    .filter((file) => !excluded.some((top) => under(file, top)))
     .map((file) => file.replace(/\.mts$/, ".mjs"))
     .sort();
 }
@@ -143,6 +147,9 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       if (NETWORK_FAILURE_RE.test(detail)) throw new Error(`npm registry became unreachable during packaged-install smoke: ${detail.split("\n")[0]}`);
       throw err;
     }
+
+    // Only the public-site build reads the diagram library, so the package leaves it out.
+    assert.ok(!existsSync(path.join(installDir, "node_modules/dev-loops/scripts/loop/inspect-run-viewer/vendor")), "the packed package must not hold the diagram library");
 
     // 3. Import every @dev-loops/core export-map entry from a probe script run
     // with cwd inside the install dir, so bare-specifier resolution happens
@@ -306,6 +313,8 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     for (const args of [
       ["loop", "pre-flight-gate", "--help"],
       ["loop", "ensure-worktree", "--help"],
+      // Loads the viewer's static import graph without the diagram library.
+      ["inspect", "viewer", "--help"],
       ["issue", "edit", "--help"],
       ["issue", "create", "--help"],
       // Every ui-review stage plus the visual-grill capture, not a sampled
@@ -347,6 +356,18 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     symlinkSync(execFileSync("node", ["-p", "process.execPath"]).toString().trim(), path.join(nodeBin, "node"));
     const installedPkg = realpathSync(path.join(installDir, "node_modules/dev-loops"));
     const barePath = [nodeBin, "/usr/bin", "/bin"].join(path.delimiter);
+    // The installed viewer serves its page without the diagram library; PATH holds no `gh`, so no GitHub call leaves the test.
+    const viewerProbe = path.join(installDir, "viewer-probe.mjs");
+    writeFileSync(viewerProbe, `
+      import { createInspectRunViewerServer } from "./node_modules/dev-loops/scripts/loop/inspect-run-viewer.mjs";
+      const server = createInspectRunViewerServer({});
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { status } = await fetch("http://127.0.0.1:" + server.address().port + "/");
+      server.closeAllConnections();
+      server.close();
+      if (status !== 200) throw new Error("viewer page status " + status);
+    `);
+    execFileSync("node", [viewerProbe], { cwd: installDir, env: { ...process.env, PATH: nodeBin }, timeout: 60_000 });
     const pointerRepo = path.join(tmpRoot, "pointer-consumer");
     mkdirSync(pointerRepo);
     const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };

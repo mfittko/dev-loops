@@ -116,6 +116,7 @@
     "cli/",
     "lib/",
     "scripts/",
+    "!scripts/loop/inspect-run-viewer/vendor",
     "extension/",
     "skills/",
     "agents/",
