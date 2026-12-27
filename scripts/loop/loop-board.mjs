@@ -13,7 +13,6 @@ import { countCompletedRounds } from "../github/write-gate-context.mjs";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { detectPrGateCoordinationState } from "./detect-pr-gate-coordination-state.mjs";
-import { evaluateEarlySurface } from "./early-surface-checks.mjs";
 import { buildLaneInfo } from "./info.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 
@@ -124,7 +123,6 @@ export async function runCli(argv = process.argv.slice(2), {
     readOnly: true,
     // The base check runs without a fetch: a board read runs no git fetch.
     checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
-    evaluateEarlySurface,
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };
   const board = await buildLoopBoard({

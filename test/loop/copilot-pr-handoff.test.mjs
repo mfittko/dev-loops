@@ -832,15 +832,15 @@ for (const { name, reviews } of [
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
+      NO_PR_COMMENTS,
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
+      NO_PR_COMMENTS,
       { assertArgs: [...requestedReviewers, "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: requestedReviewers, stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
@@ -1941,6 +1941,8 @@ test("copilot-pr-handoff skips human comment check when DEVLOOPS_RUN_ID not set"
       assertArgs: ["api", "graphql"],
       stdout: EMPTY_THREADS + "\n",
     },
+    // Declared so the helper default cannot answer a comment read unseen.
+    { ...NO_PR_COMMENTS, exitCode: 1 },
   ]);
 
   // DEVLOOPS_RUN_ID is "" (empty/falsy) from ghMockEnv defaults
@@ -1948,6 +1950,7 @@ test("copilot-pr-handoff skips human comment check when DEVLOOPS_RUN_ID not set"
 
   assert.equal(result.code, 0);
   assert.equal(result.stderr, "");
+  assert.ok(!result.calls.some(({ args }) => args.includes("repos/owner/repo/issues/17/comments")), JSON.stringify(result.calls));
 
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, true);

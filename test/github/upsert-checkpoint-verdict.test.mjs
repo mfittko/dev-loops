@@ -186,6 +186,7 @@ const runNode = async (args = [], options = {}) => {
     ghCommand: "gh",
     repoRoot,
     runChild,
+    checkBaseFreshness: async () => ({ ok: true, status: "base_current" }),
     // Injection seam for the pre_approval_gate size-budget auto-derive path
     // (#2185): a test may pass a fake evaluatePrSizeBudget to assert the
     // derived fields without a real git diff.

@@ -1441,7 +1441,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
 /** A snapshot older than this is refetched; one gate round finishes well inside it. */
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
-// An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
+// A caller with its own child runner stays off the shared tmp root unless it names its own `coordinationSnapshotRoot`.
 const coordinationSnapshotPath = (options, runtime) => {
   const root = runtime.coordinationSnapshotRoot
     ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);

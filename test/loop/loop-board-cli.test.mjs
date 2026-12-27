@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mjs";
 import { runCli } from "../../scripts/loop/loop-board.mjs";
 import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
@@ -52,7 +51,6 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
     assert.deepEqual(runtime.env, { KEEP: "1" });
     assert.deepEqual(await runtime.releaseAsyncRunnerOwnershipImpl(), {});
     assert.equal(runtime.readOnly, true);
-    assert.equal(runtime.evaluateEarlySurface, evaluateEarlySurface);
     assert.equal(typeof runtime.checkBaseFreshness, "function");
     assert.equal(runtime.cwd, resolveRepoCoordinationRoot(dir));
   });
