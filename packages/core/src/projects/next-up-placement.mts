@@ -1,8 +1,86 @@
+// The one owner of admission to Next Up and of the Status write. The add and move commands keep only
+// their own decision (add may park an unrefined issue, move may leave a card where it is).
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mts";
 import { ghGraphql } from "../github/gh.mts";
-import { extractStatus, listItemsByPosition as fetchAllItems, positionMutation } from "./queue-board-access.mts";
+import { repoSlugEquals } from "../github/repo-slug.mts";
+import { assertIssuePromotable, editIssue } from "../github/issue-ops.mts";
+import { OWNERSHIP_STATE } from "../github/ownership-helpers.mts";
+import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mts";
+import type { BoardColumnRef } from "./board-columns.mts";
+import {
+  extractStatus,
+  fieldOptionMutation,
+  listItemsByPosition as fetchAllItems,
+  positionMutation,
+} from "./queue-board-access.mts";
 
 export { fetchAllItems, positionMutation };
+
+// ── Admission ──────────────────────────────────────────────────────────────
+
+/** The value of an admission fact that nothing read. It never admits a card. */
+export const NOT_READ = "not-read";
+
+export interface RefinementFact {
+  action: string;
+  reason?: string;
+  missing?: string[];
+}
+
+export interface AdmissionFacts {
+  refinement: RefinementFact | typeof NOT_READ;
+  ownership: string | typeof NOT_READ;
+}
+
+/** Whether the issue still needs a claim before it may enter Next Up. Refuses an unread fact. */
+export function decideAdmission({ refinement, ownership }: AdmissionFacts): { refinement: RefinementFact; claim: boolean } {
+  if (refinement === NOT_READ || ownership === NOT_READ) {
+    const fact = refinement === NOT_READ ? "refinement state" : "assignees";
+    throw Object.assign(
+      new Error(`Next Up admission refused: the ${fact} of the issue was not read. Run the command again from the repository checkout, so that it reads the ${fact}.`),
+      { code: "ADMISSION_FACT_UNREAD" },
+    );
+  }
+  // A parked issue is not claimed: it does not enter the pickup queue.
+  return { refinement, claim: ownership === OWNERSHIP_STATE.UNASSIGNED && refinement.action !== "divert" };
+}
+
+/**
+ * Admit an issue to Next Up. QUEUE-ENQUEUE-REFINEMENT-GATE runs first, then QUEUE-NEXT-UP-OWNERSHIP
+ * refuses another human's issue and claims an unassigned one. Without `repoRoot` no fact is read, so the
+ * card is refused. `auto` turns a missing refinement into `action: "divert"` in place of a refusal.
+ * The claim and the Status write are two calls; a crash between them is safe to run again.
+ */
+export async function admitToNextUp({ issueNumber, repo, env, runChild, repoRoot, auto = false }): Promise<RefinementFact> {
+  const facts: AdmissionFacts = { refinement: NOT_READ, ownership: NOT_READ };
+  if (repoRoot) {
+    facts.refinement = await runPickupRefinementGate({ issueNumber, repo, env, runChild, auto, repoRoot });
+    facts.ownership = await assertIssuePromotable({ issueNumber, repo, env, runChild });
+  }
+  const { refinement, claim } = decideAdmission(facts);
+  if (claim) await editIssue({ repo, issue: issueNumber, addAssignees: ["@me"] }, { env, run: runChild });
+  return refinement;
+}
+
+// ── Status write and placement ─────────────────────────────────────────────
+
+/**
+ * Set the Status of one card and, when it enters Next Up, place it by priority. A failed Status write
+ * throws MUTATION_FAILED with `failure`. A failed placement does not: it is reported in the result.
+ */
+export async function writeStatus({ projectId, itemId, fieldId, optionId, column, repo, labels, priorities, failure, env, runChild }: {
+  projectId: string; itemId: string; fieldId: string; optionId: string; column: BoardColumnRef;
+  repo: string; labels: string[]; priorities: any; failure: string; env: any; runChild: any;
+}) {
+  const { query, variables } = fieldOptionMutation(projectId, itemId, fieldId, optionId);
+  const payload = await ghGraphql(query, variables, env, runChild, { rawFields: ["optionId"] });
+  if (!payload?.data?.updateProjectV2ItemFieldValue?.projectV2Item) {
+    throw Object.assign(new Error(failure), { code: "MUTATION_FAILED" });
+  }
+  // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
+  if (column.logical !== "next_up") return null;
+  return placeInNextUp({ projectId, itemId, repo, nextUpColumn: column.name, labels, priorities, env, runChild });
+}
 
 // QUEUE-NEXT-UP-PRIORITY-ORDER: a card that enters Next Up lands after the last
 // card of the same or a higher priority level, so arrival order holds inside a priority.
@@ -28,7 +106,7 @@ export const contentLabelNames = (item) => (item.content?.labels?.nodes ?? []).m
 export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank, priorities }) {
   let anchor = null;
   for (const item of items) {
-    if (!item || item.id === itemId || item.content?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) continue;
+    if (!item || item.id === itemId || !repoSlugEquals(item.content?.repository?.nameWithOwner, repo)) continue;
     if (extractStatus(item) !== nextUpColumn) continue;
     if (priorityRank(contentLabelNames(item), priorities) <= rank) anchor = item.id;
   }

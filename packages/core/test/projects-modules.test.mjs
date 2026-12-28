@@ -177,12 +177,12 @@ describe("move-queue-item", () => {
       { payload: updateItemFieldResponse() },
     ];
     const result = await moveQueueItem(
-      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "In Progress" },
       { env: {}, runChild: mockRunChild(responses) },
     );
     assert.equal(result.ok, true);
     assert.equal(result.item.previousColumn, "Backlog");
-    assert.equal(result.item.newColumn, "Next Up");
+    assert.equal(result.item.newColumn, "In Progress");
   });
 
   it("main: stubbed same-column no-op returns unchanged:true", async () => {

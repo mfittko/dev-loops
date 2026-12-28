@@ -6,6 +6,7 @@ import { resolveSettings } from "./_resolve-project.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
 import { validateProjectsRepo, discoverProjects, paginateNodes } from "@dev-loops/core/projects/projects-access";
+import { BOARD_COLUMNS, loadStateColumnMap } from "@dev-loops/core/projects/board-columns";
 
 const USAGE = `Usage: dev-loops queue ensure --repo <owner/name> [--project <number>] [--title <title>] [--link-repo <owner/name>] [--repair-rename]
        (dev-loops project ensure … is a back-compat alias)
@@ -19,8 +20,9 @@ const USAGE = `Usage: dev-loops queue ensure --repo <owner/name> [--project <num
 Idempotent bootstrap for a GitHub Projects V2 board used as the dev-loop queue.
 
 Creates the project board if it doesn't exist, ensures a Status field with
-standard columns (Backlog, Next Up, In Progress, Done). Exits clean if the
-board and Status field already exist.
+standard columns (Backlog, Next Up, In Progress, Done). A name in the .devloops
+queue.statusColumns wins over the standard name. Exits clean if the board and
+Status field already exist.
 
 When --link-repo is provided, links the project to the given repository after creation.
 
@@ -35,7 +37,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — board exists or was created successfully (idempotent)
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
 `;
 
 function parseCliArgs(argv) {
@@ -159,13 +161,10 @@ const GET_PROJECT_FIELDS = [
   "}"
 ].join("\n");
 
-const CREATE_SINGLE_SELECT_FIELD = [
+const createSingleSelectField = (columns) => [
   "mutation($projectId:ID!) {",
   "  createProjectV2Field(input:{projectId:$projectId, dataType:SINGLE_SELECT, name:\"Status\", singleSelectOptions:[",
-  "    {name:\"Backlog\",color:GRAY,description:\"\"},",
-  "    {name:\"Next Up\",color:BLUE,description:\"\"},",
-  "    {name:\"In Progress\",color:YELLOW,description:\"\"},",
-  "    {name:\"Done\",color:GREEN,description:\"\"}",
+  columns.map((c) => `    {name:${JSON.stringify(c.name)},color:${c.color},description:""}`).join(",\n"),
   "  ]}) {",
   "    projectV2Field {",
   "      ... on ProjectV2SingleSelectField {",
@@ -243,26 +242,24 @@ function listAllFields(projectId, env, runChild) {
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
 
-const RENAME_EQUIVALENTS = {
-  "Backlog": ["Backlog", "Todo", "To do", "Pending"],
-  "Next Up": ["Next Up", "Ready", "Next", "Up next"],
-  "In Progress": ["In Progress", "Doing", "In progress", "InProgress"],
-  "Done": ["Done", "Complete", "Completed"],
-};
-
 function normalizeOptionName(name) {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-const EQUIVALENT_TO_STANDARD = new Map();
-for (const [standard, synonyms] of Object.entries(RENAME_EQUIVALENTS)) {
-  for (const synonym of synonyms) {
-    EQUIVALENT_TO_STANDARD.set(normalizeOptionName(synonym), standard);
+// The columns that setup wants on a board, in board order: the names of the settings over the table's.
+// Columns that share a name are one column (Ready for Review is In Progress unless configured).
+function boardColumns(columnNames = {}) {
+  const columns = [];
+  for (const key of ["backlog", "next_up", "in_progress", "ready_for_review", "done"]) {
+    const { name, color, oldNames } = BOARD_COLUMNS[key];
+    const wanted = columnNames[key] ?? name;
+    if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames] });
   }
+  return columns;
 }
 
-function buildOptionInput(option) {
-  const standard = STANDARD_COLUMNS.find((c) => c.name === option.name);
+function buildOptionInput(option, columns) {
+  const standard = columns.find((c) => c.name === option.name);
   // `name` stays first (ghGraphql list encoding); the `id` keeps item Status values through an update.
   return {
     name: option.name,
@@ -272,14 +269,23 @@ function buildOptionInput(option) {
   };
 }
 
-function classifyOptions(existingOptions, repairRename) {
+const addedColumns = (columns, covered) => columns
+  .filter((c) => !covered.has(c.name))
+  .map(({ name, color, description }) => ({ name, color, description }));
+
+function classifyOptions(existingOptions, repairRename, columns) {
+  // Each wanted name is equivalent to its default and old names; a wanted name itself wins.
+  const equivalents = new Map();
+  for (const c of columns) for (const name of c.names) equivalents.set(normalizeOptionName(name), c.name);
+  for (const c of columns) equivalents.set(normalizeOptionName(c.name), c.name);
+  const toInput = (option) => buildOptionInput(option, columns);
   const exactPresent = new Set(existingOptions.map((o) => o.name));
   const candidates = [];
   const conflicts = [];
   const seenCandidateStandard = new Map(); // standard -> option name
 
   for (const option of existingOptions) {
-    const standard = EQUIVALENT_TO_STANDARD.get(normalizeOptionName(option.name));
+    const standard = equivalents.get(normalizeOptionName(option.name));
     if (!standard) continue;
 
     // Exact standard columns are not drift; skip them.
@@ -315,17 +321,17 @@ function classifyOptions(existingOptions, repairRename) {
     const appliedRenames = [];
     const renamedOptions = existingOptions.map((option) => {
       const candidate = candidates.find((c) => c.optionId === option.id);
-      if (!candidate) return buildOptionInput(option);
+      if (!candidate) return toInput(option);
       appliedRenames.push({ from: candidate.from, to: candidate.to });
       return {
-        ...buildOptionInput(option),
+        ...toInput(option),
         name: candidate.to,
-        color: STANDARD_COLUMNS.find((c) => c.name === candidate.to)?.color ?? "GRAY",
+        color: columns.find((c) => c.name === candidate.to)?.color ?? "GRAY",
       };
     });
 
     const coveredStandards = new Set([...exactPresent, ...appliedRenames.map((r) => r.to)]);
-    const additiveMissing = STANDARD_COLUMNS.filter((c) => !coveredStandards.has(c.name));
+    const additiveMissing = addedColumns(columns, coveredStandards);
 
     return {
       options: [...renamedOptions, ...additiveMissing],
@@ -339,11 +345,11 @@ function classifyOptions(existingOptions, repairRename) {
   }
 
   const coveredStandards = new Set([...exactPresent, ...candidateTargets]);
-  const additiveMissing = STANDARD_COLUMNS.filter((c) => !coveredStandards.has(c.name));
+  const additiveMissing = addedColumns(columns, coveredStandards);
 
   return {
     options: [
-      ...existingOptions.map(buildOptionInput),
+      ...existingOptions.map(toInput),
       ...additiveMissing,
     ],
     repairs: {
@@ -361,9 +367,9 @@ async function classifyAndRepairColumns(
   repairRename,
   env,
   runChild,
-  { sortStandard = false } = {},
+  { sortStandard = false, columns = boardColumns() } = {},
 ) {
-  const classification = classifyOptions(existingOptions, repairRename);
+  const classification = classifyOptions(existingOptions, repairRename, columns);
 
   const willRename = classification.repairs.renamesApplied.length > 0;
   const willAdd = classification.repairs.additive.length > 0;
@@ -380,8 +386,8 @@ async function classifyAndRepairColumns(
   if (sortStandard) {
     // Standard columns in their canonical order; unrecognized ones stay at the end.
     const rank = (option) => {
-      const index = STANDARD_COLUMNS.findIndex((c) => c.name === option.name);
-      return index === -1 ? STANDARD_COLUMNS.length : index;
+      const index = columns.findIndex((c) => c.name === option.name);
+      return index === -1 ? columns.length : index;
     };
     classification.options.sort((a, b) => rank(a) - rank(b));
   }
@@ -404,12 +410,8 @@ async function classifyAndRepairColumns(
 
 // ── Column auto-repair ───────────────────────────────────────────────────
 
-const STANDARD_COLUMNS = [
-  { name: "Backlog", color: "GRAY", description: "" },
-  { name: "Next Up", color: "BLUE", description: "" },
-  { name: "In Progress", color: "YELLOW", description: "" },
-  { name: "Done", color: "GREEN", description: "" },
-];
+// The columns of a board without settings. `main` reads it only after this line.
+const STANDARD_COLUMNS = boardColumns().map(({ name, color, description }) => ({ name, color, description }));
 
 const EMPTY_REPAIRS = Object.freeze({ additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
 
@@ -422,9 +424,15 @@ function classifyExitCode(err) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild } = {}) {
+async function main(args, { env = process.env, runChild, cwd = null } = {}) {
   const child = runChild ?? _runChild;
   const repo = validateRepo(args.repo);
+  // Names in the settings win. An unreadable file can hide a renamed column, so nothing is created or renamed.
+  const { columnNames, error: configError } = cwd ? loadStateColumnMap(cwd) : { columnNames: undefined, error: null };
+  if (configError) {
+    throw Object.assign(new Error(`could not resolve the column names (config read/parse error: ${configError})`), { code: "CONFIG_ERROR" });
+  }
+  const columns = boardColumns(columnNames);
   const [owner] = repo.split("/");
   const title = args.title || "Dev Loop Queue"; // explicit default after settings fallback in runCli
   // QUEUE-BOARD-LINKED: default linkRepo to the given repo so every board
@@ -503,13 +511,13 @@ async function main(args, { env = process.env, runChild } = {}) {
       created || (args.repairRename ?? false),
       env,
       child,
-      { sortStandard: created },
+      { sortStandard: created, columns },
     );
     return report(project, statusField.id, await link(project), repairs);
   }
 
   // No Status field — create it
-  const payload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, { projectId: project.id }, env, child);
+  const payload = await ghGraphql(createSingleSelectField(columns), { projectId: project.id }, env, child);
   const newField = payload?.data?.createProjectV2Field?.projectV2Field;
   if (!newField) {
     throw Object.assign(new Error("Failed to create Status field"), { code: "CREATE_FIELD_FAILED" });
@@ -548,7 +556,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   }
 
   try {
-    const result = await main(args, { env });
+    const result = await main(args, { env, cwd });
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(`${formatCliError(err)}\n`);

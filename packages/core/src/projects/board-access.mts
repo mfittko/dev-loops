@@ -231,11 +231,13 @@ export async function resolveFieldOption({ project, fieldName, optionName = null
     );
   }
   if (optionName === null) return { field, option: null };
-  const option = field.options.find((o) => o.name === optionName);
+  // A function picks the name from the options that the board has.
+  const wanted = typeof optionName === "function" ? optionName(field.options.map((o) => o.name)) : optionName;
+  const option = field.options.find((o) => o.name === wanted);
   if (!option) {
     const available = field.options.map((o) => o.name).join(", ");
     throw Object.assign(
-      new Error(`Column "${optionName}" not found in ${fieldName} field. Available: ${available}`),
+      new Error(`Column "${wanted}" not found in ${fieldName} field. Available: ${available}`),
       { code: "COLUMN_NOT_FOUND" },
     );
   }

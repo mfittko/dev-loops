@@ -1,9 +1,9 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main } from "../../scripts/projects/move-queue-item.mts";
+import { main as moveMain } from "../../scripts/projects/move-queue-item.mts";
 import { main as syncStatus } from "../../scripts/projects/sync-item-status.mts";
 import {
   userPayload,
@@ -18,6 +18,17 @@ import {
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+// A move into Next Up reads the admission facts from a checkout: an empty one, with the default names.
+const emptyRepo = mkdtempSync(nodePath.join(tmpdir(), "queue-move-repo-"));
+afterAll(() => rmSync(emptyRepo, { recursive: true, force: true }));
+const main = (args, deps) => moveMain(args, { cwd: emptyRepo, ...deps });
+
+// The refinement read is answered by query text, so it never shifts the positional responses.
+const REFINED_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| it works | a test |\n\n## Non-goals\n\n- None.\n";
+const refinedRead = (args) => args.some((arg) => arg.includes("lastEditedAt"))
+  ? { code: 0, stdout: JSON.stringify({ body: REFINED_BODY }), stderr: "" }
+  : null;
 
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
@@ -34,6 +45,8 @@ function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }],
       return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
     }
     if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
+    // A case that supplies its own issue body keeps it in the positional list.
+    if (refinedRead(args) && !("body" in (responses[callIndex]?.payload ?? {}))) return refinedRead(args);
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -66,6 +79,11 @@ function recordingRunChild(responses, calls) {
       }
     }
     calls.push({ cmd, args, query: fields.query, variables: fields });
+    if (args[0] === "issue" && args.includes("assignees")) {
+      return { code: 0, stdout: JSON.stringify({ assignees: [{ login: "copilot-swe-agent" }] }), stderr: "" };
+    }
+    const next = responses[callIndex];
+    if (refinedRead(args) && !next?.error && !("body" in (next?.payload ?? {}))) return refinedRead(args);
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -1152,27 +1170,22 @@ describe("move-queue-item", () => {
       });
     });
 
-    it("skips the gate entirely when cwd is not supplied (headless callers like reconcile stay unaffected)", async () => {
-      // No cwd -> pickup column is never derived -> un-refined issue move sails
-      // through exactly as before (no issue-body fetch; straight to update).
+    it("refuses an issue without cwd: no admission fact was read, so the card stays", async () => {
+      const calls = [];
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        {
-          payload: issueSideItemsResponse([
-            makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog"),
-          ]),
-        },
-        { payload: updateItemFieldResponse() },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog")]) },
       ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
-        { env: {}, runChild: mockRunChild(responses) },
+      await assert.rejects(
+        () => main(
+          { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+          { env: {}, cwd: null, runChild: mockRunChild(responses, { calls }) },
+        ),
+        (err) => err.code === "ADMISSION_FACT_UNREAD" && /refinement state of the issue was not read\. Run the command again/.test(err.message),
       );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.newColumn, "Next Up");
-      assert.equal("refinement" in result, false);
+      assert.equal(calls.some((a) => a.some((x) => typeof x === "string" && x.includes("mutation("))), false);
     });
   });
 
@@ -1356,13 +1369,11 @@ describe("move-queue-item", () => {
       listed("PVTI_b", 2, "Next Up", "prio:1"),
     ]);
 
-    it("places by the configured labels with cwd and by the default levels without cwd", async () => {
+    it("places by the configured labels of the checkout", async () => {
       await withCwd(async (cwd) => {
         writeFileSync(nodePath.join(cwd, ".devloops"), 'version: 1\npriorities: { P0: "now", P1: "soon" }\n');
-        const run = (deps, opts) => main(ARGS, { env: {}, ...deps, runChild: mockRunChild(responses({ names: ["soon"], tail: [{ payload: renamedBoard() }, positionResponse], ...opts })) });
-        assert.deepEqual((await run({ cwd })).placement, { ok: true, afterId: "PVTI_a" });
-        // Without cwd "soon" has no level, so the card lands at the bottom.
-        assert.deepEqual((await run({}, { pickup: false })).placement, { ok: true, afterId: "PVTI_b" });
+        const runChild = mockRunChild(responses({ names: ["soon"], tail: [{ payload: renamedBoard() }, positionResponse] }));
+        assert.deepEqual((await main(ARGS, { env: {}, cwd, runChild })).placement, { ok: true, afterId: "PVTI_a" });
       });
     });
 

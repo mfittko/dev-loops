@@ -1,0 +1,99 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
+
+import { main as add } from "../../scripts/projects/add-queue-item.mts";
+import { main as ensure } from "../../scripts/projects/ensure-queue-board.mts";
+import { main as move } from "../../scripts/projects/move-queue-item.mts";
+import { decideAdmission, NOT_READ } from "../../packages/core/src/projects/next-up-placement.mts";
+import { resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "../../packages/core/src/projects/board-columns.mts";
+import { existingProject, fieldsResponse, issueSideItemsResponse, itemsByContentResponse } from "./_fixtures.mjs";
+
+const repo = "acme/repo";
+const checkout = mkdtempSync(nodePath.join(tmpdir(), "board-renamed-"));
+writeFileSync(nodePath.join(checkout, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    next_up: Queue\n");
+afterAll(() => rmSync(checkout, { recursive: true, force: true }));
+
+// A board with one PR card (none for `add`), answered by query text. Records the written option ids and fields.
+function board(optionNames, { card = null } = {}) {
+  const writes = [];
+  const field = { id: "F_1", name: "Status", options: optionNames.map((name, i) => ({ id: `opt${i}`, name, color: "GRAY", description: "" })) };
+  const node = { id: "PVTI_10", fieldValues: { nodes: card ? [{ field: { id: "F_1", name: "Status" }, name: card }] : [] }, content: { __typename: "PullRequest", number: 10, repository: { nameWithOwner: repo }, labels: { nodes: [] } } };
+  const runChild = async (_command, args) => {
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    const value = (key) => args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
+    const ok = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
+    if (/mutation\(/u.test(query)) writes.push(query.match(/(\w+)\(input/u)?.[1] ?? "createField");
+    if (query.includes("updateProjectV2ItemFieldValue")) {
+      writes.push(field.options.find((o) => o.id === value("optionId")).name);
+      return ok({ updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_10" } } });
+    }
+    if (query.includes("updateProjectV2ItemPosition")) return ok({ updateProjectV2ItemPosition: { clientMutationId: null } });
+    if (query.includes("addProjectV2ItemById")) return ok({ addProjectV2ItemById: { item: { id: "PVTI_10" } } });
+    if (query.includes("linkProjectV2ToRepository")) return ok({ linkProjectV2ToRepository: { clientMutationId: null } });
+    if (query.includes("projectsV2(")) return ok({ user: { projectsV2: { pageInfo: { hasNextPage: false }, nodes: [existingProject()] } } });
+    if (query.includes("fields(first")) return ok(fieldsResponse([field]).data);
+    if (query.includes("items(first:100")) return ok(itemsByContentResponse([]).data);
+    if (query.includes("projectItems(")) return ok(issueSideItemsResponse(card ? [node] : []).data);
+    if (query.includes("issueOrPullRequest")) return ok({ repository: { issueOrPullRequest: { id: "PR_10", __typename: "PullRequest", labels: { nodes: [] } } } });
+    if (query.includes("repository(owner")) return ok({ repository: { id: "R_1" } });
+    if (query.includes("user(login")) return ok({ user: { id: "U_1" } });
+    throw new Error(`Unexpected gh call: ${args.join(" ")}`);
+  };
+  return { writes, deps: { env: {}, runChild, cwd: checkout } };
+}
+
+describe("a board with a renamed Next Up column", () => {
+  it("setup adds no second column, and a second setup writes only the repo link", async () => {
+    for (let run = 0; run < 2; run += 1) {
+      const { writes, deps } = board(["Backlog", "Queue", "In Progress", "Done"]);
+      const result = await ensure({ repo, project: 1 }, deps);
+      assert.deepEqual(result.repairs, { additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
+      assert.deepEqual(writes, ["linkProjectV2ToRepository"]);
+    }
+  });
+
+  it("setup reports the old name as a rename to the configured name", async () => {
+    const { deps } = board(["Backlog", "Next Up", "In Progress", "Done"]);
+    assert.deepEqual((await ensure({ repo, project: 1 }, deps)).repairs.renameCandidates, [{ from: "Next Up", to: "Queue" }]);
+  });
+
+  for (const [title, options, word] of [
+    ["the configured name", ["Backlog", "Queue"], "Queue"],
+    ["the default name on a renamed board", ["Backlog", "Queue"], "Next Up"],
+    ["an old board column", ["Backlog", "Ready"], "Queue"],
+  ]) {
+    it(`add and move reach the pickup column by ${title}, with placement`, async () => {
+      for (const run of [
+        (deps) => add({ repo, project: "1", item: 10, column: word }, deps),
+        (deps) => move({ repo, project: "1", item: "10", toColumn: word }, deps),
+      ]) {
+        const moving = board(options, { card: null });
+        const moved = board(options, { card: "Backlog" });
+        const { writes, deps } = run.toString().includes("move(") ? moved : moving;
+        const result = await run(deps);
+        assert.equal(result.placement.ok, true);
+        assert.ok(writes.includes(options[1]));
+      }
+    });
+  }
+});
+
+describe("resolveColumnRef", () => {
+  it("keeps two distinct options apart", () => {
+    expect(resolveColumnRef("Ready", ["Next Up", "Ready"], DEFAULT_STATE_COLUMN_NAMES)).toEqual({ name: "Ready", logical: null });
+    expect(resolveColumnRef("Ready", ["Ready"], DEFAULT_STATE_COLUMN_NAMES)).toEqual({ name: "Ready", logical: "next_up" });
+    expect(resolveColumnRef("On hold", ["On hold"], DEFAULT_STATE_COLUMN_NAMES)).toEqual({ name: "On hold", logical: null });
+  });
+});
+
+describe("decideAdmission", () => {
+  it("refuses a fact that was not read, and names the read as the recovery", () => {
+    assert.throws(
+      () => decideAdmission({ refinement: { action: "enqueue" }, ownership: NOT_READ }),
+      (err) => err.code === "ADMISSION_FACT_UNREAD" && /assignees of the issue was not read\. Run the command again/.test(err.message),
+    );
+  });
+});

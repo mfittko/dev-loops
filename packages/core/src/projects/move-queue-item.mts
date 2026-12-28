@@ -1,13 +1,9 @@
 import { runChild as _runChild } from "../cli/primitives.mts";
-import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mts";
-import { loadStateColumnMap, LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES } from "../loop/queue-board-sync.mts";
+import { loadStateColumnMap } from "./board-columns.mts";
 import { resolveProjectSelector, parseItemRef, readDevloopsSettings } from "./resolve-project.mts";
 import { resolvePriorities } from "../config/config.mts";
-import { ghGraphql } from "../github/gh.mts";
-import { assertIssuePromotable, editIssue } from "../github/issue-ops.mts";
-import { OWNERSHIP_STATE } from "../github/ownership-helpers.mts";
-import { placeInNextUp, contentLabelNames } from "./next-up-placement.mts";
-import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn, fieldOptionMutation } from "./queue-board-access.mts";
+import { admitToNextUp, writeStatus, contentLabelNames } from "./next-up-placement.mts";
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./queue-board-access.mts";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
@@ -22,9 +18,13 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
     throw Object.assign(new Error("--to-column is required"), { code: "INVALID_COLUMN" });
   }
 
+  // Without cwd, the default column names apply and no admission fact is read.
+  const repoRoot = typeof cwd === "string" && cwd.length > 0 ? cwd : null;
+  const { columnNames, error: columnError } = repoRoot ? loadStateColumnMap(repoRoot) : { columnNames: undefined, error: null };
+
   // 1. Resolve the project, its Status field and the target column
   const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-  const { statusField, option: targetOption } = await resolveStatusColumn({ project, column: toColumn, env, runChild: child });
+  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: toColumn, columnNames, env, runChild: child });
 
   // 4. Find the item from the issue side or by node, never from the board
   // listing: `ProjectV2.items` can lag behind GitHub and omit new items.
@@ -43,7 +43,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   }
 
   // A conditional move must respect a claim observed since the caller's read.
-  if (previousColumn === toColumn || (expectedColumn !== undefined && previousColumn !== expectedColumn)) {
+  if (previousColumn === columnRef.name || (expectedColumn !== undefined && previousColumn !== expectedColumn)) {
     return {
       ok: true,
       item: {
@@ -57,58 +57,29 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
     };
   }
 
-  // 5b. QUEUE-ENQUEUE-REFINEMENT-GATE: moving an ISSUE into the pickup column
-  // must pass the same refinement gate `queue add` applies — a guard at one
-  // entry point but not its sibling is exactly the asymmetry this closes. Put
-  // here (in core, not the script wrapper) so every caller routing through core
-  // is covered — reconcile-queue.mjs included. reconcile-queue.mjs forwards its
-  // cwd, so the gate applies to a reconcile move of an issue into the pickup
-  // column. The column name is only derivable when cwd/config is supplied;
-  // a caller that omits cwd never derives the column and skips the gate.
+  // Every caller that routes through core, reconcile included, takes the same admission as `queue add`.
   let refinement = null;
-  let pickupColumn = null;
   let priorities; // undefined without cwd: placement uses the default levels
-  if (typeof cwd === "string" && cwd.length > 0) {
-    const { columnNames, error: columnError } = loadStateColumnMap(cwd);
-    pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    // Mirror queue add: on a malformed `.devloops`, stop a move into the pickup column for any item
-    // type. An unparseable file hides a renamed pickup column, so this check covers only the default
-    // name "Next Up". Moves into other columns are unaffected.
-    if (columnError && toColumn === pickupColumn) {
+  if (columnRef.logical === "next_up") {
+    // An unparseable `.devloops` hides a renamed pickup column, so this covers only the default name.
+    if (columnError) {
       throw Object.assign(
         new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
         { code: "CONFIG_ERROR" },
       );
     }
     // Refuses a malformed `priorities` key before any write into the pickup column.
-    if (toColumn === pickupColumn) priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
-    if (issueNumber !== null && pickupColumn && toColumn === pickupColumn) {
-      const decision = await runPickupRefinementGate({ issueNumber, repo, env, runChild: child, auto: false, repoRoot: cwd });
+    if (repoRoot) priorities = resolvePriorities(readDevloopsSettings(repoRoot).priorities);
+    if (issueNumber !== null) {
+      const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot });
       refinement = { refined: decision.action === "enqueue" };
-      // QUEUE-NEXT-UP-OWNERSHIP: refuse another human's issue, claim an unassigned one.
-      // The claim and the Status write are two calls; a crash between them is safe to re-run.
-      const ownership = await assertIssuePromotable({ issueNumber, repo, env, runChild: child });
-      if (ownership === OWNERSHIP_STATE.UNASSIGNED) {
-        await editIssue({ repo, issue: issueNumber, addAssignees: ["@me"] }, { env, run: child });
-      }
     }
   }
 
-  // 6. Update Status via mutation
-  const { query, variables } = fieldOptionMutation(project.id, itemId, statusField.id, targetOption.id);
-  const updatePayload = await ghGraphql(query, variables, env, child, { rawFields: ["optionId"] });
-
-  const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
-  if (!updated) {
-    throw Object.assign(new Error("Failed to update item field value"), { code: "MUTATION_FAILED" });
-  }
-
-  // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
-  // Placement needs no cwd: without config the default Next Up name applies. Only the gates above need cwd.
-  const placementColumn = pickupColumn ?? DEFAULT_STATE_COLUMN_NAMES[LOGICAL_COLUMN.NEXT_UP];
-  const placement = toColumn === placementColumn
-    ? await placeInNextUp({ projectId: project.id, itemId, repo, nextUpColumn: toColumn, labels: contentLabelNames(match), priorities, env, runChild: child })
-    : null;
+  const placement = await writeStatus({
+    projectId: project.id, itemId, fieldId: statusField.id, optionId: targetOption.id, column: columnRef,
+    repo, labels: contentLabelNames(match), priorities, failure: "Failed to update item field value", env, runChild: child,
+  });
 
   return {
     ok: true,
@@ -117,7 +88,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
       issueNumber,
       prNumber,
       previousColumn,
-      newColumn: toColumn,
+      newColumn: columnRef.name,
       unchanged: false,
     },
     ...(refinement ? { refinement } : {}),

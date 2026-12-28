@@ -2,34 +2,11 @@ import { main as moveQueueItemMain } from "../projects/move-queue-item.mts";
 import { resolveOwner } from "../github/gh.mts";
 import { discoverProjects } from "../projects/queue-board-access.mts";
 import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mts";
+import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap } from "../projects/board-columns.mts";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";
 
-// ── Board column names ───────────────────────────────────────────────────
-
-/** Logical board columns. Display names are config-driven (AC3). */
-export const LOGICAL_COLUMN = Object.freeze({
-  NEXT_UP: "next_up",
-  IN_PROGRESS: "in_progress",
-  READY_FOR_REVIEW: "ready_for_review",
-  DONE: "done",
-});
-
-/** Allow-list of recognized logical column tokens (for config validation). */
-const KNOWN_LOGICAL_COLUMNS = new Set(Object.values(LOGICAL_COLUMN));
-
-/** Keys that must never be copied from untrusted config (prototype pollution). */
-const DANGEROUS_KEYS = new Set(["__proto__", "prototype", "constructor"]);
-
-/** Default display name for each logical column (AC1 values). */
-export const DEFAULT_STATE_COLUMN_NAMES = Object.freeze({
-  [LOGICAL_COLUMN.NEXT_UP]: "Next Up",
-  [LOGICAL_COLUMN.IN_PROGRESS]: "In Progress",
-  // Ready for Review is opt-in: it resolves to In Progress unless a board
-  // configures it.
-  [LOGICAL_COLUMN.READY_FOR_REVIEW]: "In Progress",
-  [LOGICAL_COLUMN.DONE]: "Done",
-});
+export { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap };
 
 /**
  * Derive the board's target LOGICAL column for a queue item from live GitHub
@@ -122,46 +99,6 @@ export function loadBoardConfig(repoRoot) {
   if (selector?.project) return { enabled: true, projectNumber: selector.project };
   if (selector?.title) return { enabled: true, boardTitle: selector.title };
   return { enabled: false };
-}
-
-/**
- * Load the config-driven column names from `.devloops` `queue` (AC3).
- *
- * Reads `queue.statusColumns` (logical-column → display-name overrides for
- * next_up, in_progress, ready_for_review and done), plus on_hold: the On hold
- * column's display name, which has no default. Missing config yields the
- * AC1 defaults.
- *
- * Hardened against untrusted `.devloops` input:
- *   - `statusColumns` keys are allow-listed to the known logical columns;
- *     unrecognized keys are ignored.
- *   - Dangerous keys (`__proto__`, `prototype`, `constructor`) are skipped and
- *     results are built on null-prototype objects, so a malicious config key
- *     cannot pollute Object.prototype.
- */
-export function loadStateColumnMap(repoRoot) {
-  const { settings: queue, error } = readDevloopsSettings(repoRoot);
-  // Null-prototype objects: untrusted keys can never reach Object.prototype.
-  const columnNames = Object.assign(Object.create(null), DEFAULT_STATE_COLUMN_NAMES);
-
-  const statusColumns = queue?.statusColumns;
-  if (statusColumns && typeof statusColumns === "object") {
-    for (const logical of Object.keys(statusColumns)) {
-      if (DANGEROUS_KEYS.has(logical)) continue;
-      // Allow-list: only recognized logical columns may be renamed.
-      if (!KNOWN_LOGICAL_COLUMNS.has(logical) && logical !== "on_hold") continue;
-      const name = statusColumns[logical];
-      if (typeof name === "string" && name.trim().length > 0) {
-        columnNames[logical] = name.trim();
-      }
-    }
-  }
-
-  // Surface a non-ENOENT read/parse error (mirrors loadBoardConfig). Callers on
-  // the fail-closed next_up pickup path MUST honor it rather than silently
-  // querying the default literal column against a stale/renamed board.
-  // Existing `.columnNames`-only callers ignore this field and behave unchanged.
-  return { columnNames, error: error ?? null };
 }
 
 // ── Minimal project lookup (read-only, no create/repair) ────────────────

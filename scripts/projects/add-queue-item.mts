@@ -5,11 +5,9 @@ import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.m
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
-import { runPickupRefinementGate } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { ghGraphql } from "@dev-loops/core/github/gh";
-import { assertIssuePromotable, editIssue } from "@dev-loops/core/github/issue-ops";
-import { OWNERSHIP_STATE } from "@dev-loops/core/github/ownership-helpers";
-import { placeInNextUp, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
+import { admitToNextUp, writeStatus, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
+import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
 import { resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import {
@@ -20,7 +18,6 @@ import {
   resolveBoardProject,
   resolveStatusColumn,
   classifyQueueExitCode,
-  fieldOptionMutation,
 } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue add --repo <owner/name> [--project <number|id>] --item <number>
@@ -232,12 +229,12 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   if (!targetStatus) {
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
   }
-  // Refuses a malformed `priorities` key before any write into the pickup column.
-  const priorities = targetStatus === nextUpColumn ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;
+  // Refuses a malformed `priorities` key before any gh call that targets the pickup column, by any of its names.
+  const priorities = resolveColumnRef(targetStatus, [], columnNames).logical === "next_up" ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;
 
   // 1. Resolve the project, its Status field and the target column
   const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-  const { statusField, option: targetOption } = await resolveStatusColumn({ project, column: targetStatus, env, runChild: child });
+  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: targetStatus, columnNames, env, runChild: child });
 
   // 2. Check if the item is already on the board, from the item's own projectItems
   // (not the whole-board listing, which lags and pages by board position).
@@ -273,7 +270,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     // `queue move`'s job), but when the requested column differs from where the
     // item actually sits, surface an explicit moved:false signal so callers
     // detect the ignored request instead of silently assuming placement.
-    const differentColumn = existingStatus !== null && existingStatus !== targetStatus;
+    const differentColumn = existingStatus !== null && existingStatus !== columnRef.name;
     return {
       ok: true,
       item: {
@@ -283,7 +280,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
         status: existingStatus,
         alreadyPresent: true,
         ...(differentColumn
-          ? { moved: false, currentColumn: existingStatus, requestedColumn: targetStatus }
+          ? { moved: false, currentColumn: existingStatus, requestedColumn: columnRef.name }
           : {}),
       },
     };
@@ -316,18 +313,13 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   // create-pr.mjs auto-enqueues PRs into In Progress, which never trips this.
   let refinement;
   let effectiveTargetOption = targetOption;
-  let effectiveTargetStatus = targetStatus;
-  if (issueNumber !== null && targetStatus === nextUpColumn) {
-    const decision = await runPickupRefinementGate({ issueNumber, repo, env, runChild: child, auto: !!args.auto, repoRoot: cwd });
-    // QUEUE-NEXT-UP-OWNERSHIP: refuse another human's issue before any divert or
-    // write. Claim an unassigned issue only when it lands in the pickup column.
-    const ownership = await assertIssuePromotable({ issueNumber, repo, env, runChild: child });
-    if (ownership === OWNERSHIP_STATE.UNASSIGNED && decision.action !== "divert") {
-      await editIssue({ repo, issue: issueNumber, addAssignees: ["@me"] }, { env, run: child });
-    }
+  let effectiveColumn = columnRef;
+  if (issueNumber !== null && columnRef.logical === "next_up") {
+    const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot: cwd, auto: !!args.auto });
     if (decision.action === "divert") {
       const parkedColumn = nonSuccessBoardColumn(cwd);
-      if (parkedColumn === nextUpColumn) {
+      const parkedRef = resolveColumnRef(parkedColumn, statusField.options.map((o) => o.name), columnNames);
+      if (parkedRef.logical === "next_up") {
         // A non-success park column equal to the pickup column would divert the
         // un-refined item straight back into Next Up, defeating the gate. Fail
         // closed on that misconfiguration rather than parking into pickup.
@@ -336,7 +328,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
           { code: "INVALID_STATUS" },
         );
       }
-      const parkedOption = statusField.options.find((o) => o.name === parkedColumn);
+      const parkedOption = statusField.options.find((o) => o.name === parkedRef.name);
       if (!parkedOption) {
         const available = statusField.options.map((o) => o.name).join(", ");
         throw Object.assign(
@@ -345,12 +337,12 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
         );
       }
       effectiveTargetOption = parkedOption;
-      effectiveTargetStatus = parkedColumn;
+      effectiveColumn = parkedRef;
       refinement = {
         refined: false,
         diverted: true,
-        requestedColumn: nextUpColumn,
-        parkedColumn,
+        requestedColumn: columnRef.name,
+        parkedColumn: parkedRef.name,
         reason: decision.reason,
         missing: decision.missing,
       };
@@ -371,18 +363,10 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   }
 
   // 7. Set initial Status
-  const { query, variables } = fieldOptionMutation(project.id, newItem.id, statusField.id, effectiveTargetOption.id);
-  const updatePayload = await ghGraphql(query, variables, env, child, { rawFields: ["optionId"] });
-
-  const updated = updatePayload?.data?.updateProjectV2ItemFieldValue?.projectV2Item;
-  if (!updated) {
-    throw Object.assign(new Error("Failed to set initial Status on new item"), { code: "MUTATION_FAILED" });
-  }
-
-  // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
-  const placement = effectiveTargetStatus === nextUpColumn
-    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, priorities, env, runChild: child })
-    : null;
+  const placement = await writeStatus({
+    projectId: project.id, itemId: newItem.id, fieldId: statusField.id, optionId: effectiveTargetOption.id,
+    column: effectiveColumn, repo, labels, priorities, failure: "Failed to set initial Status on new item", env, runChild: child,
+  });
 
   return {
     ok: true,
@@ -390,7 +374,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
       itemId: newItem.id,
       issueNumber,
       prNumber,
-      status: effectiveTargetStatus,
+      status: effectiveColumn.name,
       alreadyPresent: Boolean(existing),
     },
     ...(refinement ? { refinement } : {}),

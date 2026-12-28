@@ -167,4 +167,5 @@ function applyDevloopsBoard(args, cwd, config) {
 }
 
 export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, applyDevloopsBoard };
-export { findProject } from "./queue-board-access.mts";
+import "../config/gh-settings.mts";
+export { findProject } from "./board-access.mts";
