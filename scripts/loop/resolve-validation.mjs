@@ -111,7 +111,23 @@ export function readBaseValidation(repoRoot) {
   return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
 }
 
-const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local in .devloops (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode.";
+// SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
+const ranSuite = (entries) => entries.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
+
+// True only for green CI at `headSha`. A failed or timed-out read is retried once; an unreadable CI is not green.
+async function hasGreenHeadCi({ repo, pr, headSha }, readCi) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ci = await readCi({ repo, pr });
+      return ci.headSha?.toLowerCase() === headSha
+        && deriveLoopCiStatusFromRollup(ci.rollup).status === "success"
+        && ranSuite(partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest);
+    } catch { /* Read once more. */ }
+  }
+  return false;
+}
+
+const NOT_CONFIGURED_WARNING ="validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local in .devloops (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode.";
 
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader
@@ -266,9 +282,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
         artifact = { ok: true, status: "not_configured", allPassed: false, warning: NOT_CONFIGURED_WARNING, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
       } else {
         if (ciStatus !== "success" && ciStatus !== "failure") return incomplete(`current-head CI is ${ciStatus}`);
-        // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
-        const ranSuite = rest.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
-        if (ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
+        if (ciStatus === "success" && !ranSuite(rest)) return incomplete("current-head CI ran no checks");
         artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
       }
     } else if (declared) {
@@ -302,6 +316,11 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
         } catch { /* An unreadable or malformed prior artifact is never reused. */ }
       }
       artifact ??= { ...await buildValidationArtifact(runOptions, { repoRoot, readPrTitle }), profile: runOptions.profile, toolchain: pinned };
+    }
+    if (mode !== "ci-only") {
+      // `currentHeadCi` comes from this call only: a reused artifact's value is dropped. It never changes the local result.
+      delete artifact.currentHeadCi;
+      if (options.gate === "pre_approval_gate" && await hasGreenHeadCi(options, readCi)) artifact.currentHeadCi = "success";
     }
     const afterProblem = currentTreeProblem();
     if (afterProblem) return incomplete(`validation changed the worktree: ${afterProblem.reason}`, afterProblem);

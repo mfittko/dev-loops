@@ -182,6 +182,13 @@ test("AC4: the inline step verifies rows by reading the diff, the PR body and th
   assert.match(step, /a row with no ID prefix is reported with no `defectKey` and its summary quotes the row/);
 });
 
+test("step 2b verifies a CI row from the validation record at that head", () => {
+  const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
+  const sentence = step.match(/Verify a green-CI row[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
+  assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
+});
+
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
