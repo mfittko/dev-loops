@@ -1,11 +1,8 @@
+import { GATE_ACTION_TRAITS } from "./gate-actions.mts";
+
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const GATES = ["draft_gate", "pre_approval_gate"];
 const UNIT_CONCURRENCY = 8;
-const GATE_ACTIONS = {
-  await_final_human_approval: "approve merge",
-  resolve_adr_tripwire: "ADR tripwire decision",
-  resolve_size_budget: "size budget decision",
-};
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -80,8 +77,9 @@ export async function buildLoopBoard({ now = Date.now(), readOpenPrs, readCoordi
       unit.mergeStateStatus = result.mergeStateStatus ?? null;
       unit.rounds = {};
       for (const gate of GATES) unit.rounds[gate] = await countGate(countRounds, pr, gate, unit.headSha);
-      // An unknown action gives undefined, which the next line skips.
-      const action = result.nextAction === "report_blocked" && result.blockedOn ? "unblock" : GATE_ACTIONS[result.nextAction as keyof typeof GATE_ACTIONS];
+      // A blocked result without `blockedOn` is for the agent to clear.
+      // An unknown action gives no row, which the optional chain skips.
+      const action = result.nextAction === "report_blocked" && !result.blockedOn ? null : GATE_ACTION_TRAITS[result.nextAction as keyof typeof GATE_ACTION_TRAITS]?.boardLabel;
       if (action) {
         const detail = action === "unblock" ? `${result.blockedOn}: ${result.reason}` : result.reason;
         actions.push({ pr, action, detail, source: "gate-coordination" });

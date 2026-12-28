@@ -7,6 +7,7 @@
 
 import { guardCommentBodyNoIssuePrIds } from "../github/comment-id-guard.mts";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mts";
+import { PR_CHECKPOINT_ACTION } from "./gate-actions.mts";
 import { isNonEmptyString } from "./normalize.mts";
 import { isSecurityAngle, normalizeSeverity } from "./finding.mts";
 import { pastCapBlockers } from "./gate-fanin.mts";
@@ -123,26 +124,22 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
 /** The review node id a review-body handoff entry and `emit-fixer-work-order.mjs --review-id` both accept. */
 export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
 
-// The only legal next action while disposition is incomplete. Kept as a plain
-// literal (not imported from pr-gate-coordination.mts) so this module stays a
-// dependency-free leaf; pr-gate-coordination.mts's own PR_CHECKPOINT_ACTION
-// token for this action is asserted (by test) to equal this same string.
-export const COMPLETE_FIXER_DISPOSITION_ACTION = "complete_fixer_disposition";
+// The only legal next action while disposition is incomplete.
+export const COMPLETE_FIXER_DISPOSITION_ACTION = PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION;
 
-// Broader than pr-gate-coordination's postDraftForbidden: the failure this
+// Broader than pr-gate-coordination's POST_DRAFT_FORBIDDEN: the failure this
 // boundary closes is the NEXT review/gate round opening over a dirty review
 // surface, so every review-(re)request and gate-dispatch token is forbidden
-// too, not just the draft/merge transition tokens. Literal tokens (not
-// imported) for the same dependency-free-leaf reason as above.
+// too, not just the draft/merge transition tokens.
 export const FIXER_DISPOSITION_FORBIDDEN_ACTIONS = Object.freeze([
-  "run_draft_gate",
-  "reconcile_draft_gate",
-  "mark_ready_for_review",
-  "request_copilot_review",
-  "rerequest_copilot_review",
-  "run_pre_approval_gate",
-  "await_final_human_approval",
-  "declare_merge_ready",
+  PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
+  PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
+  PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
+  PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
+  PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
+  PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
+  PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
+  PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
 ]);
 
 const SITE_STATUS = Object.freeze({ FIXED: "fixed", SKIPPED: "skipped" });

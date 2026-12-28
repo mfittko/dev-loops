@@ -8,12 +8,10 @@ import {
   composeFixerReplyBody,
   evaluateFixerDisposition,
   FIXER_DISPOSITION_FAILED_STEP,
-  FIXER_DISPOSITION_FORBIDDEN_ACTIONS,
   isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "../src/loop/fixer-disposition.mts";
-import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mts";
 
 const SHA = "abc1234def567000000000000000000000000000";
 
@@ -339,22 +337,8 @@ test("evaluateFixerDisposition is pure: identical input always yields identical 
   assert.equal(containment[SHA], true);
 });
 
-// ---------------------------------------------------------------------------
-// forbidden-action token drift guard: fixer-disposition.mts's literal tokens
-// must equal pr-gate-coordination.mts's PR_CHECKPOINT_ACTION values (no
-// circular import between the two, so this test is the single source of
-// truth that keeps them from silently drifting apart).
-// ---------------------------------------------------------------------------
-
-test("FIXER_DISPOSITION_FORBIDDEN_ACTIONS tokens match PR_CHECKPOINT_ACTION values", () => {
-  const knownActionValues = new Set(Object.values(PR_CHECKPOINT_ACTION));
-  for (const token of FIXER_DISPOSITION_FORBIDDEN_ACTIONS) {
-    assert.ok(knownActionValues.has(token), `${token} is not a known PR_CHECKPOINT_ACTION value`);
-  }
-});
-
-test("COMPLETE_FIXER_DISPOSITION_ACTION matches PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION", () => {
-  assert.equal(COMPLETE_FIXER_DISPOSITION_ACTION, PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION);
+test("COMPLETE_FIXER_DISPOSITION_ACTION is complete_fixer_disposition", () => {
+  assert.equal(COMPLETE_FIXER_DISPOSITION_ACTION, "complete_fixer_disposition");
 });
 
 test("normalizeFixerDispositionHandoff refuses a threadId that is not a review-thread node id", () => {
