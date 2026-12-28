@@ -76,7 +76,7 @@ export function resolveColumnRef(word: string, optionNames: readonly string[], c
     const { name, oldNames } = BOARD_COLUMNS[logical];
     const configured = columnNames[logical] ?? name;
     const taken = new Set(Object.entries(columnNames)
-      .filter(([key, value]) => key !== logical && value !== BOARD_COLUMNS[key]?.name)
+      .filter(([key, value]) => key !== logical && value !== BOARD_COLUMNS[key as BoardColumnKey]?.name)
       .map(([, value]) => value));
     const aliases = [configured, ...[name, ...oldNames].filter((alias) => !taken.has(alias))];
     if (!aliases.includes(word)) continue;
