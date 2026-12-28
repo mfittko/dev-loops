@@ -1647,8 +1647,12 @@ test("every record kind: each changed field and each record of another kind is r
     }
     for (const other of READERS.filter((o) => o !== row)) {
       const f = fixture();
-      const { id } = rowRecord(f.env, other);
-      assert.equal(row.read(f.env, row.facts, id).granted, false, `${row.id} reads a ${other.id} record`);
+      // Same repo, PR and head as the reader asks for, so only the kind of the question can refuse it.
+      const { repo, pr, headSha } = row.facts;
+      const { id } = rowRecord(f.env, other, { ...other.facts, repo, pr, ...(headSha && { headSha }) });
+      const result = row.read(f.env, row.facts, id);
+      assert.equal(result.granted, false, `${row.id} reads a ${other.id} record`);
+      if (row.id === "approval") assert.match(result.refusals[0], /signed question is not the merge approval question/, other.id);
     }
   }
 });

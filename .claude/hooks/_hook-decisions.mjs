@@ -231,7 +231,7 @@ export function decideBashGate({
   const written = command;
   command = readScriptNames(command);
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || rootPullIndexed === true ||isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || rootPullIndexed === true || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
