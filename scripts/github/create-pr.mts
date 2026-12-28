@@ -97,7 +97,7 @@ Behavior:
     a block or unknown outcome is advisory and never refuses the already-created PR
   - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
 Examples:
-  node scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
+  dev-loops-run scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
   node <dev-loops-package-root>/scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
 Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
