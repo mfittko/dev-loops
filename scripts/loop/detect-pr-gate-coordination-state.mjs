@@ -58,6 +58,7 @@ import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
+import { gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -75,13 +76,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 // is env-aware (no-op without DEVLOOPS_RUN_ID) and best-effort/non-fatal, so
 // it is safe for the conductor (polls all PRs with no run id). It only ever
 // clears a claim THIS run owns. A readOnly reader releases nothing.
-export const TERMINAL_RUNNER_RELEASE_ACTIONS = new Set([
-  PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-  PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  PR_CHECKPOINT_ACTION.REPORT_DONE,
-  PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-  PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE,
-]);
+export const TERMINAL_RUNNER_RELEASE_ACTIONS = new Set(gateActionsWith("releasesClaim"));
 const UNMERGED_GIT_STATUS_CODES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
 const USAGE = `Usage: detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <number>
 Determine which PR gate/transition is legal next for a pull request.

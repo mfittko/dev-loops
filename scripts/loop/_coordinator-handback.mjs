@@ -1,5 +1,5 @@
 // Typed coordinator hand-back check (COORDINATOR-ROUND-BOUNDARY-HANDBACK, issue 3069).
-import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
+import { PR_CHECKPOINT_ACTION, gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 
 const FIELD_CHECKS = {
@@ -13,7 +13,7 @@ const FIELD_CHECKS = {
 export const CI_ROUTE_NEXT_ACTION = PR_CHECKPOINT_ACTION.FIX_CI_FAILURE;
 
 // Issue 3097 (ADR 0325): a round-boundary packet with one of these nextActions continues in the same run until the cap.
-export const ROUTINE_NEXT_ACTIONS = [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.WAIT_FOR_CI];
+export const ROUTINE_NEXT_ACTIONS = gateActionsWith("routine");
 export const ROUTINE_BOUNDARY_CAP = 3;
 const ROUND_BOUNDARY_STATUSES = ["gate_round_end", "fix_pass_end", "gate_verdict_posted"];
 
