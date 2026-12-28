@@ -7142,20 +7142,10 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --inline-reason\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--full-label=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo, pr, gate, headSha\",\"hint\":\"run with --help for usage\"}\n"
-   },
    "--judge-verdict": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --judge-verdict\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--rejudge-same-round=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo, pr, gate, headSha\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--spec-authority": {
     "code": 1,
@@ -7166,11 +7156,6 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--silent=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo, pr, gate, headSha\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--fields": {
     "code": 1,
@@ -7198,6 +7183,31 @@
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: findings (pass --findings <json> or --findings-file <path>)\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --amend-text missing-amend-text": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: gate\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--gate draft_gate --pr 1 --head-sha 0000000000000000000000000000000000000000 --amend-text missing-amend-text": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--gate draft_gate --repo o/r --head-sha 0000000000000000000000000000000000000000 --amend-text missing-amend-text": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: pr\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--gate draft_gate --repo o/r --pr 1 --amend-text missing-amend-text": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--gate draft_gate --repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: findings (pass --findings <json> or --findings-file <path>)\",\"hint\":\"run with --help for usage\"}\n"

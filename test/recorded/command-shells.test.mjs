@@ -63,7 +63,7 @@ test("=false is sent only with a required option and one usage form", () => {
   assert.deepEqual(callsOf("Usage: x.mjs --repo <owner/name> --pr <n> [--dry-run]", options).slice(3), [["--dry-run=false"], ["--pr", "1"], ["--repo", "o/r"]]);
   assert.ok(!callsOf("Usage:\n  x.mjs --issue <n>\n  x.mjs --pr <n>", options).some((args) => args.includes("--dry-run=false")));
   // Each usage form gives its own calls without a required option.
-  for (const help of ["Usage:\n  x.mjs --issue <n> --apply\n  x.mjs --verify --pr <n>", "Usage: x.mjs --issue <n> --apply\n   or: x.mjs --verify --pr <n>"]) {
+  for (const help of ["Usage:\n  x.mjs --issue <n> --apply\n  x.mjs --verify --pr <n>", "Usage: x.mjs --issue <n> --apply\n   or: x.mjs --verify --pr <n>", "Usage: x.mjs --issue <n> --apply\nProse about x.\nVerify (one mode only):\n  x.mjs --verify --pr <n>\n  --pr <n>  the pull request"]) {
     assert.deepEqual(callsOf(help, options).slice(2), [["--repo"], ["--apply"], ["--issue", "1"], ["--pr", "1"], ["--verify"]], help);
   }
 });

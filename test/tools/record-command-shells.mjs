@@ -139,6 +139,12 @@ export function usageForms(help) {
     else if (/^(?:-|\[|\(|\|)/u.test(next) && !/^--[\w-]+(?: +[a-z]+){2}/u.test(next)) forms[forms.length - 1] += ` ${next}`;
     else break;
   }
+  // A further synopsis can follow prose, directly under its own unindented heading.
+  const command = `${forms[0]?.split(" ")[0]} `;
+  for (let i = start + 2; i < lines.length; i++) {
+    const next = lines[i].trim();
+    if (/^\S.*:$/u.test(lines[i - 1]) && /^\s/u.test(lines[i]) && next.startsWith(command) && !forms.includes(next)) forms.push(next);
+  }
   return forms.map((form) => form.replace(/<[^>]*>/gu, (value) => value.replaceAll("|", PIPE)).replace(/\([^()]*[,:;] [^()]*\)/gu, " "));
 }
 
