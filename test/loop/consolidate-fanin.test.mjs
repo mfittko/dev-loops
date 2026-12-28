@@ -4854,7 +4854,8 @@ test("the toolchain_root_mismatch refusal names its rerun as recovery", async ()
     for (const root of [dir, "."]) {
       const run = await runNode(script, ["--findings-dir", dir, "--repo-root", root], { cwd: dir });
       assert.equal(run.code, 1, run.stderr);
-      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mts");
+      // The `.mjs` command name also runs in a checkout that has no `.mts` file.
+      const target = path.join(root === "." ? real : dir, `scripts/loop/consolidate-fanin.mjs`);
       assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
     }
   });

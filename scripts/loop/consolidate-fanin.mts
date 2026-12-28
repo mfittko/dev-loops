@@ -1856,7 +1856,7 @@ async function main() {
   }
   const mismatch = options.repoRoot && toolchainRootMismatch(path.resolve(options.repoRoot),"scripts/loop/consolidate-fanin.mjs");
   if (mismatch) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: mismatch, recovery: `dev-loops-run ${shellQuote(path.join(path.resolve(options.repoRoot), "scripts/loop/consolidate-fanin.mts"))} ${process.argv.slice(2).map(shellQuote).join(" ")}` })}\n`);
+    process.stderr.write(`${JSON.stringify({ ok: false, error: mismatch, recovery: `dev-loops-run ${shellQuote(path.join(path.resolve(options.repoRoot as (string)), "scripts/loop/consolidate-fanin.mjs"))} ${process.argv.slice(2).map(shellQuote).join(" ")}` })}\n`);
     process.exitCode = 1;
     return;
   }
