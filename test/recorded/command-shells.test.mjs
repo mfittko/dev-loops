@@ -24,6 +24,9 @@ test("the record holds every call of each command and subcommand, no excepted co
       if (!Object.hasOwn(codeOnly, command)) assert.ok(typeof stdout === "string" && typeof stderr === "string", `${command} ${args}`);
     }
   }
+  // The commands that also run without a subcommand keep their options there.
+  assert.ok(commands["scripts/loop/spec-context.mjs"]["--content-file"]);
+  assert.ok(commands["scripts/projects/reorder-queue-item.mjs"]["--item"]);
   assert.match("at /Users/alice/x.mjs", LOCAL_PATH);
   assert.doesNotMatch(text, LOCAL_PATH);
 });
@@ -32,6 +35,9 @@ test("an option outside brackets in the first synopsis form is required", () => 
   const help = "Usage: x.mjs --repo <owner/name> (--pr <n> | --issue <n>) --apply [--note <text> [--all]]\n       x.mjs --reopen\nOptions:";
   assert.deepEqual(requiredOptions(help), { repo: "<owner/name>", pr: "<n>", apply: null });
   assert.deepEqual(requiredOptions("Usage:\n  x.mjs\n    --repo <owner/name>\n\n--other <x>"), { repo: "<owner/name>" });
+  // Nested groups.
+  const nested = "Usage: x.mjs --pr <number> (((--message <text> | stdin) --disposition <fixed|deferred>) | --message-map <path>) [--resolve]";
+  assert.deepEqual(requiredOptions(nested), { pr: "<number>", message: "<text>", disposition: "<fixed|deferred>" });
 });
 
 test("prose after or inside a synopsis names no required option", () => {
@@ -45,8 +51,10 @@ test("prose after or inside a synopsis names no required option", () => {
 });
 
 test("a dummy value passes the shape check of its placeholder", () => {
-  const rows = [["head-sha", "<full SHA>", "0".repeat(40)], ["item", "<number|id|board-uri>", "1"], ["gate", "<gate>", "draft_gate"], ["phase", "full", "full"], ["repo", "<owner/name>", "o/r"], ["body", "<text>", "missing-value"]];
+  const rows = [["head-sha", "<full SHA>", "0".repeat(40)], ["item", "<number|id|board-uri>", "1"], ["gate", "<gate>", "draft_gate"], ["phase", "full", "full"], ["repo", "<owner/name>", "o/r"], ["body", "<text>", "missing-body"], ["from", "<iso>", "2026-01-01T00:00:00Z"], ["reason", "superseded|replaced", "superseded"]];
   for (const [name, placeholder, value] of rows) assert.equal(dummyValue(name, placeholder), value, name);
+  const target = "Usage: x.mjs --target <pr|issue> <number> --kind <k>";
+  assert.deepEqual(callsOf(target, []).at(-1), ["--target", "pr", "1"]);
 });
 
 test("=false is sent only with a required option and one usage form", () => {

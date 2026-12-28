@@ -33,7 +33,7 @@ const JOBS = 6;
 export const EXCEPTIONS = Object.freeze({
   "scripts/docs/docs-validators.mjs": "--help runs all validators, among them the help sweep of every command",
   "scripts/docs/lint-command-usage.mjs": "--help runs every other command",
-  "scripts/github/create-pr.mjs": "every call stops at the pre-PR review record check, and past that check the command calls gh to create the PR",
+  "scripts/github/create-pr.mjs": "most calls stop at the pre-PR review record check, and past that check the command calls gh to create the PR",
   "scripts/loop/claude-launch.mjs": "passes a wrong option on to claude and starts it",
   "scripts/pages/build-state-atlas.mjs": "library, no command line entry",
   "scripts/pages/render-article.mjs": "--help and a wrong option write the articles",
@@ -78,7 +78,16 @@ export const SUBCOMMANDS = Object.freeze({
   },
   "scripts/loop/usability-judge.mjs": { brief: "--run-dir <p>", write: "--repo-root <p> --run-dir <p> --input <p> --costs <p> --pr <n>" },
   "scripts/loop/usability-report.mjs": { brief: "--repo-root <p> --flow <name> --goal <text>", write: "--run-dir <p> --persona <id> --input <p>" },
-  "scripts/projects/reorder-queue-item.mjs": { "move-to-top 1": PROJECT, "move-after 1 2": PROJECT },
+  "scripts/projects/reorder-queue-item.mjs": { "move-to-top 1": PROJECT, "move-after 1 2": PROJECT, "order 1 2": PROJECT, "by-priority": REPO },
+});
+
+/**
+ * Required options of the commands that also run without a subcommand. Every other command of SUBCOMMANDS
+ * refuses such a call, so its pass without a prefix records no option.
+ */
+export const BARE_FORMS = Object.freeze({
+  "scripts/loop/spec-context.mjs": `${REPO} --issue <number> --content-file <path>`,
+  "scripts/projects/reorder-queue-item.mjs": `${PROJECT} --item <number>`,
 });
 
 /** Options of the commands that neither call parseArgs nor print a help text. */
@@ -98,7 +107,7 @@ util.parseArgs = (config) => {
 };
 syncBuiltinESMExports();`;
 
-const OPTION = /--([A-Za-z0-9][\w-]*)(?:[ =](<[^>]*>|[^\s<>()[\]|-][^\s()[\]]*))?/gu;
+const OPTION = /--([A-Za-z0-9][\w-]*)(?:[ =](<[^>]*>(?: <number>)?|[^\s<>()[\]|-][^\s()[\]]*))?/gu;
 // Stands for `|` inside `<...>`, so a placeholder is not read as an alternative group.
 const PIPE = "\u0001";
 
@@ -128,10 +137,9 @@ export function requiredOptions(help) {
   let form = usageForms(help)[0] ?? "";
   for (let previous; previous !== form;) {
     previous = form;
-    form = form.replace(/\[[^[\]]*\]/gu, " ");
+    // Of an alternative group, the first member is the required one. A group without a pipe only loses its parentheses.
+    form = form.replace(/\[[^[\]]*\]/gu, " ").replace(/\(([^()|]*)(?:\|[^()]*)?\)/gu, "$1");
   }
-  // Of an alternative group, the first member is the required one.
-  form = form.replace(/\(([^()|]*)\|[^()]*\)/gu, "$1");
   const required = {};
   for (const [, name, value] of form.matchAll(OPTION)) {
     if (!Object.hasOwn(required, name)) required[name] = value?.replaceAll(PIPE, "|") ?? null;
@@ -153,11 +161,15 @@ export function helpOptions(help) {
 export function dummyValue(name, placeholder) {
   if (name === "gate") return "draft_gate";
   if (name === "head" || /sha|40-hex/iu.test(`${name} ${placeholder}`)) return "0".repeat(40);
-  if (!placeholder.startsWith("<")) return placeholder;
+  if (!placeholder.startsWith("<")) return placeholder.split("|")[0];
+  // Two arguments, separated by a space.
+  if (placeholder === "<pr|issue> <number>") return "pr 1";
+  if (placeholder === "<iso>") return "2026-01-01T00:00:00Z";
   if (/owner|repo.*\//u.test(placeholder)) return "o/r";
   const [first] = placeholder.slice(1, -1).split("|");
   if (/^(?:n\d*(?:,.*)?|number|pr|pr-number|issue|id|ms|seconds)$/iu.test(first)) return "1";
-  return placeholder.includes("|") ? first : "missing-value";
+  // The option name keeps two path values apart.
+  return placeholder.includes("|") ? first : `missing-${name}`;
 }
 
 /** The argument lists to record for one command or subcommand. `options` holds `[name, type]` pairs. */
@@ -172,7 +184,7 @@ export function callsOf(help, options, { prefix = [], synopsis } = {}) {
     else if (refusable) calls.push([`--${name}=false`]);
   }
   for (const missing of Object.keys(required)) {
-    calls.push(Object.entries(required).filter(([name]) => name !== missing).flatMap(([name, value]) => (value === null ? [`--${name}`] : [`--${name}`, dummyValue(name, value)])));
+    calls.push(Object.entries(required).filter(([name]) => name !== missing).flatMap(([name, value]) => (value === null ? [`--${name}`] : [`--${name}`, ...dummyValue(name, value).split(" ")])));
   }
   return [...new Map(calls.map((args) => [args.join(" "), [...prefix, ...args]])).values()];
 }
@@ -308,15 +320,16 @@ async function recordCommand(rel, index, { runDir, toolchain, bin, profile }) {
   });
   const calls = {};
   const subcommands = SUBCOMMANDS[name];
-  const passes = [{ prefix: [] }, ...Object.entries(subcommands ?? {}).map(([sub, synopsis]) => ({ prefix: sub.split(" "), synopsis }))];
+  const bare = BARE_FORMS[name];
+  const passes = [{ prefix: [], synopsis: bare },...Object.entries(subcommands ?? {}).map(([sub, synopsis]) => ({ prefix: sub.split(" "), synopsis }))];
   for (const pass of passes) {
     rmSync(env.OPTION_LOG, { force: true });
     const help = await run([...pass.prefix, "--help"]);
     const wrong = await run([...pass.prefix, WRONG_OPTION]);
     const logged = readOr(env.OPTION_LOG).split("\n").filter(Boolean).map((line) => line.split(" "));
     // A parser without parseArgs declares nothing, so the help text is always merged in. The declared type wins.
-    // A command with subcommands has no options of its own.
-    const options = subcommands && !pass.prefix.length ? [] : [...new Map([...helpOptions(help.stdout), ...(EXPLICIT_OPTIONS[name] ?? []), ...logged])];
+    // A command that refuses to run without a subcommand has no options of its own.
+    const options = subcommands && !pass.prefix.length && !bare ? []: [...new Map([...helpOptions(help.stdout), ...(EXPLICIT_OPTIONS[name] ?? []), ...logged])];
     const text = help.stdout.trimEnd();
     for (const args of callsOf(help.stdout, options, pass)) {
       if (Object.hasOwn(SKIPPED_CALLS[name] ?? {}, args.join(" "))) continue;
@@ -362,6 +375,7 @@ async function record({ only = "" } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const flag = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+  if (process.argv.includes("--only") && !flag("--out")) throw new Error("--only needs --out, so that a partial record does not replace the committed one");
   const results = await record({ only: flag("--only") });
   const problems = results.flatMap(({ name, problems }) => problems.map((problem) => `${name}: ${problem}`));
   if (problems.length) {

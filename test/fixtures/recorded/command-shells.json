@@ -2,7 +2,7 @@
  "exceptions": {
   "scripts/docs/docs-validators.mjs": "--help runs all validators, among them the help sweep of every command",
   "scripts/docs/lint-command-usage.mjs": "--help runs every other command",
-  "scripts/github/create-pr.mjs": "every call stops at the pre-PR review record check, and past that check the command calls gh to create the PR",
+  "scripts/github/create-pr.mjs": "most calls stop at the pre-PR review record check, and past that check the command calls gh to create the PR",
   "scripts/loop/claude-launch.mjs": "passes a wrong option on to claude and starts it",
   "scripts/pages/build-state-atlas.mjs": "library, no command line entry",
   "scripts/pages/render-article.mjs": "--help and a wrong option write the articles",
@@ -205,20 +205,20 @@
     "stdout": "",
     "stderr": "Option '--fields <value>' argument missing\n<help>\n"
    },
-   "--from missing-value --to missing-value": {
+   "--from 2026-01-01T00:00:00Z --to 2026-01-01T00:00:00Z": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "--root is required\n<help>\n"
+   },
+   "--root missing-root --to 2026-01-01T00:00:00Z": {
     "code": 1,
     "stdout": "",
     "stderr": "--from is missing or not a parsable ISO timestamp\n<help>\n"
    },
-   "--root missing-value --to missing-value": {
+   "--root missing-root --from 2026-01-01T00:00:00Z": {
     "code": 1,
     "stdout": "",
-    "stderr": "--from is missing or not a parsable ISO timestamp\n<help>\n"
-   },
-   "--root missing-value --from missing-value": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "--from is missing or not a parsable ISO timestamp\n<help>\n"
+    "stderr": "--to is missing or not a parsable ISO timestamp\n<help>\n"
    }
   },
   "scripts/efficiency/lane-tokens.mjs": {
@@ -460,27 +460,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\"}\n"
    },
-   "--pr 1 --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-value": {
+   "--pr 1 --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-base-ref": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid arguments (full SHAs required)\\n<help>\"}\n"
    },
-   "--repo o/r --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-value": {
+   "--repo o/r --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-base-ref": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid arguments (full SHAs required)\\n<help>\"}\n"
    },
-   "--repo o/r --pr 1 --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-value": {
+   "--repo o/r --pr 1 --prev-head 0000000000000000000000000000000000000000 --head-sha 0000000000000000000000000000000000000000 --base-ref missing-base-ref": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid arguments (full SHAs required)\\n<help>\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --base-ref missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --base-ref missing-base-ref": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid arguments (full SHAs required)\\n<help>\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --base-ref missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --prev-head 0000000000000000000000000000000000000000 --base-ref missing-base-ref": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid arguments (full SHAs required)\\n<help>\"}\n"
@@ -594,12 +594,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --reason superseded|replaced|abandoned": {
+   "--pr 1 --reason superseded": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Closing a PR requires both --repo <owner/name> and --pr <number>\",\"recovery\":\"Rerun with --repo <owner/name> --pr <number>.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --reason superseded|replaced|abandoned": {
+   "--repo o/r --reason superseded": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Closing a PR requires both --repo <owner/name> and --pr <number>\",\"recovery\":\"Rerun with --repo <owner/name> --pr <number>.\",\"hint\":\"run with --help for usage\"}\n"
@@ -671,12 +671,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--issue 1 --body missing-value": {
+   "--issue 1 --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Commenting on an issue requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --body missing-value": {
+   "--repo o/r --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Commenting on an issue requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
@@ -807,17 +807,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--title missing-value --body missing-value": {
+   "--title missing-title --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Creating an issue requires both --repo <owner/name> and --title <t>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --body missing-value": {
+   "--repo o/r --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Creating an issue requires both --repo <owner/name> and --title <t>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --title missing-value": {
+   "--repo o/r --title missing-title": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Creating an issue requires exactly one of --body <b> or --body-file <path>\",\"hint\":\"run with --help for usage\"}\n"
@@ -874,7 +874,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--name missing-value": {
+   "--name missing-name": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Creating a label requires both --repo <owner/name> and --name <label>\",\"hint\":\"run with --help for usage\"}\n"
@@ -1075,12 +1075,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--comment-id 1 --body missing-value": {
+   "--comment-id 1 --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Editing a comment requires both --repo <owner/name> and --comment-id <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --body missing-value": {
+   "--repo o/r --body missing-body": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Editing a comment requires both --repo <owner/name> and --comment-id <number>\",\"hint\":\"run with --help for usage\"}\n"
@@ -1498,27 +1498,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--angles missing-value --model-turns 1 --tool-calls 1 --findings-dir missing-value": {
+   "--angles missing-angles --model-turns 1 --tool-calls 1 --findings-dir missing-findings-dir": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--head-sha is required and must be the FULL 40- or 64-character hex head SHA.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --model-turns 1 --tool-calls 1 --findings-dir missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --model-turns 1 --tool-calls 1 --findings-dir missing-findings-dir": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--angles is required and must be a non-empty comma-separated list.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --angles missing-value --tool-calls 1 --findings-dir missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --angles missing-angles --tool-calls 1 --findings-dir missing-findings-dir": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--model-turns and --tool-calls are required non-negative integers.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --angles missing-value --model-turns 1 --findings-dir missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --angles missing-angles --model-turns 1 --findings-dir missing-findings-dir": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--model-turns and --tool-calls are required non-negative integers.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --angles missing-value --model-turns 1 --tool-calls 1": {
+   "--head-sha 0000000000000000000000000000000000000000 --angles missing-angles --model-turns 1 --tool-calls 1": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--findings-dir is required and must be non-empty.\",\"hint\":\"run with --help for usage\"}\n"
@@ -2919,7 +2919,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--ruleset does not belong to op search-issues\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "search-issues --query missing-value": {
+   "search-issues --query missing-query": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"search-issues requires --repo <owner/name>\",\"hint\":\"run with --help for usage\"}\n"
@@ -3299,7 +3299,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--ruleset does not belong to op release\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "release --tag missing-value": {
+   "release --tag missing-tag": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"release requires --repo <owner/name>\",\"hint\":\"run with --help for usage\"}\n"
@@ -3679,7 +3679,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--ruleset does not belong to op branch-protection\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "branch-protection --branch missing-value": {
+   "branch-protection --branch missing-branch": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"branch-protection requires --repo <owner/name>\",\"hint\":\"run with --help for usage\"}\n"
@@ -4542,7 +4542,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--title missing-value": {
+   "--title missing-title": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"A milestone command needs an action (create|edit) and --repo <owner/name>\",\"recovery\":\"Rerun with create|edit and --repo <owner/name>.\",\"hint\":\"run with --help for usage\"}\n"
@@ -4607,7 +4607,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "create --title missing-value": {
+   "create --title missing-title": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"A milestone command needs an action (create|edit) and --repo <owner/name>\",\"recovery\":\"Rerun with create|edit and --repo <owner/name>.\",\"hint\":\"run with --help for usage\"}\n"
@@ -4806,22 +4806,22 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: gate\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --findings missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
@@ -5277,27 +5277,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--target 1 --kind accept --operator-answer-file missing-value --body-file missing-value": {
+   "--target pr 1 --kind accept --operator-answer-file missing-operator-answer-file --body-file missing-body-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"decision record requires --repo, --target <pr|issue> <number>, --kind, --operator-answer-file and --body-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --kind accept --operator-answer-file missing-value --body-file missing-value": {
+   "--repo o/r --kind accept --operator-answer-file missing-operator-answer-file --body-file missing-body-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"decision record requires --repo, --target <pr|issue> <number>, --kind, --operator-answer-file and --body-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --target 1 --operator-answer-file missing-value --body-file missing-value": {
+   "--repo o/r --target pr 1 --operator-answer-file missing-operator-answer-file --body-file missing-body-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"decision record requires --repo, --target <pr|issue> <number>, --kind, --operator-answer-file and --body-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --target 1 --kind accept --body-file missing-value": {
+   "--repo o/r --target pr 1 --kind accept --body-file missing-body-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"decision record requires --repo, --target <pr|issue> <number>, --kind, --operator-answer-file and --body-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --target 1 --kind accept --operator-answer-file missing-value": {
+   "--repo o/r --target pr 1 --kind accept --operator-answer-file missing-operator-answer-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"decision record requires --repo, --target <pr|issue> <number>, --kind, --operator-answer-file and --body-file\",\"hint\":\"run with --help for usage\"}\n"
@@ -5364,22 +5364,22 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --comment-id 1 --thread-id 1 --body-file missing-value --disposition fixed": {
+   "--pr 1 --comment-id 1 --thread-id 1 --body-file missing-body-file --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required option: --repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --comment-id 1 --thread-id 1 --body-file missing-value --disposition fixed": {
+   "--repo o/r --comment-id 1 --thread-id 1 --body-file missing-body-file --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required option: --pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --thread-id 1 --body-file missing-value --disposition fixed": {
+   "--repo o/r --pr 1 --thread-id 1 --body-file missing-body-file --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required option: --comment-id\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --comment-id 1 --body-file missing-value --disposition fixed": {
+   "--repo o/r --pr 1 --comment-id 1 --body-file missing-body-file --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required option: --thread-id\",\"hint\":\"run with --help for usage\"}\n"
@@ -5389,7 +5389,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required option: --body-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --comment-id 1 --thread-id 1 --body-file missing-value": {
+   "--repo o/r --pr 1 --comment-id 1 --thread-id 1 --body-file missing-body-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid required option: --disposition must be one of fixed|deferred|rejected\",\"hint\":\"run with --help for usage\"}\n"
@@ -5456,30 +5456,25 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --message missing-value --disposition fixed --message-map missing-value": {
+   "--pr 1 --message missing-message --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Replying and resolving review threads requires both --repo <owner/name> and --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --message missing-value --disposition fixed --message-map missing-value": {
+   "--repo o/r --message missing-message --disposition fixed": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Replying and resolving review threads requires both --repo <owner/name> and --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --disposition fixed --message-map missing-value": {
+   "--repo o/r --pr 1 --disposition fixed": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"--disposition applies to --message or stdin only; each --message-map entry carries its own disposition\",\"hint\":\"run with --help for usage\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"Reply message must contain non-empty text\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --message missing-value --message-map missing-value": {
+   "--repo o/r --pr 1 --message missing-message": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"--message and --message-map are mutually exclusive; pass only one\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo o/r --pr 1 --message missing-value --disposition fixed": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Reply body (13 characters after trimming) must contain either a commit SHA reference or a dismissal reason (at least 30 characters after trimming). Bare acknowledgments like \\\"Acknowledged.\\\" are not valid resolutions.\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"--disposition is required with --message or stdin and must be one of fixed|deferred|rejected\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/github/report-head-declared-keys.mjs": {
@@ -5957,12 +5952,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --reason missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --reason missing-reason": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing or invalid --gate — must be draft_gate or pre_approval_gate (retirement is per gate-round; the other gate's live sentinels at the same head must never be swept)\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--gate draft_gate --reason missing-value": {
+   "--gate draft_gate --reason missing-reason": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required argument: --head-sha <sha>\",\"hint\":\"run with --help for usage\"}\n"
@@ -6019,12 +6014,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\"}\n"
    },
-   "--pr 1 --review-file missing-value": {
+   "--pr 1 --review-file missing-review-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Staging a reviewer draft requires --repo <owner/name>, --pr <number>, and --review-file <path>\"}\n"
    },
-   "--repo o/r --review-file missing-value": {
+   "--repo o/r --review-file missing-review-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Staging a reviewer draft requires --repo <owner/name>, --pr <number>, and --review-file <path>\"}\n"
@@ -6086,12 +6081,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --verified missing-value": {
+   "--pr 1 --verified missing-verified": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Ticking checkboxes requires --repo <owner/name>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --verified missing-value": {
+   "--repo o/r --verified missing-verified": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Ticking checkboxes requires at least one of --pr <number> / --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
@@ -6501,17 +6496,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --head-sha 0000000000000000000000000000000000000000 --fixer-plan missing-value": {
+   "--pr 1 --head-sha 0000000000000000000000000000000000000000 --fixer-plan missing-fixer-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --head-sha 0000000000000000000000000000000000000000 --fixer-plan missing-value": {
+   "--repo o/r --head-sha 0000000000000000000000000000000000000000 --fixer-plan missing-fixer-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --fixer-plan missing-value": {
+   "--repo o/r --pr 1 --fixer-plan missing-fixer-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
@@ -7117,22 +7112,22 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: gate\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --findings missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --findings missing-findings": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
@@ -7189,17 +7184,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --out missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --out missing-out": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --plan\nUsage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap]\nApplies the verdict of a thread-mode judge work order (emit-judge-work-order.mjs --threads-file). --head-sha is the current PR head.\n--out takes a path of its own, never a source of this run, and receives the pinned capture without the declined threads (plus declinedThreadIds); pass it to emit-fixer-work-order.mjs --threads-file.\nPrints { ok, out, threadCount, declined: [{ threadId, disposition: \"deferred\"|\"rejected\", body }] }; threadCount is the number of threads in --out.\nA judge defer or reject of a high thread becomes act, and of a medium thread with --at-round-cap (pass it at the Copilot round cap). A judge defer of a nit thread is rejected.\nAn operator focus item pinned by the order whose fingerprint is a thread id and whose decision is act, defer or reject:<reason> replaces the judge disposition.\nA refusal writes nothing and prints { ok: false, refusal, error, recovery }.\nExit codes: 0 applied, 1 refused, 2 usage/IO error.\n"
    },
-   "--plan missing-value --out missing-value": {
+   "--plan missing-plan --out missing-out": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --head-sha\nUsage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap]\nApplies the verdict of a thread-mode judge work order (emit-judge-work-order.mjs --threads-file). --head-sha is the current PR head.\n--out takes a path of its own, never a source of this run, and receives the pinned capture without the declined threads (plus declinedThreadIds); pass it to emit-fixer-work-order.mjs --threads-file.\nPrints { ok, out, threadCount, declined: [{ threadId, disposition: \"deferred\"|\"rejected\", body }] }; threadCount is the number of threads in --out.\nA judge defer or reject of a high thread becomes act, and of a medium thread with --at-round-cap (pass it at the Copilot round cap). A judge defer of a nit thread is rejected.\nAn operator focus item pinned by the order whose fingerprint is a thread id and whose decision is act, defer or reject:<reason> replaces the judge disposition.\nA refusal writes nothing and prints { ok: false, refusal, error, recovery }.\nExit codes: 0 applied, 1 refused, 2 usage/IO error.\n"
    },
-   "--plan missing-value --head-sha 0000000000000000000000000000000000000000": {
+   "--plan missing-plan --head-sha 0000000000000000000000000000000000000000": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --out\nUsage: apply-thread-judge.mjs --plan <planPath> --head-sha <sha> --out <path> [--at-round-cap]\nApplies the verdict of a thread-mode judge work order (emit-judge-work-order.mjs --threads-file). --head-sha is the current PR head.\n--out takes a path of its own, never a source of this run, and receives the pinned capture without the declined threads (plus declinedThreadIds); pass it to emit-fixer-work-order.mjs --threads-file.\nPrints { ok, out, threadCount, declined: [{ threadId, disposition: \"deferred\"|\"rejected\", body }] }; threadCount is the number of threads in --out.\nA judge defer or reject of a high thread becomes act, and of a medium thread with --at-round-cap (pass it at the Copilot round cap). A judge defer of a nit thread is rejected.\nAn operator focus item pinned by the order whose fingerprint is a thread id and whose decision is act, defer or reject:<reason> replaces the judge disposition.\nA refusal writes nothing and prints { ok: false, refusal, error, recovery }.\nExit codes: 0 applied, 1 refused, 2 usage/IO error.\n"
@@ -7735,7 +7730,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"One of --issue, --pr, --path, or --branch is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -8159,7 +8154,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--branch missing-value": {
+   "--branch missing-branch": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"detect-copilot-session-activity requires both --repo <owner/name> and --branch <name>\",\"hint\":\"run with --help for usage\"}\n"
@@ -8749,27 +8744,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-value --gate draft_gate": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-act-list-file --gate draft_gate": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --harness\nUsage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)\nDerives the fixer's work order from typed sources: the gate act list (judge-pass --out)\nor the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).\n--review-id <node id> takes the body of one PR\nreview (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,\nread live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,\nand takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus\n\"failure\", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:\nits handoff is { headSha } (with the declined array when an act-list order declines an item, and \"ciState\": \"pending\" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.\nWhen every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.\n--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.\nThe fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with \"ciState\": \"pending\"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is\nthe PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always [\".\"]). A PR head other than --head-sha refuses.\nAn --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).\nAn --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.\nA fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.\nIt writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/\n(default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.\nA dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.\nA refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.\njoinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.\nThe work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nEach run supersedes the previous emission for this PR. Dispatch the printed\ndispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an\nunsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }\nthat renders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).\nA zero-thread --threads-file emission requires an --operator-focus-file with a round.\nA thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.\nAn item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an\n--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.\nIt accepts no other brief, payload or summary input.\nExit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--harness claude --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-value --gate draft_gate": {
+   "--harness claude --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-act-list-file --gate draft_gate": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --repo\nUsage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)\nDerives the fixer's work order from typed sources: the gate act list (judge-pass --out)\nor the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).\n--review-id <node id> takes the body of one PR\nreview (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,\nread live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,\nand takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus\n\"failure\", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:\nits handoff is { headSha } (with the declined array when an act-list order declines an item, and \"ciState\": \"pending\" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.\nWhen every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.\n--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.\nThe fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with \"ciState\": \"pending\"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is\nthe PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always [\".\"]). A PR head other than --head-sha refuses.\nAn --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).\nAn --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.\nA fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.\nIt writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/\n(default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.\nA dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.\nA refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.\njoinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.\nThe work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nEach run supersedes the previous emission for this PR. Dispatch the printed\ndispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an\nunsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }\nthat renders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).\nA zero-thread --threads-file emission requires an --operator-focus-file with a round.\nA thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.\nAn item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an\n--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.\nIt accepts no other brief, payload or summary input.\nExit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--harness claude --repo o/r --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-value --gate draft_gate": {
+   "--harness claude --repo o/r --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-act-list-file --gate draft_gate": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --pr\nUsage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)\nDerives the fixer's work order from typed sources: the gate act list (judge-pass --out)\nor the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).\n--review-id <node id> takes the body of one PR\nreview (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,\nread live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,\nand takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus\n\"failure\", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:\nits handoff is { headSha } (with the declined array when an act-list order declines an item, and \"ciState\": \"pending\" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.\nWhen every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.\n--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.\nThe fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with \"ciState\": \"pending\"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is\nthe PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always [\".\"]). A PR head other than --head-sha refuses.\nAn --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).\nAn --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.\nA fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.\nIt writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/\n(default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.\nA dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.\nA refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.\njoinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.\nThe work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nEach run supersedes the previous emission for this PR. Dispatch the printed\ndispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an\nunsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }\nthat renders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).\nA zero-thread --threads-file emission requires an --operator-focus-file with a round.\nA thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.\nAn item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an\n--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.\nIt accepts no other brief, payload or summary input.\nExit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--harness claude --repo o/r --pr 1 --phase full --act-list-file missing-value --gate draft_gate": {
+   "--harness claude --repo o/r --pr 1 --phase full --act-list-file missing-act-list-file --gate draft_gate": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --head-sha\nUsage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)\nDerives the fixer's work order from typed sources: the gate act list (judge-pass --out)\nor the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).\n--review-id <node id> takes the body of one PR\nreview (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,\nread live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,\nand takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus\n\"failure\", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:\nits handoff is { headSha } (with the declined array when an act-list order declines an item, and \"ciState\": \"pending\" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.\nWhen every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.\n--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.\nThe fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with \"ciState\": \"pending\"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is\nthe PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always [\".\"]). A PR head other than --head-sha refuses.\nAn --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).\nAn --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.\nA fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.\nIt writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/\n(default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.\nA dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.\nA refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.\njoinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.\nThe work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nEach run supersedes the previous emission for this PR. Dispatch the printed\ndispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an\nunsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }\nthat renders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).\nA zero-thread --threads-file emission requires an --operator-focus-file with a round.\nA thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.\nAn item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an\n--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.\nIt accepts no other brief, payload or summary input.\nExit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--harness claude --repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --act-list-file missing-value --gate draft_gate": {
+   "--harness claude --repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --act-list-file missing-act-list-file --gate draft_gate": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --phase\nUsage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)\nDerives the fixer's work order from typed sources: the gate act list (judge-pass --out)\nor the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).\n--review-id <node id> takes the body of one PR\nreview (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,\nread live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,\nand takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus\n\"failure\", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:\nits handoff is { headSha } (with the declined array when an act-list order declines an item, and \"ciState\": \"pending\" after a step 3 ci_pending) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.\nWhen every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.\n--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.\nThe fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with \"ciState\": \"pending\"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is\nthe PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always [\".\"]). A PR head other than --head-sha refuses.\nAn --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).\nAn --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.\nA fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.\nIt writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/\n(default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.\nA dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.\nA refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.\njoinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.\nThe work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nEach run supersedes the previous emission for this PR. Dispatch the printed\ndispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an\nunsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }\nthat renders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).\nA zero-thread --threads-file emission requires an --operator-focus-file with a round.\nA thread of a finding that waits for a human spec decision is left out of a --threads-file source; a source with only such threads (and no operator focus round), or an operator focus item that names such a finding, refuses with human_decision_pending.\nAn item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an\n--act-list-file source (bound by fingerprint); a --threads-file source takes only a round; an item whose fingerprint is a thread id of that file (its threads or declinedThreadIds) is dropped, and any other item refuses. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.\nIt accepts no other brief, payload or summary input.\nExit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
@@ -8779,7 +8774,7 @@
     "stdout": "{\"ok\":false,\"refusal\":\"ambiguous_source\",\"error\":\"pass exactly one of --act-list-file, --threads-file, --review-id and --ci-file (--act-list-file may accompany --ci-file)\",\"recovery\":\"Pass one source flag; to fix an unposted act list together with red CI, pass --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate>.\"}\n",
     "stderr": ""
    },
-   "--harness claude --repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-value": {
+   "--harness claude --repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --phase full --act-list-file missing-act-list-file": {
     "code": 1,
     "stdout": "{\"ok\":false,\"error\":\"--act-list-file needs --gate draft_gate|pre_approval_gate|review, got undefined\"}\n",
     "stderr": ""
@@ -8963,37 +8958,37 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--threads-file <value>' argument missing\"}\n"
    },
-   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --spec-file missing-value --identity-file missing-value": {
+   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --spec-file missing-spec-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --repo\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --spec-file missing-value --identity-file missing-value": {
+   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --spec-file missing-spec-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --pr\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --spec-file missing-value --identity-file missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --spec-file missing-spec-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --gate\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --findings-file missing-value --spec-file missing-value --identity-file missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --findings-file missing-findings-file --spec-file missing-spec-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --head-sha\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --spec-file missing-value --identity-file missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --spec-file missing-spec-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --findings-file\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --identity-file missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --identity-file missing-identity-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --spec-file\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --spec-file missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --spec-file missing-spec-file": {
     "code": 2,
     "stdout": "",
     "stderr": "missing --identity-file\nUsage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]\n   or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]\nThread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.\nDerives the judge's work order from the round's authoritative inputs: the consolidated\nledger (consolidate-fanin --ledger-out), the structured spec and identity stamp\n(spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the\nprior-round judge verdicts. It writes the immutable work order under\n<tmp-root>/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/ and prints\n{ ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, planPath }.\nA completed second-model result of a draft_gate head is pinned as a second-model read (ADR 4177).\nOn a well-formed empty ledger with no pinned Copilot body and no second-model finding it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).\nThe work order's two verdict outputRefs sit under that directory's <roundId>/ segment.\n--harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.\nWithout --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and an operator: recovery: --prior-verdict replaces the whole derivation, so the operator passes one per prior ledger that stamps a judgeExecution, with the verdict path gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/judge-verdict.json or, when that file no longer exists, the ledger file itself. An unreadable prior ledger carries an operator: recovery too: quarantine-gate-findings-log.mjs --prev-head <head> for a live ledger with invalid JSON, or --prior-verdict as above; for an unreadable ledger that quarantine does not move, pass the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file with the --gate and --head-sha of the refused run and resumes; the paths apply to that run only, and a later head derives them again. A round with no findings and no pinned Copilot body and no second-model finding skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.\nA pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.\n--tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).\nDispatch the judge with the compact dispatchPrompt only; each run supersedes the\nprevious emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round\nrenders as a bounded, sanitized \"Operator focus\" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision \"defer\" or one that starts with \"reject:\" is listed in the work order as \"operatorDeferred\" or \"operatorRejected\", and a repeat of it that the judge binds through \"resurfaces\" takes that disposition.\nIt accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries \"sliceLinkage\" and \"sliceLinkageIssues\" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.\nThe work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.\nThe pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.\nWhen the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted \"🔬 Grill / refinement results\" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.\nExit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).\n"
@@ -9152,7 +9147,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"One of --issue, --pr or --slug is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -9593,40 +9588,40 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --judge-verdict missing-value --judge-plan missing-value": {
+   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --judge-verdict missing-judge-verdict --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --judge-verdict missing-value --judge-plan missing-value": {
+   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --judge-verdict missing-judge-verdict --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --judge-verdict missing-value --judge-plan missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --judge-verdict missing-judge-verdict --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --gate\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --findings-file missing-value --judge-verdict missing-value --judge-plan missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --findings-file missing-findings-file --judge-verdict missing-judge-verdict --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --head-sha\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --judge-verdict missing-value --judge-plan missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --judge-verdict missing-judge-verdict --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --findings-file\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --judge-plan missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --judge-plan missing-judge-plan": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: --judge-verdict\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-value --judge-verdict missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --findings-file missing-findings-file --judge-verdict missing-judge-verdict": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"--findings-file and --judge-verdict must be different paths\",\"hint\":\"run with --help for usage\"}\n"
+    "stderr": "--judge-plan is required: a judge verdict counts only for a judge dispatched through emit-judge-work-order.mjs (ADR 0106)\n"
    }
   },
   "scripts/loop/loop-board.mjs": {
@@ -9707,7 +9702,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--threads <jsonl> is required\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--threads missing-value": {
+   "--threads missing-threads": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo <owner/name> is required when --findings-root is not given\",\"hint\":\"run with --help for usage\"}\n"
@@ -10368,12 +10363,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --worktree-path\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--worktree-path missing-value": {
+   "--worktree-path missing-worktree-path": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
@@ -10727,7 +10722,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--angle missing-value": {
+   "--angle missing-angle": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"resolve-reviewer-role requires --gate <draft_gate|pre_approval_gate|review|spike>\",\"hint\":\"run with --help for usage\"}\n"
@@ -10923,7 +10918,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--merged-prs missing-value": {
+   "--merged-prs missing-merged-prs": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -10990,22 +10985,22 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --suite missing-value": {
+   "--pr 1 --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --suite missing-suite": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --suite missing-value": {
+   "--repo o/r --gate draft_gate --head-sha 0000000000000000000000000000000000000000 --suite missing-suite": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --suite missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --suite missing-suite": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: gate\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --pr 1 --gate draft_gate --suite missing-value": {
+   "--repo o/r --pr 1 --gate draft_gate --suite missing-suite": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: headSha\",\"hint\":\"run with --help for usage\"}\n"
@@ -11218,27 +11213,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    },
-   "--pr 1 --head-sha 0000000000000000000000000000000000000000 --diff-file missing-value --spec-file missing-value": {
+   "--pr 1 --head-sha 0000000000000000000000000000000000000000 --diff-file missing-diff-file --spec-file missing-spec-file": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --repo\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    },
-   "--repo o/r --head-sha 0000000000000000000000000000000000000000 --diff-file missing-value --spec-file missing-value": {
+   "--repo o/r --head-sha 0000000000000000000000000000000000000000 --diff-file missing-diff-file --spec-file missing-spec-file": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --pr\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    },
-   "--repo o/r --pr 1 --diff-file missing-value --spec-file missing-value": {
+   "--repo o/r --pr 1 --diff-file missing-diff-file --spec-file missing-spec-file": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --head-sha\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --spec-file missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --spec-file missing-spec-file": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --diff-file\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    },
-   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --diff-file missing-value": {
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000 --diff-file missing-diff-file": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --spec-file\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
@@ -11317,12 +11312,82 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"recovery\":\"Rerun without --no-such-option and any value given with it; run the script with --help to list the accepted flags.\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--issue 1 --content-file missing-value": {
+   "--repo": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--issue": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --issue\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--pr": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --pr\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--body-file": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --body-file\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--content-file": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --content-file\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--head-sha": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --head-sha\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--spec-out": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --spec-out\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--identity-out": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --identity-out\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--base": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --base\",\"recovery\":\"Rerun without --base and any value given with it; run the script with --help to list the accepted flags.\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--head": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --head\",\"recovery\":\"Rerun without --head and any value given with it; run the script with --help to list the accepted flags.\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --repo-root\",\"recovery\":\"Rerun without --repo-root and any value given with it; run the script with --help to list the accepted flags.\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--jq": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--silent=false": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"extract mode requires --repo <owner/name>, exactly one of --issue <number>, --pr <number> or --body-file <path>, and --content-file <path>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --content-file missing-value": {
+   "--fields": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--issue 1 --content-file missing-content-file": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"extract mode requires --repo <owner/name>, exactly one of --issue <number>, --pr <number> or --body-file <path>, and --content-file <path>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo o/r --content-file missing-content-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"extract mode requires --repo <owner/name>, exactly one of --issue <number>, --pr <number> or --body-file <path>, and --content-file <path>\",\"hint\":\"run with --help for usage\"}\n"
@@ -11417,7 +11482,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"changed-paths mode requires --base <ref> and --head <ref>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "changed-paths --base missing-value": {
+   "changed-paths --base missing-base": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"changed-paths mode requires --base <ref> and --head <ref>\",\"hint\":\"run with --help for usage\"}\n"
@@ -11566,17 +11631,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "submit --pr 1 --kind stop_at_next_safe_gate --directive missing-value --seq 1": {
+   "submit --pr 1 --kind stop_at_next_safe_gate --directive missing-directive --seq 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo and --pr must be provided together\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "submit --repo o/r --kind stop_at_next_safe_gate --directive missing-value --seq 1": {
+   "submit --repo o/r --kind stop_at_next_safe_gate --directive missing-directive --seq 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo and --pr must be provided together\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "submit --repo o/r --pr 1 --directive missing-value --seq 1": {
+   "submit --repo o/r --pr 1 --directive missing-directive --seq 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--kind is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -11586,7 +11651,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--directive is required and must be non-empty\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "submit --repo o/r --pr 1 --kind stop_at_next_safe_gate --directive missing-value": {
+   "submit --repo o/r --pr 1 --kind stop_at_next_safe_gate --directive missing-directive": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--seq is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -11758,7 +11823,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--drive-result missing-value": {
+   "--drive-result missing-drive-result": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --pr\",\"hint\":\"run with --help for usage\"}\n"
@@ -11830,17 +11895,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--app-url missing-value --output-dir missing-value": {
+   "--app-url missing-app-url --output-dir missing-output-dir": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --output-dir missing-value": {
+   "--repo-root missing-repo-root --output-dir missing-output-dir": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --app-url\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --app-url missing-value": {
+   "--repo-root missing-repo-root --app-url missing-app-url": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --output-dir\",\"hint\":\"run with --help for usage\"}\n"
@@ -11939,7 +12004,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --pr\",\"hint\":\"run with --help for usage\"}\n"
@@ -12016,17 +12081,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--diagnose-result missing-value --html-output missing-value": {
+   "--diagnose-result missing-diagnose-result --html-output missing-html-output": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --html-output missing-value": {
+   "--pr 1 --html-output missing-html-output": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --diagnose-result\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --diagnose-result missing-value": {
+   "--pr 1 --diagnose-result missing-diagnose-result": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --html-output\",\"hint\":\"run with --help for usage\"}\n"
@@ -12098,27 +12163,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head 0000000000000000000000000000000000000000 --review-id 1 --author missing-value --summary-file missing-value": {
+   "--head 0000000000000000000000000000000000000000 --review-id 1 --author missing-author --summary-file missing-summary-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --pr\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --review-id 1 --author missing-value --summary-file missing-value": {
+   "--pr 1 --review-id 1 --author missing-author --summary-file missing-summary-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --head\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --head 0000000000000000000000000000000000000000 --author missing-value --summary-file missing-value": {
+   "--pr 1 --head 0000000000000000000000000000000000000000 --author missing-author --summary-file missing-summary-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --review-id\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --head 0000000000000000000000000000000000000000 --review-id 1 --summary-file missing-value": {
+   "--pr 1 --head 0000000000000000000000000000000000000000 --review-id 1 --summary-file missing-summary-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --author\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1 --head 0000000000000000000000000000000000000000 --review-id 1 --author missing-value": {
+   "--pr 1 --head 0000000000000000000000000000000000000000 --review-id 1 --author missing-author": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --summary-file\",\"hint\":\"run with --help for usage\"}\n"
@@ -12190,12 +12255,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--provision-result missing-value": {
+   "--provision-result missing-provision-result": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --provision-result\",\"hint\":\"run with --help for usage\"}\n"
@@ -12332,27 +12397,27 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --run-dir missing-value --input missing-value --costs missing-value --pr 1": {
+   "write --run-dir missing-run-dir --input missing-input --costs missing-costs --pr 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --repo-root missing-value --input missing-value --costs missing-value --pr 1": {
+   "write --repo-root missing-repo-root --input missing-input --costs missing-costs --pr 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --run-dir\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --repo-root missing-value --run-dir missing-value --costs missing-value --pr 1": {
+   "write --repo-root missing-repo-root --run-dir missing-run-dir --costs missing-costs --pr 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --input\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --repo-root missing-value --run-dir missing-value --input missing-value --pr 1": {
+   "write --repo-root missing-repo-root --run-dir missing-run-dir --input missing-input --pr 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --costs\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --repo-root missing-value --run-dir missing-value --input missing-value --costs missing-value": {
+   "write --repo-root missing-repo-root --run-dir missing-run-dir --input missing-input --costs missing-costs": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"write needs exactly one of --pr and --branch\",\"hint\":\"run with --help for usage\"}\n"
@@ -12414,7 +12479,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value": {
+   "--repo-root missing-repo-root": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --pr or --branch\",\"hint\":\"run with --help for usage\"}\n"
@@ -12431,17 +12496,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--flow missing-value --goal missing-value": {
+   "--flow missing-flow --goal missing-goal": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --goal missing-value": {
+   "--repo-root missing-repo-root --goal missing-goal": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --flow missing-value": {
+   "--repo-root missing-repo-root --flow missing-flow": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
@@ -12511,17 +12576,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "brief --flow missing-value --goal missing-value": {
+   "brief --flow missing-flow --goal missing-goal": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "brief --repo-root missing-value --goal missing-value": {
+   "brief --repo-root missing-repo-root --goal missing-goal": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --flow\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "brief --repo-root missing-value --flow missing-value": {
+   "brief --repo-root missing-repo-root --flow missing-flow": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --goal\",\"hint\":\"run with --help for usage\"}\n"
@@ -12591,17 +12656,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --persona 1 --input missing-value": {
+   "write --persona 1 --input missing-input": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --run-dir\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --run-dir missing-value --input missing-value": {
+   "write --run-dir missing-run-dir --input missing-input": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --persona\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "write --run-dir missing-value --persona 1": {
+   "write --run-dir missing-run-dir --persona 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --input\",\"hint\":\"run with --help for usage\"}\n"
@@ -12643,14 +12708,14 @@
     "stdout": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\"}\n",
     "stderr": ""
    },
-   "--execution missing-value": {
+   "--execution missing-execution": {
     "code": 1,
     "stdout": "{\"ok\":false,\"error\":\"--packet is required\"}\n",
     "stderr": "<help>\n"
    },
-   "--packet missing-value": {
+   "--packet missing-packet": {
     "code": 1,
-    "stdout": "{\"ok\":false,\"error\":\"ENOENT: no such file or directory, open 'missing-value'\"}\n",
+    "stdout": "{\"ok\":false,\"error\":\"ENOENT: no such file or directory, open 'missing-packet'\"}\n",
     "stderr": ""
    }
   },
@@ -12757,12 +12822,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--fields <value>' argument missing\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--head-sha 0000000000000000000000000000000000000000 --title missing-value": {
+   "--head-sha 0000000000000000000000000000000000000000 --title missing-title": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: repo\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r --title missing-value": {
+   "--repo o/r --title missing-title": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required arguments: head-sha\",\"hint\":\"run with --help for usage\"}\n"
@@ -12856,22 +12921,22 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--app-url missing-value --output-dir missing-value --descriptor json": {
+   "--app-url missing-app-url --output-dir missing-output-dir --descriptor json": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --output-dir missing-value --descriptor json": {
+   "--repo-root missing-repo-root --output-dir missing-output-dir --descriptor json": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --app-url\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --app-url missing-value --descriptor json": {
+   "--repo-root missing-repo-root --app-url missing-app-url --descriptor json": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --output-dir\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo-root missing-value --app-url missing-value --output-dir missing-value": {
+   "--repo-root missing-repo-root --app-url missing-app-url --output-dir missing-output-dir": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --descriptor\",\"hint\":\"run with --help for usage\"}\n"
@@ -13346,17 +13411,17 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--project 1 --item 1 --to-column missing-value": {
+   "--project 1 --item 1 --to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
    },
-   "--repo o/r --item 1 --to-column missing-value": {
+   "--repo o/r --item 1 --to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--project is required (or set tracker.board number / title in .devloops)\",\"code\":\"INVALID_PROJECT\"}\n"
    },
-   "--repo o/r --project 1 --to-column missing-value": {
+   "--repo o/r --project 1 --to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--item is required\",\"code\":\"INVALID_ITEM\"}\n"
@@ -13476,6 +13541,46 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--project": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --project\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--item": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --item\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--after": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --after\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--dry-run=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --dry-run=false\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--jq": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--silent=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
+   },
+   "--fields": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--project 1 --item 1": {
     "code": 1,
@@ -13606,6 +13711,121 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--project is required (or set tracker.board number / title in .devloops)\",\"code\":\"INVALID_PROJECT\"}\n"
+   },
+   "order 1 2 --help": {
+    "code": 0,
+    "stdout": "Usage:\n  dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]\n  dev-loops queue reorder move-to-top <ref> --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder move-after <ref> <after-ref> --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder order <ref1> <ref2> ... --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder by-priority --repo <owner/name> [--project <number|id|board-uri>] [--dry-run]\n  (dev-loops project reorder … is a back-compat alias)\n\nReorder GitHub Projects V2 items by board position via updateProjectV2ItemPosition.\n\nForms:\n  (no subcommand)   Flag form. Moves --item to top, or after --after when provided.\n  move-to-top <ref> Move <ref> to the first position in its current Status column.\n  move-after <ref> <after-ref>\n                    Move <ref> immediately after <after-ref>.\n  order <ref1> ...  Set explicit ordering: ref1 first, ref2 after ref1, and so on.\n  by-priority       Sort every Next Up card of --repo by QUEUE-NEXT-UP-PRIORITY-ORDER\n                    (the .devloops `priorities` labels and the configured Next Up\n                    column): highest priority first, ties keep their current\n                    order. Writes only when the column is out of order. Takes\n                    no <ref> arguments.\n\nA <ref> is an issue/PR number OR a project item node ID. Works for both issues and PRs.\n\nOptions:\n  --repo <owner/name>                 Required. Repository to scope the project search.\n  --project <number|id|board-uri>     Project number, node ID, or board URI\n                                      (e.g. https://github.com/users/me/projects/3).\n                                      When omitted, resolved from .devloops\n                                      tracker.board number / title.\n  --item <number|node-id>             Flag form: item to reorder.\n  --after <number|node-id>            Flag form: position after this item. When omitted, move to top.\n  --dry-run                           Print the intended GraphQL mutation(s) without executing.\n  --help, -h                          Show this help.\n\nOutput (stdout):\n  JSON. Move/move-to-top: { ok, item, after_ref|null, before, after }.\n        order / by-priority: { ok, moves: [...], before, after }.\n        dry-run: { ok, dryRun: true, mutations: [{ query, variables }], before }.\n\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\n\nExit codes:\n  0 — success\n  1 — usage or argument error\n  2 — GitHub API error, a malformed .devloops / priorities key (by-priority), or invalid --jq filter\n  3 — project, item, or after-item not found",
+    "stderr": ""
+   },
+   "order 1 2 --no-such-option": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --repo": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --project": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --project\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --item": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --item\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --after": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --after\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --dry-run=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --dry-run=false\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --jq": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --silent=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
+   },
+   "order 1 2 --fields": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "order 1 2 --project 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
+   },
+   "order 1 2 --repo o/r": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--project is required (or set tracker.board number / title in .devloops)\",\"code\":\"INVALID_PROJECT\"}\n"
+   },
+   "by-priority --help": {
+    "code": 0,
+    "stdout": "Usage:\n  dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]\n  dev-loops queue reorder move-to-top <ref> --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder move-after <ref> <after-ref> --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder order <ref1> <ref2> ... --repo <owner/name> --project <number|id|board-uri>\n  dev-loops queue reorder by-priority --repo <owner/name> [--project <number|id|board-uri>] [--dry-run]\n  (dev-loops project reorder … is a back-compat alias)\n\nReorder GitHub Projects V2 items by board position via updateProjectV2ItemPosition.\n\nForms:\n  (no subcommand)   Flag form. Moves --item to top, or after --after when provided.\n  move-to-top <ref> Move <ref> to the first position in its current Status column.\n  move-after <ref> <after-ref>\n                    Move <ref> immediately after <after-ref>.\n  order <ref1> ...  Set explicit ordering: ref1 first, ref2 after ref1, and so on.\n  by-priority       Sort every Next Up card of --repo by QUEUE-NEXT-UP-PRIORITY-ORDER\n                    (the .devloops `priorities` labels and the configured Next Up\n                    column): highest priority first, ties keep their current\n                    order. Writes only when the column is out of order. Takes\n                    no <ref> arguments.\n\nA <ref> is an issue/PR number OR a project item node ID. Works for both issues and PRs.\n\nOptions:\n  --repo <owner/name>                 Required. Repository to scope the project search.\n  --project <number|id|board-uri>     Project number, node ID, or board URI\n                                      (e.g. https://github.com/users/me/projects/3).\n                                      When omitted, resolved from .devloops\n                                      tracker.board number / title.\n  --item <number|node-id>             Flag form: item to reorder.\n  --after <number|node-id>            Flag form: position after this item. When omitted, move to top.\n  --dry-run                           Print the intended GraphQL mutation(s) without executing.\n  --help, -h                          Show this help.\n\nOutput (stdout):\n  JSON. Move/move-to-top: { ok, item, after_ref|null, before, after }.\n        order / by-priority: { ok, moves: [...], before, after }.\n        dry-run: { ok, dryRun: true, mutations: [{ query, variables }], before }.\n\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\n\nExit codes:\n  0 — success\n  1 — usage or argument error\n  2 — GitHub API error, a malformed .devloops / priorities key (by-priority), or invalid --jq filter\n  3 — project, item, or after-item not found",
+    "stderr": ""
+   },
+   "by-priority --no-such-option": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --repo": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --project": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --project\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --item": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --item\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --after": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --after\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --dry-run=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --dry-run=false\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --jq": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority --silent=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
+   },
+   "by-priority --fields": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "by-priority": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
    }
   },
   "scripts/projects/resolve-active-board-item.mjs": {
@@ -13706,7 +13926,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--to-column missing-value": {
+   "--to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo is required\"}\n"
@@ -13768,7 +13988,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"exit-spike requires --spike-file <path>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--spike-file missing-value": {
+   "--spike-file missing-spike-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"exit-spike requires --disposition <discard|graduate>\",\"hint\":\"run with --help for usage\"}\n"
@@ -13909,12 +14129,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--payload missing-value": {
+   "--payload missing-payload": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"refine-plan-file requires --plan-file <path>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--plan-file missing-value": {
+   "--plan-file missing-plan-file": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"refine-plan-file requires --payload <path>\",\"hint\":\"run with --help for usage\"}\n"
@@ -14003,12 +14223,12 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--jq requires a filter\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--out missing-value": {
+   "--out missing-out": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--question is required\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--question missing-value": {
+   "--question missing-question": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--out is required\",\"hint\":\"run with --help for usage\"}\n"
@@ -14432,7 +14652,7 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--version is required (the workflows always pass it)\",\"usage\":\"<help>\"}\n"
    },
-   "--version missing-value": {
+   "--version missing-version": {
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo <owner/name> is required\",\"usage\":\"<help>\"}\n"
