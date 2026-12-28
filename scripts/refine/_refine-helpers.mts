@@ -6,13 +6,14 @@ import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, type OutputOptions } from "../lib/jq-output.mts";
 
 // Only "Child of #" is line-anchored, because it misfires on ordinary prose; other casings match only as a standalone ref line. The other labels state parentage anywhere on a line.
 // The prefix allows blockquote, heading, bullet (with task box), numbered item and table cell markers.
 const LINE_PREFIX = String.raw`^[ \t]*(?:>[ \t>]*)?(?:#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+[.)][ \t]+|\|(?:[^|\n]*\|)*[ \t]*)?(?:\*\*)?`;
-const linkageRe = (label) => new RegExp(`${LINE_PREFIX}${label}.*$`, "mu");
-const wholeLineRe = (label) => new RegExp(`^.*${label}.*$`, "imu");
+const linkageRe = (label: string) => new RegExp(`${LINE_PREFIX}${label}.*$`, "mu");
+const wholeLineRe = (label: string) => new RegExp(`^.*${label}.*$`, "imu");
 
 export const FORBIDDEN_PROSE_PATTERNS = [
   {
@@ -44,48 +45,98 @@ payload, never the exit code — a parsed --json run always exits 0 unless
 --jq/--silent explicitly turns the verdict into the exit code.)`.trim();
 
 /** The options every refine command has. */
-export const REFINE_OPTIONS = { ...COMMAND_OPTIONS, json: { type: "boolean", inline: "ignore" } };
+export const REFINE_OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, json: { type: "boolean", inline: "ignore" } };
 
-export function parseCheckerCliArgs(argv, usage, checkerName) {
+export interface RefineOptions extends OutputOptions {
+  json?: boolean;
+}
+
+/** `input` is set unless `help` is. */
+export interface CheckerOptions extends RefineOptions {
+  input: string;
+}
+
+export interface TreeIssue {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  parentNumber: number | null;
+  children: number[];
+}
+
+export interface TreeEdge {
+  parent: number;
+  child: number;
+}
+
+export interface Tree {
+  mode: "online" | "offline";
+  repo: string | null;
+  rootIssueNumber: number;
+  issues: TreeIssue[];
+  byNumber: Map<number, TreeIssue>;
+  edges: TreeEdge[];
+}
+
+export interface CheckError {
+  code: string;
+  issue?: number;
+  message: string;
+  parent?: number;
+}
+
+export interface CheckResult {
+  checker: string;
+  ok: boolean;
+  errors: CheckError[];
+}
+
+export function parseCheckerCliArgs(argv: string[], usage: string, checkerName: string): CheckerOptions {
   const parseError = buildParseError(usage);
-  const options = parseCommandArgs(argv, { ...REFINE_OPTIONS, input: { type: "string" } }, parseError, { positionalLabel: null });
+  const options = parseCommandArgs<CheckerOptions>(argv, { ...REFINE_OPTIONS, input: { type: "string" } }, parseError, { positionalLabel: null });
   if (!options.help && !options.input?.trim()) {
     throw parseError(`${checkerName} requires --input <path>`);
   }
   return options;
 }
 
-export function normalizeTreePayload(payload) {
+// The tree input is unchecked JSON; every field is checked below.
+type RawTree = Record<string, any>;
+
+const plainError = (message: string) => new Error(message);
+
+export function normalizeTreePayload(payload: RawTree): Tree {
   if (!payload || typeof payload !== "object") {
     throw new Error("Refinement tree input must be a JSON object");
   }
   const rootIssueNumber = parsePositiveInteger(
     payload.rootIssueNumber ?? payload.root,
     "root issue number",
-    (message) => new Error(message),
+    plainError,
   );
   if (!Array.isArray(payload.issues) || payload.issues.length === 0) {
     throw new Error("Refinement tree input requires a non-empty issues array");
   }
 
-  const issues = [];
-  const byNumber = new Map();
-  for (const rawIssue of payload.issues) {
+  const issues: TreeIssue[] = [];
+  const byNumber = new Map<number, TreeIssue>();
+  for (const rawIssue of payload.issues as RawTree[]) {
     if (!rawIssue || typeof rawIssue !== "object") {
       throw new Error("Each issue entry must be an object");
     }
-    const number = parsePositiveInteger(rawIssue.number, "issue number", (message) => new Error(message));
+    const number = parsePositiveInteger(rawIssue.number, "issue number", plainError);
     const title = typeof rawIssue.title === "string" ? rawIssue.title : "";
     const body = typeof rawIssue.body === "string" ? rawIssue.body : "";
     const state = typeof rawIssue.state === "string" ? rawIssue.state : "open";
 
-    let parentNumber = null;
+    let parentNumber: number | null = null;
     if (rawIssue.parentNumber !== undefined && rawIssue.parentNumber !== null) {
-      parentNumber = parsePositiveInteger(rawIssue.parentNumber, "parent issue number", (message) => new Error(message));
+      parentNumber = parsePositiveInteger(rawIssue.parentNumber, "parent issue number", plainError);
     }
 
-    const children = Array.isArray(rawIssue.children)
-      ? rawIssue.children.map((child) => parsePositiveInteger(child, "child issue number", (message) => new Error(message)))
+    const children: number[] = Array.isArray(rawIssue.children)
+      ? rawIssue.children.map((child: string) => parsePositiveInteger(child, "child issue number", plainError))
       : [];
 
     if (byNumber.has(number)) {
@@ -96,7 +147,7 @@ export function normalizeTreePayload(payload) {
     issues.push(issue);
   }
 
-  const edges = [];
+  const edges: TreeEdge[] = [];
   for (const issue of issues) {
     for (const child of issue.children) {
       edges.push({ parent: issue.number, child });
@@ -113,12 +164,12 @@ export function normalizeTreePayload(payload) {
   };
 }
 
-export async function loadTreeFromInput(inputPath) {
+export async function loadTreeFromInput(inputPath: string): Promise<Tree> {
   const raw = await readFile(inputPath, "utf8");
   return normalizeTreePayload(parseJsonText(raw));
 }
 
-export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghCommand = "gh", env = process.env }) {
+export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghCommand = "gh", env = process.env }: { issue: number; repo?: string; cwd?: string; ghCommand?: string; env?: NodeJS.ProcessEnv }): Promise<Tree> {
   const resolvedRepo = typeof repo === "string" && repo.trim().length > 0
     ? repo.trim()
     : detectRepoSlug(cwd);
@@ -128,13 +179,13 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
   const parsed = parseRepoSlug(resolvedRepo, { errorMessage: "--repo must match <owner/name>" });
   const { owner, name } = parsed;
 
-  const byNumber = new Map();
-  const edges = [];
+  const byNumber = new Map<number, TreeIssue>();
+  const edges: TreeEdge[] = [];
   const queuedNumbers = new Set([issue]);
-  const queue = [{ number: issue, parentNumber: null }];
+  const queue: { number: number; parentNumber: number | null }[] = [{ number: issue, parentNumber: null }];
 
   while (queue.length > 0) {
-    const current = queue.shift();
+    const current = queue.shift()!;
     if (!Number.isInteger(current.number) || current.number <= 0) {
       continue;
     }
@@ -166,8 +217,8 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
       "api", `repos/${owner}/${name}/issues/${number}/sub_issues`,
     ], { ghCommand, env, label: "gh api command" });
 
-    const currentIssue = byNumber.get(number);
-    const children = [];
+    const currentIssue = byNumber.get(number)!;
+    const children: number[] = [];
     if (Array.isArray(subIssuesPayload)) {
       for (const entry of subIssuesPayload) {
         if (!entry || typeof entry !== "object") {
@@ -214,8 +265,8 @@ export { extractSection };
  * @param {Record<string,string>} sectionCodes  heading → missing_* code (key order = section order)
  * @returns {{ checker: string, ok: boolean, errors: { code: string, message: string }[] }}
  */
-export function checkBaseSections(markdownText, checker, sectionCodes) {
-  const errors = [];
+export function checkBaseSections(markdownText: string, checker: string, sectionCodes: Record<string, string>): CheckResult {
+  const errors: CheckError[] = [];
   for (const [heading, code] of Object.entries(sectionCodes)) {
     if (!extractSection(markdownText, heading)) {
       errors.push({ code, message: `Missing or empty ## ${heading} section.` });
@@ -224,7 +275,7 @@ export function checkBaseSections(markdownText, checker, sectionCodes) {
   return { checker, ok: errors.length === 0, errors };
 }
 
-export function normalizeScopeToken(value) {
+export function normalizeScopeToken(value: unknown) {
   return String(value ?? "")
     .trim()
     .toLowerCase()
@@ -234,7 +285,7 @@ export function normalizeScopeToken(value) {
 }
 
 /** The human-readable text of a checker, or undefined for --json. */
-function renderCheckerText(result, options) {
+function renderCheckerText(result: CheckResult, options: RefineOptions) {
   if (options.json) return undefined;
   const status = result.ok ? "PASS" : "FAIL";
   const lines = [`${result.checker}: ${status}`];
@@ -255,14 +306,14 @@ function renderCheckerText(result, options) {
  */
 export const CHECKER_SHELL = {
   render: renderCheckerText,
-  exitCode: (_result, options, code) => (code !== 1 || (options.json && options.jq !== undefined && options.silent) ? code : 0),
+  exitCode: (_result: CheckResult, options: RefineOptions, code: number) => (code !== 1 || (options.json && options.jq !== undefined && options.silent) ? code : 0),
   formatError: formatCliError,
   strictPaths: false,
 };
 
 /** The shell values of an action command: the text form exits 1 when the result is not ok. */
 export const ACTION_SHELL = {
-  exitCode: (result, options, code) => (options.json ? code : result.ok ? 0 : 1),
+  exitCode: (result: { ok: boolean }, options: RefineOptions, code: number) => (options.json ? code : result.ok ? 0 : 1),
   formatError: formatCliError,
   strictPaths: false,
 };

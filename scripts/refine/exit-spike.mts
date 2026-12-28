@@ -4,7 +4,8 @@ import path from "node:path";
 
 import { buildParseError } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
@@ -15,7 +16,7 @@ import {
   buildGraduatedPlanBody,
   SPIKE_EXIT_DISPOSITION,
 } from "@dev-loops/core/loop/spike-exit-contract";
-import { JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   exit-spike.mjs --spike-file <path> --disposition <discard|graduate> [--plan-file <path>] [--json]
@@ -49,11 +50,27 @@ Exit codes:
   1  Argument error, or fail-closed (not ready / unknown disposition)
   2  Invalid --jq filter`.trim();
 
-const OPTIONS = { ...REFINE_OPTIONS, "spike-file": { type: "string" }, disposition: { type: "string" }, "plan-file": { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> = { ...REFINE_OPTIONS, "spike-file": { type: "string" }, disposition: { type: "string" }, "plan-file": { type: "string" } };
 
-export function parseExitSpikeCliArgs(argv) {
+/** `spikeFile` and `disposition` are set unless `help` is; graduate also sets `planFile`. */
+interface Args extends RefineOptions {
+  spikeFile: string;
+  disposition: string;
+  planFile?: string;
+}
+
+interface Result {
+  ok: boolean;
+  reason?: string;
+  spikeIntakeState?: string;
+  action?: string;
+  spikeFile?: string;
+  planFile?: string;
+}
+
+export function parseExitSpikeCliArgs(argv: string[]): Args {
   const parseError = buildParseError(USAGE);
-  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (options.help) return options;
   if (typeof options.spikeFile !== "string" || options.spikeFile.trim().length === 0) {
     throw parseError("exit-spike requires --spike-file <path>");
@@ -70,7 +87,7 @@ export function parseExitSpikeCliArgs(argv) {
   return options;
 }
 
-async function operate(options) {
+async function operate(options: Args): Promise<Result> {
   const spikePath = path.resolve(options.spikeFile);
   const markdownText = await readFile(spikePath, "utf8");
 
@@ -98,7 +115,7 @@ async function operate(options) {
   // GRADUATE: build a base-valid plan body from the spike sections and write it.
   // Pure builder owns the section mapping + fail-closed on empty sections; this
   // script owns the file I/O only. Overwriting the same path is idempotent.
-  const planPath = path.resolve(options.planFile);
+  const planPath = path.resolve(options.planFile!);
   const planBody = buildGraduatedPlanBody({
     question: extractSection(markdownText, "Question"),
     approach: extractSection(markdownText, "Approach"),
@@ -116,7 +133,7 @@ async function operate(options) {
   };
 }
 
-function renderText(result, options) {
+function renderText(result: Result, options: Args) {
   if (options.json) return undefined;
   if (!result.ok) return `exit-spike: FAIL (${result.reason})\n`;
   const lines = result.action === SPIKE_EXIT_DISPOSITION.DISCARD
@@ -125,7 +142,7 @@ function renderText(result, options) {
   return `${lines.join("\n")}\n`;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Result> = {
   ...ACTION_SHELL,
   usage: `${USAGE}\n`,
   parse: parseExitSpikeCliArgs,
@@ -133,7 +150,7 @@ const SHELL = {
   render: renderText,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

@@ -7,8 +7,10 @@ import {
   checkBaseSections,
   parseCheckerCliArgs,
   isDirectCliRun,
+  type CheckResult,
+  type CheckerOptions,
 } from "./_refine-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   validate-plan-file.mjs --input <path> [--json]
@@ -33,20 +35,20 @@ const SECTION_CODES = {
  * @param {string} markdownText
  * @returns {{ checker: "validate-plan-file", ok: boolean, errors: { code: string, message: string }[] }}
  */
-export function validatePlanFile(markdownText) {
+export function validatePlanFile(markdownText: string) {
   // checkBaseSections reports each absent/empty section under its distinct
   // missing_* code; an empty-body section is malformed here too.
   return checkBaseSections(markdownText, "validate-plan-file", SECTION_CODES);
 }
 
-const SHELL = {
+const SHELL: CommandShell<CheckerOptions, CheckResult> = {
   ...CHECKER_SHELL,
   usage: `${USAGE}\n`,
   parse: (argv) => parseCheckerCliArgs(argv, USAGE, "validate-plan-file"),
   operate: async (options) => validatePlanFile(await readFile(options.input, "utf8")),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

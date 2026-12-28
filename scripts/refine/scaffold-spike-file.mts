@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { SPIKE_FILE_EXPLORATION_SECTIONS } from "./validate-spike-file.mts";
 
 // Placeholder bodies the operator fills in during the spike. Non-empty so the
@@ -48,21 +48,31 @@ ${JQ_OUTPUT_USAGE}
 // exploration scaffold. Question gets the operator's text; Approach/Findings get
 // non-empty placeholder bodies so the exploration scaffold validates. A caller
 // that already holds findings (the usability judge) seeds them.
-export function buildSpikeScaffold(question, findings) {
+export function buildSpikeScaffold(question: unknown, findings?: string) {
   const trimmed = String(question ?? "").trim();
   if (trimmed.length === 0) {
     throw Object.assign(new Error("--question must be non-empty"), { code: "INVALID_ARGS" });
   }
-  const bodies = { Question: trimmed, Approach: PLACEHOLDER, Findings: findings || PLACEHOLDER };
+  const bodies: Record<string, string> = { Question: trimmed, Approach: PLACEHOLDER, Findings: findings || PLACEHOLDER };
   const sections = SPIKE_FILE_EXPLORATION_SECTIONS.map(
     (heading) => `## ${heading}\n\n${bodies[heading]}\n`,
   );
   return `# Spike\n\n${sections.join("\n")}`;
 }
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const requireValue = (token, message) => {
+interface Args extends OutputOptions {
+  question?: string;
+  out?: string;
+  findings?: string;
+}
+
+interface Token {
+  value?: string;
+}
+
+function parseCliArgs(argv: string[]) {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
+  const requireValue = (token: Token, message: string) => {
     const v = token.value;
     if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
       throw parseError(message);
@@ -73,7 +83,7 @@ function parseCliArgs(argv) {
   // a CLI option — so unlike --out/--jq it may legitimately begin with `-`
   // (e.g. "- should we ...?"). Only require a non-empty value, matching the
   // core free-text parser; leave the leading-`-` guard to the path/filter flags.
-  const requireQuestion = (token, message) => {
+  const requireQuestion = (token: Token, message: string) => {
     const v = token.value;
     if (typeof v !== "string" || v.length === 0) {
       throw parseError(message);
@@ -81,7 +91,7 @@ function parseCliArgs(argv) {
     return v;
   };
 
-  const args = {};
+  const args: Args = {};
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -125,7 +135,7 @@ function parseCliArgs(argv) {
   return args;
 }
 
-export async function main(args, { writeFileImpl = writeFile, mkdirImpl = mkdir } = {}) {
+export async function main(args: Args, { writeFileImpl = writeFile, mkdirImpl = mkdir } = {}) {
   if (!args.question) {
     throw Object.assign(new Error("--question is required"), { usage: USAGE, code: "INVALID_ARGS" });
   }
@@ -141,7 +151,7 @@ export async function main(args, { writeFileImpl = writeFile, mkdirImpl = mkdir 
   try {
     await writeFileImpl(outPath, body, { encoding: "utf8", flag: "wx" });
   } catch (err) {
-    if (err?.code === "EEXIST") {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
       throw Object.assign(new Error(`--out already exists, refusing to overwrite: ${outPath}`), {
         usage: USAGE,
         code: "INVALID_ARGS",
@@ -152,16 +162,16 @@ export async function main(args, { writeFileImpl = writeFile, mkdirImpl = mkdir 
   return { ok: true, path: outPath, question: String(args.question).trim() };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: (args) => main(args),
   formatError: formatCliError,
-  errorExit: (error) => (error.code === "INVALID_ARGS" ? 1 : 2),
+  errorExit: (error) => ((error as NodeJS.ErrnoException).code === "INVALID_ARGS" ? 1 : 2),
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

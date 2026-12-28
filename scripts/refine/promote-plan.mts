@@ -8,7 +8,8 @@ import { buildParseError } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
 import { validatePlanFile } from "./validate-plan-file.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
-import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
@@ -19,7 +20,7 @@ import {
   writeLinkedPrNumber,
   PLAN_FILE_PROMOTE_ACTION,
 } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   promote-plan.mjs --plan-file <path> [--base <branch>] [--branch <name>] [--json]
@@ -54,15 +55,39 @@ Exit codes:
   1  Argument error, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
   2  Invalid --jq filter`.trim();
 
-const OPTIONS = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, base: { type: "string" }, branch: { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, base: { type: "string" }, branch: { type: "string" } };
 
-export function parsePromotePlanCliArgs(argv) {
+/** `planFile` is set unless `help` is. */
+interface Args extends RefineOptions {
+  planFile: string;
+  base?: string;
+  branch?: string;
+}
+
+interface Result {
+  ok: boolean;
+  reason?: string;
+  detail?: string | null;
+  planFileIntakeState?: string | null;
+  action?: string;
+  planFile?: string;
+  planDocPath?: string;
+  branch?: string;
+  prNumber?: number | null;
+  recovery?: string;
+}
+
+interface Seams {
+  runChildFn?: typeof runChild;
+}
+
+export function parsePromotePlanCliArgs(argv: string[]): Args {
   const parseError = buildParseError(USAGE);
   // base stays undefined (not a literal "main") when --base is omitted: the
   // operation resolves the real default via resolveBaseBranch once repoRoot is
   // known, so a configured workflow.baseBranch or a non-main auto-detected
   // default both land correctly instead of a hardcoded "main" guess.
-  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (options.help) return options;
   if (typeof options.planFile !== "string" || options.planFile.trim().length === 0) {
     throw parseError("promote-plan requires --plan-file <path>");
@@ -71,7 +96,7 @@ export function parsePromotePlanCliArgs(argv) {
 }
 
 /** Resolve a path through realpath, falling back to the input when it cannot. */
-function safeRealpath(p) {
+function safeRealpath(p: string) {
   try {
     return realpathSync(p);
   } catch {
@@ -80,7 +105,7 @@ function safeRealpath(p) {
 }
 
 /** Derive a stable branch name from the plan-doc path when --branch is absent. */
-function defaultBranchName(planPath) {
+function defaultBranchName(planPath: string) {
   const base = path.basename(planPath).replace(/\.[^.]+$/u, "");
   const slug = base.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").toLowerCase() || "plan";
   return `promote-plan/${slug}`;
@@ -92,12 +117,12 @@ function defaultBranchName(planPath) {
  * caller's `pr_number_unparseable` path rather than guessing from a trailing
  * number (which could mis-bind an unrelated PR from stdout noise).
  */
-function parsePrNumberFromGhOutput(text) {
+function parsePrNumberFromGhOutput(text: string) {
   const match = /\/pull\/(\d+)\b/u.exec(String(text ?? ""));
   return match ? Number.parseInt(match[1], 10) : null;
 }
 
-async function operate(options, { runChildFn = runChild, env: callerEnv }) {
+async function operate(options: Args, { runChildFn = runChild, env: callerEnv }: CommandContext & Seams): Promise<Result> {
   // Every git and create-pr child acts on the checkout of cwd, never on an inherited repository.
   const env = gitEnvNoDirOverrides(callerEnv);
   const planPath = path.resolve(options.planFile);
@@ -114,7 +139,8 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
     hasAcceptanceCriteria: Boolean(extractSection(markdownText, acHeading)),
     hasDefinitionOfDone: Boolean(extractSection(markdownText, dodHeading)),
     existingPrNumber,
-  });
+  // The core contract types its input from the defaults, so the cast names the whole object.
+  } as Parameters<typeof evaluatePromoteEligibility>[0]);
 
   if (!decision.ok) {
     // Fail closed: no git, no gh, no issue — surface the reason and stop.
@@ -139,7 +165,8 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
   let effectiveBase = options.base;
   if (effectiveBase === undefined) {
     const { config } = await loadDevLoopConfig({ repoRoot });
-    effectiveBase = resolveBaseBranch(config, { cwd: repoRoot, env });
+    // The core signature names no `env`, but the resolver reads it.
+    effectiveBase = resolveBaseBranch(config, { cwd: repoRoot, env } as { cwd: string });
   }
   // Normalize both sides through realpath so a /var -> /private/var (or similar)
   // symlink between the resolved plan path and git's toplevel does not yield a
@@ -168,7 +195,7 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
     ? options.branch.trim()
     : defaultBranchName(planPath);
 
-  const fail = (reason, detail) => ({ ok: false, reason, detail: detail ?? null, planFile: planPath });
+  const fail = (reason: string, detail: string) => ({ ok: false, reason, detail: detail ?? null, planFile: planPath });
 
   // Non-destructive branch selection: reuse an existing branch (never `-B`,
   // which resets the ref and would discard unrelated commits on a same-named
@@ -230,7 +257,7 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
     process.execPath,
     [
       fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url)),
-      "--base", effectiveBase,
+      "--base", effectiveBase!,
       "--head", branch,
       "--title", `Promote plan: ${planDocRelPath}`,
       "--body", prBody,
@@ -254,7 +281,7 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
     };
   }
   const prNumber = parsePrNumberFromGhOutput(prCreate.stdout);
-  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+  if (prNumber === null || !Number.isInteger(prNumber) || prNumber <= 0) {
     // create-pr returned success, so the draft PR IS open — this is a
     // post-mutation failure, not a clean fail-closed. Surface a recovery hint
     // (the PR number could not be parsed from gh's output) referencing the head
@@ -276,7 +303,7 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
   // hint instead of reporting success — otherwise the uncommitted link leaves a
   // partial state that defeats idempotency (a re-run sees no prNumber, re-enters
   // promote, and gh rejects the already-open head).
-  const failAfterPrOpen = (reason, detail, recovery) => ({
+  const failAfterPrOpen = (reason: string, detail: string, recovery: string) => ({
     ok: false,
     reason,
     detail: detail ?? null,
@@ -320,7 +347,7 @@ async function operate(options, { runChildFn = runChild, env: callerEnv }) {
 }
 
 /** The text lines of a result; `branch` and `prNumber` follow from the refusal that returned it. */
-function textLines(result) {
+function textLines(result: Result) {
   const { reason, detail, branch, prNumber, planFile, action } = result;
   if (result.ok) {
     return action === PLAN_FILE_PROMOTE_ACTION.ALREADY_PROMOTED
@@ -336,7 +363,7 @@ function textLines(result) {
   return lines;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Result, Seams> = {
   ...ACTION_SHELL,
   usage: `${USAGE}\n`,
   parse: parsePromotePlanCliArgs,
@@ -344,7 +371,7 @@ const SHELL = {
   render: (result, options) => (options.json ? undefined : `${textLines(result).join("\n")}\n`),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

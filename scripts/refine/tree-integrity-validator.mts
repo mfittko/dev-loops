@@ -5,8 +5,12 @@ import {
   loadTreeFromInput,
   parseCheckerCliArgs,
   isDirectCliRun,
+  type CheckError,
+  type CheckResult,
+  type CheckerOptions,
+  type Tree,
 } from "./_refine-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const MAX_DEPTH = 3;
 
@@ -14,12 +18,12 @@ const USAGE = `Usage:
   tree-integrity-validator.mjs --input <path> [--json]
 Validate sub-issue tree integrity: parent links, orphaned issues, cycles, and depth <= ${MAX_DEPTH}.${"\n"}${DEFAULT_USAGE_SUFFIX}`;
 
-function detectCycles(tree, startIssue) {
-  const cycles = [];
-  const visiting = new Set();
-  const visited = new Set();
+function detectCycles(tree: Tree, startIssue: number) {
+  const cycles: number[][] = [];
+  const visiting = new Set<number>();
+  const visited = new Set<number>();
 
-  function dfs(nodeNumber, path = []) {
+  function dfs(nodeNumber: number, path: number[] = []) {
     if (visiting.has(nodeNumber)) {
       const cycleStart = path.indexOf(nodeNumber);
       const cyclePath = cycleStart >= 0 ? path.slice(cycleStart).concat(nodeNumber) : [...path, nodeNumber];
@@ -45,11 +49,11 @@ function detectCycles(tree, startIssue) {
   return cycles;
 }
 
-function collectReachableIssues(tree) {
-  const reachable = new Set();
+function collectReachableIssues(tree: Tree) {
+  const reachable = new Set<number>();
   const queue = [tree.rootIssueNumber];
   while (queue.length > 0) {
-    const current = queue.shift();
+    const current = queue.shift()!;
     if (reachable.has(current)) {
       continue;
     }
@@ -65,12 +69,12 @@ function collectReachableIssues(tree) {
   return reachable;
 }
 
-function detectDepthViolations(tree) {
-  const violations = [];
+function detectDepthViolations(tree: Tree) {
+  const violations: { issue: number; depth: number }[] = [];
   const queue = [{ number: tree.rootIssueNumber, depth: 1 }];
-  const seen = new Map();
+  const seen = new Map<number, number>();
   while (queue.length > 0) {
-    const current = queue.shift();
+    const current = queue.shift()!;
     const existingDepth = seen.get(current.number);
     if (existingDepth !== undefined && existingDepth <= current.depth) {
       continue;
@@ -92,15 +96,15 @@ function detectDepthViolations(tree) {
   return violations;
 }
 
-export function runTreeIntegrityValidator(tree) {
-  const errors = [];
-  const parentsByChild = new Map();
+export function runTreeIntegrityValidator(tree: Tree): CheckResult {
+  const errors: CheckError[] = [];
+  const parentsByChild = new Map<number, Set<number>>();
 
   for (const edge of tree.edges) {
     if (!parentsByChild.has(edge.child)) {
       parentsByChild.set(edge.child, new Set());
     }
-    parentsByChild.get(edge.child).add(edge.parent);
+    parentsByChild.get(edge.child)!.add(edge.parent);
   }
 
   if (!tree.byNumber.has(tree.rootIssueNumber)) {
@@ -191,14 +195,14 @@ export function runTreeIntegrityValidator(tree) {
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<CheckerOptions, CheckResult> = {
   ...CHECKER_SHELL,
   usage: `${USAGE}\n`,
   parse: (argv) => parseCheckerCliArgs(argv, USAGE, "tree-integrity-validator"),
   operate: async (options) => runTreeIntegrityValidator(await loadTreeFromInput(options.input)),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

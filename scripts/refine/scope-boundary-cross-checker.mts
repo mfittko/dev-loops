@@ -8,20 +8,25 @@ import {
   normalizeScopeToken,
   parseCheckerCliArgs,
   isDirectCliRun,
+  type CheckError,
+  type CheckResult,
+  type CheckerOptions,
+  type Tree,
+  type TreeIssue,
 } from "./_refine-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   scope-boundary-cross-checker.mjs --input <path> [--json]
 Cross-check sibling scopes and non-goal handoffs to detect scope gaps and duplicate ownership.${"\n"}${DEFAULT_USAGE_SUFFIX}`;
 
 // Returns Map<token, Set<raw trimmed source line>> so shared boilerplate can be told from rival claims.
-function extractOwnershipClaims(issue) {
-  const claims = new Map();
-  const add = (token, line) => {
+function extractOwnershipClaims(issue: TreeIssue) {
+  const claims = new Map<string, Set<string>>();
+  const add = (token: string, line: string) => {
     if (token.length === 0) return;
     if (!claims.has(token)) claims.set(token, new Set());
-    claims.get(token).add(line.trim());
+    claims.get(token)!.add(line.trim());
   };
   const scopeSection = extractSection(issue.body, "Scope") ?? "";
   const ownershipSection = extractSection(issue.body, "Ownership") ?? "";
@@ -44,9 +49,9 @@ function extractOwnershipClaims(issue) {
   return claims;
 }
 
-function extractNonGoalDelegations(issue) {
+function extractNonGoalDelegations(issue: TreeIssue) {
   const nonGoals = readSpecSectionBodies(issue.body).nonGoals ?? "";
-  const delegations = [];
+  const delegations: { token: string; target: number }[] = [];
   for (const line of nonGoals.split(/\r?\n/gu)) {
     const match = /not\s+(.+?)\s*(?:->|→)\s*#?(\d+)\b/iu.exec(line);
     if (!match) {
@@ -61,21 +66,21 @@ function extractNonGoalDelegations(issue) {
   return delegations;
 }
 
-function buildSiblingGroups(tree) {
-  const childrenByParent = new Map();
+function buildSiblingGroups(tree: Tree) {
+  const childrenByParent = new Map<number, Set<number>>();
   for (const edge of tree.edges) {
     if (!childrenByParent.has(edge.parent)) {
       childrenByParent.set(edge.parent, new Set());
     }
-    childrenByParent.get(edge.parent).add(edge.child);
+    childrenByParent.get(edge.parent)!.add(edge.child);
   }
   return childrenByParent;
 }
 
-export function runScopeBoundaryCrossChecker(tree) {
-  const errors = [];
-  const ownershipByIssue = new Map();
-  const delegationsByIssue = new Map();
+export function runScopeBoundaryCrossChecker(tree: Tree): CheckResult {
+  const errors: CheckError[] = [];
+  const ownershipByIssue = new Map<number, Map<string, Set<string>>>();
+  const delegationsByIssue = new Map<number, ReturnType<typeof extractNonGoalDelegations>>();
 
   for (const issue of tree.issues) {
     ownershipByIssue.set(issue.number, extractOwnershipClaims(issue));
@@ -83,18 +88,18 @@ export function runScopeBoundaryCrossChecker(tree) {
   }
 
   for (const [parent, childrenSet] of buildSiblingGroups(tree)) {
-    const siblings = [...childrenSet].map((number) => tree.byNumber.get(number)).filter(Boolean);
+    const siblings = [...childrenSet].map((number) => tree.byNumber.get(number)).filter((issue) => issue !== undefined);
     if (siblings.length < 2) {
       continue;
     }
 
-    const ownersByToken = new Map();
+    const ownersByToken = new Map<string, Set<number>>();
     for (const sibling of siblings) {
       for (const token of ownershipByIssue.get(sibling.number)?.keys() ?? []) {
         if (!ownersByToken.has(token)) {
           ownersByToken.set(token, new Set());
         }
-        ownersByToken.get(token).add(sibling.number);
+        ownersByToken.get(token)!.add(sibling.number);
       }
     }
 
@@ -130,7 +135,7 @@ export function runScopeBoundaryCrossChecker(tree) {
     for (const [token, owners] of ownersByToken.entries()) {
       // Shared constraint: three or more siblings (the floor keeps two-sibling overlaps flagged)
       // that all repeat the identical raw line. Any differing wording is a rival claim.
-      const lineSets = [...owners].map((n) => [...ownershipByIssue.get(n).get(token)].sort().join("\n"));
+      const lineSets = [...owners].map((n) => [...ownershipByIssue.get(n)!.get(token)!].sort().join("\n"));
       const sharedConstraint = siblings.length >= 3 && owners.size === siblings.length && new Set(lineSets).size === 1;
       if (owners.size > 1 && !sharedConstraint) {
         errors.push({
@@ -150,14 +155,14 @@ export function runScopeBoundaryCrossChecker(tree) {
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<CheckerOptions, CheckResult> = {
   ...CHECKER_SHELL,
   usage: `${USAGE}\n`,
   parse: (argv) => parseCheckerCliArgs(argv, USAGE, "scope-boundary-cross-checker"),
   operate: async (options) => runScopeBoundaryCrossChecker(await loadTreeFromInput(options.input)),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

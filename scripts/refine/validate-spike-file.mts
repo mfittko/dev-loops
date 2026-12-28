@@ -7,8 +7,10 @@ import {
   checkBaseSections,
   parseCheckerCliArgs,
   isDirectCliRun,
+  type CheckResult,
+  type CheckerOptions,
 } from "./_refine-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   validate-spike-file.mjs --input <path> [--json]
@@ -52,7 +54,7 @@ const EXPLORATION_SECTION_CODES = {
  * @param {string} markdownText
  * @returns {{ checker: "validate-spike-file", ok: boolean, errors: { code: string, message: string }[] }}
  */
-export function validateSpikeFile(markdownText) {
+export function validateSpikeFile(markdownText: string) {
   return checkBaseSections(markdownText, "validate-spike-file", SECTION_CODES);
 }
 
@@ -64,18 +66,18 @@ export function validateSpikeFile(markdownText) {
  * @param {string} markdownText
  * @returns {{ checker: "validate-spike-file", ok: boolean, errors: { code: string, message: string }[] }}
  */
-export function validateSpikeExplorationSections(markdownText) {
+export function validateSpikeExplorationSections(markdownText: string) {
   return checkBaseSections(markdownText, "validate-spike-file", EXPLORATION_SECTION_CODES);
 }
 
-const SHELL = {
+const SHELL: CommandShell<CheckerOptions, CheckResult> = {
   ...CHECKER_SHELL,
   usage: `${USAGE}\n`,
   parse: (argv) => parseCheckerCliArgs(argv, USAGE, "validate-spike-file"),
   operate: async (options) => validateSpikeFile(await readFile(options.input, "utf8")),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

@@ -6,8 +6,12 @@ import {
   loadTreeFromInput,
   parseCheckerCliArgs,
   isDirectCliRun,
+  type CheckError,
+  type CheckResult,
+  type CheckerOptions,
+  type Tree,
 } from "./_refine-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   refinement-completeness-checker.mjs --input <path> [--json]
@@ -19,15 +23,15 @@ Validate required refinement artifacts (#1951): the AC / DoD mapping matrix (a v
 // raise the caps if a real conforming boundary ever exceeds them.
 const SCOPE_BOUNDARY_PATTERN = /\bowns?\b[\s\S]{0,200}?\bdoes\s+not\s+own\b[\s\S]{0,120}?\(\s*#\s*\d+\s*\)/iu;
 
-function hasScopeBoundary(body) {
+function hasScopeBoundary(body: string) {
   if (typeof body !== "string" || body.length === 0) {
     return false;
   }
   return SCOPE_BOUNDARY_PATTERN.test(body);
 }
 
-export function runRefinementCompletenessChecker(tree) {
-  const errors = [];
+export function runRefinementCompletenessChecker(tree: Tree): CheckResult {
+  const errors: CheckError[] = [];
 
   for (const issue of tree.issues) {
     // The AC→DoD mapping matrix is the authoritative issue artifact for
@@ -67,14 +71,14 @@ export function runRefinementCompletenessChecker(tree) {
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<CheckerOptions, CheckResult> = {
   ...CHECKER_SHELL,
   usage: `${USAGE}\n`,
   parse: (argv) => parseCheckerCliArgs(argv, USAGE, "refinement-completeness-checker"),
   operate: async (options) => runRefinementCompletenessChecker(await loadTreeFromInput(options.input)),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
