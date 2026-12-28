@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.4
+
+### Changed
+
+- The PR size budget reads `gates.size` and `classify` from the base branch, so a change to them applies after it reaches the base (#4693)
+
+### Fixed
+
+- The `steer-loop.mjs` readback commands run as printed; `pre-flight-gate.mjs` recovery texts name the running harness's command (#4695)
+- The `queue.maxParallel` and `queue.reDispatchMaxRetries` descriptions now say that no command reads them (#4695)
+- The `round_cap_reached` next action now points to `loop gate-coordination` (#4695)
+- An editing subagent is no longer refused at every stop for uncommitted changes in its start folder; the second stop is allowed and lists the paths (#4698)
+- The usability run waits at most 5 seconds, not 30, for the accessibility snapshot of a page without a body (#4692)
+
 ## 1.4.0-pre.3
 
 ### Changed
