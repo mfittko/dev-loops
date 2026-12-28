@@ -134,28 +134,8 @@ export function parseGrantQuestion(text) {
   return text === buildGrantQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a grant question, whatever the answer. */
-export const hasGrantQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseGrantQuestion(q?.question) !== null);
-
 // A question that opens like the grant question in any wording; it only triggers feedback, never a record.
 const namesGrant = (text) => typeof text === "string" && /^Grant\b/u.test(text) && /\bround\b/iu.test(text) && /\bPR\b|#\d+/u.test(text);
-
-/**
- * What a payload with a question of one signed kind and no yes answer means: "declined" (the answer is exactly No),
- * "unknown_shape" (no string answer for the question) or "other" (any other answer or option set). "near_miss" when no question parses
- * as the template but one opens like it. Null otherwise.
- */
-function classifyKind(payload, parse, names, descriptions) {
-  const questions = payload?.tool_input?.questions;
-  const q = Array.isArray(questions) ? questions.find((x) => parse(x?.question) !== null) : undefined;
-  if (!q) return Array.isArray(questions) && questions.some((x) => names(x?.question)) ? "near_miss" : null;
-  const answers = payload?.tool_response?.answers;
-  const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
-  if (typeof answer !== "string") return "unknown_shape";
-  return answer === "No" && isYesNoSingleSelect(q, descriptions) ? "declined" : "other";
-}
-
-export const classifyGrantOutcome = (payload) => classifyKind(payload, parseGrantQuestion, namesGrant, GRANT_OPTION_DESCRIPTIONS);
 
 /** Parse the bound facts out of a light-track question. Null unless the text is exactly the question: a slug without `.` or `..` segments, `issue` or `PR`, and a positive safe-integer number. */
 export function parseLightTrackQuestion(text) {
@@ -167,12 +147,8 @@ export function parseLightTrackQuestion(text) {
   return text === buildLightTrackQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a light-track question, whatever the answer. */
-export const hasLightTrackQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseLightTrackQuestion(q?.question) !== null);
-
 // A question that opens like the light-track question in any wording; it only triggers feedback, never a record.
 const namesLightTrack = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\blight[ -]?track\b/iu.test(text);
-export const classifyLightTrackOutcome = (payload) => classifyKind(payload, parseLightTrackQuestion, namesLightTrack, LIGHT_TRACK_OPTION_DESCRIPTIONS);
 
 /** Parse the bound facts out of the question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR, a `PRR_` node id and a full lower-case head. */
 export function parseCopilotDispositionQuestion(text) {
@@ -184,12 +160,8 @@ export function parseCopilotDispositionQuestion(text) {
   return text === buildCopilotDispositionQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a Copilot disposition question, whatever the answer. */
-export const hasCopilotDispositionQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseCopilotDispositionQuestion(q?.question) !== null);
-
 // A question that names a Copilot body disposition in any wording; it only triggers feedback, never a post.
 const namesCopilotDisposition = (text) => typeof text === "string" && /\bcopilot\b[\s-]+body[\s-]+disposition\b/iu.test(text);
-export const classifyCopilotDispositionOutcome = (payload) => classifyKind(payload, parseCopilotDispositionQuestion, namesCopilotDisposition, COPILOT_OPTION_DESCRIPTIONS);
 
 /** Parse the bound facts out of a hook diff question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR and a 64-hex digest. */
 export function parseHookDiffQuestion(text) {
@@ -201,12 +173,8 @@ export function parseHookDiffQuestion(text) {
   return text === buildHookDiffQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a hook diff question, whatever the answer. */
-export const hasHookDiffQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseHookDiffQuestion(q?.question) !== null);
-
 // A question that opens like the hook diff question in any wording; it only triggers feedback, never a record.
 const namesHookDiff = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\bhook[ -]diff\b/iu.test(text);
-export const classifyHookDiffOutcome = (payload) => classifyKind(payload, parseHookDiffQuestion, namesHookDiff, HOOK_DIFF_OPTION_DESCRIPTIONS);
 
 /** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */
 export function buildCopilotDispositionComment({ reviewId, headSha }) {
@@ -217,29 +185,42 @@ export function buildCopilotDispositionComment({ reviewId, headSha }) {
 const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
 
 /**
- * What a payload with an approval question and no yes approval means: "declined" (the answer is exactly No),
- * "unknown_shape" (`tool_response.answers` is not a plain object or holds no string answer for the question,
- * so asking again cannot help) or "other" (any other string answer or option set). "near_miss" when no question parses
- * as the template but one names a merge for a PR (the answer is never read). Null otherwise.
+ * The operator questions, in the order the PostToolUse hook tries them. The order is pinned: the near-miss patterns overlap
+ * (`names` accepts a question that opens like the template in another wording).
  */
-export function classifyApprovalOutcome(payload) {
-  const questions = payload?.tool_input?.questions;
-  const q = Array.isArray(questions) ? questions.find((x) => parseApprovalQuestion(x?.question) !== null) : undefined;
-  if (!q) return Array.isArray(questions) && questions.some((x) => namesMergeApproval(x?.question)) ? "near_miss" : null;
+export const ASK_KINDS = Object.freeze([
+  { id: "hookDiff", parse: parseHookDiffQuestion, names: namesHookDiff, descriptions: HOOK_DIFF_OPTION_DESCRIPTIONS },
+  { id: "grant", parse: parseGrantQuestion, names: namesGrant, descriptions: GRANT_OPTION_DESCRIPTIONS },
+  { id: "lightTrack", parse: parseLightTrackQuestion, names: namesLightTrack, descriptions: LIGHT_TRACK_OPTION_DESCRIPTIONS },
+  { id: "disposition", parse: parseCopilotDispositionQuestion, names: namesCopilotDisposition, descriptions: COPILOT_OPTION_DESCRIPTIONS },
+  { id: "approval", parse: parseApprovalQuestion, names: namesMergeApproval, descriptions: OPTION_DESCRIPTIONS },
+].map((kind) => Object.freeze(kind)));
+
+const askKind = (id) => ASK_KINDS.find((kind) => kind.id === id);
+const questionsOf = (payload) => (Array.isArray(payload?.tool_input?.questions) ? payload.tool_input.questions : []);
+
+/** True when the payload carries a question of this kind, whatever the answer. */
+export const hasAskQuestion = (payload, id) => questionsOf(payload).some((q) => askKind(id).parse(q?.question) !== null);
+
+/**
+ * What a payload with a question of this kind and no yes answer means: "declined" (the answer is exactly No),
+ * "unknown_shape" (`tool_response.answers` is not a plain object or holds no string answer for the question, so asking again
+ * cannot help) or "other" (any other answer or option set). "near_miss" when no question parses as the template but one opens
+ * like it (the answer is never read). Null otherwise.
+ */
+export function classifyAskOutcome(payload, id) {
+  const { parse, names, descriptions } = askKind(id);
+  const questions = questionsOf(payload);
+  const q = questions.find((x) => parse(x?.question) !== null);
+  if (!q) return questions.some((x) => names(x?.question)) ? "near_miss" : null;
   const answers = payload?.tool_response?.answers;
   const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
   if (typeof answer !== "string") return "unknown_shape";
-  return answer === "No" && isYesNoSingleSelect(q) ? "declined" : "other";
-}
-
-/** True when the payload carries an approval question, whatever the answer. */
-export function hasApprovalQuestion(payload) {
-  const questions = payload?.tool_input?.questions;
-  return Array.isArray(questions) && questions.some((q) => parseApprovalQuestion(q?.question) !== null);
+  return answer === "No" && isYesNoSingleSelect(q, descriptions) ? "declined" : "other";
 }
 
 const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
-const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
+const isYesNoSingleSelect = (q, descriptions) => {
   const o = q?.options;
   if (q?.multiSelect === true || !Array.isArray(o) || o.length !== 2) return false;
   return (isFixedOption(o[0], "Yes", descriptions) && isFixedOption(o[1], "No", descriptions)) || (isFixedOption(o[0], "No", descriptions) && isFixedOption(o[1], "Yes", descriptions));
@@ -249,13 +230,13 @@ const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
  * Extract a yes answer from a PostToolUse AskUserQuestion payload. Reads only `tool_response.answers`
  * (question text to the chosen label) and only the questions in `tool_input.questions` whose options
  * are exactly Yes and No with the fixed descriptions, single select, with the answer exactly `Yes`
- * and a text that `parse` accepts.
+ * and a text that the kind parses. The facts differ by kind: the fields its parser returns, plus `question` and `answer`.
  */
-function extractYes(payload, parse, descriptions) {
-  const questions = payload?.tool_input?.questions;
+export function extractYesAnswer(payload, id) {
+  const { parse, descriptions } = askKind(id);
   const answers = payload?.tool_response?.answers;
-  if (!Array.isArray(questions) || answers === null || typeof answers !== "object") return null;
-  for (const q of questions) {
+  if (answers === null || typeof answers !== "object") return null;
+  for (const q of questionsOf(payload)) {
     const text = q?.question;
     if (!isYesNoSingleSelect(q, descriptions) || answers[text] !== "Yes") continue;
     const facts = parse(text);
@@ -263,21 +244,6 @@ function extractYes(payload, parse, descriptions) {
   }
   return null;
 }
-
-/** @returns {{ repo, pr, headSha, patchId, question, answer }|null} */
-export const extractYesApproval = (payload) => extractYes(payload, parseApprovalQuestion, OPTION_DESCRIPTIONS);
-
-/** The yes answer to one round-grant question (GATE-EXEC-CAP-BRAKES). `headSha` is the record's head; `patchId` is null. @returns {{ gate, round, repo, pr, headSha, patchId, question, answer }|null} */
-export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuestion, GRANT_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one light-track question. `headSha` and `patchId` are null. @returns {{ repo, targetType, pr, headSha, patchId, question, answer }|null} */
-export const extractYesLightTrack = (payload) => extractYes(payload, parseLightTrackQuestion, LIGHT_TRACK_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one hook diff question. `headSha` and `patchId` are null. @returns {{ repo, pr, digest, headSha, patchId, question, answer }|null} */
-export const extractYesHookDiff = (payload) => extractYes(payload, parseHookDiffQuestion, HOOK_DIFF_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one Copilot disposition question. @returns {{ repo, pr, reviewId, headSha, question, answer }|null} */
-export const extractYesCopilotDisposition = (payload) => extractYes(payload, parseCopilotDispositionQuestion, COPILOT_OPTION_DESCRIPTIONS);
 
 function canonical(record) {
   const { repo, pr, headSha, patchId, question, answer, time, session } = record;
@@ -411,11 +377,7 @@ function verifyRecord(id, { repo, pr }, env, key) {
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process.env) {
-  const want = { gate, round, pr: Number(pr), repo: String(repo).toLowerCase(), headSha: String(headSha).trim().toLowerCase() };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseGrantQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && [facts.gate, facts.round, facts.pr, facts.headSha].join() === [want.gate, want.round, want.pr, want.headSha].join() && record.headSha === want.headSha;
-  });
+  return readAskGrant("grant", { gate, round, repo, pr, headSha: String(headSha).trim().toLowerCase() }, env);
 }
 
 /**
@@ -425,11 +387,7 @@ export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readLightTrackGrant({ repo, targetType, number }, env = process.env) {
-  const want = { repo: String(repo).toLowerCase(), targetType, pr: Number(number) };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseLightTrackQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.targetType === want.targetType && facts.pr === want.pr;
-  });
+  return readAskGrant("lightTrack", { repo, targetType, pr: number }, env);
 }
 
 /**
@@ -438,14 +396,24 @@ export function readLightTrackGrant({ repo, targetType, number }, env = process.
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readHookDiffGrant({ repo, pr, digest }, env = process.env) {
-  const want = { repo: String(repo).toLowerCase(), pr: Number(pr), digest };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseHookDiffQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.pr === want.pr && facts.digest === want.digest;
+  return readAskGrant("hookDiff", { repo, pr, digest }, env);
+}
+
+/**
+ * The one record reader of all grants: the signed question parses as the template of kind `id` and states every fact of `want`
+ * (the repo case-insensitive). A `headSha` in `want` also binds the record's own head.
+ */
+function readAskGrant(id, want, env) {
+  const { parse } = askKind(id);
+  const expected = { ...want, repo: String(want.repo).toLowerCase(), pr: Number(want.pr) };
+  return readSignedGrant({ repo: want.repo, pr: expected.pr }, env, (record) => {
+    const facts = parse(record.question);
+    return facts !== null && Object.entries(expected).every(([key, value]) => String(key === "repo" ? facts.repo.toLowerCase() : facts[key]) === String(value))
+      && (!("headSha" in expected) || record.headSha === expected.headSha);
   });
 }
 
-/** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` (the caller's own question parse) grants. */
+/** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` grants. */
 function readSignedGrant({ repo, pr }, env, accepts) {
   const none = { granted: false, keyProblem: null };
   if (!approvalKeyPresent(env)) return none;

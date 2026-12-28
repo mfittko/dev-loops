@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
 import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
 import { useGhBridge } from "../_helpers.mjs";
@@ -415,7 +415,7 @@ function grantEnv(grants) {
   for (const { targetType, pr, repo = "o/n", tamper = false } of grants) {
     const text = buildLightTrackQuestion({ repo, targetType, pr });
     const q = { question: text, header: "Light track", options: GRANT_OPTIONS, multiSelect: false };
-    const { id } = writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, { ...process.env, ...env });
+    const { id } = writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"),session: "s1" }, { ...process.env, ...env });
     if (tamper) {
       const file = path.join(dir, `${id}.json`);
       writeFileSync(file, readFileSync(file, "utf8").replace("Yes", "Yes "));

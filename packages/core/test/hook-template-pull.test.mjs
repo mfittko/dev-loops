@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, isPlainTemplatePullLine, isRootPullLineWithIndexEntry, parseRoleTemplatePullLine, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate as decide, isPlainTemplatePullLine, isRootPullLineWithIndexEntry, parseRoleTemplatePullLine, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
 import { EXECUTION_IDENTITY_RE, IDENTITY_ROLES } from "../src/loop/work-order-digest.mjs";
 import { decidePiToolCall } from "../../../extension/readonly-role-gate.ts";
 
@@ -26,6 +26,9 @@ test("IDENTITY_ROLES holds the nine prefixes and EXECUTION_IDENTITY_RE derives f
   for (const [prefix] of ENTRIES) assert.equal(EXECUTION_IDENTITY_RE.test(identityOf(prefix)), true, prefix);
   for (const bad of ["x1790000000000-abcdef12", "R1790000000000-abcdef12", "d1790000000000-abcdef1", "d1790000000000-abcdef12\n"]) assert.equal(EXECUTION_IDENTITY_RE.test(bad), false, bad);
 });
+
+// The hook reads the root pull line's index entry and passes it in.
+const decideBashGate = (facts) => decide({ ...facts, rootPullIndexed: isRootPullLineWithIndexEntry(facts.command) });
 
 test("the judge boundary allows the context pull, the bound template pull and the lookup for every role, plain and with the root prefix", () => {
   const root = indexedRoot();

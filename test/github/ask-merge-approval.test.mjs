@@ -9,11 +9,12 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { test, spyOn } from "bun:test";
 import {
-  approvalDir, buildApprovalQuestion, extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment,
+  approvalDir, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment,
+  ASK_KINDS, classifyAskOutcome, extractYesAnswer, hasAskQuestion,
   filterAskApprovalComments, parseMarkedComment, parseApprovalQuestion, approvalKeyPresent, isApprovalPath, commandNamesApprovalDir,
   ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY,
-  GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
-  LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
+  GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, readRoundGrant,
+  LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion,
   buildLightTrackComment, readLightTrackGrant, writeMergeOwnerGrant, consumeMergeOwnerGrant,
   COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion, parseCopilotDispositionQuestion,
   buildHookDiffQuestion, readHookDiffGrant,
@@ -25,6 +26,15 @@ import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-e
 import { projectMergeApproval, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { GRANT_KEY_RECOVERY_TEXT } from "@dev-loops/core/loop/review-round-cap";
 import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
+
+const extractYesApproval = (payload) => extractYesAnswer(payload, "approval");
+const extractYesGrant = (payload) => extractYesAnswer(payload, "grant");
+const extractYesLightTrack = (payload) => extractYesAnswer(payload, "lightTrack");
+const classifyApprovalOutcome = (payload) => classifyAskOutcome(payload, "approval");
+const classifyGrantOutcome = (payload) => classifyAskOutcome(payload, "grant");
+const classifyLightTrackOutcome = (payload) => classifyAskOutcome(payload, "lightTrack");
+const hasGrantQuestion = (payload) => hasAskQuestion(payload, "grant");
+const hasLightTrackQuestion = (payload) => hasAskQuestion(payload, "lightTrack");
 
 // Paths resolve from this file, so the test runs from any working directory.
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -1608,6 +1618,10 @@ const postContext = (f, payload) => {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : "";
 };
+
+test("the table has one row for each question kind, in the pinned order", () => {
+  assert.deepEqual(ASK_KINDS.map(({ id }) => id), TABLE.map(({ id }) => id));
+});
 
 test("every question kind: the exact form is accepted and a changed spelling records and posts nothing", () => {
   for (const row of TABLE) {

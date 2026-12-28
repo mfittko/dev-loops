@@ -75,7 +75,7 @@ test("Pi judge and reviewer run the root pull form only when the root holds the 
     assert.equal((await callAs("judge", line(`${root}/missing`))).block, true);
     assert.deepEqual(await callAs("review", line(root, "r1-0123abcd")), { block: false });
     assert.equal((await callAs("review", line(`${root}/missing`, "r1-0123abcd"))).block, true);
-    assert.equal(decideBashGate({ command: line(root), agentType: "judge" }).decision, "allow");
+    assert.equal(decideBashGate({ command: line(root), agentType: "judge", rootPullIndexed: true }).decision, "allow");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

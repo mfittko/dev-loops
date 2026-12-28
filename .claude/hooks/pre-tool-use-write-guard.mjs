@@ -39,7 +39,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
+import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, isIndexedEmitterVerdict, judgeVerdictRoot,JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
@@ -124,6 +124,7 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
     targetPath: judgeReal,
     gateJudgeRoots,
     symlinked: judgeAbs ? crossesSymlink(judgeAbs) : false,
+    layoutVerdictIndexed: isIndexedEmitterVerdict(judgeReal),
   });
   if (judgeDecision.decision === "deny") {
     emitDeny(judgeDecision.reason);

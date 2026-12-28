@@ -140,8 +140,7 @@ const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-
 /**
  * True when `value` is the UUIDv7 shape native Codex thread identities use.
  *
- * Shared so request validation in the terminal-evidence adapter and discovery here
- * cannot drift to two different notions of a valid lookup key.
+ * Shared, so no second reader grows its own notion of a valid lookup key.
  *
  * @param {unknown} value
  * @returns {boolean}
@@ -153,9 +152,8 @@ export function isNativeCodexThreadId(value) {
 /**
  * The one native Codex home resolution.
  *
- * Both the header-only identity reader and the terminal-evidence adapter derive the
- * native store from here, so a change (a new alias, a different default) moves both
- * to the same root instead of separating one reader's probe from the other's read.
+ * The header-only identity reader derives the native store from here, so a change
+ * (a new alias, a different default) has one place.
  *
  * @param {Record<string, string|undefined>} [env]
  * @returns {string}
@@ -168,9 +166,8 @@ export function resolveNativeCodexHome(env = process.env) {
  * Resolve the one rollout journal belonging to a native Codex thread.
  *
  * Finite UUIDv7-date discovery, bounded entry count, one match or none: no
- * recursive history scan, no global session search and no cache. Shared by the
- * header-only identity reader and the terminal-evidence adapter so both bind to
- * the same single journal file instead of adding a second locator.
+ * recursive history scan, no global session search and no cache. The header-only
+ * identity reader binds to this single journal file.
  *
  * A lookup key that is not a UUIDv7 identity is reported as `not_found`: it names no
  * thread, so there is nothing to read. Reporting it as `unreadable` (a thrown parse
@@ -180,9 +177,9 @@ export function resolveNativeCodexHome(env = process.env) {
  * @param {string} params.threadId - UUIDv7 thread identity used as the filename suffix.
  * @param {Record<string, string|undefined>} [params.env]
  * @param {typeof import("node:fs")} [params.fs]
- * @returns {{ ok: true, file: string } | { ok: false, code: "entry_bound"|"not_regular_file"|"ambiguous"|"not_found"|"unreadable" }}
+ * @returns {{ ok: boolean, file?: string, code?: "entry_bound"|"not_regular_file"|"ambiguous"|"not_found"|"unreadable" }} `file` on ok, else `code`.
  */
-export function resolveCodexRolloutJournal({ threadId, env = process.env, fs = fsDefault } = {}) {
+export function resolveCodexRolloutJournal({ threadId, env = process.env, fs = fsDefault } = /** @type {any} */ ({})) {
   if (!isNativeCodexThreadId(threadId)) return { ok: false, code: "not_found" };
   const home = resolveNativeCodexHome(env);
   const createdAt = Number.parseInt(threadId.slice(0, 13).replaceAll("-", ""), 16);
@@ -592,6 +589,7 @@ export function clearRunContextForRun({ runId, cwd, env = process.env, fs = fsDe
  * read-only startup preview that `loop info` spawns never counts as lane activity. Keeps
  * `runId` and `mintedAt`; publishes with temp file plus rename.
  *
+ * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, now?: Date, fs?: typeof import("node:fs") }} [params]
  * @returns {string|null} The time written, or null when nothing was written.
  */
 export function refreshRunContextHeartbeat({ env = process.env, cwd, now = new Date(), fs = fsDefault } = {}) {
@@ -663,7 +661,7 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  *   another session (minted, persisted or reused), else null.
  *   The result is null on native Codex, or when neither an id nor a linked worktree resolves.
  */
-export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
+export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = /** @type {any} */ ({})) {
   const harness = resolveRuntimeHarness(env);
   if (harness === "codex") return null;
   const existing = resolveRunId(env, { cwd, fs });

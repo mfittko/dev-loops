@@ -7,10 +7,12 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import os from "node:os";
 import path from "node:path";
 import {
-  buildApprovalQuestion, buildGrantQuestion, buildHookDiffQuestion, classifyHookDiffOutcome, extractYesHookDiff, parseHookDiffQuestion, readHookDiffGrant, writeApprovalRecord,
+  buildApprovalQuestion, buildGrantQuestion, buildHookDiffQuestion, classifyAskOutcome, extractYesAnswer, parseHookDiffQuestion, readHookDiffGrant, writeApprovalRecord,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { OPERATOR_PATH_CONTROL_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY, resolveOperatorPathRefusal, writeProposalDiffFile } from "../../scripts/github/_operator-path-commits.mjs";
 
+const extractYesHookDiff = (payload) => extractYesAnswer(payload, "hookDiff");
+const classifyHookDiffOutcome = (payload) => classifyAskOutcome(payload, "hookDiff");
 const HOOK = ".claude/hooks/a.mjs";
 const WRAPPER = "scripts/github/merge-pr.mjs";
 const REPO = "example/fixture";

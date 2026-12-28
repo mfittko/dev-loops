@@ -128,7 +128,7 @@ const HOOK_BUNDLE = [
   {
     source: "packages/core/src/loop/bash-gate-decisions.mjs",
     target: ".claude/hooks/_bash-gate-decisions.mjs",
-    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""]],
+    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""], ["\"./work-order-digest.mjs\"", "\"./_work-order-digest.mjs\""]],
   },
   { source: "packages/core/src/loop/run-context.mjs", target: ".claude/hooks/_run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
   { source: "packages/core/src/loop/harness-detect.mjs", target: ".claude/hooks/_harness-detect.mjs", rewrites: [] },

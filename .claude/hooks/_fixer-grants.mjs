@@ -212,6 +212,9 @@ function isStale(mainRoot, checkoutRoots, order, executionIdentity) {
   }
 }
 
+// The entry of an agent that no receipt binds.
+const NOT_BOUND = Object.freeze({ executionIdentity: null, reason: "not_bound (no exact pull line was run by this agent, or a replacement pull of the same unit took the binding over)" });
+
 /**
  * Current fixer grants `[{ branch, allowedPaths, outputRef }]` of the main checkout `mainRoot`:
  * a receipt with role "fixer" whose plan lives under `<mainRoot>/tmp/gate-fixer/`, still names
@@ -274,49 +277,54 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
     } catch { if (executionIdentity !== null) drop("receipt_unreadable"); }
   }
   // A replacement pull overwrites the binding marker in place, so the earlier agent leaves no trace.
-  if (!anyBound) dropped.push({ executionIdentity: null, reason: "not_bound (no exact pull line was run by this agent, or a replacement pull of the same unit took the binding over)" });
+  if (!anyBound) dropped.push(NOT_BOUND);
   return grants;
 }
 
 /**
  * Checkouts listed from every dir in `dirs` (merged, de-duplicated, the first repo's main first),
- * the current fixer grants of that main checkout bound to `agentId`, and `dropped`
+ * the current grants of `role` in that main checkout bound to `agentId`, and `dropped`
  * (`[{ executionIdentity, reason }]`: why a receipt bound to `agentId` granted less than a full grant, or,
  * with a null `executionIdentity`, the `not_bound` entry recorded when no receipt binds `agentId`).
  */
-function loadWorkerGrants(mainRoot, agentId, role) {
+function loadWorkerGrants(mainRoot, agentId, role, dropped) {
   if (typeof agentId !== "string" || !agentId) return [];
   const receiptDir = path.join(mainRoot, "tmp", "work-order-receipts");
-  let names;
-  try { names = readdirSync(receiptDir).filter((name) => name.endsWith(".json")); } catch { return []; }
+  let names = [];
+  try { names = readdirSync(receiptDir).filter((name) => name.endsWith(".json")).sort(); } catch { /* no receipts: no grant */ }
   const grants = [];
+  let anyBound = false;
   const trustedRead = (file) => {
     if (realpathSync(file) !== file) throw new Error("symlinked worker material");
     return readFileSync(file);
   };
+  const unitRe = new RegExp(`^(${WORKER_CONTEXT_ROLES.join("|")}):([0-9a-f]{64})$`);
   for (const name of names) {
+    let boundIdentity = null;
+    const drop = (reason) => dropped.push({ executionIdentity: boundIdentity, reason });
     try {
       const receipt = JSON.parse(trustedRead(path.join(receiptDir, name)));
       const { workOrderRef, workOrderDigest: digest, executionIdentity } = receipt;
-      const unit = /^(developer|docs|quality):([0-9a-f]{64})$/.exec(workOrderRef);
+      const unit = unitRe.exec(workOrderRef);
       if (receipt.role !== role || unit?.[1] !== role || !EXECUTION_IDENTITY_RE.test(executionIdentity)
           || IDENTITY_ROLES[executionIdentity[0]] !== role || name !== `sha256:${sha256(`${workOrderRef}\n${executionIdentity}`)}.json`
           || !boundTo(mainRoot, receipt, agentId)) continue;
+      anyBound = true;
+      boundIdentity = executionIdentity;
       const dir = path.join(mainRoot, "tmp", "worker-work-orders", `${role}-${unit[2]}`);
       // The latest emitted plan wins, including after a worker has already pulled.
       const plan = JSON.parse(trustedRead(path.join(dir, "current.json")));
       const { workOrder: order } = plan;
-      if (plan.executionIdentity !== executionIdentity || plan.workOrderRef !== workOrderRef
-          || plan.workOrderDigest !== digest || workOrderDigest(order) !== digest
-          || typeof order?.target?.branch !== "string" || order.role !== role || order.operation !== "implement") continue;
+      if (plan.executionIdentity !== executionIdentity || plan.workOrderRef !== workOrderRef || plan.workOrderDigest !== digest) { drop("plan_superseded"); continue; }
+      if (workOrderDigest(order) !== digest || typeof order?.target?.branch !== "string" || order.role !== role || order.operation !== "implement") { drop("plan_digest_mismatch"); continue; }
       const executionDir = path.join(dir, executionIdentity);
-      if (`sha256:${sha256(trustedRead(path.join(executionDir, "context.md")))}` !== receipt.materializationHash
-          || `sha256:${sha256(trustedRead(path.join(executionDir, "spec.md")))}` !== order.specDigest
-          || receipt.templateDigest !== order.roleTemplate?.digest
-          || !templateRequirementMet(mainRoot, receipt, order, agentId, name, role)) continue;
+      if (`sha256:${sha256(trustedRead(path.join(executionDir, "context.md")))}` !== receipt.materializationHash) { drop("materialization_changed"); continue; }
+      if (`sha256:${sha256(trustedRead(path.join(executionDir, "spec.md")))}` !== order.specDigest) { drop("required_read_changed (read kind spec)"); continue; }
+      if (receipt.templateDigest !== order.roleTemplate?.digest || !templateRequirementMet(mainRoot, receipt, order, agentId, name, role)) { drop("template_pull_missing"); continue; }
       grants.push({ branch: order.target.branch });
-    } catch { /* missing, unreadable or malformed material grants nothing */ }
+    } catch { if (boundIdentity !== null) drop("receipt_unreadable"); }
   }
+  if (!anyBound) dropped.push(NOT_BOUND);
   return grants;
 }
 
@@ -329,6 +337,6 @@ export function loadFixerContext(dirs, agentId, role = FIXER_AGENT_TYPE) {
   const mainRoot = checkouts[0]?.root;
   const grants = !mainRoot ? [] : role === FIXER_AGENT_TYPE
     ? loadFixerGrants(mainRoot, agentId, checkouts.map((c) => c.root), dropped)
-    : loadWorkerGrants(mainRoot, agentId, role);
+    : loadWorkerGrants(mainRoot, agentId, role, dropped);
   return { checkouts, grants, dropped };
 }
