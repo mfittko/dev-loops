@@ -14,7 +14,21 @@ import {
   listProjects,
 } from "../github/board-transport.mts";
 import { repoSlugEquals } from "../github/repo-slug.mts";
-import type { ItemRef, ProjectSelector } from "./resolve-project.mts";
+
+/** A parsed `--item` word: an issue or PR number, or a project item node id. */
+export type ItemRef = { kind: "number"; value: number } | { kind: "id"; value: string };
+
+/** A parsed `--project` word. */
+export type ProjectRef =
+  | { kind: "number"; value: number }
+  | { kind: "id"; value: string }
+  | { kind: "uri"; number: number; owner: string; ownerKind: "user" | "org" };
+
+/** A parsed board selector: a project ref, else a board title. */
+export interface ProjectSelector {
+  projectRef: ProjectRef | null;
+  projectTitle: string | null;
+}
 
 // The wait of a secondary rate limit is longer than the deadline of any caller, or ends at it.
 const refuseBackoff = () => Promise.reject(new Error("gh rate limit or transport failure: the backoff retry would end after the board deadline"));
