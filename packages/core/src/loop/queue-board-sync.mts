@@ -145,14 +145,12 @@ export async function resolveProjectNumber(repo, config, env, bounds = {}) {
 const BOARD_STEP_DEADLINE_MS = 60_000;
 const runnerDeadlines = new WeakMap<Function, AbortSignal>();
 
-// A caller with its own `runChild` and no `signal` has one deadline for all its moves, from the first
-// one, and refuses the rate-limit retry: its wait would use up the deadline.
+// A caller with its own `runChild` and no `signal` has one deadline for all its moves, from the first one.
 function boardBounds({ runChild, signal }: any) {
   if (signal || !runChild) return { signal };
   let shared = runnerDeadlines.get(runChild);
   if (!shared) runnerDeadlines.set(runChild, (shared = AbortSignal.timeout(BOARD_STEP_DEADLINE_MS)));
-  const sleep = () => Promise.reject(new Error(`gh rate limit: the backoff retry would end after the board deadline of ${BOARD_STEP_DEADLINE_MS} ms`));
-  return { signal: shared, sleep };
+  return { signal: shared };
 }
 
 // ── Public API ──────────────────────────────────────────────────────────

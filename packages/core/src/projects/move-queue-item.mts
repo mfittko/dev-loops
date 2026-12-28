@@ -7,8 +7,8 @@ import { openBoard, validateProjectsRepo, extractStatus, resolveProjectItem, res
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-// `signal` and `sleep` bound the board requests of the caller; `runChild` serves the issue reads and the claim.
-async function main(args, { env = process.env, runChild, cwd = null, expectedColumn, signal, sleep }: any = {}) {
+// `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
+async function main(args, { env = process.env, runChild, cwd = null, expectedColumn, signal }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
@@ -24,7 +24,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   const { columnNames, error: columnError } = repoRoot ? loadStateColumnMap(repoRoot) : { columnNames: undefined, error: null };
 
   // 1. Resolve the project, its Status field and the target column
-  const client = await openBoard({ env, signal, sleep });
+  const client = await openBoard({ env, signal });
   const project = await resolveBoardProject({ owner, selector, client });
   const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: toColumn, columnNames, client });
 

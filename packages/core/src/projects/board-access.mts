@@ -14,12 +14,12 @@ import {
   listProjects,
 } from "../github/board-transport.mts";
 
-/**
- * The client of one board operation. `signal` is its deadline; `sleep` waits out a secondary
- * rate limit, and a `sleep` that rejects refuses that retry.
- */
-export const openBoard = ({ env = process.env, signal, sleep }: { env?: any; signal?: AbortSignal; sleep?: (ms: number) => Promise<unknown> } = {}) =>
-  createGitHubClient({ env, signal, sleep });
+// The wait of a secondary rate limit is longer than the deadline of any caller, or ends at it.
+const refuseBackoff = () => Promise.reject(new Error("gh rate limit or transport failure: the backoff retry would end after the board deadline"));
+
+/** The client of one board operation. `signal` is its deadline; with one, a rate-limit retry is refused. */
+export const openBoard = ({ env = process.env, signal }: { env?: any; signal?: AbortSignal } = {}) =>
+  createGitHubClient({ env, signal, sleep: signal && refuseBackoff });
 
 /** The data of a board write. A rejected or unknown write throws the error of GitHub. */
 export function writtenData(outcome: any): any {
