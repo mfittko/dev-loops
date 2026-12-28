@@ -118,13 +118,8 @@ export function writeManifestSurfaces(repoRoot, version) {
 }
 
 // The two first-party entries the committed `.claude/package-lock.json` lockstep-patches on every
-// bump: the pinned `dev-loops` package and its `@dev-loops/core` runtime dependency. Kept
-// as a lockstep pair (not derived) since the tarball URL shape is registry convention, not a
-// computation from the package name.
-const CLAUDE_PLUGIN_LOCKSTEP = [
-  ["node_modules/dev-loops", (v) => `https://registry.npmjs.org/dev-loops/-/dev-loops-${v}.tgz`],
-  ["node_modules/@dev-loops/core", (v) => `https://registry.npmjs.org/@dev-loops/core/-/core-${v}.tgz`],
-];
+// bump: the pinned `dev-loops` package and its `@dev-loops/core` runtime dependency.
+const CLAUDE_PLUGIN_LOCKSTEP = ["node_modules/dev-loops", "node_modules/@dev-loops/core"];
 
 /**
  * Patch the Claude plugin's dependency pin: `.claude/package.json` declares an exact
@@ -136,8 +131,9 @@ const CLAUDE_PLUGIN_LOCKSTEP = [
  * on the registry — `npm install` would fail (ETARGET). Only the two first-party lock entries
  * (`dev-loops`, `@dev-loops/core`) are mutated; the rest of the transitive tree is left byte-stable
  * so the lock stays internally consistent (`npm ci` validates the lock's own dependency graph, not
- * a fresh registry resolution). `integrity` is deleted on both first-party entries — unknown
- * pre-publish; `npm ci` recomputes it from the downloaded tarball when `resolved` is present.
+ * a fresh registry resolution). Both first-party entries carry no `resolved` and no `integrity`:
+ * the hash is unknown pre-publish and Claude Code refuses a download link without one, so npm
+ * finds the exact version through the registry and checks the hash the registry reports.
  * @returns {string[]} the two file paths touched.
  */
 export function writeClaudePluginPin(repoRoot, version) {
@@ -155,11 +151,11 @@ export function writeClaudePluginPin(repoRoot, version) {
     throw new Error(".claude/package-lock.json is missing packages[\"\"].dependencies");
   }
   lock.packages[""].dependencies["dev-loops"] = version;
-  for (const [key, resolvedUrl] of CLAUDE_PLUGIN_LOCKSTEP) {
+  for (const key of CLAUDE_PLUGIN_LOCKSTEP) {
     const entry = lock.packages[key];
     if (!entry) throw new Error(`.claude/package-lock.json is missing ${key}`);
     entry.version = version;
-    entry.resolved = resolvedUrl(version);
+    delete entry.resolved;
     delete entry.integrity;
   }
   // Mirror the real published entry shape: dev-loops depends on @dev-loops/core via a ^-range.
@@ -323,16 +319,12 @@ export function inspectSurfaces(repoRoot, version) {
     {
       name: ".claude lockfile dev-loops",
       value: lockDl?.version,
-      ok: lockDl?.version === version
-        && lockDl?.resolved === `https://registry.npmjs.org/dev-loops/-/dev-loops-${version}.tgz`
-        && lockDl?.integrity === undefined,
+      ok: lockDl?.version === version && lockDl?.integrity === undefined,
     },
     {
       name: ".claude lockfile @dev-loops/core",
       value: lockCore?.version,
-      ok: lockCore?.version === version
-        && lockCore?.resolved === `https://registry.npmjs.org/@dev-loops/core/-/core-${version}.tgz`
-        && lockCore?.integrity === undefined,
+      ok: lockCore?.version === version && lockCore?.integrity === undefined,
     },
   ];
 }

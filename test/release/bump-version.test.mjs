@@ -109,13 +109,13 @@ test("writeClaudePluginPin patches the manifest pin and both first-party lock en
 
     const dl = lock.packages["node_modules/dev-loops"];
     assert.equal(dl.version, "9.9.9");
-    assert.equal(dl.resolved, "https://registry.npmjs.org/dev-loops/-/dev-loops-9.9.9.tgz");
+    assert.equal("resolved" in dl, false);
     assert.equal("integrity" in dl, false);
     assert.equal(dl.dependencies["@dev-loops/core"], "^9.9.9");
 
     const core = lock.packages["node_modules/@dev-loops/core"];
     assert.equal(core.version, "9.9.9");
-    assert.equal(core.resolved, "https://registry.npmjs.org/@dev-loops/core/-/core-9.9.9.tgz");
+    assert.equal("resolved" in core, false);
     assert.equal("integrity" in core, false);
 
     // The rest of the transitive tree is left byte-stable.

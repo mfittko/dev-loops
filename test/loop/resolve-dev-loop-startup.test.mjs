@@ -6325,3 +6325,38 @@ test("a phase-docs start refuses an open design spike and warns when the issue b
     assert.match(start(offline).warnings[0], /no open design spike was checked/u);
   });
 });
+
+test("--pr --claim refuses a second Claude Code session of the same linked worktree", async () => {
+  await withTempDir(async (tempDir) => {
+    const main = realpathSync(tempDir);
+    const repo = path.join(main, "repo");
+    const lane = path.join(main, "lane");
+    mkdirSync(repo);
+    initGitFixture(repo, { remote: "git@github.com:mfittko/dev-loops.git" });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "lane", lane], { cwd: repo, stdio: "ignore" });
+    const start = async (session, name) => {
+      const stubDir = path.join(main, name);
+      mkdirSync(stubDir);
+      const stub = await writeGhStubHelper(stubDir, [
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ closingIssuesReferences: [{ number: 735 }] })) },
+        { assertArgs: ["issue", "view", "735"], stdout: OWN_ASSIGNEES },
+        VIEWER,
+        parentEntry(735, null),
+      ], { matchMode: "claims" });
+      const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, DEVLOOPS_RUN_ID: undefined }),
+        CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session };
+      const result = await runNodeHelper(scriptPath, ["--pr", "740", "--claim"], { cwd: lane, env });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+
+    const first = await start("session-a", "one");
+    assert.equal(first.runnerClaim?.status, "claimed_new", JSON.stringify(first));
+    const second = await start("session-b", "two");
+    assert.equal(second.bundleKind, "needs_reconcile");
+    assert.equal(second.reason, "active_run_exists");
+    assert.equal(second.runnerClaim, undefined);
+    const repeat = await start("session-a", "three");
+    assert.deepEqual(repeat.runnerClaim, { status: "refreshed", runId: first.runnerClaim.runId });
+  }, { prefix: "resolve-dev-loop-two-sessions-" });
+}, 30000);
