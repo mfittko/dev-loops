@@ -685,6 +685,23 @@ export async function readPriorPrBodySha256(input, { repoRoot = process.cwd() } 
   return typeof read?.sha256 === "string" ? read.sha256 : null;
 }
 
+// The sha256 of the newest pr-body read file of this head (every completed build rewrites its own), or null. A file-time tie takes a digest
+// that differs from `current`, so it fails closed.
+async function readNewestPrBodyReadSha256(input, current, { repoRoot }) {
+  const dir = path.dirname(path.resolve(repoRoot, buildGateContextPath(input)));
+  const prefix = path.basename(buildGateArtifactPath({ ...input, suffix: ".pr-body-" }));
+  const names = await readdir(dir).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const reads = await Promise.all(names.filter((name) => name.startsWith(prefix) && /^[0-9a-f]{12}\.md$/.test(name.slice(prefix.length))).map(async (name) => {
+    const file = path.join(dir, name);
+    return { mtimeMs: (await stat(file)).mtimeMs, sha256: createHash("sha256").update(await readFile(file)).digest("hex") };
+  }));
+  reads.sort((a, b) => b.mtimeMs - a.mtimeMs || Number(a.sha256 === current) - Number(b.sha256 === current));
+  return reads[0]?.sha256 ?? null;
+}
+
 // Deterministic path for the FULL diff captured alongside the gate context
 // artifact. Mirrors buildGateContextPath but with a `.diff` extension so
 // scoped reviewers can read the entire change set (not just hunks). Exported
@@ -3470,8 +3487,10 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       // The latest log (live, or retained when a retirement stopped halfway) must be the log of the round this context briefed: it recorded the reviewed digest.
       const logs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
       log = logs.filter((entry) => String(entry.headSha).trim().toLowerCase().startsWith(String(options.headSha).trim().toLowerCase())).at(-1);
-      // A failed base fetch deletes the context file and keeps the round, so the log then supplies the reviewed digest, else the sticky baseline file.
-      reviewedPrBodySha256 ??= typeof log?.prBodySha256 === "string" ? log.prBodySha256 : await readPrBodyBaselineSha256(options, { repoRoot });
+      // A failed base fetch deletes the context file and keeps the round. The newest pr-body read then names the last briefed body; a log or the
+      // baseline file can name the body of an earlier run, so they apply only when no pr-body read exists.
+      reviewedPrBodySha256 ??= (await readNewestPrBodyReadSha256({ ...options, tmpRoot: options.tmpRoot || "tmp" }, currentPrBodySha256, { repoRoot }))
+        ?? (typeof log?.prBodySha256 === "string" ? log.prBodySha256 : await readPrBodyBaselineSha256(options, { repoRoot }));
     }
     if (reviewedPrBodySha256 !== null && reviewedPrBodySha256 !== currentPrBodySha256) {
       changedSpecBodySha256 = reviewedPrBodySha256;

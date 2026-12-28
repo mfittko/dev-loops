@@ -9679,6 +9679,39 @@ test("issue 4716: without a previous context the findings log supplies the revie
   });
 });
 
+test("issue 4716: without a previous context a return to the first body keeps the refusal", async () => {
+  const gate = "pre_approval_gate";
+  // Run 1 reads "Original" and retires. Run 2 reads "Edited" and finishes. The context file is then lost.
+  const arrange = async ({ repoRoot, rebuild, first }, postSecond) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    const second = await rebuild("Edited");
+    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+    await postSecond(second);
+    for (const [result, ageMs] of [[first, 60_000], [second, 30_000]]) {
+      const time = new Date(Date.now() - ageMs);
+      await utimes(path.resolve(repoRoot, result.artifact.requiredReads.find((r) => r.kind === "pr-body").path), time, time);
+    }
+    await rm(path.join(repoRoot, buildGateContextPath(specIds(gate))));
+  };
+  const cases = {
+    "no log of run 2": () => async () => {},
+    "blocked log of run 2": (repoRoot) => async (second) => postSpecRound(repoRoot, gate, second, { verdict: "blocked" }),
+  };
+  for (const [label, postSecond] of Object.entries(cases)) {
+    await withSpecRoot(gate, async (round) => {
+      await arrange(round, postSecond(round.repoRoot));
+      const before = await roundFiles(round.repoRoot);
+      await assert.rejects(round.rebuild("Original"), (err) => /operator: .*retire-gate-round\.mjs/.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(round.repoRoot), before, label);
+    });
+    await withSpecRoot(gate, async (round) => {
+      await arrange(round, postSecond(round.repoRoot));
+      await round.rebuild("Edited");
+    });
+  }
+});
+
 test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, async () => {
   const gate = "pre_approval_gate";
   await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
