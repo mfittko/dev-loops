@@ -1,0 +1,166 @@
+// The recorded results of the gate decision over a generated input product. A change of an action, a reason,
+// a remedy text or an action list (order included) for any input fails here.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "bun:test";
+
+import { STATE } from "../src/loop/copilot-loop-state.mts";
+import { applyFormalRequestGuard, applyStaleBase, evaluatePrGateCoordination } from "../src/loop/pr-gate-coordination.mts";
+
+const INPUTS = 120_000;
+const HEAD = "a".repeat(40);
+const OLD = "b".repeat(40);
+
+const comment = (verdict, headSha = HEAD, extra = {}) => ({ visible: true, headSha, verdict, findingsSummary: "s", nextAction: "n", contractComplete: true, ...extra });
+const GATE_COMMENTS = [null, comment("clean"), comment("clean", OLD), comment("findings_present"), comment("blocked"), comment("findings_present", OLD)];
+const GATE_MARKERS = [null, comment("clean"), comment("findings_present"), comment("blocked"), comment("clean", OLD), comment("findings_present", OLD), comment("clean", HEAD, { carriedFrom: OLD }), comment("clean", HEAD, { convergedFromHeadSha: OLD }), comment("clean", HEAD, { contractComplete: false })];
+const actList = (extra) => ({ headSha: HEAD, openActCount: 2, ...extra });
+
+// Each fact and its values. The first value is the neutral one, which the generator picks more often.
+const DOMAINS = {
+  repo: ["o/r", null, "not a repo"],
+  pr: [7, null],
+  currentHeadSha: [HEAD, null, "abc123"],
+  lifecycleState: [...Object.values(STATE), "", "unmapped"],
+  loopDisposition: [null, "pending"],
+  prDraft: [false, true],
+  prClosed: [false, true],
+  prMerged: [false, true],
+  prTitle: ["feat: x", "WIP: feat: x", "DO NOT MERGE", "WIP: --x"],
+  reviewMode: [null, "internal_only"],
+  mergeStateStatus: ["CLEAN", null, "BEHIND", "DIRTY", "CONFLICTING"],
+  mergeable: ["MERGEABLE", null, "UNKNOWN", "CONFLICTING"],
+  conflictFiles: [[], ["a.txt"]],
+  ciStatus: ["success", "failure", "pending", "none", "crediblyGreen"],
+  draftGateRequireCi: [true, false],
+  preApprovalRequireCi: [true, false],
+  maxCopilotRounds: [5, 0, 2, null],
+  copilotReviewRoundCount: [1, 0, 2, 5],
+  copilotReviewRequestStatus: ["none", "requested", "already-requested", "unavailable"],
+  copilotReviewOnCurrentHead: [true, false, null],
+  copilotConvergenceOk: [false, true],
+  copilotPriorHeadBodyFeedbackUnresolved: [false, true, null],
+  copilotRequestNotObservable: [false, true],
+  sameHeadCleanConverged: [false, true],
+  postConvergenceReviewSuppressed: [false, true],
+  postConvergenceSignificantChange: [false, true],
+  unresolvedThreadCount: [0, 2, null],
+  unresolvedGateThreadCount: [0, 2, -1, null],
+  unresolvedUndeferredGateThreadCount: [null, 0, 1],
+  staleGateRoundThreadsOnly: [false, true],
+  operatorClosedGateThreadsOnly: [false, true],
+  hasPriorPreApprovalCodeActThreads: [false, true],
+  draftGate: GATE_COMMENTS,
+  draftGateMarker: GATE_MARKERS,
+  preApprovalGate: GATE_COMMENTS,
+  preApprovalGateMarker: GATE_MARKERS,
+  gateFullInvalidated: [null, ["draft_gate"], ["pre_approval_gate"]],
+  changedFiles: [[], ["docs/articles/x.html"], ["docs/articles/assets/simulator-model.mjs"]],
+  uiE2ePassed: [true, false, null],
+  designerReviewEvidence: [null, [{ artifact: "docs/articles/x.html", outcome: "ui_review_satisfied" }]],
+  designerReviewExempt: [true, false],
+  refinementArtifact: [null, { status: "present", linkedIssue: 3 }, { status: "missing", linkedIssue: 3 }, { status: "missing" }],
+  adrTripwire: [null, { outcome: "pass" }, { outcome: "block" }, { outcome: "unknown" }],
+  sizeBudget: [null, { outcome: "pass" }, { outcome: "block", wholeLogicLoc: 900, reasons: ["r"] }, { outcome: "unknown" }],
+  capBrakes: [
+    null,
+    { gate: "draft_gate", round: 1, cap: 3, items: [] },
+    { gate: "draft_gate", round: 4, cap: 3, items: ["f1 a"] },
+    { gate: "draft_gate", round: 6, cap: 3, items: ["f1 a"] },
+    { gate: "pre_approval_gate", round: 6, cap: 3, items: ["f1 a", "f2 b"] },
+    { gate: "draft_gate", round: 7, cap: 3, items: ["f1 a"], operatorCleared: true },
+    { gate: "draft_gate", round: 1, cap: 3, items: [], wholeLogicLoc: 900, forecastWloc: 100 },
+    { gate: "pre_approval_gate", round: 1, cap: 3, items: [], forecastWloc: 100, growthReadError: "boom" },
+  ],
+  draftOpenActList: [
+    null,
+    actList(),
+    actList({ bodyOnly: true }),
+    actList({ blockers: [{ item: "f1 a", reason: "new_act" }] }),
+    actList({ blockers: [{ item: "f1 a", reason: "security" }] }),
+    actList({ operatorCleared: true }),
+    actList({ headSha: OLD, carriedToHead: HEAD }),
+    actList({ headSha: OLD, carriedToHead: HEAD, bodyOnly: true }),
+    actList({ openActCount: 0, deferredAll: true }),
+    actList({ openActCount: 0, deferredAll: true, operatorClosed: true }),
+  ],
+  draftRoundRefused: [false, true, null],
+  draftFocusSpent: [false, true],
+  draftRefusedItems: [[], ["f1"]],
+  preApprovalRefusal: [null, { spent: false, items: ["f1"] }, { spent: true, items: [] }],
+  roundGrant: [null, { round: 6, keyProblem: null }, { round: 7, keyProblem: "no key" }],
+  bodyOnlyRetire: [false, true],
+  lowOnlyExit: [null, { headSha: OLD, fixedHeadSha: HEAD }, { headSha: OLD, fixedHeadSha: HEAD, operatorFocus: true }],
+  operatorFocus: [false, true],
+};
+
+// mulberry32: a fixed seed gives the same inputs on every run.
+function random(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Full products for two narrow routes that random inputs rarely reach: the round-cap grant and the open gate thread on a draft.
+const PRODUCTS = [
+  [{ lifecycleState: "round_cap_reached", copilotReviewRoundCount: 5, maxCopilotRounds: 5 }, ["preApprovalGateMarker", "copilotConvergenceOk", "copilotReviewOnCurrentHead", "copilotPriorHeadBodyFeedbackUnresolved", "ciStatus", "preApprovalRequireCi", "unresolvedThreadCount", "staleGateRoundThreadsOnly", "operatorClosedGateThreadsOnly"]],
+  [{ prDraft: true }, ["draftGate", "draftGateMarker", "unresolvedGateThreadCount", "hasPriorPreApprovalCodeActThreads", "operatorFocus", "ciStatus"]],
+];
+
+function* inputs() {
+  const next = random(4625);
+  const keys = Object.keys(DOMAINS);
+  const neutralInput = Object.fromEntries(keys.map((key) => [key, DOMAINS[key][0]]));
+  for (const [fixed, axes] of PRODUCTS) {
+    const product = axes.reduce((rows, key) => rows.flatMap((row) => DOMAINS[key].map((value) => ({ ...row, [key]: value }))), [{ ...neutralInput, ...fixed }]);
+    yield* product;
+  }
+  for (let i = 0; i < INPUTS; i += 1) {
+    // Half of the inputs stay close to neutral, so that they reach the late branches.
+    const neutral = i % 2 === 0 ? 0.6 : 0.92;
+    const input = {};
+    for (const key of keys) {
+      const values = DOMAINS[key];
+      input[key] = next() < neutral ? values[0] : values[Math.floor(next() * values.length)];
+    }
+    // lifecycleState has no neutral value.
+    input.lifecycleState = DOMAINS.lifecycleState[Math.floor(next() * DOMAINS.lifecycleState.length)];
+    yield input;
+  }
+}
+
+function record() {
+  const digest = createHash("sha256");
+  const lists = new Set();
+  const actions = new Set();
+  const remedies = new Set();
+  let count = 0;
+  for (const input of inputs()) {
+    count += 1;
+    const result = evaluatePrGateCoordination(input);
+    const guarded = applyFormalRequestGuard(result, { copilotReviewRequestStatus: "none", copilotReviewRoundCount: 0, maxCopilotRounds: 5 });
+    const stale = applyStaleBase(result, { freshness: { ok: false, error: "base_stale_integrate_first", remedy: "merge" }, base: "main", currentHeadSha: HEAD });
+    for (const r of [result, guarded, stale]) {
+      lists.add(r.forbiddenActions.join(" "));
+      actions.add(r.nextAction);
+      digest.update(JSON.stringify([r.lifecycleState, r.loopDisposition, r.gateBoundary, r.nextAction, r.reason, r.agentRemedy, r.blockedOn, r.recovery, r.allowedNextActions, r.forbiddenActions]));
+    }
+    if (result.agentRemedy) remedies.add(result.agentRemedy.summary);
+  }
+  return { inputs: count, digest: digest.digest("hex"), actions: actions.size, forbiddenLists: lists.size, remedyKinds: remedies.size };
+}
+
+const RECORDED = {
+  inputs: 143760,
+  digest: "fb08e8b1741151a23f1231cdedba379a4bf20878ff23a88aa67959b1fea8e4cc",
+  actions: 17,
+  forbiddenLists: 36,
+  remedyKinds: 16,
+};
+
+test("the gate decision gives the recorded result for each generated input", () => {
+  assert.deepEqual(record(), RECORDED);
+}, 60_000);
