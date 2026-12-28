@@ -130,7 +130,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
   }
-  return { task_name: `${role}_${executionIdentity.replaceAll("-", "_")}`, message: prompt, fork_turns: "none" };
+  // Codex refuses a hyphen in a task name.
+  return { task_name: `${role}_${executionIdentity}`.replaceAll("-", "_"), message: prompt, fork_turns: "none" };
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */

@@ -7,6 +7,7 @@ import { test } from "bun:test";
 import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 
 const scriptPath = path.resolve("scripts/loop/pre-write-remote-freshness-guard.mjs");
 
@@ -528,3 +529,44 @@ for (const [name, line, recoverable] of [
     }
   });
 }
+
+for (const [name, line, recoverable] of [
+  ["a denied FETCH_HEAD", "error: cannot open '/r/.git/worktrees/wt/FETCH_HEAD': Operation not permitted", true],
+  ["a network error", "fatal: unable to access 'https://example.test/r.git/': Could not resolve host", false],
+]) {
+  test(`runCli --branch ${recoverable ? "adds the operator recovery for" : "adds no recovery for"} ${name} under a non-English caller locale`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "freshness-branch-denied-"));
+    try {
+      // The fetch prints the English text under the C locale only, as a translated git would not.
+      const stub = path.join(dir, "git");
+      await writeFile(stub, `#!/bin/sh\nif [ "$LC_ALL" = C ] && [ "$LANGUAGE" = C ]; then cat >&2 <<'EOF'\n${line}\nEOF\nelse echo 'Vorgang nicht zulassig' >&2\nfi\nexit 1\n`);
+      await chmod(stub, 0o755);
+      const env = { ...process.env, LC_ALL: "de_DE.UTF-8", LANGUAGE: "de" };
+      await assert.rejects(runCli(["--branch", "main"], { cwd: dir, env, gitCommand: stub }), (error) => {
+        assert.equal(error.message, line);
+        const printed = JSON.parse(formatCliError(error));
+        assert.equal(Object.hasOwn(printed, "recovery"), recoverable);
+        if (recoverable) assert.match(printed.recovery, /^operator: .*writable_roots/u);
+        return true;
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("freshness guard --branch refuses a branch that origin does not have with remote_branch_missing and a recovery", async () => {
+  const { root, clone } = await makeStaleBaseFixture({ advance: false });
+  try {
+    const result = await runNode(["--branch", "never/it's"], { cwd: clone });
+    assert.equal(result.code, 1);
+    assert.deepEqual(JSON.parse(result.stderr.trim()), {
+      ok: false,
+      error: "remote_branch_missing",
+      branch: "never/it's",
+      recovery: "When this branch has no PR and `git rev-parse --verify --quiet refs/remotes/origin/'never/it'\\''s'` prints nothing, the branch was never pushed: skip only this check and continue with the next step of your route. Otherwise write and push nothing and hand back this refusal; operator: restore the branch on origin or close its PR.",
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

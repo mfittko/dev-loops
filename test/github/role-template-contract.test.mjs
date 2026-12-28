@@ -549,7 +549,9 @@ test("one adapter table serves claude, pi and codex for every role with an agent
       const payload = buildDispatchPayload({ role, harness, prompt: pointer, cwd: REPO_ROOT, executionIdentity });
       const agent = role === "coordinator" ? "dev-loop" : role;
       assert.deepEqual(payload, harness === "claude" ? { subagent_type: agent, description: `${role} work order`, prompt: pointer }
-        : harness === "pi" ? { agent, task: pointer } : { task_name: `${role}_${prefix}123_abcdef12`, message: pointer, fork_turns: "none" });
+        : harness === "pi" ? { agent, task: pointer } : { task_name: `${role === "gate-coordinator" ? "gate_coordinator" : role}_${prefix}123_abcdef12`, message: pointer, fork_turns: "none" });
+      // Codex accepts only lowercase letters, digits and underscores in a task name.
+      if (harness === "codex") assert.match(payload.task_name, /^[a-z0-9_]+$/, role);
       // The asserted payload carries the real pointer of the identity, and any other payload refuses.
       const identity = { workOrderRef: `${role}:x`, executionIdentity };
       const exact = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer(identity), cwd: REPO_ROOT, executionIdentity });
