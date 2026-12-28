@@ -2301,6 +2301,14 @@ test("buildAngleNamingSuffix names the angles and carries no angle prompt", () =
 // The review template source: the procedure, bounded contract and keyed optional sections of every reviewer unit (ADR 2482).
 const REVIEW_TEMPLATE = readFileSync(path.resolve(import.meta.dirname, "../../agents/templates/review.md"), "utf8");
 
+test("the verified-items section verifies a CI row from the validation record at that head", () => {
+  const section = REVIEW_TEMPLATE.split("<!-- section: verified-items -->")[1].split("<!-- /section -->")[0];
+  const sentence = section.match(/A row that asks for green CI at the PR head[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes("`headSha`") && sentence.includes("is that head"), sentence);
+  assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
+  assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
+});
+
 test("the review template names the Secret leaks check as an exception to the unassigned-angle prohibition", () => {
   assert.match(REVIEW_TEMPLATE, /reviewing an unassigned angle is prohibited\. The one exception: also apply the Secret leaks check/);
   assert.match(REVIEW_TEMPLATE, /it is never an unassigned angle/);
