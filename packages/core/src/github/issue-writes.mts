@@ -11,7 +11,8 @@ import { createIssue as sendIssue, createIssueComment, editIssue as sendEdit, se
  * group, so it imports only the transport and Node modules.
  *
  * A failed write throws an error with `result` and `writeReason`;`unconfirmed` marks a write that may have
- * landed. It and a partial write have `recovery`, the step before a retry. `runtime.client` replaces the client.
+ * landed. It, a partial write and a state change that fails after landed edits have `recovery`, the step before a
+ * retry. `runtime.client` replaces the client.
  */
 
 /** The `null`-refusal recovery of a writer that has no `--allow-empty-body` flag. */
@@ -99,7 +100,7 @@ export async function createIssue(options: any, { env = process.env, run = defau
   const { title, milestone, labels, assignees } = options;
   const outcome = await sendIssue(github.client, { ...github.target, title, body, milestone, labels, assignees });
   const recovery = outcome.result === "partial"
-    ? "The issue exists: change it with edit-issue, and do not run the create command again."
+    ? "The issue exists: change it with edit-issue, and do not run the create command again. When the repository uses a queue board, add the issue to it with scripts/projects/add-queue-item.mts."
     : readFirst(`the issues of ${options.repo}`);
   const { number, url } = unwrapWrite(outcome, "gh issue create failed", recovery);
   return { ok: true, issueNumber: number, url };
@@ -134,6 +135,8 @@ export async function editIssue(options: any, { env = process.env, run = default
   const recovery = readFirst(`issue #${options.issue} of ${options.repo}`);
   if (edited.length > 0) {
     const outcome = await sendEdit(github.client, { ...target, title, body, milestone, addAssignees, removeAssignees, addLabels, removeLabels });
+    // A state change that the failed edit keeps from being sent is not applied either.
+    if (outcome.result === "partial" && options.state !== undefined) outcome.missing.push("state");
     unwrapWrite(outcome, "gh issue edit failed", recovery);
   }
   if (options.state !== undefined) {
@@ -148,9 +151,10 @@ export async function editIssue(options: any, { env = process.env, run = default
       error.message = `state change failed${landed} — ${error.message}`;
       if (edited.length > 0) {
         error.applied = [...edited];
-        // Landed edits make a refused or open state change a partial write.
-        if (error.result === "rejected" || error.result === "unknown") Object.assign(error, { result: "partial", recovery });
-        if (error.recovery && !error.message.endsWith(recovery)) error.message += `${/[.!?]$/u.test(error.message) ? "" : "."} ${recovery}`;
+        // Landed edits make a refused state change a partial write; a lost one stays unknown.
+        if (error.result === "rejected") Object.assign(error, { result: "partial", missing: ["state"] });
+        error.recovery ??= recovery;
+        if (!error.message.endsWith(recovery)) error.message += `${/[.!?]$/u.test(error.message) ? "" : "."} ${recovery}`;
       }
       throw error;
     }

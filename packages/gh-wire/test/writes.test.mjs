@@ -141,14 +141,24 @@ test("an edit sends its parts in order, and a failure after the first one is par
     "POST /repos/o/r/issues/7/labels": json({ message: "Forbidden" }, 403),
   });
   const outcome = await wire.editIssue(client, { ...one, title: "t", addAssignees: ["@me"], addLabels: ["bug"] });
-  assert.deepEqual([outcome.result, outcome.reason, outcome.applied], ["partial", "blocked by policy", ["title", "add-assignee"]]);
+  assert.deepEqual([outcome.result, outcome.reason, outcome.applied, outcome.missing], ["partial", "blocked by policy", ["title", "add-assignee"], ["add-label"]]);
   assert.deepEqual(sent, [
     'PATCH /repos/o/r/issues/7 {"title":"t"}',
     'POST /repos/o/r/issues/7/assignees {"assignees":["me"]}',
     'POST /repos/o/r/issues/7/labels {"labels":["bug"]}',
   ]);
   assert.throws(() => wire.unwrapWrite(outcome, "edit failed", "Read it."), (error) => error.writeReason === "blocked by policy" && !("reason" in error) && !("unconfirmed" in error)
-    && error.recovery === "Read it." && error.applied.join() === "title,add-assignee" && /after edits were applied: title, add-assignee: Forbidden.*\. Read it\.$/su.test(error.message));
+    && error.recovery === "Read it." && error.applied.join() === "title,add-assignee" && error.missing.join() === "add-label" && /after edits were applied: title, add-assignee: Forbidden.*\. Not applied: add-label\. Read it\.$/su.test(error.message));
+
+  // A lost answer after a landed part stays unknown and names that part.
+  const lost = await github({ "GET /repos/o/r/labels/bug": {}, "PATCH /repos/o/r/issues/7": {}, "POST /repos/o/r/issues/7/labels": LOST });
+  const open = await wire.editIssue(lost.client, { ...one, title: "t", addLabels: ["bug"] });
+  assert.deepEqual([open.result, open.reason, open.applied], ["unknown", "unknown", ["title"]]);
+  assert.throws(() => wire.unwrapWrite(open, "edit failed", "Read it."), (error) => error.result === "unknown" && error.unconfirmed && error.recovery === "Read it." && error.applied.join() === "title");
+
+  // The unsent steps are not applied either.
+  const early = await github({ "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/labels/v1.0": {}, "PATCH /repos/o/r/issues/7": {}, "DELETE /repos/o/r/issues/7/labels/bug": json({ message: "Forbidden" }, 403) });
+  assert.deepEqual((await wire.editIssue(early.client, { ...one, title: "t", removeLabels: ["bug", "v1.0"] })).missing, ["remove-label bug", "remove-label v1.0"]);
 
   const removal = await github({
     "GET /repos/o/r/labels/bug": {},
@@ -167,7 +177,7 @@ test("a write answer without a requested field is not confirmed", async () => {
   for (const [dropped, named] of [[{ labels: [] }, "label bug"], [{ assignees: [] }, "assignee me"], [{ milestone: null }, "milestone"]]) {
     const { client } = await github({ ...reads, "POST /repos/o/r/issues": { ...issue, ...dropped } });
     const outcome = await wire.createIssue(client, { ...at, title: "t", body: "b", ...fields });
-    assert.deepEqual([outcome.result, outcome.applied, outcome.error.message], ["partial", ["issue https://x/8"], `GitHub did not apply: ${named}`]);
+    assert.deepEqual([outcome.result, outcome.applied, outcome.missing, outcome.error.message], ["partial", ["issue https://x/8"], [named], `GitHub did not apply: ${named}`]);
   }
   for (const [edit, route, answer, result, applied] of [
     [{ addLabels: ["bug"] }, "POST /repos/o/r/issues/7/labels", [], "rejected"],
@@ -180,6 +190,7 @@ test("a write answer without a requested field is not confirmed", async () => {
     const { client } = await github({ ...reads, [route]: answer });
     const outcome = await wire.editIssue(client, { ...one, ...edit });
     assert.deepEqual([outcome.result, outcome.reason, outcome.applied], [result, "blocked by policy", applied], JSON.stringify(edit));
+    assert.deepEqual(outcome.missing, result === "partial" ? ["milestone"] : undefined);
   }
   const { client } = await github({ ...reads, "PATCH /repos/o/r/issues/7": { milestone: null } });
   assert.equal((await wire.editPullRequest(client, { ...one, milestone: "v1" })).result, "rejected");

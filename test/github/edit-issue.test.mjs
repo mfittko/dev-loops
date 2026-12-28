@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mjs";
 import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mjs";
 import { BRIDGE_IMPORT, captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { githubAnswer } from "../_github-fake.mjs";
 
 function stubGh({ code = 0, stderr = "" } = {}) {
   const stub = makeGhStub([{ code, stdout: code === 0 ? "https://github.com/o/n/issues/17\n" : "", stderr }], { repeatLastOnOverflow: true });
@@ -332,10 +333,38 @@ test("editIssue: a close failure after a successful field edit reports the edits
     () => editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed" }, { run: useGhBridge(run) }),
     (error) => {
       assert.match(error.message, /state change failed after edits were applied: title — gh issue close failed: already closed.*\. Read issue #9 of o\/n before a retry: the write may have landed\.$/su);
-      assert.deepEqual([error.result, error.applied, error.recovery], ["partial", ["title"], "Read issue #9 of o/n before a retry: the write may have landed."]);
+      assert.deepEqual([error.result, error.applied, error.missing, error.recovery], ["partial", ["title"], ["state"], "Read issue #9 of o/n before a retry: the write may have landed."]);
       return true;
     },
   );
+
+  const recovery = "Read issue #9 of o/n before a retry: the write may have landed.";
+  const attempt = (answers, extra = {}) => {
+    const run = useGhBridge(async (_cmd, args) => (args[1] === "view" ? { code: 0, stdout: '{"body":"","assignees":[]}', stderr: "" } : answers.shift()));
+    return editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed", ...extra }, { run });
+  };
+  const ok = { code: 0, stdout: "", stderr: "" };
+  // A lost close stays unknown.
+  await assert.rejects(attempt([ok, { code: 1, stdout: "", stderr: "Something went wrong" }]), (error) => {
+    assert.deepEqual([error.result, error.applied, error.recovery], ["unknown", ["title"], recovery]);
+    return true;
+  });
+  // A refused field edit leaves the state change unsent.
+  await assert.rejects(attempt([ok, { code: 1, stdout: "", stderr: "denied" }], { addLabels: ["bug"] }), (error) => {
+    assert.deepEqual([error.result, error.missing], ["partial", ["add-label", "state"]]);
+    return true;
+  });
+  // A state read that fails throws without a result, and still names the recovery.
+  const failing = attempt([ok]);
+  const bridge = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (address, init) => (String(init?.body).includes("query WriteState(")
+    ? Object.defineProperty(githubAnswer({ errors: [{ message: "server error" }] }), "url", { value: String(address) })
+    : bridge(address, init)), { [Symbol.for("dev-loops.fake-github")]: true });
+  await assert.rejects(failing, (error) => {
+    assert.match(error.message, /state change failed after edits were applied: title — .*server error.*Read issue #9 of o\/n before a retry: the write may have landed\.$/su);
+    assert.equal(error.recovery, recovery);
+    return true;
+  });
 });
 
 test("editIssue: throws when the gh issue reopen call fails", async () => {

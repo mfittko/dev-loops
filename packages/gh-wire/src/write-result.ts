@@ -7,15 +7,16 @@ export type WriteResult = (typeof WRITE_RESULTS)[number];
 export type RejectReason = "not found" | "already exists" | "blocked by policy" | "conflict" | "invalid";
 
 export type Rejected = { result: "rejected"; reason: RejectReason; error: Error };
-export type Unknown = { result: "unknown"; reason: "unknown"; error: Error };
+/** `applied` names the parts of an operation with several steps that GitHub confirmed before the lost answer. */
+export type Unknown = { result: "unknown"; reason: "unknown"; error: Error; applied?: string[] };
 
 export type WriteOutcome<T> =
   /** `readBack`: the answer of the write was lost, and a second read found the wanted state. */
   | { result: "confirmed"; data: T; readBack?: boolean }
   | { result: "already satisfied"; data: T }
   | Rejected
-  /** `applied` landed. `reason` says why the next part did not. */
-  | { result: "partial"; applied: string[]; reason: RejectReason | "unknown"; error: Error }
+  /** `applied` landed and `missing` did not. `reason` says why GitHub refused the next part. */
+  | { result: "partial"; applied: string[]; missing: string[]; reason: RejectReason; error: Error }
   | Unknown;
 
 // The GraphQL error types that prove a refusal.
@@ -63,21 +64,25 @@ export async function sendRead<T>(read: () => Promise<T>): Promise<{ result: "co
 
 /**
  * The data of a write that landed, or an error with `result` and `writeReason`. A partial write also has
- * `applied` and `recovery`. `unconfirmed` marks a write that may have landed, and it has `recovery` too.
- * A message with a recovery ends with it.
+ * `applied`, `missing` and `recovery`. `unconfirmed` marks a write that may have landed, and it has
+ * `recovery` too, and `applied` when a part landed before. A message with a recovery ends with it.
  */
 export function unwrapWrite<T>(outcome: WriteOutcome<T>, label: string, recovery: string): T {
   if (outcome.result === "confirmed" || outcome.result === "already satisfied") return outcome.data;
   const { result, reason } = outcome;
-  const applied = outcome.result === "partial" ? outcome.applied : undefined;
-  const { message } = outcome.error;
-  const retry = applied !== undefined || reason === "unknown";
-  const next = retry ? `${/[.!?]$/u.test(message) ? "" : "."} ${recovery}` : "";
+  const applied = outcome.result === "partial" || outcome.result === "unknown" ? outcome.applied : undefined;
+  const missing = outcome.result === "partial" ? outcome.missing : undefined;
+  const retry = result === "partial" || reason === "unknown";
+  const sentence = (text: string, next: string) => `${text}${/[.!?]$/u.test(text) ? "" : "."} ${next}`;
+  let { message } = outcome.error;
+  if (missing) message = sentence(message, `Not applied: ${missing.join(", ")}`);
+  if (retry) message = sentence(message, recovery);
   // Not `reason`: commands print that property for their own refusals.
-  throw Object.assign(new Error(`${label}${applied ? ` after edits were applied: ${applied.join(", ")}` : ""}: ${message}${next}`, { cause: outcome.error }), {
+  throw Object.assign(new Error(`${label}${applied ? ` after edits were applied: ${applied.join(", ")}` : ""}: ${message}`, { cause: outcome.error }), {
     result,
     writeReason: reason,
     ...(applied && { applied }),
+    ...(missing && { missing }),
     ...(retry && { recovery }),
     ...(reason === "unknown" && { unconfirmed: true }),
   });

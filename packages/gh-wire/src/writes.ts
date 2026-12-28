@@ -48,19 +48,19 @@ interface Step { names: string[]; send: Send<unknown>; check?: Check<unknown> }
 
 /** A requested part, and whether an issue shows that it landed. */
 type Part = [name: string, landed: boolean];
-type Dropped = Error & { landed?: string[] };
+type Dropped = Error & { landed?: string[]; missing?: string[] };
 
 // GitHub drops what the token may not set, without an error, so the answer of a write is compared with it.
 function refuseDropped(parts: Part[]): void {
   const missing = parts.filter(([, landed]) => !landed).map(([name]) => name);
   if (missing.length === 0) return;
-  throw Object.assign(new Error(`GitHub did not apply: ${missing.join(", ")}`), { status: 403, landed: parts.filter(([, landed]) => landed).map(([name]) => name) });
+  throw Object.assign(new Error(`GitHub did not apply: ${missing.join(", ")}`), { status: 403, landed: parts.filter(([, landed]) => landed).map(([name]) => name), missing });
 }
 
 async function runSteps(steps: Step[]): Promise<WriteOutcome<{ applied: string[] }>> {
   const applied: string[] = [];
   let readBack = false;
-  for (const { names, send, check } of steps) {
+  for (const [index, { names, send, check }] of steps.entries()) {
     let outcome: WriteOutcome<unknown>;
     try {
       outcome = await write(send, check);
@@ -73,10 +73,13 @@ async function runSteps(steps: Step[]): Promise<WriteOutcome<{ applied: string[]
       throw error;
     }
     if (outcome.result !== "confirmed") {
-      if (outcome.result === "rejected") applied.push(...((outcome.error as Dropped).landed ?? []));
-      return applied.length > 0 && outcome.result !== "already satisfied" && outcome.result !== "partial"
-        ? { result: "partial", applied, reason: outcome.reason, error: outcome.error }
-        : (outcome as WriteOutcome<{ applied: string[] }>);
+      if (outcome.result === "rejected") {
+        const dropped = outcome.error as Dropped;
+        applied.push(...(dropped.landed ?? []));
+        const missing = [...(dropped.missing ?? names), ...steps.slice(index + 1).flatMap((step) => step.names)];
+        return applied.length > 0 ? { result: "partial", applied, missing, reason: outcome.reason, error: outcome.error } : outcome;
+      }
+      return outcome.result === "unknown" && applied.length > 0 ? { ...outcome, applied } : (outcome as WriteOutcome<{ applied: string[] }>);
     }
     readBack ||= outcome.readBack === true;
     applied.push(...names);
@@ -212,7 +215,7 @@ export async function createIssue(client: GitHubClient, { owner, repo, title, bo
     return { number: data.number as number, url: data.html_url as string };
   });
   return outcome.result === "confirmed" && missing.length > 0
-    ? { result: "partial", applied: [`issue ${outcome.data.url}`], reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
+    ? { result: "partial", applied: [`issue ${outcome.data.url}`], missing, reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
     : outcome;
 }
 
