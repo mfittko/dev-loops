@@ -9560,14 +9560,17 @@ test("issue 4716: every other posted round keeps the refusal", async () => {
 
 test("issue 4716: only the log of the same round retires it", async () => {
   const gate = "pre_approval_gate";
-  // Round 1 retires, then a finished round 2 that never posted runs under the body "Edited".
-  const secondRound = async ({ repoRoot, rebuild, first }, retire) => {
+  // Round 1 retires, then a finished round 2 that never posted runs under `body`. The round-1 log is older than the round-2 sentinels.
+  const secondRound = async ({ repoRoot, rebuild, first }, retire, body = "Edited") => {
     await seedSpecRound(repoRoot, gate);
     await postSpecRound(repoRoot, gate, first);
     await retire();
-    await rebuild("Edited");
+    const older = new Date(Date.now() - 20_000);
+    for (const file of [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)]) if (existsSync(file)) await utimes(file, older, older);
+    await rebuild(body);
     await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
   };
+  const retireByHand = ({ repoRoot }) => retireGateRound({ gate, headSha: BODY_RERUN_SHA, tmpRoot: path.join(repoRoot, "tmp"), repo: "owner/repo", pr: 90, reason: "operator", findingsDir: specReviews(repoRoot, gate) });
   const cases = {
     "no findings log": async ({ repoRoot }) => seedSpecRound(repoRoot, gate),
     "truncated log": async ({ repoRoot, first }) => {
@@ -9581,9 +9584,11 @@ test("issue 4716: only the log of the same round retires it", async () => {
     },
     "round 2 without a log after round 1 retired": async (round) => secondRound(round, () => round.rebuild("Edited")),
     "round 2 after a hand retirement left the log of round 1": async (round) => {
-      await secondRound(round, () => retireGateRound({ gate, headSha: BODY_RERUN_SHA, tmpRoot: path.join(round.repoRoot, "tmp"), repo: "owner/repo", pr: 90, reason: "operator", findingsDir: specReviews(round.repoRoot, gate) }));
+      await secondRound(round, () => retireByHand(round));
       assert.ok(existsSync(specLedger(round.repoRoot, gate)));
     },
+    "round 2 under the digest of round 1, retired by hand without a body edit": async (round) => secondRound(round, () => retireByHand(round), "Original"),
+    "round 2 under a reverted body":async (round) => secondRound(round, () => round.rebuild("Edited"), "Original"),
   };
   for (const [label, arrange] of Object.entries(cases)) {
     await withSpecRoot(gate, async (round) => {
