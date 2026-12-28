@@ -67,13 +67,13 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
     }
   }
 
-  // The expected column counts under its board spelling; unreadable settings keep the exact name.
+  // The expected column also counts under its board spelling; unreadable settings keep only the exact name.
   const expected = expectedColumn && !columnError
     ? resolveColumnRef(expectedColumn, statusField.options.map((o) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
     : expectedColumn;
 
   // A conditional move must respect a claim observed since the caller's read.
-  if (previousColumn === columnRef.name || (expected !== undefined && previousColumn !== expected)) {
+  if (previousColumn === columnRef.name || (expectedColumn !== undefined && previousColumn !== expectedColumn && previousColumn !== expected)) {
     return {
       ok: true,
       item: {
