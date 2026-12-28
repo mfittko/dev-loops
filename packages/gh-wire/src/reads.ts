@@ -47,7 +47,10 @@ export async function readThreadPages(readPage: (after: string | null) => Promis
 // A deleted actor is null and stays valid. Any other actor holds the `fields` that decide its trust.
 function needActor(row: any, key: string, fields: string[]): void {
   const actor = need(row, key);
-  if (actor !== null) for (const field of fields) need(actor, field);
+  if (actor === null) return;
+  for (const field of fields) {
+    if (typeof need(actor, field) !== "string") throw new Error(`The field ${field} of the answer of GitHub is not a string.`);
+  }
 }
 
 // The fields that decide the trust and the state of a thread. A missing one is never read as trusted or resolved.

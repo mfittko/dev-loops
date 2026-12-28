@@ -97,6 +97,7 @@ test("readReviewThreads reads a second page and refuses a missing field, a cut l
   await assert.rejects(read(withComment({ viewerDidAuthor: undefined })), /no field viewerDidAuthor/u);
   await assert.rejects(read(withComment({ author: { __typename: "Bot" } })), /no field login/u);
   await assert.rejects(read(withComment({ author: { login: "u" } })), /no field __typename/u);
+  await assert.rejects(read(withComment({ author: { login: "u", __typename: null } })), /__typename .* not a string/u);
   await assert.rejects(read(payload([node("T1")], {})), /hasNextPage is missing/u);
   await assert.rejects(read(() => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
 });
@@ -117,6 +118,7 @@ test("the issue comment and review reads follow the next page and refuse a missi
     assert.equal((await run([{ ...row, user: null }])).length, 1);
     await assert.rejects(run([{ ...row, user: { type: "User" } }]), /no field login/u);
     await assert.rejects(run([{ ...row, user: { login: "u" } }]), /no field type/u);
+    await assert.rejects(run([{ ...row, user: { login: "u", type: null } }]), /type .* not a string/u);
     // None of these is an empty or a shorter list.
     const conflict = () => githubAnswer({ message: "Conflict" }, 409);
     await assert.rejects(run(conflict), /Conflict/u);

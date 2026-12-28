@@ -970,8 +970,8 @@ export async function resolveTrustedEvidencePredicate(candidates, runtime) {
  * Read every comment-shaped body a gate verdict can live on: the issue-comment
  * stream (verdicts posted by earlier versions) plus the PR review stream (the
  * round's single visible surface today). The reviews read is FAIL-OPEN (a
- * legacy issue-comment verdict still validates on its own), except without the
- * `gh` program, which throws; the issue-comment read stays fail-closed.
+ * legacy issue-comment verdict still validates on its own), except when the
+ * `gh` program cannot start, which throws; the issue-comment read stays fail-closed.
  *
  * When `reportSurfaces` is set, the caller gets back `{ comments, surfaces }`
  * listing exactly the surfaces successfully read — never a review surface
@@ -987,8 +987,8 @@ export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, 
     rawReviews = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
     reviewSurfaceRead = true;
   } catch (error) {
-    // Without `gh` this read never works, so one surface would read as the whole evidence.
-    if (isGhBinaryMissing(error)) throw error;
+    // When `gh` cannot start this read never works, so one surface would read as the whole evidence.
+    if (isGhBinaryMissing(error) || error?.syscall?.startsWith("spawn")) throw error;
     // Non-fatal: continue on the issue-comment stream alone.
   }
   const isTrusted = await resolveTrustedEvidencePredicate([...rawComments, ...rawReviews], { env, ghCommand, runChild });
