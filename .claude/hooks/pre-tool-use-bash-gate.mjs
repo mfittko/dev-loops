@@ -13,13 +13,13 @@
  *   - `gh pr merge` — blocked outright; use scripts/github/merge-pr.mjs. Its gate evidence check
  *     requires a clean draft_gate transition record + current-head pre_approval_gate
  *     (GATE-COMMENT-DRAFT-REQUIREMENTS in skills/docs/gate-review-comment-contract.md).
- *   - `decideBashGate` and the token rules below decide every command; the hook has no separate pre-check list.
+ *   - `decideBashGate` and `rawGhWriteKind` (`_bash-command-classify.mjs`) decide every command; the hook has no separate pre-check list.
  *   - in a managed repo the whole command is denied for EVERY actor (`OPERATOR-OWNED-LINE`) when its tokens hold
  *     `gh`, `issue|pr`, `comment` and a body flag or an editor flag (`--editor`, `--edit*`, a short cluster with `e`);
  *     `gh`, `pr`, `review` and a body flag; `gh`, `issue|pr`, `close|reopen` and `--comment*` or a short cluster with `c`
  *     (a `-c` directly after a shell word such as `sh` is the shell's flag and is ignored); or `gh`, `api`, `graphql`
  *     and a token holding `addComment`, `updateIssueComment` or `addPullRequestReview`, or `gh`, `api` and an
- *     `issues/<n>/comments` or `issues/comments/<id>` write (`segmentWriteKind`). The substring match denies
+ *     `issues/<n>/comments` or `issues/comments/<id>` write (`rawGhWriteKind` in `_bash-command-classify.mjs`). The substring match denies
  *     `addPullRequestReviewComment` and `addPullRequestReviewThread` on purpose. A `$'...'` (ANSI-C) word in a command
  *     that holds `gh` and also `issue|pr` with `comment|review|close|reopen`, or `api graphql`, is denied too (fail closed:
  *     the decoded flag is not judged); a `$'...'` word in any other `gh` command (a read) passes. The deny reason names the sanctioned
@@ -33,7 +33,7 @@
  *   - in a managed repo a command is denied when the tokens of one part that the body check reads (one segment, or
  *     the whole command when it cannot be split; any order; comma brace groups and `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input` on a pull, issue, GraphQL or unresolved endpoint, or `gh`, `api`, `graphql` and
- *     `updatePullRequest`, `updateIssue` or `body` (`segmentWriteKind`). Reads through shell wrappers and
+ *     `updatePullRequest`, `updateIssue` or `body` (`rawGhWriteKind` in `_bash-command-classify.mjs`). Reads through shell wrappers and
  *     fails closed on incomplete input. Quoted and heredoc data are blanked for body matching.
  *   - raw `gh pr edit` body writes (`--body`/`--body-file`/`-b`/`-F`; `gh pr create` is covered by the token rule above only) and `gh api` body writes to
  *     `pulls/<n>` or `issues/<n>` (a `body` field via `-f`/`-F`/`--field`/`--raw-field`, an
@@ -72,8 +72,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, workerContextRole } from "./_hook-decisions.mjs";
-import { withHookMarker } from "./_bash-gate-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, isRootPullLineWithIndexEntry, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, workerContextRole } from "./_hook-decisions.mjs";
+import { needsShellWriteFacts, withHookMarker } from "./_bash-gate-decisions.mjs";
 import { indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
   commandContainsGhPrMerge,
@@ -81,12 +81,9 @@ import {
   extractPrNumberFromGhPrReadyAnywhere,
   extractPrNumberFromGhPrMergeAnywhere,
   normalizeGitHubRepoSlug,
-  rawBodyWriteApiTargetsProtectedPath,
-  rawBodyWriteCommandView,
-  rawBodyWriteSegments,
+  rawGhWriteKind,
   readScriptNames,
   shellWriteTargets,
-  tokenizeShellCommand,
   UNRESOLVABLE_WORD_RE,
 } from "./_bash-command-classify.mjs";
 import { classifyRepoMutation } from "./_worktree-guard.mjs";
@@ -125,129 +122,6 @@ if (binding) {
   recordFixerAgentBinding(receiptRoot, { agentId: input?.agent_id, ...binding });
 }
 
-// Token deny: the body check reads each part that `rawBodyWriteSegments` returns (one segment, or the
-// whole command when it cannot be split). A part is a body write when its tokens, in any order, hold `gh`, `pr`, `edit|create` and a body flag (`--body*`, or a short cluster with
-// `b`/`F`: `-b`, `-bx`, `-b=x`, `-Fwaiver.md`, `-db`), or hold `gh`, `api` and a body field (`-f body=`,
-// `-F body=`, `--field body=`, `--raw-field body=`) or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`/`updateIssue`/`body`. `$(`, `)`, backticks, braces and commas split tokens so a
-// command substitution or comma brace group is seen (a sequence group `{x..y}` stays literal), a `${VAR:-gh}` default counts as a token, and `gh` matches by basename (`/usr/bin/gh`). No head, wrapper or echo exemption: fails closed.
-// A process wrapper needs no parser: the rules read every token of the command.
-// Comment writes use the same token model: `comment` with a body or editor flag, `pr review` with a body flag, `close|reopen` with a comment flag, and graphql comment or review mutations.
-// `--{body,x}` expands to `--body`, `--x`: one innermost comma group per pass; a comma-less group nested in it stays literal.
-// The product of the group sizes is exponential, so a word past BRACE_EXPANSION_CAP returns null and the body check then denies a segment that holds `gh`.
-const BRACE_EXPANSION_CAP = 64;
-function braceExpansions(value) {
-  let words = [value];
-  for (;;) {
-    let expanded = false;
-    let total = 0;
-    let over = false;
-    words = words.flatMap((word) => {
-      if (over) return [];
-      // Linear scan for the first innermost `{...,...}` group; a regex here backtracks quadratically on an unclosed `{`.
-      // A stack keeps the enclosing group when a comma-less group closes inside it (`--bo{dy,x{y}}`).
-      const stack = [];
-      let open = -1;
-      let end = -1;
-      for (let k = 0; k < word.length && end < 0; k++) {
-        const c = word[k];
-        if (c === "{") stack.push({ at: k, comma: false });
-        else if (c === ",") { if (stack.length) stack[stack.length - 1].comma = true; }
-        else if (c === "}") {
-          const group = stack.pop();
-          if (group?.comma) { open = group.at; end = k; }
-        }
-      }
-      if (end < 0) { total++; return [word]; }
-      expanded = true;
-      // Count the alternatives before building them: the cap holds before allocation, not after the pass.
-      let alts = 1;
-      for (let k = word.indexOf(",", open); k >= 0 && k < end; k = word.indexOf(",", k + 1)) alts++;
-      total += alts;
-      if (total > BRACE_EXPANSION_CAP) { over = true; return []; }
-      return word.slice(open + 1, end).split(",").map((alt) => word.slice(0, open) + alt + word.slice(end + 1));
-    });
-    if (over) return null;
-    if (!expanded) return words;
-  }
-}
-
-function segmentWriteKind(command, bodyCommand = null) {
-  let overCap = false;
-  // Normalize the raw text once: delete quotes and backslash, turn substitution and shell punctuation into spaces
-  // (braces and commas stay for the brace rules below), so `$(gh pr "edit" ...)` and `ed"it"` need no parser.
-  // The tokenizer's decoded word values (ANSI-C `$'\x65dit'` becomes `edit`, also inside substitutions) join the set.
-  // Backtick substitutions are not in `subs`: tokenize each terminated tick's text too (the text between the backticks, unescaped as bash does: \` \$ \\ lose the backslash; nested ticks recurse).
-  const decodedWords = (segments) => segments.flatMap((s) => s.words.flatMap((w) => [w.value, ...decodedWords(w.subs.flatMap((x) => x.segments))]));
-  // A decoded word that still holds `$'` is a nested shell string (`bash -c "gh pr reopen 5 $'\x2dc' x"`): the inner shell decodes it,
-  // so tokenize its value again. Past the depth bound the command fails closed (overCap).
-  const decodedOf = (text, depth = 0) => {
-    const t = tokenizeShellCommand(text);
-    const own = decodedWords(t.segments);
-    // A value that tokenizes back to itself is raw substitution text (`$(tr $'\n' ' ')`): its inner words are already in `own`, so stop.
-    if (depth > 0 && own.includes(text)) return own;
-    // Returns one flat word list: own words, each tick's words and each nested string's words.
-    return [...own, ...t.ticks.flatMap((k) => decodedOf(k.slice(1, -1).replace(/\\([`$\\])/g, "$1"), depth)),
-      ...own.filter((v) => v.includes("$'")).flatMap((v) => depth >= 3 ? (overCap = true, []) : decodedOf(v, depth + 1))];
-  };
-  // A backslash-newline is a line continuation: bash joins the words (`-\<nl>c` is `-c`), so delete it before the whitespace split.
-  const plainWords = command.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "").replace(/[`$();|&<>\s]+/g, " ").split(" ").filter(Boolean);
-  const decoded = decodedOf(command);
-  // Both limits decide only the body pass (`bodyCommand`), so a comment write keeps its own rule. An undecoded string can hide `gh`, so this limit returns before the `gh` check.
-  if (overCap && bodyCommand !== null) return "body";
-  const words = [...plainWords, ...decoded].filter(Boolean);
-  const splitWord = (w) => w.split(/[\s=$(){},`]+/).filter(Boolean);
-  const expand = (ws) => ws.flatMap((word) =>
-    [...(braceExpansions(word) ?? (overCap = true, [])).flatMap((e) => [e, ...splitWord(e)]), ...splitWord(word)
-      // `${G:-gh}` leaves `G:-gh`: also keep the default value. Needs a leading name, so `--body`/`-b` are untouched.
-      .flatMap((t) => [t, t.replace(/^[A-Za-z_]\w*:?[-+]/, "")])]);
-  const tokens = expand(words);
-  // Tokens are lower-cased: on case-insensitive filesystems `GH` runs the real gh. Every pattern below is lower-case.
-  const has = (test) => tokens.some((token) => test(token.toLowerCase()));
-  // `-S`/`-iS` before `gh` covers `env -Sgh` / `env -iSgh`, where the split-string value joins the option cluster.
-  if (!has((t) => /^(?:-[a-z]*s)?gh$/.test(t.split("/").pop()))) return null;
-  const bodyFlag = () => has((t) => t.startsWith("--body") || /^-[^-]*[bf]/.test(t));
-  const isPrBody = has((t) => t === "pr") && has((t) => t === "edit" || t === "create") && bodyFlag();
-  const isApiBody = has((t) => t === "api") && (has((t) => t.startsWith("--input")) ||
-      (has((t) => /^(?:-f|--(?:raw-)?field)$/.test(t)) && has((t) => t === "body")) || has((t) => /^-fbody$/.test(t)) ||
-      (has((t) => t === "graphql") && has((t) => /update(?:pullrequest|issue)/.test(t) || t === "body")));
-  if (bodyCommand !== null) return overCap || isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
-  const isBody = isPrBody || isApiBody;
-  const issueOrPr = has((t) => t === "issue" || t === "pr");
-  // `comment` opens an editor on `-e`/`--editor` (or edits on `--edit-last`), so GH_EDITOR can supply the body: these count as body flags.
-  const editorFlag = () => has((t) => t.startsWith("--edit") || /^-[^-]*e/.test(t));
-  // A `-c` that directly follows a shell word (`sh -c "..."`) is the shell's own flag. The shell word is bare or an absolute path;
-  // a relative path such as the branch `feat/zsh` is an argument. The shell word must also come before the first `gh` token
-  // (command position): after `gh`, a bare `zsh` is a branch argument (`gh pr reopen zsh -c x`). Consecutive duplicates from the token
-  // expansion collapse first, so adjacency holds. A `-c` anywhere else, or inside a short cluster, counts.
-  const isGh = (t) => /^(?:-[a-z]*s)?gh$/.test(t.split("/").pop());
-  const seq = expand(plainWords).map((t) => t.toLowerCase()).filter((t, i, all) => t !== all[i - 1]);
-  const ghAt = seq.findIndex(isGh);
-  const isShell = (t) => /^(?:\/(?:[^/]+\/)*)?(?:sh|bash|zsh|dash|ksh)$/.test(t ?? "");
-  const shellFlag = (i) => isShell(seq[i - 1]) && i - 1 < ghAt;
-  const closeComment = seq.some((t, i) => t.startsWith("--comment") || (/^-[^-]*c/.test(t) && !(t === "-c" && shellFlag(i))));
-  // Raw comment and review writes (`OPERATOR-OWNED-LINE`): the sanctioned writers refuse an operator-owned line, a raw write does not.
-  // Comment clauses win over the body clause: a graphql addComment with `-f body=...` is a comment write, not a PR-body write.
-  const isComment = (issueOrPr && has((t) => t === "comment") && (bodyFlag() || editorFlag())) ||
-    (has((t) => t === "pr") && has((t) => t === "review") && bodyFlag()) ||
-    (issueOrPr && has((t) => t === "close" || t === "reopen") && closeComment) ||
-    (has((t) => t === "api") && has((t) => t === "graphql") && has((t) => /addcomment|updateissuecomment|addpullrequestreview/.test(t))) ||
-    // REST issue comment writes (`issues/<n>/comments`, `issues/comments/<id>`); `pulls/<n>/comments` stays a body write.
-    (isBody && has((t) => t === "api") && has((t) => /issues\/(?:\d+\/)?comments(?:\/|$)/.test(t)));
-  // An ANSI-C `$'...'` word in a comment-shaped or body-write command that runs `gh` is denied: bash decodes it to flags and words
-  // the token model cannot judge (`$'\x2dc'`, `-$'c'`), so this fails closed instead of decoding and exempting.
-  // A body write that holds one keeps the body reason; every other command gets the comment reason.
-  // The decoded word set counts too: `eval gh pr reopen 5 \$\'\\x2dc\' x` has no literal `$'` in the raw text, but the outer shell hands eval the word `$'\x2dc'`.
-  // Ceiling (`OPERATOR-OWNED-LINE`): a flag built at run time is not judged. A command substitution (`gh pr reopen zsh "$(printf '\x2dc')" x`)
-  // or an eval string that composes `$'` from variables (`D=\$; Q=\'; eval "gh pr reopen zsh $D$Q\x2dc$Q x"`) leaves no literal flag or `$'`
-  // in the raw text or the decoded words. The guard stops an instruction-following agent.
-  // Only a command whose tokens also hold a comment, review, close or reopen word (issue|pr) or `api graphql` is denied;
-  // a read or a data mention (`gh pr view 5 --jq $'.title'`) falls through to the normal return.
-  const commentShaped = (issueOrPr && has((t) => /^(?:comment|review|close|reopen)$/.test(t))) ||
-    (has((t) => t === "api") && has((t) => t === "graphql"));
-  if ([command, ...decoded].some((w) => w.includes("$'")) && (isBody || commentShaped)) return isBody && !isComment ? "body" : "comment";
-  return isComment ? "comment" : isBody ? "body" : null;
-}
-
 let repoRoot = null;
 let repoSlug = null;
 try {
@@ -275,11 +149,8 @@ const inManagedContext =
 const managedRepoSlug = inManagedContext ? repoSlug : null;
 
 const isMerge = typeof command === "string" && commandContainsGhPrMerge(command);
-// Keep comment matching on the original text. Body matching may discard data and exempt literal API endpoints.
-const writeKind = inManagedContext && typeof command === "string"
-  ? segmentWriteKind(command) === "comment" ? "comment"
-    : rawBodyWriteSegments(command).some((part) => segmentWriteKind(rawBodyWriteCommandView(part), part)) ? "body" : null
-  : null;
+// The token rules for raw comment and body writes live in the classifier (`rawGhWriteKind`).
+const writeKind = inManagedContext && typeof command === "string" ? rawGhWriteKind(command) : null;
 
 let gatePassed = false;
 let gateError = null;
@@ -336,7 +207,7 @@ const enforceCoordinator = process.env.DEVLOOPS_COORDINATOR_READONLY === "1";
 // A `run` target counts under the `tmp/` directory of the repository that holds the script (a worktree script is not a tmp script).
 // A `direct` one also counts outside every repository and this hook's toolchain root (ADR 3600).
 const toolchainRoot = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
-const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$/.test(agentType ?? "") || (enforceCoordinator && /(?:^|:)(?:dev-loop|gate-coordinator)$/.test(agentType ?? "")))
+const shellWrites = typeof command === "string" && needsShellWriteFacts(agentType, enforceCoordinator)
   ? shellWriteTargets(rawCommand).flatMap((target) => {
     if (target.unresolvable) return [{ ...target, repoMutation: true, existingFile: false }];
     // This local catch keeps the specific shell-write deny when statSync throws here (ENAMETOOLONG, ELOOP, EACCES).
@@ -372,6 +243,7 @@ const bashGateFacts = {
   agentType,
   humanMergeOnly,
   enforceCoordinator,
+  rootPullIndexed: isRootPullLineWithIndexEntry(command),
 };
 const COMMENT_TEXT =
   "OPERATOR-OWNED-LINE: this command holds the tokens of a raw GitHub comment or review write (gh, issue or pr, comment and a body or editor flag; pr review and a body flag; close or reopen with a comment flag; or a gh api graphql addComment, updateIssueComment or addPullRequestReview mutation, or a REST issues comment write; a `$'...'` ANSI-C word in a command that holds one of the comment, review, close or reopen words is denied too, because the decoded flag is not judged), so it is blocked for every actor. " +
@@ -381,11 +253,9 @@ const decision = decideBashGate(bashGateFacts);
 // The decider decides first. Only the decider's raw write denies (the body-write rule, RAW-GH-WRAPPER-ONLY and the generic subagent external write deny) are replaced by the comment reason;
 // a registered rule such as COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY keeps its own remedy.
 if (decision.decision === "deny") {
-  // The decision object carries no rule ID, so the reason prefix identifies the rule.
-  // The ADR-TRIPWIRE and RAW-GH-WRAPPER-ONLY denies get the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
-  const reason = decision.reason ?? "";
-  const replacement = reason.startsWith("ADR-TRIPWIRE-STANDING-WAIVER:") || reason.startsWith("RAW-GH-WRAPPER-ONLY:") ? COMMENT_REASON
-    : reason.startsWith("Ad-hoc GitHub issue/PR creation") ? withHookMarker("SUBAGENT_EXTERNAL_WRITE", COMMENT_TEXT) : null;
+  // The ADR-TRIPWIRE and RAW-GH-WRAPPER-ONLY denies (`raw-write`) get the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
+  const replacement = decision.kind === "raw-write" ? COMMENT_REASON
+    : decision.kind === "external-write" ? withHookMarker("SUBAGENT_EXTERNAL_WRITE", COMMENT_TEXT) : null;
   emitDeny(writeKind === "comment" && replacement ? replacement : decision.reason);
 }
 if (writeKind === "comment") {

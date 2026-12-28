@@ -17,13 +17,24 @@
  * Each reader accepts only a record whose signed question parses as its own template.
  * A fourth question, the Copilot body disposition (ADR 3300), posts a marker comment and writes no record.
  * A fifth question approves the hook diff of a PR (HOOK-DIFF-ASK-APPROVAL, `readHookDiffGrant`) and writes the fourth record kind.
- * Only node: imports and the shell tokenizer, which the hook bundle vendors next to this file.
+ * The question texts and the merge-owner grant have their own files, re-exported here. Only node: imports and those files,
+ * which the hook bundle vendors next to this file.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readScriptNames, resolveCommandHead, SCRIPT_VALUE_FLAG_RE, tokenizeShellCommand, UNRESOLVABLE_WORD_RE } from "../loop/bash-command-classify.mjs";
+import {
+  buildApprovalQuestion, buildCopilotDispositionQuestion, buildGrantQuestion, buildHookDiffQuestion, buildLightTrackQuestion,
+  COPILOT_OPTION_DESCRIPTIONS, GRANT_OPTION_DESCRIPTIONS, HOOK_DIFF_OPTION_DESCRIPTIONS, LIGHT_TRACK_OPTION_DESCRIPTIONS, OPTION_DESCRIPTIONS,
+} from "./ask-question-texts.mjs";
+
+export {
+  buildApprovalQuestion, buildCopilotDispositionQuestion, buildGrantQuestion, buildHookDiffQuestion, buildLightTrackQuestion, hookDiffPath,
+  COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE,
+  HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE,
+} from "./ask-question-texts.mjs";
+export { consumeMergeOwnerGrant, writeMergeOwnerGrant } from "./merge-owner-grant.mjs";
 
 export const APPROVAL_DIR_ENV = "DEVLOOPS_APPROVAL_DIR";
 // The directory override applies only when this flag is "1": an agent-set variable cannot redirect the verifier.
@@ -99,11 +110,6 @@ export function approveMergeLine({ headSha, patchId = null }) {
   return patchId ? `approve merge ${headSha} patch-id ${patchId}` : `approve merge ${headSha}`;
 }
 
-/** The one question text the orchestrator asks. Names every fact the record binds. The patch-id is optional: the merge check prints none when the head lacks the base tip. */
-export function buildApprovalQuestion({ repo, pr, headSha, patchId = null }) {
-  return `Approve merge of ${repo} PR #${pr} at head ${headSha}${patchId ? ` with patch-id ${patchId}` : ""}?`;
-}
-
 /** Parse the bound facts out of a question. Null unless the text is exactly the approval question: one repo, a positive safe-integer PR and a head, with at most one patch-id. */
 export function parseApprovalQuestion(text) {
   if (typeof text !== "string") return null;
@@ -117,15 +123,6 @@ export function parseApprovalQuestion(text) {
   return text === buildApprovalQuestion(facts) ? facts : null;
 }
 
-/** The grant question as the docs and refusals print it, and its fixed options. */
-export const GRANT_QUESTION_TEMPLATE = "Grant <draft_gate|pre_approval_gate> round <r> for <owner/name> PR #<n> at head <40-hex>?";
-export const GRANT_OPTIONS_TEXT = "the options `Yes` (description `Grant this round`) and `No` (description `Do not grant`), single select, with no other option field";
-
-/** The one question that grants one past-cap round of one gate on one PR head (GATE-EXEC-CAP-BRAKES). `round` is the countCapRounds value the refusal names. */
-export function buildGrantQuestion({ gate, round, repo, pr, headSha }) {
-  return `Grant ${gate} round ${round} for ${repo} PR #${pr} at head ${headSha}?`;
-}
-
 /** Parse the bound facts out of a grant question. Null unless the text is exactly the grant question: a known gate, a positive safe-integer round and PR, a slug without `.` or `..` segments and a full lower-case head. */
 export function parseGrantQuestion(text) {
   const m = typeof text === "string" ? /^Grant (draft_gate|pre_approval_gate) round (\d+) for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) PR #(\d+) at head ([0-9a-f]{40})\?$/u.exec(text) : null;
@@ -136,37 +133,8 @@ export function parseGrantQuestion(text) {
   return text === buildGrantQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a grant question, whatever the answer. */
-export const hasGrantQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseGrantQuestion(q?.question) !== null);
-
 // A question that opens like the grant question in any wording; it only triggers feedback, never a record.
 const namesGrant = (text) => typeof text === "string" && /^Grant\b/u.test(text) && /\bround\b/iu.test(text) && /\bPR\b|#\d+/u.test(text);
-
-/**
- * What a payload with a question of one signed kind and no yes answer means: "declined" (the answer is exactly No),
- * "unknown_shape" (no string answer for the question) or "other" (any other answer or option set). "near_miss" when no question parses
- * as the template but one opens like it. Null otherwise.
- */
-function classifyKind(payload, parse, names, descriptions) {
-  const questions = payload?.tool_input?.questions;
-  const q = Array.isArray(questions) ? questions.find((x) => parse(x?.question) !== null) : undefined;
-  if (!q) return Array.isArray(questions) && questions.some((x) => names(x?.question)) ? "near_miss" : null;
-  const answers = payload?.tool_response?.answers;
-  const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
-  if (typeof answer !== "string") return "unknown_shape";
-  return answer === "No" && isYesNoSingleSelect(q, descriptions) ? "declined" : "other";
-}
-
-export const classifyGrantOutcome = (payload) => classifyKind(payload, parseGrantQuestion, namesGrant, GRANT_OPTION_DESCRIPTIONS);
-
-/** The light-track question as the docs and refusals print it, and its fixed options. */
-export const LIGHT_TRACK_QUESTION_TEMPLATE = "Approve light track for <owner/name> <issue|PR> #<n>?";
-export const LIGHT_TRACK_OPTIONS_TEXT = "the options `Yes` (description `Approve the light track`) and `No` (description `Do not approve`), single select, with no other option field";
-
-/** The one question that grants the light gate track to one issue or PR (GATE-EXEC-PROPORTIONALITY). It binds no head, so the grant outlives pushes. `pr` is the target number, issue or PR, because the record field has that name. */
-export function buildLightTrackQuestion({ repo, targetType, pr }) {
-  return `Approve light track for ${repo} ${targetType} #${pr}?`;
-}
 
 /** Parse the bound facts out of a light-track question. Null unless the text is exactly the question: a slug without `.` or `..` segments, `issue` or `PR`, and a positive safe-integer number. */
 export function parseLightTrackQuestion(text) {
@@ -178,21 +146,8 @@ export function parseLightTrackQuestion(text) {
   return text === buildLightTrackQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a light-track question, whatever the answer. */
-export const hasLightTrackQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseLightTrackQuestion(q?.question) !== null);
-
 // A question that opens like the light-track question in any wording; it only triggers feedback, never a record.
 const namesLightTrack = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\blight[ -]?track\b/iu.test(text);
-export const classifyLightTrackOutcome = (payload) => classifyKind(payload, parseLightTrackQuestion, namesLightTrack, LIGHT_TRACK_OPTION_DESCRIPTIONS);
-
-/** The Copilot disposition question as the docs and refusals print it, and its fixed options. */
-export const COPILOT_DISPOSITION_QUESTION_TEMPLATE = "Approve Copilot body disposition for <owner/name> PR #<n> review <review-id> at head <40-hex>?";
-export const COPILOT_DISPOSITION_OPTIONS_TEXT = "the options `Yes` (description `Record the operator disposition`) and `No` (description `Do not record`), single select, with no other option field";
-
-/** The one question that decides a Copilot body finding without a fix (COPILOT-STATE-BODY-DISPOSITION-RECORD). `reviewId` is the review's GraphQL node id. */
-export function buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) {
-  return `Approve Copilot body disposition for ${repo} PR #${pr} review ${reviewId} at head ${headSha}?`;
-}
 
 /** Parse the bound facts out of the question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR, a `PRR_` node id and a full lower-case head. */
 export function parseCopilotDispositionQuestion(text) {
@@ -204,24 +159,8 @@ export function parseCopilotDispositionQuestion(text) {
   return text === buildCopilotDispositionQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a Copilot disposition question, whatever the answer. */
-export const hasCopilotDispositionQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseCopilotDispositionQuestion(q?.question) !== null);
-
 // A question that names a Copilot body disposition in any wording; it only triggers feedback, never a post.
 const namesCopilotDisposition = (text) => typeof text === "string" && /\bcopilot\b[\s-]+body[\s-]+disposition\b/iu.test(text);
-export const classifyCopilotDispositionOutcome = (payload) => classifyKind(payload, parseCopilotDispositionQuestion, namesCopilotDisposition, COPILOT_OPTION_DESCRIPTIONS);
-
-/** The hook diff question as the docs and refusals print it, and its fixed options. */
-export const HOOK_DIFF_QUESTION_TEMPLATE = "Approve hook diff of <owner/name> PR #<n> in tmp/hook-diffs/<64-hex>.diff?";
-export const HOOK_DIFF_OPTIONS_TEXT = "the options `Yes` (description `Approve this hook diff`) and `No` (description `Do not approve`), single select, with no other option field";
-
-/** The diff file of a hook diff, below the main checkout and named by the sha256 of its bytes. */
-export const hookDiffPath = (digest) => `tmp/hook-diffs/${digest}.diff`;
-
-/** The one question that approves the hook diff of one PR. It binds the content through `digest` and no head, so a commit on other paths keeps the approval. */
-export function buildHookDiffQuestion({ repo, pr, digest }) {
-  return `Approve hook diff of ${repo} PR #${pr} in ${hookDiffPath(digest)}?`;
-}
 
 /** Parse the bound facts out of a hook diff question. Null unless the text is exactly the question: a slug without `.` or `..` segments, a positive safe-integer PR and a 64-hex digest. */
 export function parseHookDiffQuestion(text) {
@@ -233,12 +172,8 @@ export function parseHookDiffQuestion(text) {
   return text === buildHookDiffQuestion(facts) ? facts : null;
 }
 
-/** True when the payload carries a hook diff question, whatever the answer. */
-export const hasHookDiffQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseHookDiffQuestion(q?.question) !== null);
-
 // A question that opens like the hook diff question in any wording; it only triggers feedback, never a record.
 const namesHookDiff = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\bhook[ -]diff\b/iu.test(text);
-export const classifyHookDiffOutcome = (payload) => classifyKind(payload, parseHookDiffQuestion, namesHookDiff, HOOK_DIFF_OPTION_DESCRIPTIONS);
 
 /** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */
 export function buildCopilotDispositionComment({ reviewId, headSha }) {
@@ -249,35 +184,42 @@ export function buildCopilotDispositionComment({ reviewId, headSha }) {
 const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
 
 /**
- * What a payload with an approval question and no yes approval means: "declined" (the answer is exactly No),
- * "unknown_shape" (`tool_response.answers` is not a plain object or holds no string answer for the question,
- * so asking again cannot help) or "other" (any other string answer or option set). "near_miss" when no question parses
- * as the template but one names a merge for a PR (the answer is never read). Null otherwise.
+ * The operator questions, in the order the PostToolUse hook tries them. The order is pinned: the near-miss patterns overlap
+ * (`names` accepts a question that opens like the template in another wording).
  */
-export function classifyApprovalOutcome(payload) {
-  const questions = payload?.tool_input?.questions;
-  const q = Array.isArray(questions) ? questions.find((x) => parseApprovalQuestion(x?.question) !== null) : undefined;
-  if (!q) return Array.isArray(questions) && questions.some((x) => namesMergeApproval(x?.question)) ? "near_miss" : null;
+export const ASK_KINDS = Object.freeze([
+  { id: "hookDiff", parse: parseHookDiffQuestion, names: namesHookDiff, descriptions: HOOK_DIFF_OPTION_DESCRIPTIONS },
+  { id: "grant", parse: parseGrantQuestion, names: namesGrant, descriptions: GRANT_OPTION_DESCRIPTIONS },
+  { id: "lightTrack", parse: parseLightTrackQuestion, names: namesLightTrack, descriptions: LIGHT_TRACK_OPTION_DESCRIPTIONS },
+  { id: "disposition", parse: parseCopilotDispositionQuestion, names: namesCopilotDisposition, descriptions: COPILOT_OPTION_DESCRIPTIONS },
+  { id: "approval", parse: parseApprovalQuestion, names: namesMergeApproval, descriptions: OPTION_DESCRIPTIONS },
+].map((kind) => Object.freeze(kind)));
+
+const askKind = (id) => ASK_KINDS.find((kind) => kind.id === id);
+const questionsOf = (payload) => (Array.isArray(payload?.tool_input?.questions) ? payload.tool_input.questions : []);
+
+/** True when the payload carries a question of this kind, whatever the answer. */
+export const hasAskQuestion = (payload, id) => questionsOf(payload).some((q) => askKind(id).parse(q?.question) !== null);
+
+/**
+ * What a payload with a question of this kind and no yes answer means: "declined" (the answer is exactly No),
+ * "unknown_shape" (`tool_response.answers` is not a plain object or holds no string answer for the question, so asking again
+ * cannot help) or "other" (any other answer or option set). "near_miss" when no question parses as the template but one opens
+ * like it (the answer is never read). Null otherwise.
+ */
+export function classifyAskOutcome(payload, id) {
+  const { parse, names, descriptions } = askKind(id);
+  const questions = questionsOf(payload);
+  const q = questions.find((x) => parse(x?.question) !== null);
+  if (!q) return questions.some((x) => names(x?.question)) ? "near_miss" : null;
   const answers = payload?.tool_response?.answers;
   const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
   if (typeof answer !== "string") return "unknown_shape";
-  return answer === "No" && isYesNoSingleSelect(q) ? "declined" : "other";
+  return answer === "No" && isYesNoSingleSelect(q, descriptions) ? "declined" : "other";
 }
 
-/** True when the payload carries an approval question, whatever the answer. */
-export function hasApprovalQuestion(payload) {
-  const questions = payload?.tool_input?.questions;
-  return Array.isArray(questions) && questions.some((q) => parseApprovalQuestion(q?.question) !== null);
-}
-
-// The operator sees the option text, so the agent may not reword it: each option carries exactly a label and its fixed description.
-const OPTION_DESCRIPTIONS = { Yes: "Approve this merge", No: "Do not merge" };
-const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" };
-const LIGHT_TRACK_OPTION_DESCRIPTIONS = { Yes: "Approve the light track", No: "Do not approve" };
-const COPILOT_OPTION_DESCRIPTIONS = { Yes: "Record the operator disposition", No: "Do not record" };
-const HOOK_DIFF_OPTION_DESCRIPTIONS = { Yes: "Approve this hook diff", No: "Do not approve" };
 const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
-const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
+const isYesNoSingleSelect = (q, descriptions) => {
   const o = q?.options;
   if (q?.multiSelect === true || !Array.isArray(o) || o.length !== 2) return false;
   return (isFixedOption(o[0], "Yes", descriptions) && isFixedOption(o[1], "No", descriptions)) || (isFixedOption(o[0], "No", descriptions) && isFixedOption(o[1], "Yes", descriptions));
@@ -287,13 +229,13 @@ const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
  * Extract a yes answer from a PostToolUse AskUserQuestion payload. Reads only `tool_response.answers`
  * (question text to the chosen label) and only the questions in `tool_input.questions` whose options
  * are exactly Yes and No with the fixed descriptions, single select, with the answer exactly `Yes`
- * and a text that `parse` accepts.
+ * and a text that the kind parses. The facts differ by kind: the fields its parser returns, plus `question` and `answer`.
  */
-function extractYes(payload, parse, descriptions) {
-  const questions = payload?.tool_input?.questions;
+export function extractYesAnswer(payload, id) {
+  const { parse, descriptions } = askKind(id);
   const answers = payload?.tool_response?.answers;
-  if (!Array.isArray(questions) || answers === null || typeof answers !== "object") return null;
-  for (const q of questions) {
+  if (answers === null || typeof answers !== "object") return null;
+  for (const q of questionsOf(payload)) {
     const text = q?.question;
     if (!isYesNoSingleSelect(q, descriptions) || answers[text] !== "Yes") continue;
     const facts = parse(text);
@@ -301,21 +243,6 @@ function extractYes(payload, parse, descriptions) {
   }
   return null;
 }
-
-/** @returns {{ repo, pr, headSha, patchId, question, answer }|null} */
-export const extractYesApproval = (payload) => extractYes(payload, parseApprovalQuestion, OPTION_DESCRIPTIONS);
-
-/** The yes answer to one round-grant question (GATE-EXEC-CAP-BRAKES). `headSha` is the record's head; `patchId` is null. @returns {{ gate, round, repo, pr, headSha, patchId, question, answer }|null} */
-export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuestion, GRANT_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one light-track question. `headSha` and `patchId` are null. @returns {{ repo, targetType, pr, headSha, patchId, question, answer }|null} */
-export const extractYesLightTrack = (payload) => extractYes(payload, parseLightTrackQuestion, LIGHT_TRACK_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one hook diff question. `headSha` and `patchId` are null. @returns {{ repo, pr, digest, headSha, patchId, question, answer }|null} */
-export const extractYesHookDiff = (payload) => extractYes(payload, parseHookDiffQuestion, HOOK_DIFF_OPTION_DESCRIPTIONS);
-
-/** The yes answer to one Copilot disposition question. @returns {{ repo, pr, reviewId, headSha, question, answer }|null} */
-export const extractYesCopilotDisposition = (payload) => extractYes(payload, parseCopilotDispositionQuestion, COPILOT_OPTION_DESCRIPTIONS);
 
 function canonical(record) {
   const { repo, pr, headSha, patchId, question, answer, time, session } = record;
@@ -328,7 +255,7 @@ const ownedByMe = (st) => typeof process.getuid !== "function" || st.uid === pro
 const keyProblem = (message) => Object.assign(new Error(message), { keyProblem: true });
 
 /** Refuse a directory that is a symlink, not 0700, or not owned by this user. */
-function assertSafeDir(dir) {
+export function assertSafeDir(dir) {
   const st = fs.lstatSync(dir);
   if (st.isSymbolicLink() || !st.isDirectory() || (st.mode & 0o777) !== 0o700 || !ownedByMe(st)) throw keyProblem("approval directory is not a private directory owned by this user");
 }
@@ -449,11 +376,7 @@ function verifyRecord(id, { repo, pr }, env, key) {
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process.env) {
-  const want = { gate, round, pr: Number(pr), repo: String(repo).toLowerCase(), headSha: String(headSha).trim().toLowerCase() };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseGrantQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && [facts.gate, facts.round, facts.pr, facts.headSha].join() === [want.gate, want.round, want.pr, want.headSha].join() && record.headSha === want.headSha;
-  });
+  return readAskGrant("grant", { gate, round, repo, pr, headSha: String(headSha).trim().toLowerCase() }, env);
 }
 
 /**
@@ -463,11 +386,7 @@ export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readLightTrackGrant({ repo, targetType, number }, env = process.env) {
-  const want = { repo: String(repo).toLowerCase(), targetType, pr: Number(number) };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseLightTrackQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.targetType === want.targetType && facts.pr === want.pr;
-  });
+  return readAskGrant("lightTrack", { repo, targetType, pr: number }, env);
 }
 
 /**
@@ -476,14 +395,24 @@ export function readLightTrackGrant({ repo, targetType, number }, env = process.
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readHookDiffGrant({ repo, pr, digest }, env = process.env) {
-  const want = { repo: String(repo).toLowerCase(), pr: Number(pr), digest };
-  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
-    const facts = parseHookDiffQuestion(record.question);
-    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.pr === want.pr && facts.digest === want.digest;
+  return readAskGrant("hookDiff", { repo, pr, digest }, env);
+}
+
+/**
+ * The one record reader of all grants: the signed question parses as the template of kind `id` and states every fact of `want`
+ * (the repo case-insensitive). A `headSha` in `want` also binds the record's own head.
+ */
+function readAskGrant(id, want, env) {
+  const { parse } = askKind(id);
+  const expected = { ...want, repo: String(want.repo).toLowerCase(), pr: Number(want.pr) };
+  return readSignedGrant({ repo: want.repo, pr: expected.pr }, env, (record) => {
+    const facts = parse(record.question);
+    return facts !== null && Object.entries(expected).every(([key, value]) => String(key === "repo" ? facts.repo.toLowerCase() : facts[key]) === String(value))
+      && (!("headSha" in expected) || record.headSha === expected.headSha);
   });
 }
 
-/** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` (the caller's own question parse) grants. */
+/** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` grants. */
 function readSignedGrant({ repo, pr }, env, accepts) {
   const none = { granted: false, keyProblem: null };
   if (!approvalKeyPresent(env)) return none;
@@ -571,84 +500,6 @@ function codexApprovalRecovery(keyError, verifiedRecord) {
       ? "The consuming reader verified a matching signed record. This does not verify a future recorder."
       : "The consuming reader can load its signing trust. Verification of a matching signed record is unconfirmed.";
   return `MERGE-ASK-APPROVAL: For fresh consent in Codex, protected approval interaction: unverified, independent owner authentication: unverified, trusted approval recording: unverified, consuming reader verification: ${keyError ? "unavailable" : "unverified"}. ${reader} No alternate session has been verified here. Stop before requesting consent. Have the operator confirm protected interaction and independent owner authentication in the proposed session, use its trusted recorder with disposable data, and confirm that the actual gate reader verifies a signed record in an isolated test. Only after all four checks pass, obtain fresh consent through that session and rerun the affected gates.`;
-}
-
-/**
- * Merge-owner grants: a one-use file that says a main-session Bash command is about to run the merge wrapper. The pre-execution
- * hooks (Claude Code, Pi) write it for main-session calls only, and the merge run consumes it. It binds no head or session and
- * is not signed: a same-user process that bypasses the hooks can forge it. No record reader reads this directory.
- */
-const MERGE_OWNER_DIR_NAME = "merge-owner";
-const GRANT_NAME_RE = /^[0-9a-f]{32}$/u;
-const GRANT_MAX_AGE_MS = 30_000;
-const GRANT_MAX_FUTURE_MS = 5_000;
-
-/** Write one grant holding the command text. Never creates the approval key, so a keyless host stays keyless. */
-export function writeMergeOwnerGrant(command, env = process.env) {
-  const base = approvalDir(env);
-  if (!base) return;
-  const dir = path.join(base, MERGE_OWNER_DIR_NAME);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(dir, randomBytes(16).toString("hex")), command, { flag: "wx", mode: 0o600 });
-}
-
-/** True when the shell can rewrite the word before the script sees it: a substitution, `$` or a backtick outside single quotes, an unquoted glob or brace character, a leading `~`. */
-function shellExpands({ raw, subs }) {
-  // Drop single-quoted spans and escapes; a double-quoted body keeps only what still expands there.
-  const bare = raw.replace(/\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|\\[\s\S]|"((?:\\[\s\S]|[^"\\])*)"/g, (_, body) => (body ?? "").replace(/\\[\s\S]|[*?[{~]/g, ""));
-  return subs.length > 0 || UNRESOLVABLE_WORD_RE.test(bare);
-}
-
-/** True when one command of the grant text runs the merge wrapper with exactly ARGV: the literal words after the script word, no more and no less. */
-function grantServes(text, argv) {
-  const { segments, incomplete } = tokenizeShellCommand(text);
-  return !incomplete && segments.some((seg) => {
-    // `resolveCommandHead` drops an unquoted empty word (the rest of an indented backslash-continuation) and keeps a quoted `""`.
-    const { ws, i } = resolveCommandHead(seg.words);
-    let at = i;
-    // The script word is the command word, or the first operand of `node`, `bun` or `dev-loops-run`.
-    if (/^(?:node|bun|dev-loops-run)$/.test(ws[i]?.value.split("/").pop() ?? "")) {
-      at = ws.findIndex((w, j) => j > i && !w.value.startsWith("-") && w.value !== "run" && !SCRIPT_VALUE_FLAG_RE.test(ws[j - 1].value));
-      // A check, test, eval, version or help flag means the interpreter does not run the script.
-      if (ws.slice(i + 1, at).some((w) => /^(?:-c|-e|-p|-pe|-v|-h|--check|--test|--eval|--print|--version|--help)(?:=|$)/.test(w.value))) return false;
-    }
-    if (!/(?:^|\/)merge-pr\.mjs$/u.test(readScriptNames(ws[at]?.value ?? ""))) return false;
-    const rest = ws.slice(at + 1).map((w) => w.word);
-    return rest.length === argv.length && rest.every((w, k) => !shellExpands(w) && w.value === argv[k]);
-  });
-}
-
-/**
- * Delete one fresh grant whose command runs exactly this argv, and every stale or future grant. True when this call's
- * unlink removed one, so two runs never share a grant. Throws on an unsafe or unreadable grant directory.
- */
-export function consumeMergeOwnerGrant({ now = Date.now(), argv = process.argv.slice(2) } = {}, env = process.env) {
-  const base = approvalDir(env);
-  if (!base) return false;
-  const dir = path.join(base, MERGE_OWNER_DIR_NAME);
-  try { assertSafeDir(dir); } catch (error) {
-    if (error?.code === "ENOENT") return false;
-    throw error;
-  }
-  // `withFileTypes` reports a symlink as a symlink, so it never counts.
-  const names = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && GRANT_NAME_RE.test(e.name)).map((e) => e.name).sort();
-  const matches = [];
-  for (const name of names) {
-    const file = path.join(dir, name);
-    try {
-      const age = now - fs.lstatSync(file).mtimeMs;
-      if (age > GRANT_MAX_AGE_MS || age < -GRANT_MAX_FUTURE_MS) { fs.rmSync(file, { force: true }); continue; }
-      const text = fs.readFileSync(file, "utf8");
-      if (grantServes(text, argv)) matches.push(file);
-    } catch (error) {
-      // Another run consumed it between the listing and this read.
-      if (error?.code !== "ENOENT") throw error;
-    }
-  }
-  for (const file of matches) {
-    try { fs.unlinkSync(file); return true; } catch (error) { if (error?.code !== "ENOENT") throw error; }
-  }
-  return false;
 }
 
 export const ASK_APPROVAL_RECOVERY = RECOVERY;

@@ -34,11 +34,33 @@ export function canonicalizeWorkOrder(value) {
 export const DISPATCH_POINTER_MAX_BYTES = 499;
 
 /**
- * The one identity prefix map (ADR 2482): `r` review unit (with `-u<n>`), `j` judge round, `f` fixer execution (ADR 0115),
- * `c` coordinator execution (ADR 0164), and the prefixes of the roles that join the pull in later slices:
- * `d` developer, `w` docs, `q` quality, `s` refiner, `g` gate-coordinator. A new role is one entry here.
+ * The one table of the agent roles the hooks know, keyed by agent type name. A new role is one row here.
+ * Traits: `identity` the execution identity prefix (ADR 0115, 0164, 2482), `workRole` the work-order role when it
+ * differs from the agent name, `readOnly`, `gateChild` (dispatched inside a gate round), `coordinator` (holds the
+ * coordinator write and verify boundaries), `edits` (commits its own work before exit), `worker` (writes tracked files
+ * in a linked worktree), `contextPull` (its write grant comes from a pulled worker context), `shellWrite` (its shell
+ * writes are judged). The row order gives the order of `IDENTITY_ROLES`.
  */
-export const IDENTITY_ROLES = Object.freeze({ r: "review", j: "judge", f: "fixer", c: "coordinator", d: "developer", w: "docs", q: "quality", s: "refiner", g: "gate-coordinator" });
+export const ROLES = Object.freeze({
+  review: Object.freeze({ identity: "r", readOnly: true, gateChild: true }),
+  judge: Object.freeze({ identity: "j", readOnly: true, gateChild: true }),
+  fixer: Object.freeze({ identity: "f", edits: true, worker: true, shellWrite: true }),
+  "dev-loop": Object.freeze({ identity: "c", workRole: "coordinator", edits: true, coordinator: true }),
+  developer: Object.freeze({ identity: "d", edits: true, worker: true, contextPull: true, shellWrite: true }),
+  docs: Object.freeze({ identity: "w", edits: true, worker: true, contextPull: true }),
+  quality: Object.freeze({ identity: "q", edits: true, worker: true, contextPull: true }),
+  refiner: Object.freeze({ identity: "s" }),
+  "gate-coordinator": Object.freeze({ identity: "g", readOnly: true, coordinator: true }),
+  "general-purpose": Object.freeze({ edits: true }),
+});
+
+/** The agent type names whose row holds `trait`. */
+export const rolesWith = (trait) => Object.freeze(Object.keys(ROLES).filter((name) => ROLES[name][trait]));
+
+/** Identity prefix to work-order role. */
+export const IDENTITY_ROLES = Object.freeze(Object.fromEntries(Object.keys(ROLES)
+  .filter((name) => ROLES[name].identity)
+  .map((name) => [ROLES[name].identity, ROLES[name].workRole ?? name])));
 
 /** Execution identity: a prefix of `IDENTITY_ROLES`, the emit time in ms, 8 hex characters and an optional `-u<n>` unit. */
 export const EXECUTION_IDENTITY_RE = new RegExp(`^[${Object.keys(IDENTITY_ROLES).join("")}]\\d+-[0-9a-f]{8}(?:-u\\d+)?$`);
