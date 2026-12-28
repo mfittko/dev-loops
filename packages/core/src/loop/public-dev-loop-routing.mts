@@ -51,28 +51,93 @@ export {
 
 const COPILOT_ISSUE_ASSIGNEE = "copilot-swe-agent";
 
-const TARGET_KIND_SET = new Set(Object.values(DEV_LOOP_TARGET_KIND));
-const ACTOR_SET = new Set(Object.values(DEV_LOOP_ACTOR));
-const STATUS_SET = new Set(Object.values(DEV_LOOP_STATUS));
-const AUTHORIZATION_SET = new Set(Object.values(DEV_LOOP_AUTHORIZATION));
-const INTENT_SET = new Set(Object.values(DEV_LOOP_PUBLIC_INTENT));
-const ARTIFACT_STATE_SET = new Set(Object.values(DEV_LOOP_ARTIFACT_STATE));
-const ISSUE_LINKAGE_RESOLUTION_SET = new Set(Object.values(DEV_LOOP_ISSUE_LINKAGE_RESOLUTION));
-const ISSUE_READINESS_SET = new Set(Object.values(DEV_LOOP_ISSUE_READINESS));
-const ISSUE_ASSIGNMENT_STATE_SET = new Set(Object.values(DEV_LOOP_ISSUE_ASSIGNMENT_STATE));
-const VARIATION_MODE_SET = new Set(DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedModeValues);
-const TARGET_PREFERENCE_SET = new Set(DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedTargetPreferenceValues);
+// Caller input and resolver facts are parsed JSON; each field is checked where it is read.
+type Json = Record<string, any>;
+
+interface CanonicalTarget {
+  kind: string;
+  issue: number | null;
+  pr: number | null;
+  linkedPr: number | null;
+  branch: string | null;
+  phase: string | null;
+}
+
+interface CanonicalState {
+  target: CanonicalTarget;
+  ownership: string;
+  nextActor: string;
+  status: string;
+  authorization: string;
+}
+
+type TimeoutPolicy = Readonly<{ classification?: string; defaultTimeoutMs?: number }> | null;
+
+interface RouteResult {
+  selectedGate: string;
+  routeKind: string;
+  selectedStrategy: string | null;
+  executionMode: string;
+  waitSemantics: string;
+  waitTimeoutPolicy: TimeoutPolicy;
+  canonicalState: CanonicalState | null;
+  issueAssignmentSeam: string;
+  nextAction: string;
+  reason: string;
+}
+
+// A route result before buildResult applies its defaults.
+type RouteInput = Pick<RouteResult, "selectedGate" | "routeKind" | "selectedStrategy" | "canonicalState" | "nextAction" | "reason">
+  & Partial<Pick<RouteResult, "executionMode" | "waitSemantics" | "waitTimeoutPolicy" | "issueAssignmentSeam">>;
+
+interface ContractTraceInput {
+  publicEntrypoint?: string;
+  selectedGate: string;
+  routeKind: string;
+  selectedStrategy: string | null;
+  executionMode: string;
+  waitSemantics: string;
+  waitTimeoutPolicy: TimeoutPolicy;
+  canonicalState: CanonicalState | null;
+  reason: string;
+  boundary?: Json | null;
+}
+
+interface ReconcileInput {
+  reason: string;
+  canonicalState?: CanonicalState | null;
+  issueLinkageResolution?: string | null;
+  artifactState?: string | null;
+  loopState?: string | null;
+  nextAction?: string;
+  executionMode?: string;
+  waitSemantics?: string;
+  waitTimeoutPolicy?: TimeoutPolicy;
+  asyncRun?: Json | null;
+}
+
+const TARGET_KIND_SET = new Set<string>(Object.values(DEV_LOOP_TARGET_KIND));
+const ACTOR_SET = new Set<string>(Object.values(DEV_LOOP_ACTOR));
+const STATUS_SET = new Set<string>(Object.values(DEV_LOOP_STATUS));
+const AUTHORIZATION_SET = new Set<string>(Object.values(DEV_LOOP_AUTHORIZATION));
+const INTENT_SET = new Set<string>(Object.values(DEV_LOOP_PUBLIC_INTENT));
+const ARTIFACT_STATE_SET = new Set<string>(Object.values(DEV_LOOP_ARTIFACT_STATE));
+const ISSUE_LINKAGE_RESOLUTION_SET = new Set<string>(Object.values(DEV_LOOP_ISSUE_LINKAGE_RESOLUTION));
+const ISSUE_READINESS_SET = new Set<string>(Object.values(DEV_LOOP_ISSUE_READINESS));
+const ISSUE_ASSIGNMENT_STATE_SET = new Set<string>(Object.values(DEV_LOOP_ISSUE_ASSIGNMENT_STATE));
+const VARIATION_MODE_SET = new Set<string>(DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedModeValues);
+const TARGET_PREFERENCE_SET = new Set<string>(DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedTargetPreferenceValues);
 const ALLOWED_MODE_VALUES_TEXT = DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedModeValues.join(", ");
 const ALLOWED_TARGET_PREFERENCE_VALUES_TEXT = DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedTargetPreferenceValues.join(", ");
 const LINKED_PR_READY_FOR_FOLLOWUP_LOOP_STATE = "linked_pr_ready_for_followup";
 const PRIOR_LINKED_PR_CLOSED_UNMERGED_LOOP_STATE = "prior_linked_pr_closed_unmerged";
 
-function normalizeIntent(intent) {
+function normalizeIntent(intent: unknown) {
   const normalized = typeof intent === "string" ? intent.trim().toLowerCase() : "";
   return INTENT_SET.has(normalized) ? normalized : null;
 }
 
-function normalizeTarget(target) {
+function normalizeTarget(target: Json | null | undefined): CanonicalTarget | null {
   if (!target || typeof target !== "object") {
     return null;
   }
@@ -115,12 +180,12 @@ function normalizeTarget(target) {
   return { kind, issue, pr, linkedPr, branch, phase };
 }
 
-function normalizeActor(value) {
+function normalizeActor(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return ACTOR_SET.has(normalized) ? normalized : null;
 }
 
-function normalizeGateReviewEvidence(evidence) {
+function normalizeGateReviewEvidence(evidence: Json | null | undefined) {
   if (evidence === undefined || evidence === null) {
     return null;
   }
@@ -143,12 +208,12 @@ function normalizeGateReviewEvidence(evidence) {
   };
 }
 
-function isFinalApprovalState(canonicalState) {
+function isFinalApprovalState(canonicalState: CanonicalState) {
   return canonicalState.status === DEV_LOOP_STATUS.APPROVAL_READY
     || canonicalState.status === DEV_LOOP_STATUS.MERGE_READY;
 }
 
-function hasCleanVisibleCurrentHeadPreApprovalGate(gateReviewEvidence) {
+function hasCleanVisibleCurrentHeadPreApprovalGate(gateReviewEvidence: ReturnType<typeof normalizeGateReviewEvidence>) {
   return gateReviewEvidence !== null
     && gateReviewEvidence.currentHeadSha !== null
     && gateReviewEvidence.preApprovalGate.visible
@@ -156,7 +221,7 @@ function hasCleanVisibleCurrentHeadPreApprovalGate(gateReviewEvidence) {
     && gateReviewEvidence.preApprovalGate.headSha === gateReviewEvidence.currentHeadSha;
 }
 
-function normalizeState(currentState) {
+function normalizeState(currentState: Json | null | undefined): CanonicalState | null {
   if (!currentState || typeof currentState !== "object") {
     return null;
   }
@@ -175,12 +240,12 @@ function normalizeState(currentState) {
   return { target, ownership, nextActor, status, authorization };
 }
 
-function enumOrNull(set, value) {
+function enumOrNull(set: ReadonlySet<string>, value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return set.has(normalized) ? normalized : null;
 }
 
-function normalizeOptionalLoopState(value) {
+function normalizeOptionalLoopState(value: unknown) {
   if (value === undefined || value === null) {
     return null;
   }
@@ -191,13 +256,13 @@ function normalizeOptionalLoopState(value) {
   return normalized;
 }
 
-function normalizeAsyncRunId(value) {
+function normalizeAsyncRunId(value: unknown) {
   const asString = trimmedOrNull(value);
   if (asString !== null) return asString;
   return null;
 }
 
-function normalizeAsyncRun(value) {
+function normalizeAsyncRun(value: Json | null | undefined) {
   if (value === undefined || value === null) {
     return null;
   }
@@ -233,7 +298,7 @@ function normalizeAsyncRun(value) {
 }
 
 
-function applyRetrospectiveCheckpointGate(result, checkpointState, checkpointStateProvided) {
+function applyRetrospectiveCheckpointGate(result: RouteResult, checkpointState: unknown, checkpointStateProvided: boolean): RouteResult {
   if (!checkpointStateProvided) {
     return result;
   }
@@ -251,7 +316,7 @@ function applyRetrospectiveCheckpointGate(result, checkpointState, checkpointSta
   });
 }
 
-function resolveStopClassification({ selectedGate, routeKind, canonicalState = null }) {
+function resolveStopClassification({ selectedGate, routeKind, canonicalState = null }: { selectedGate: string; routeKind: string; canonicalState?: CanonicalState | null }) {
   if (routeKind === DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE || selectedGate === DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE) {
     return DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION.RECONCILE;
   }
@@ -296,7 +361,7 @@ function buildContractTrace({
   canonicalState,
   reason,
   boundary = null,
-}) {
+}: ContractTraceInput) {
   const effectiveTimeoutMs = waitTimeoutPolicy?.defaultTimeoutMs ?? null;
   return {
     publicEntrypoint,
@@ -336,7 +401,7 @@ function buildResult({
   waitSemantics = DEV_LOOP_WAIT_SEMANTICS.DEFAULT,
   waitTimeoutPolicy = null,
   issueAssignmentSeam = DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.NOT_APPLICABLE,
-}) {
+}: RouteInput): RouteResult {
   return {
     selectedGate,
     routeKind,
@@ -352,9 +417,9 @@ function buildResult({
 }
 
 function buildReconcile(
-  reason,
-  canonicalState = null,
-  executionMode = DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF,
+  reason: string,
+  canonicalState: CanonicalState | null = null,
+  executionMode: string = DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF,
 ) {
   return buildResult({
     selectedGate: DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE,
@@ -367,7 +432,7 @@ function buildReconcile(
   });
 }
 
-function toRoutableCanonicalState(canonicalState) {
+function toRoutableCanonicalState(canonicalState: CanonicalState): CanonicalState {
   if (canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE || canonicalState.target.linkedPr === null) {
     return canonicalState;
   }
@@ -385,7 +450,7 @@ function toRoutableCanonicalState(canonicalState) {
   };
 }
 
-function selectGateForState(canonicalState, { uiReviewRequested = false, reviewRequested = false, uxRefineRequested = false } = {}) {
+function selectGateForState(canonicalState: CanonicalState, { uiReviewRequested = false, reviewRequested = false, uxRefineRequested = false } = {}) {
   if (canonicalState.status === DEV_LOOP_STATUS.BLOCKED || canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NOT_AUTHORIZED) {
     return DEV_LOOP_GATE.STOP_BLOCKED_OR_NOT_AUTHORIZED;
   }
@@ -464,23 +529,23 @@ function selectGateForState(canonicalState, { uiReviewRequested = false, reviewR
   return DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE;
 }
 
-function isCopilotFirstIssueFlow(canonicalState) {
+function isCopilotFirstIssueFlow(canonicalState: CanonicalState) {
   return canonicalState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE && canonicalState.ownership === DEV_LOOP_ACTOR.COPILOT;
 }
 
-function buildIssueClarificationStopNextAction(issueNumber) {
+function buildIssueClarificationStopNextAction(issueNumber: number | null) {
   return `Issue #${issueNumber} is not ready yet; ask focused clarification questions and stop before assigning ${COPILOT_ISSUE_ASSIGNEE}.`;
 }
 
-function buildIssueAssignmentNowNextAction(issueNumber) {
+function buildIssueAssignmentNowNextAction(issueNumber: number | null) {
   return `Issue #${issueNumber} is ready and still unassigned; assign ${COPILOT_ISSUE_ASSIGNEE} now before PR/bootstrap/watch follow-up.`;
 }
 
-function buildIssueAssignedContinueNextAction(issueNumber) {
+function buildIssueAssignedContinueNextAction(issueNumber: number | null) {
   return `Issue #${issueNumber} is ready and already assigned to ${COPILOT_ISSUE_ASSIGNEE}; continue into PR/bootstrap/watch follow-up work.`;
 }
 
-function resolveCopilotFirstIssueAssignmentSeam(canonicalState, issueReadiness, issueAssignmentState) {
+function resolveCopilotFirstIssueAssignmentSeam(canonicalState: CanonicalState, issueReadiness: string | null, issueAssignmentState: string | null) {
   if (issueReadiness === DEV_LOOP_ISSUE_READINESS.NEEDS_CLARIFICATION) {
     return {
       issueAssignmentSeam: DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.NEEDS_REFINEMENT,
@@ -513,7 +578,7 @@ function resolveCopilotFirstIssueAssignmentSeam(canonicalState, issueReadiness, 
 }
 
 function routeForState(
-  canonicalState,
+  canonicalState: CanonicalState,
   {
     executionMode = DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF,
     issueReadiness = null,
@@ -523,6 +588,15 @@ function routeForState(
     uiReviewRequested = false,
     reviewRequested = false,
     uxRefineRequested = false,
+  }: {
+    executionMode?: string;
+    issueReadiness?: string | null;
+    issueAssignmentState?: string | null;
+    gateReviewEvidence?: ReturnType<typeof normalizeGateReviewEvidence>;
+    targetPreference?: string | null;
+    uiReviewRequested?: boolean;
+    reviewRequested?: boolean;
+    uxRefineRequested?: boolean;
   } = {},
 ) {
   const routableCanonicalState = toRoutableCanonicalState(canonicalState);
@@ -770,7 +844,7 @@ function routeForState(
   );
 }
 
-function buildStatusArtifactIdentity(canonicalState) {
+function buildStatusArtifactIdentity(canonicalState: CanonicalState) {
   return {
     kind: canonicalState.target.kind,
     issue: canonicalState.target.issue,
@@ -780,11 +854,11 @@ function buildStatusArtifactIdentity(canonicalState) {
   };
 }
 
-function buildIssueAssignmentConfirmationNextAction(issueNumber) {
+function buildIssueAssignmentConfirmationNextAction(issueNumber: number | null) {
   return `Authorize the next mutation: assign ${COPILOT_ISSUE_ASSIGNEE} to issue #${issueNumber} now?`;
 }
 
-function buildAuthoritativeStatusNextAction(routed) {
+function buildAuthoritativeStatusNextAction(routed: RouteResult | null | undefined) {
   return routed?.nextAction ?? "Reconcile the current state before answering status.";
 }
 
@@ -799,7 +873,7 @@ function buildStartupResumeBundleReconcile({
   waitSemantics = DEV_LOOP_WAIT_SEMANTICS.DEFAULT,
   waitTimeoutPolicy = null,
   asyncRun = null,
-}) {
+}: ReconcileInput) {
   const result = {
     bundleKind: DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE,
     reason,
@@ -840,7 +914,7 @@ function buildStartupResumeBundleReconcile({
   };
 }
 
-function normalizeIssueLinkageResolutionForBundle(canonicalState, issueLinkageResolution) {
+function normalizeIssueLinkageResolutionForBundle(canonicalState: CanonicalState | null, issueLinkageResolution: string | null) {
   if (issueLinkageResolution) {
     return issueLinkageResolution;
   }
@@ -852,7 +926,7 @@ function normalizeIssueLinkageResolutionForBundle(canonicalState, issueLinkageRe
   return null;
 }
 
-function applyInitialCopilotBootstrapRefreshSeam(canonicalState, issueLinkageResolution, loopState) {
+function applyInitialCopilotBootstrapRefreshSeam(canonicalState: CanonicalState, issueLinkageResolution: string | null, loopState: string) {
   if (loopState === PRIOR_LINKED_PR_CLOSED_UNMERGED_LOOP_STATE) {
     if (
       canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE
@@ -919,7 +993,7 @@ function applyInitialCopilotBootstrapRefreshSeam(canonicalState, issueLinkageRes
   };
 }
 
-function isArtifactStateCompatible(canonicalState, artifactState) {
+function isArtifactStateCompatible(canonicalState: CanonicalState, artifactState: string) {
   if (canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
     return artifactState === DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE;
   }
@@ -931,7 +1005,7 @@ function isArtifactStateCompatible(canonicalState, artifactState) {
   return artifactState === DEV_LOOP_ARTIFACT_STATE.OPEN;
 }
 
-function validateIssueLinkageResolution(canonicalState, issueLinkageResolution) {
+function validateIssueLinkageResolution(canonicalState: CanonicalState, issueLinkageResolution: string | null) {
   if (canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
     return issueLinkageResolution === null
       || issueLinkageResolution === DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE;
@@ -944,11 +1018,11 @@ function validateIssueLinkageResolution(canonicalState, issueLinkageResolution) 
   return issueLinkageResolution === DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR;
 }
 
-function synthesizeCanonicalStateFromShorthand(input, intent) {
+function synthesizeCanonicalStateFromShorthand(input: Json, intent: string | null): CanonicalState | null {
   if (intent === null) return null;
   const explicitIssue = Number.isInteger(input.issue) && input.issue > 0 ? input.issue : null;
   if (explicitIssue === null) return null;
-  const ISSUE_LOCAL_INTENTS = new Set([
+  const ISSUE_LOCAL_INTENTS = new Set<string>([
     DEV_LOOP_PUBLIC_INTENT.START_ISSUE_LOCALLY,
     DEV_LOOP_PUBLIC_INTENT.START_ISSUE_LOCALLY_THEN_CONTINUE,
   ]);
@@ -975,7 +1049,7 @@ function synthesizeCanonicalStateFromShorthand(input, intent) {
 }
 
 
-export function resolveAuthoritativeStartupResumeBundle(input = {}) {
+export function resolveAuthoritativeStartupResumeBundle(input: Json = {}) {
   let canonicalState = normalizeState(input.currentState);
   const intent = normalizeIntent(input.intent);
   const loopState = normalizeOptionalLoopState(input.loopState);
@@ -1219,7 +1293,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     });
   }
 
-  if (!isArtifactStateCompatible(routed.canonicalState, artifactState)) {
+  // `canonicalState!` here and below: routeForState always returns the state it was given.
+  if (!isArtifactStateCompatible(routed.canonicalState!, artifactState)) {
     return buildStartupResumeBundleReconcile({
       reason: "Canonical current state conflicts with the provided artifact state; reconcile before routing startup/resume state.",
       canonicalState: routed.canonicalState,
@@ -1294,7 +1369,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
 
   return {
     bundleKind: DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED,
-    activeArtifact: buildStatusArtifactIdentity(effectiveRouted.canonicalState),
+    activeArtifact: buildStatusArtifactIdentity(effectiveRouted.canonicalState!),
     artifactState,
     issueLinkageResolution: normalizedIssueLinkageResolution,
     canonicalState: effectiveRouted.canonicalState,

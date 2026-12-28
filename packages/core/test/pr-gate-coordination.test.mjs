@@ -4,6 +4,7 @@ import { test } from "bun:test";
 import {
   BLOCKED_ON,
   evaluatePrGateCoordination,
+  NOT_READ,
   PR_CHECKPOINT_ACTION,
   PR_CHECKPOINT,
   shouldGuardCopilotReviewRequest,
@@ -50,6 +51,15 @@ test("draft PR only allows mark-ready after current-head clean draft gate eviden
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.equal(result.draftGate.currentHead, true);
   assert.equal(result.draftGate.currentHeadClean, true);
+});
+
+test("a fact with the value NOT_READ gives the same result as a left-out fact", () => {
+  const read = { pr: 10, currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "success" };
+  const notRead = ["repo", "mergeable", "mergeStateStatus", "unresolvedGateThreadCount", "draftRefusedItems", "refinementArtifact", "maxCopilotRounds"];
+  assert.deepEqual(
+    evaluatePrGateCoordination({ ...read, ...Object.fromEntries(notRead.map((fact) => [fact, NOT_READ])) }),
+    evaluatePrGateCoordination(read),
+  );
 });
 
 test("#2456: draft-start keeps mark-ready and the Copilot request blocked until a clean current-head draft_gate verdict", () => {

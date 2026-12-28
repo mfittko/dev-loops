@@ -43,6 +43,28 @@ import {
   normalizeSeverity,
   resolveFindingFile,
 } from "./finding.mts";
+import type { Finding } from "./finding.mts";
+
+// Findings are parsed agent JSON, so every field is optional and checked where it is read.
+type FindingRecord = Partial<Finding> & { reportedSeverity?: string; angle?: string; line?: number };
+type DispatchGroup = { name: string; angles: string[]; group?: string | null };
+
+// The fields validateJudgeVerdict checks; `resurfaces` and `criterion` are read with a type check.
+interface JudgeDisposition {
+  index: number;
+  disposition: string;
+  rationale: string;
+  title: string;
+  detail: string;
+  fix: string;
+  reason?: string;
+  followUpDraft?: { title: string; body: string };
+  failOpen?: boolean;
+  lowException?: string;
+  severity?: unknown;
+  resurfaces?: unknown;
+  criterion?: unknown;
+}
 
 export {
   FANIN_SYNTHETIC_ANGLES,
@@ -71,7 +93,7 @@ export { LEGACY_SEVERITY_ALIASES, NON_DEFECT_SEVERITIES, severityRank } from "./
  * @param {number} [maxConcurrent] — `gates.fanout.maxConcurrent` (default 5, min 1)
  * @returns {{ name: string, angles: string[] }[][]} waves of dispatch units (at most `maxConcurrent` per wave)
  */
-export function scheduleFanoutWaves(dispatchGroups, maxConcurrent = 5) {
+export function scheduleFanoutWaves(dispatchGroups: readonly DispatchGroup[] | null | undefined, maxConcurrent = 5) {
   const groups = Array.isArray(dispatchGroups) ? dispatchGroups : [];
   const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : 5;
   if (groups.length === 0) return [];
@@ -90,7 +112,7 @@ export function scheduleFanoutWaves(dispatchGroups, maxConcurrent = 5) {
  * @param {number} maxConcurrent
  * @returns {number}
  */
-export function backoffMaxConcurrent(maxConcurrent) {
+export function backoffMaxConcurrent(maxConcurrent: number) {
   const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : 5;
   return Math.max(1, Math.floor(cap / 2));
 }
@@ -121,9 +143,9 @@ export function backoffMaxConcurrent(maxConcurrent) {
  *   carried-key normalization) so a case difference still excludes the right group.
  * @returns {{ ok: boolean, dispatch: boolean, requiredReviewers: number, availableReviewers: number|null, shortfall: number|null, reason: string, verdict: null, executionMode: null, pendingGroups: { name: string, angles: string[] }[], skippedGroups: { name: string, angles: string[] }[], completedAngles: string[], carriedAngles: string[] }}
  */
-export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { completedAngles, carriedAngles, unitBound } = {}) {
-  const groups = Array.isArray(dispatchGroups) ? dispatchGroups : [];
-  const toSet = (iterable) =>
+export function reviewerBudgetPreflight(dispatchGroups: DispatchGroup[] | null | undefined, availableReviewers?: number | null, { completedAngles, carriedAngles, unitBound }: { completedAngles?: Iterable<string> | null; carriedAngles?: Iterable<string> | null; unitBound?: number } = {}) {
+  const groups: DispatchGroup[] = Array.isArray(dispatchGroups) ? dispatchGroups : [];
+  const toSet = (iterable: Iterable<string> | null | undefined) =>
     new Set(Array.isArray(iterable) ? iterable : iterable == null ? [] : [...iterable]);
   const completedSet = toSet(completedAngles);
   const carriedSet = toSet(carriedAngles);
@@ -134,13 +156,13 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
   // the same normalization consolidate-fanin.mjs applies to its carried keys, so
   // a case difference still excludes the group instead of leaving it and its
   // exempted sibling silently disagreeing.
-  const normalizeAngleKey = (a) => String(a).trim().toLowerCase();
+  const normalizeAngleKey = (a: unknown) => String(a).trim().toLowerCase();
   const completedKeys = new Set([...completedSet].map(normalizeAngleKey));
   const carriedKeys = new Set([...carriedSet].map(normalizeAngleKey));
-  const groupIsComplete = (g) =>
+  const groupIsComplete = (g: DispatchGroup) =>
     Array.isArray(g?.angles) &&
     g.angles.length > 0 &&
-    g.angles.every((a) => {
+    g.angles.every((a: string) => {
       const key = normalizeAngleKey(a);
       return completedKeys.has(key) || carriedKeys.has(key);
     });
@@ -199,7 +221,7 @@ export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "r
 // A reviewer's optional `defectKey`: the rule ID or AC row label the finding
 // violates. Fan-in drops a non-matching value; the ledger writer rejects one.
 export const DEFECT_KEY_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-export function isValidDefectKey(value) {
+export function isValidDefectKey(value: unknown): value is string {
   return typeof value === "string" && DEFECT_KEY_RE.test(value);
 }
 
@@ -228,8 +250,9 @@ export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval
  * @param {string} gate marker gate name (`draft_gate` | `pre_approval_gate` | `review`)
  * @returns {string}
  */
-export function resolveGateAngleCatalogKey(gate) {
-  return gate === "review" ? "draft" : GATE_CONFIG_KEY[gate] ?? gate;
+export function resolveGateAngleCatalogKey(gate: string) {
+  // An unknown gate reads undefined and falls back to its own name.
+  return gate === "review" ? "draft" : GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate;
 }
 
 /**
@@ -251,10 +274,10 @@ export function zeroSeverityCounts() {
  * @param {Iterable<{severity: unknown}>} findings
  * @returns {Record<string, number>}
  */
-export function tallySeverities(findings) {
-  const counts = zeroSeverityCounts();
+export function tallySeverities(findings: Iterable<{ severity?: unknown }>) {
+  const counts: Record<string, number> = zeroSeverityCounts();
   for (const f of findings) {
-    const severity = /** @type {string} */ (normalizeSeverity(f.severity));
+    const severity = /** @type {string} */ (normalizeSeverity(f.severity)) as string;
     if (Object.hasOwn(counts, severity)) counts[severity] += 1;
   }
   return counts;
@@ -267,10 +290,10 @@ export function tallySeverities(findings) {
  * @param {Record<string, number>} counts
  * @returns {Record<string, number>} null-prototype object with canonical keys
  */
-export function normalizeSeverityCounts(counts) {
-  const normalized = Object.create(null);
+export function normalizeSeverityCounts(counts: Record<string, number>) {
+  const normalized: Record<string, number> = Object.create(null);
   for (const [key, value] of Object.entries(counts)) {
-    const canonicalKey = /** @type {string} */ (normalizeSeverity(key));
+    const canonicalKey = /** @type {string} */ (normalizeSeverity(key)) as string;
     normalized[canonicalKey] = (normalized[canonicalKey] ?? 0) + value;
   }
   return normalized;
@@ -285,10 +308,11 @@ export function normalizeSeverityCounts(counts) {
  * @param {{ file?: unknown, files?: unknown, line?: unknown }} finding
  * @returns {boolean}
  */
-export function hasLocatableShape(finding) {
+export function hasLocatableShape(finding: { file?: unknown; files?: unknown; line?: unknown } | null | undefined) {
   const file = resolveFindingFile(finding);
+  // `finding!`: a finding without a file never reaches the line check.
   return typeof file === "string" && file.trim().length > 0
-    && Number.isInteger(finding?.line) && /** @type {number} */ (finding.line) >= 1;
+    && Number.isInteger(finding?.line) && /** @type {number} */ (finding!.line) as number >= 1;
 }
 
 const VALID_VERDICTS = new Set(["clean", "findings_present"]);
@@ -310,10 +334,10 @@ export const FANOUT_UNAVAILABLE_MESSAGE = "fan-out unavailable — route to cond
  * @param {string} [detail] — optional diagnostic suffix
  * @returns {Error & { routeToConductor: true, code: "FANOUT_UNAVAILABLE" }}
  */
-export function fanoutUnavailableError(detail) {
+export function fanoutUnavailableError(detail?: string) {
   const suffix = typeof detail === "string" && detail.trim().length > 0 ? ` (${detail.trim()})` : "";
   const error = new Error(`${FANOUT_UNAVAILABLE_MESSAGE}${suffix}`);
-  return Object.assign(error, { routeToConductor: /** @type {const} */ (true), code: /** @type {const} */ ("FANOUT_UNAVAILABLE") });
+  return Object.assign(error, { routeToConductor: /** @type {const} */ (true) as true, code: /** @type {const} */ ("FANOUT_UNAVAILABLE") as "FANOUT_UNAVAILABLE" });
 }
 
 /**
@@ -323,7 +347,7 @@ export function fanoutUnavailableError(detail) {
  * @param {unknown} perAngle
  * @returns {number}
  */
-export function countDistinctReviewers(perAngle) {
+export function countDistinctReviewers(perAngle: unknown) {
   if (!Array.isArray(perAngle)) return 0;
   const ids = new Set();
   for (const e of perAngle) {
@@ -344,7 +368,7 @@ export function countDistinctReviewers(perAngle) {
  * @param {object} entry — a perAngle entry
  * @returns {{ id: string, label: "reviewer"|"dispatchId" }|null}
  */
-function reviewerIdentity(entry) {
+function reviewerIdentity(entry: { reviewer?: unknown; dispatchId?: unknown }) {
   if (typeof entry.reviewer === "string" && entry.reviewer.trim().length > 0) {
     return { id: entry.reviewer.trim(), label: "reviewer" };
   }
@@ -371,11 +395,12 @@ function reviewerIdentity(entry) {
  * @param {unknown} prov
  * @returns {string|null}
  */
-export function provenanceConsistencyError(prov) {
+export function provenanceConsistencyError(prov: unknown) {
   if (!prov || typeof prov !== "object" || Array.isArray(prov)) {
     return "provenance must be an object";
   }
-  const p = /** @type {Record<string, unknown>} */ (prov);
+  // Parsed JSON; each field is checked below.
+  const p = /** @type {Record<string, unknown>} */ (prov) as Record<string, any>;
   if (!Number.isInteger(p.distinctReviewers) || /** @type {number} */ (p.distinctReviewers) < 0) {
     return "provenance.distinctReviewers must be a non-negative integer";
   }
@@ -404,7 +429,7 @@ export function provenanceConsistencyError(prov) {
  * @param {unknown} perAngle
  * @returns {Generator<{ entry: object, angle: string, group: string|null }>}
  */
-function* freshEntries(perAngle) {
+function* freshEntries(perAngle: unknown) {
   if (!Array.isArray(perAngle)) return;
   for (const entry of perAngle) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -423,8 +448,8 @@ function* freshEntries(perAngle) {
  * @param {unknown} perAngle
  * @returns {string[]}
  */
-export function freshAngleNames(perAngle) {
-  const angles = new Set();
+export function freshAngleNames(perAngle: unknown) {
+  const angles = new Set<string>();
   for (const { angle } of freshEntries(perAngle)) angles.add(angle);
   return [...angles];
 }
@@ -450,9 +475,9 @@ export function freshAngleNames(perAngle) {
  * @param {string[]} catalogOrder
  * @returns {string[]}
  */
-export function ledgerAngleNames(perAngle, catalogOrder) {
+export function ledgerAngleNames(perAngle: unknown, catalogOrder: readonly string[]) {
   if (!Array.isArray(perAngle)) return [];
-  const angles = new Set();
+  const angles = new Set<string>();
   for (const entry of perAngle) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const angle = typeof entry.angle === "string" ? entry.angle.trim() : "";
@@ -471,10 +496,10 @@ export function ledgerAngleNames(perAngle, catalogOrder) {
  * @param {string[]} catalogOrder
  * @returns {string[]}
  */
-export function orderAnglesByCatalog(angles, catalogOrder) {
-  const rank = new Map();
-  (Array.isArray(catalogOrder) ? catalogOrder : []).forEach((angle, index) => { if (!rank.has(angle)) rank.set(angle, index); });
-  const rankOf = (angle) => rank.get(angle) ?? Number.MAX_SAFE_INTEGER;
+export function orderAnglesByCatalog(angles: readonly string[], catalogOrder: readonly string[]) {
+  const rank = new Map<string, number>();
+  (Array.isArray(catalogOrder) ? catalogOrder : []).forEach((angle: string, index) => { if (!rank.has(angle)) rank.set(angle, index); });
+  const rankOf = (angle: string) => rank.get(angle) ?? Number.MAX_SAFE_INTEGER;
   return [...angles].sort((a, b) => rankOf(a) - rankOf(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
@@ -489,7 +514,7 @@ export function orderAnglesByCatalog(angles, catalogOrder) {
  * @param {unknown} perAngle
  * @returns {number}
  */
-export function countFreshDispatchUnits(perAngle) {
+export function countFreshDispatchUnits(perAngle: unknown) {
   const groups = new Set();
   const ungroupedAngles = new Set();
   for (const { angle, group } of freshEntries(perAngle)) {
@@ -548,21 +573,21 @@ export function countFreshDispatchUnits(perAngle) {
  * @param {number} [unitBound] the round's recorded unit bound (the context artifact's `fanout.unitBound`); absent means 5
  * @returns {string|null}
  */
-export function fanoutReviewerPairingError(perAngle, resolvedGroups = null, dispatchUnits = null, unitBound = undefined) {
+export function fanoutReviewerPairingError(perAngle: unknown, resolvedGroups: readonly DispatchGroup[] | null = null, dispatchUnits: unknown = null, unitBound: number | undefined = undefined) {
   const bound = resolveReviewerUnitBound(unitBound);
   if (!Array.isArray(perAngle)) return null;
-  const baseUnits = [];
+  const baseUnits: string[][] = [];
   for (const g of Array.isArray(resolvedGroups) ? resolvedGroups : []) {
     const angles = Array.isArray(g?.angles) ? g.angles : [];
     for (let i = 0; i < angles.length; i += bound) baseUnits.push(angles.slice(i, i + bound));
   }
-  const baseOf = new Map();
+  const baseOf = new Map<string, number>();
   // Keyed on the BASE angle name: the ledger's perAngle vocabulary may spell an
   // angle delta-suffixed ('<angle>-delta-at-<sha>') while the recorded units and
   // the context artifact use the base spelling, and both sides must resolve to
   // the same base unit for the union check below. For non-suffixed names this is
   // the identity, so nothing changes for them.
-  baseUnits.forEach((angles, index) => angles.forEach((a) => {
+  baseUnits.forEach((angles, index) => angles.forEach((a: string) => {
     const base = baseAngleName(a);
     if (!baseOf.has(base)) baseOf.set(base, index);
   }));
@@ -579,12 +604,13 @@ export function fanoutReviewerPairingError(perAngle, resolvedGroups = null, disp
     // membership is a property of the dispatch artifact itself; distinct
     // one-angle reviewer identities must not let a split, oversized, or
     // foreign-member unit bypass this fail-closed check.
-    for (const unit of dispatchUnits) {
+    // Both casts: dispatchUnitsShapeError above proved the shape.
+    for (const unit of dispatchUnits as DispatchGroup[]) {
       const unitError = recordedUnitError(unit, baseUnits, baseOf, bound);
       if (unitError !== null) return `fan-out provenance records invalid dispatch unit membership: ${unitError}`;
     }
     configuredGroupOf = new Map();
-    dispatchUnits.forEach((unit, index) => unit.angles.forEach((a) => {
+    (dispatchUnits as DispatchGroup[]).forEach((unit, index) => unit.angles.forEach((a) => {
       const raw = a.trim();
       configuredGroupOf.set(raw, index);
       // A ledger perAngle name may be delta-suffixed ('<angle>-delta-at-<sha>')
@@ -597,15 +623,15 @@ export function fanoutReviewerPairingError(perAngle, resolvedGroups = null, disp
       if (base !== raw && !configuredGroupOf.has(base)) configuredGroupOf.set(base, index);
     }));
   }
-  const freshAngles = new Set();
-  const anglesByIdentity = new Map();
-  const anonymousAngles = [];
+  const freshAngles = new Set<string>();
+  const anglesByIdentity = new Map<string, { angles: Set<string>; label: string; groups: Set<string | null> }>();
+  const anonymousAngles: string[] = [];
   for (const { entry, angle, group } of freshEntries(perAngle)) {
     freshAngles.add(angle);
     const identity = reviewerIdentity(entry);
     if (identity) {
       if (!anglesByIdentity.has(identity.id)) anglesByIdentity.set(identity.id, { angles: new Set(), label: identity.label, groups: new Set() });
-      const record = anglesByIdentity.get(identity.id);
+      const record = anglesByIdentity.get(identity.id)!; // set by the line above
       record.angles.add(angle);
       record.groups.add(group);
     } else {
@@ -617,7 +643,7 @@ export function fanoutReviewerPairingError(perAngle, resolvedGroups = null, disp
   // Enforce the relation itself, not its cardinality shadow: a padded ledger
   // (duplicate-angle entries) can satisfy distinctReviewers >= freshAngleCount
   // while one identity still covers two fresh angles.
-  const details = [];
+  const details: string[] = [];
   for (const [id, { angles, label, groups }] of anglesByIdentity) {
     if (angles.size <= 1) continue;
     // One shared, non-null `group` across every entry is the grouped-dispatch
@@ -652,14 +678,14 @@ export function fanoutReviewerPairingError(perAngle, resolvedGroups = null, disp
  * @param {unknown} dispatchUnits
  * @returns {string|null}
  */
-function dispatchUnitsShapeError(dispatchUnits) {
+function dispatchUnitsShapeError(dispatchUnits: unknown) {
   if (!Array.isArray(dispatchUnits)) return "dispatchUnits must be an array";
   if (dispatchUnits.length === 0) return "dispatchUnits is empty, so it records no unit for any fresh angle";
   const seen = new Set();
   for (const unit of dispatchUnits) {
     const name = typeof unit?.name === "string" ? unit.name.trim() : "";
-    const angles = Array.isArray(unit?.angles) ? unit.angles.map((a) => (typeof a === "string" ? a.trim() : "")) : [];
-    if (!name || angles.length === 0 || angles.some((a) => !a)) return "every dispatch unit needs a non-empty name and non-empty angle names";
+    const angles = Array.isArray(unit?.angles) ? unit.angles.map((a: unknown) => (typeof a === "string" ? a.trim() : "")) : [];
+    if (!name || angles.length === 0 || angles.some((a: string) => !a)) return "every dispatch unit needs a non-empty name and non-empty angle names";
     for (const angle of angles) {
       if (seen.has(angle)) return `angle "${angle}" is recorded in more than one dispatch unit`;
       seen.add(angle);
@@ -678,7 +704,7 @@ function dispatchUnitsShapeError(dispatchUnits) {
  * @param {Map<string, number>} baseOf angle -> base unit index
  * @returns {string|null}
  */
-function recordedUnitError(unit, baseUnits, baseOf, bound) {
+function recordedUnitError(unit: DispatchGroup, baseUnits: string[][], baseOf: Map<string, number>, bound: number) {
   const angles = unit.angles.map((a) => a.trim());
   if (angles.length > bound) return `unit "${unit.name}" holds ${angles.length} angles, above the ${bound}-angle unit bound; re-run the round's gate-context build and emit-fanout-dispatch for this head to regroup and record its bound`;
   // Base-name comparison on both sides: a recorded unit keyed on base angle
@@ -689,14 +715,15 @@ function recordedUnitError(unit, baseUnits, baseOf, bound) {
   if (unknown !== undefined) return `unit "${unit.name}" contains angle "${unknown}" that is not a member of any re-derived base unit`;
   const bases = new Set(angles.map((a) => baseOf.get(baseAngleName(a))));
   for (const index of bases) {
-    if (!baseUnits[index].every((a) => members.has(baseAngleName(a)))) return `unit "${unit.name}" is not a union of whole base units: it splits base unit ${baseUnits[index].join("+")}; re-run resolve-angle-carry-forward.mjs with --rerun-angle for each carried angle of that base unit, then write-gate-context.mjs and a full emit-fanout-dispatch.mjs at this head to regroup (GATE-EXEC-NO-DEAD-END)`;
+    // `index!`: every angle passed the `baseOf.has` check above.
+    if (!baseUnits[index!].every((a) => members.has(baseAngleName(a)))) return `unit "${unit.name}" is not a union of whole base units: it splits base unit ${baseUnits[index!].join("+")}; re-run resolve-angle-carry-forward.mjs with --rerun-angle for each carried angle of that base unit, then write-gate-context.mjs and a full emit-fanout-dispatch.mjs at this head to regroup (GATE-EXEC-NO-DEAD-END)`;
   }
   return null;
 }
 
 // Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
 // must not read as missing); the one rule of both coverage checks (checkFanoutAngleCoverage and checkResolvedAngleEvidence).
-const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
+const normalizeAngleBase = (a: unknown) =>baseAngleName(String(a)).toLowerCase();
 
 /**
  * Validate a recorded fan-out angle list against a gate's angle contract: every
@@ -711,15 +738,15 @@ const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
  * @param {string[]|null} [gateAngleContract.pool] — configured angle pool; null/omitted/empty skips the foreign-angle check; {@link FANIN_SYNTHETIC_ANGLES} are unioned in first
  * @returns {{ missingMandatory: string[], foreignAngles: string[] }}
  */
-export function checkFanoutAngleCoverage(recordedAngles, { mandatoryAngles = [], pool = null } = {}) {
-  const recorded = Array.isArray(recordedAngles)
+export function checkFanoutAngleCoverage(recordedAngles: unknown, { mandatoryAngles = [], pool = null }: { mandatoryAngles?: readonly string[]; pool?: readonly string[] | null } = {}) {
+  const recorded: string[] = Array.isArray(recordedAngles)
     ? recordedAngles
       .map((e) => (e && typeof e === "object" && typeof e.angle === "string" ? e.angle.trim() : ""))
       .filter((a) => a.length > 0)
     : [];
   const recordedBases = new Set(recorded.map(normalizeAngleBase));
   const missingMandatory = mandatoryAngles.filter((a) => !recordedBases.has(normalizeAngleBase(a)));
-  let foreignAngles = [];
+  let foreignAngles: string[] = [];
   if (Array.isArray(pool) && pool.length > 0) {
     const poolSet = new Set([...pool, ...FANIN_SYNTHETIC_ANGLES].map(normalizeAngleBase));
     foreignAngles = [...new Set(recorded.filter((a) => !poolSet.has(normalizeAngleBase(a))))];
@@ -746,7 +773,7 @@ export function checkFanoutAngleCoverage(recordedAngles, { mandatoryAngles = [],
  * @param {Iterable<string>} [evidence.carriedAngles] — angle names already proven carried forward
  * @returns {{ missingAngles: string[] }}
  */
-export function checkResolvedAngleEvidence(resolvedAngles, { recordedAngles, carriedAngles } = {}) {
+export function checkResolvedAngleEvidence(resolvedAngles: unknown, { recordedAngles, carriedAngles }: { recordedAngles?: unknown; carriedAngles?: Iterable<string> | null } = {}) {
   const resolved = Array.isArray(resolvedAngles)
     ? [...new Set(
         resolvedAngles
@@ -791,11 +818,12 @@ const MAX_ANGLE_NAME_LENGTH = 200;
  * @param {unknown} result
  * @returns {string|null}
  */
-export function validateAngleResult(result) {
+export function validateAngleResult(result: unknown) {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return "angle result must be an object";
   }
-  const r = /** @type {Record<string, unknown>} */ (result);
+  // Parsed JSON; each field is checked below.
+  const r = /** @type {Record<string, unknown>} */ (result) as Record<string, any>;
   if (typeof r.angle !== "string" || r.angle.trim().length === 0) {
     return "angle result is missing a non-empty 'angle'";
   }
@@ -812,7 +840,7 @@ export function validateAngleResult(result) {
     if (!f || typeof f !== "object" || Array.isArray(f)) {
       return `angle '${r.angle}' has a non-object finding`;
     }
-    const finding = /** @type {Record<string, unknown>} */ (f);
+    const finding = /** @type {Record<string, unknown>} */ (f) as Record<string, any>;
     if (typeof finding.severity !== "string" || !VALID_SEVERITIES.has(normalizeSeverity(finding.severity))) {
       return `angle '${r.angle}' has a finding with invalid severity (expected ${SEVERITY_ORDER.join("|")})`;
     }
@@ -839,7 +867,7 @@ export function validateAngleResult(result) {
     if (!Array.isArray(r.verifiedItems)) {
       return `angle '${r.angle}' has a non-array 'verifiedItems'`;
     }
-    if (r.verifiedItems.some((item) => typeof item !== "string" || item.trim().length === 0)) {
+    if (r.verifiedItems.some((item: unknown) => typeof item !== "string" || item.trim().length === 0)) {
       return `angle '${r.angle}' has a non-string or empty 'verifiedItems' entry`;
     }
   }
@@ -868,7 +896,7 @@ export function validateAngleResult(result) {
  *   malformed: Array<{ index: number, reason: string }>
  * }}
  */
-export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities } = {}) {
+export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }: { angleResults?: unknown; blockCleanOnFindingSeverities?: readonly unknown[] | null } = {}) {
   const results = Array.isArray(angleResults) ? angleResults : [];
   // Config values normalize through the same alias map as finding severities,
   // so a legacy config spelling ("must-fix", "defer", …) still blocks the
@@ -880,24 +908,24 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
     ).map((s) => normalizeSeverity(s)),
   );
 
-  const malformed = [];
+  const malformed: Array<{ index: number; reason: string }> = [];
   results.forEach((r, index) => {
     const err = validateAngleResult(r);
     if (err) malformed.push({ index, reason: err });
   });
 
   /** @type {import("./finding.mts").Finding[]} */
-  const findings = [];
+  const findings: Finding[] = [];
   let blockingCount = 0;
 
   if (malformed.length === 0) {
     for (const r of results) {
       const angle = r.angle.trim();
       for (const f of r.findings) {
-        const severity = /** @type {string} */ (normalizeSeverity(f.severity));
+        const severity = /** @type {string} */ (normalizeSeverity(f.severity)) as string;
         const isBlocking = blocking.has(severity);
         if (isBlocking) blockingCount += 1;
-        const entry = {
+        const entry: Finding = {
           severity,
           angle,
           summary: String(f.summary).trim(),
@@ -906,7 +934,7 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
           disposition: UNJUDGED_DISPOSITION,
         };
         if (typeof f.file === "string" && f.file.trim().length > 0) entry.file = f.file.trim();
-        if (Array.isArray(f.files)) entry.files = f.files.filter((file) => typeof file === "string" && file.trim().length > 0).map((file) => file.trim());
+        if (Array.isArray(f.files)) entry.files = f.files.filter((file: unknown) => typeof file === "string" && file.trim().length > 0).map((file: string) => file.trim());
         if (Number.isInteger(f.line) && f.line > 0) entry.line = f.line;
         if (typeof f.recommendation === "string" && f.recommendation.trim().length > 0) {
           entry.recommendation = f.recommendation.trim();
@@ -969,13 +997,14 @@ export const SCOPE_DRIFT_VERDICT_ALIASES = Object.freeze({ none: "within_scope" 
  * @param {unknown} verdict
  * @returns {unknown}
  */
-export function normalizeScopeDriftVerdict(verdict) {
+export function normalizeScopeDriftVerdict(verdict: unknown) {
   // Only a primitive string spelling normalizes. `hasOwnProperty.call` coerces
   // its key argument, so without this guard a boxed `new String("none")` or an
   // object whose `toString()` returns `"none"` would alias to `within_scope` —
   // a fail-open contradicting the validator's non-string-fails-closed contract.
   return typeof verdict === "string" && Object.prototype.hasOwnProperty.call(SCOPE_DRIFT_VERDICT_ALIASES, verdict)
-    ? SCOPE_DRIFT_VERDICT_ALIASES[verdict]
+    // The hasOwnProperty check above proved the key.
+    ? SCOPE_DRIFT_VERDICT_ALIASES[verdict as keyof typeof SCOPE_DRIFT_VERDICT_ALIASES]
     : verdict;
 }
 
@@ -997,20 +1026,22 @@ export function normalizeScopeDriftVerdict(verdict) {
  * @param {unknown} verdict
  * @returns {{ headSha: string, scopeDrift: object, dispositions: Array<object> }}
  */
-export function validateJudgeVerdict(verdict) {
+export function validateJudgeVerdict(verdict: unknown) {
   if (!verdict || typeof verdict !== "object" || Array.isArray(verdict)) {
     throw new Error("judge verdict must be a JSON object");
   }
-  const v = /** @type {Record<string, unknown>} */ (verdict);
+  // Parsed JSON; each field is checked below.
+  const v = /** @type {Record<string, unknown>} */ (verdict) as Record<string, any>;
   if (typeof v.headSha !== "string" || v.headSha.trim().length === 0) {
     throw new Error("judge verdict.headSha must be a non-empty string");
   }
   if (!v.scopeDrift || typeof v.scopeDrift !== "object" || Array.isArray(v.scopeDrift)) {
     throw new Error("judge verdict.scopeDrift must be an object");
   }
-  const sd = /** @type {Record<string, unknown>} */ (v.scopeDrift);
+  const sd = /** @type {Record<string, unknown>} */ (v.scopeDrift) as Record<string, any>;
   const normalizedVerdict = normalizeScopeDriftVerdict(sd.verdict);
-  if (!SCOPE_DRIFT_VERDICTS.includes(/** @type {string} */ (normalizedVerdict))) {
+  // `includes` answers false for a value that is no string.
+  if (!SCOPE_DRIFT_VERDICTS.includes(/** @type {string} */ (normalizedVerdict) as string)) {
     throw new Error(`judge verdict.scopeDrift.verdict must be one of: ${SCOPE_DRIFT_VERDICTS.join(", ")}`);
   }
   if (typeof sd.rationale !== "string" || sd.rationale.trim().length === 0) {
@@ -1034,7 +1065,7 @@ export function validateJudgeVerdict(verdict) {
     if (!d || typeof d !== "object" || Array.isArray(d)) {
       throw new Error(`judge verdict.dispositions[${i}] must be an object`);
     }
-    const entry = /** @type {Record<string, unknown>} */ (d);
+    const entry = /** @type {Record<string, unknown>} */ (d) as Record<string, any>;
     if (!Number.isInteger(entry.index) || entry.index < 0) {
       throw new Error(`judge verdict.dispositions[${i}].index must be a non-negative integer`);
     }
@@ -1068,13 +1099,14 @@ export function validateJudgeVerdict(verdict) {
       if (!entry.followUpDraft || typeof entry.followUpDraft !== "object" || Array.isArray(entry.followUpDraft)) {
         throw new Error(`judge verdict.dispositions[${i}].followUpDraft is required on a defer disposition`);
       }
-      const draft = /** @type {Record<string, unknown>} */ (entry.followUpDraft);
+      const draft = /** @type {Record<string, unknown>} */ (entry.followUpDraft) as Record<string, unknown>;
       if (typeof draft.title !== "string" || draft.title.trim().length === 0 || typeof draft.body !== "string") {
         throw new Error(`judge verdict.dispositions[${i}].followUpDraft must have a non-empty title and a body string`);
       }
     }
   }
-  return { headSha: v.headSha, scopeDrift: { ...sd, verdict: normalizedVerdict, driftedAreas }, dispositions: v.dispositions };
+  // The loop above proved each disposition's shape.
+  return { headSha: v.headSha, scopeDrift: { ...sd, verdict: normalizedVerdict, driftedAreas }, dispositions: v.dispositions as JudgeDisposition[] };
 }
 
 /**
@@ -1083,7 +1115,7 @@ export function validateJudgeVerdict(verdict) {
  * @param {Array<{severity?: string}>} members
  * @returns {"high"|"nit"|null}
  */
-export function neverDeferredSeverity(members) {
+export function neverDeferredSeverity(members: ReadonlyArray<{ severity?: unknown }>) {
   const severities = members.map((f) => normalizeSeverity(f.severity));
   return severities.find((s) => s === "high") ?? (severities.every((s) => s === "nit") ? "nit" : null);
 }
@@ -1094,7 +1126,7 @@ export function neverDeferredSeverity(members) {
  * @param {Array<object>} enriched findings after projectClusterDisposition
  * @param {Array<{memberIndices: number[]}>} clusters
  */
-export function assertNoProjectedForbiddenDefer(enriched, clusters) {
+export function assertNoProjectedForbiddenDefer(enriched: readonly FindingRecord[], clusters: ReadonlyArray<{ memberIndices: number[] }>) {
   for (const cluster of clusters) {
     const members = cluster.memberIndices.map((i) => enriched[i]);
     const blocked = members.some((f) => f.judgeDisposition === "defer") ? neverDeferredSeverity(members) : null;
@@ -1128,16 +1160,17 @@ export const QUESTION_DEFER_REASON = "question_defer (a question never blocks th
  * @param {{ pastCap?: boolean, round?: number, operatorDeferred?: string[], operatorRejected?: string[] }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate); `operatorDeferred`/`operatorRejected`: the operator-decided fingerprints (GATE-EXEC-OPERATOR-FOCUS) that an `act` repeat through `resurfaces` takes as `defer`/`reject`
  * @returns {{ findings: Array<object>, scopeDrift: object }}
  */
-export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0, operatorDeferred = [], operatorRejected = [] } = {}) {
+export function applyJudgeDispositions(findings: unknown, judgeVerdict: unknown, { pastCap = false, round = 0, operatorDeferred = [], operatorRejected = [] }: { pastCap?: boolean; round?: number; operatorDeferred?: string[]; operatorRejected?: string[] } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
-  const list = Array.isArray(findings) ? findings : [];
-  const enriched = list.map((f) => ({ ...f }));
+  const list: FindingRecord[] = Array.isArray(findings) ? findings : [];
+  const enriched: FindingRecord[] = list.map((f) => ({ ...f }));
   // The judge disposes each cluster: `index` is the cluster's `clusterId` (a
   // finding's own index when the ledger carries no stamped clusters), and the
   // one disposition and its prose apply to every member.
   const stamped = enriched.every((f) => Number.isInteger(f?.clusterId));
   // An unstamped ledger with appended stamped findings (the pinned Copilot body cluster) keeps each stamped finding in its own cluster.
-  const clusterOf = (i) => (Number.isInteger(enriched[i]?.clusterId) ? enriched[i].clusterId : i);
+  // `!`: Number.isInteger proved the id.
+  const clusterOf = (i: number) =>(Number.isInteger(enriched[i]?.clusterId) ? enriched[i].clusterId! : i);
   const clusterIds = new Set(enriched.map((_f, i) => clusterOf(i)));
   // Unstamped (legacy) ledgers cluster later (judge-pass and the ledger writer), so the coercion reads the same clusters up front.
   const projectedClusters = stamped ? [] : clusterFindings(enriched, { headSha: validated.headSha }).clusters;
@@ -1147,7 +1180,8 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       if (clusterOf(i) !== d.index || target.reportedSeverity === undefined) continue;
       const severity = normalizeSeverity(d.severity);
       if (!VALID_SEVERITIES.has(severity)) throw new Error(`judge disposition for cluster ${d.index} needs a severity (${SEVERITY_ORDER.join(", ")}): a second-model finding's reportedSeverity is advisory (ADR 4177) — fail closed`);
-      target.severity = severity;
+      // VALID_SEVERITIES holds strings only, so the check above proved it.
+      target.severity = severity as string;
     }
   }
   const originalSeverities = enriched.map((f) => normalizeSeverity(f.severity));
@@ -1257,35 +1291,40 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
   return { findings: enriched, scopeDrift: validated.scopeDrift };
 }
 
+/** The finding fields that decide an act item; importers pass their own finding types. */
+type ActFields = { judgeDisposition?: unknown; remedyKind?: unknown; pendingHumanDecision?: unknown };
+
 /** Whether one finding is an open act item (judge act, not evidence-only). */
-export const isOpenActItem = (f) => Boolean(f) && f.judgeDisposition === "act" && f.remedyKind !== "evidence_only";
+export const isOpenActItem = (f: ActFields | null | undefined) =>Boolean(f) && f!.judgeDisposition === "act" && f!.remedyKind !== "evidence_only"; // `f!`: Boolean(f) does not narrow
 
 /** Whether an open act item reaches the fixer: one pending a human spec decision stays open and is left out. */
-export const isFixerActItem = (f) => isOpenActItem(f) && !f.pendingHumanDecision;
+// `f!`: isOpenActItem is false for a missing finding.
+export const isFixerActItem = (f: ActFields | null | undefined) =>isOpenActItem(f) && !f!.pendingHumanDecision;
 
 /**
  * The judge's act list: the findings this PR must still fix. Pure.
  * @param {unknown} findings
  * @returns {Array<object>}
  */
-export function listOpenActItems(findings) {
+export function listOpenActItems(findings: unknown): FindingRecord[] {
   return (Array.isArray(findings) ? findings : []).filter(isOpenActItem);
 }
 
 /** A round is past the cap when its completed-round count (the posted round included) reaches a positive cap. */
-export const isPastRoundCap = (round, cap) => cap > 0 && round >= cap;
+export const isPastRoundCap = (round: number, cap: number) => cap > 0 && round >= cap;
 
 /** Whether a finding carries a non-blank severity string (the fixer act-list matcher refuses anything else). */
-export const hasSeverityText = (f) => typeof f?.severity === "string" && f.severity.trim() !== "";
+export const hasSeverityText = (f: { severity?: unknown } | null | undefined) =>typeof f?.severity === "string" && f.severity.trim() !== "";
 
 /**
  * The `capClosed` record of a past-cap judge defer or reject, or null for any other finding. A locatable question
  * is never cap-closed.
  */
-export function capClosedFor(finding, { round, cap }) {
+export function capClosedFor(finding: FindingRecord | null | undefined, { round, cap }: { round: number; cap: number }) {
   const judgeDisposition = finding?.judgeDisposition;
   if (judgeDisposition !== "defer" && judgeDisposition !== "reject") return null;
-  const severity = normalizeSeverity(finding.severity);
+  // `finding!`: a disposition was read from it above.
+  const severity = normalizeSeverity(finding!.severity);
   if (severity === "question" && hasLocatableShape(finding)) return null;
   return { judgeDisposition, severity, round, cap };
 }
@@ -1297,11 +1336,12 @@ export function capClosedFor(finding, { round, cap }) {
  * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Every other act item and a medium defer or reject without `failOpen` never block: they reach the fixer.
  * @returns {Array<{ kind: "round_cap_reached", reason: "new_act"|"resurfaced"|"severity_disagreement", item: string }>}
  */
-export function pastCapBlockers(findings, { round, cap } = {}) {
-  const pastCap = cap > 0 && round > cap;
-  const list = Array.isArray(findings) ? findings : [];
-  const label = (f, reason) => `[${normalizeSeverity(f?.severity)}] ${String(f?.summary ?? "").trim()} (${reason})`;
-  const blockers = [];
+export function pastCapBlockers(findings: unknown, { round, cap }: { round?: number; cap?: number } = {}) {
+  // `!`: an absent cap or round compares false.
+  const pastCap = cap! > 0 && round! > cap!;
+  const list: Array<FindingRecord | null | undefined> = Array.isArray(findings) ? findings : [];
+  const label = (f: FindingRecord | null | undefined, reason: string) =>`[${normalizeSeverity(f?.severity)}] ${String(f?.summary ?? "").trim()} (${reason})`;
+  const blockers: Array<{ kind: "round_cap_reached"; reason: string; item: string }> = [];
   for (const f of list) {
     const severity = normalizeSeverity(f?.severity);
     if (isOpenActItem(f)) {
@@ -1309,15 +1349,17 @@ export function pastCapBlockers(findings, { round, cap } = {}) {
         // The fixer act-list matcher refuses a missing or blank severity, so the item is an evidence-integrity blocker.
         blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
       } else if (pastCap && severity === "high") {
-        const angle = normalizeAngleBase(f.angle);
+        // `f!`: isOpenActItem proved the finding.
+        const angle = normalizeAngleBase(f!.angle);
         if (angle !== "threat-model" && !isSecurityAngle(angle)) continue;
-        const reason = f.resurfaces ? "resurfaced" : "new_act";
+        const reason = f!.resurfaces ? "resurfaced" : "new_act";
         blockers.push({ kind: "round_cap_reached", reason, item: label(f, reason) });
       }
       continue;
     }
     const closed = f?.judgeDisposition === "defer" || f?.judgeDisposition === "reject";
-    if (!JUDGE_DISPOSITIONS.includes(f?.judgeDisposition) || !VALID_SEVERITIES.has(severity) || (closed && (f.failOpen === true || severity === "high"))) {
+    // `includes` takes an absent disposition and answers false; `f!`: `closed` proved the finding.
+    if (!JUDGE_DISPOSITIONS.includes(f?.judgeDisposition!) || !VALID_SEVERITIES.has(severity) || (closed && (f!.failOpen === true || severity === "high"))) {
       blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
     }
   }
@@ -1325,7 +1367,7 @@ export function pastCapBlockers(findings, { round, cap } = {}) {
 }
 
 /** True when the list is non-empty and every finding carries a judge disposition. Pure. */
-export function isFullyJudged(findings) {
+export function isFullyJudged(findings: unknown) {
   const list = Array.isArray(findings) ? findings : [];
   return list.length > 0 && list.every((f) => JUDGE_DISPOSITIONS.includes(f?.judgeDisposition));
 }
@@ -1341,7 +1383,7 @@ export function isFullyJudged(findings) {
  * @param {unknown} findings
  * @returns {"clean"|"findings_present"|"blocked"}
  */
-export function composeReviewVerdict(overallVerdict, findings) {
+export function composeReviewVerdict(overallVerdict: "clean" | "findings_present" | "blocked", findings: unknown) {
   const list = Array.isArray(findings) ? findings : [];
   if (overallVerdict === "blocked") return overallVerdict;
   if (listOpenActItems(list).length > 0) return "findings_present";
@@ -1356,10 +1398,10 @@ export function composeReviewVerdict(overallVerdict, findings) {
  * @param {import("./finding.mts").Finding[]} findings
  * @returns {Array<{severity: string, angle: string, summary: string, disposition?: string, files?: string[], recommendation?: string, line?: number}>}
  */
-export function toFindingsLogShape(findings) {
-  const list = Array.isArray(findings) ? findings : [];
+export function toFindingsLogShape(findings: unknown) {
+  const list: Finding[] = Array.isArray(findings) ? findings : [];
   return list.map((f) => {
-    const entry = {
+    const entry: Finding = {
       severity: f.severity,
       angle: f.angle,
       summary: f.summary,
@@ -1380,7 +1422,8 @@ export function toFindingsLogShape(findings) {
       const files = f.files.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim());
       if (files.length > 0) entry.files = files;
     }
-    if (Number.isInteger(f.line) && f.line > 0) {
+    // `!`: Number.isInteger proved the line.
+    if (Number.isInteger(f.line) && f.line! > 0) {
       entry.line = f.line;
     }
     // Carry the judge's relevance-based dispositions through so the ledger and
@@ -1397,7 +1440,7 @@ export function toFindingsLogShape(findings) {
     if (f.followUpDraft && typeof f.followUpDraft === "object" && !Array.isArray(f.followUpDraft)) {
       entry.followUpDraft = f.followUpDraft;
     }
-    for (const field of ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"]) {
+    for (const field of ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"] as const) {
       if (typeof f[field] === "string" && f[field].trim().length > 0) entry[field] = f[field].trim();
     }
     if (f.failOpen === true) entry.failOpen = true;
@@ -1420,7 +1463,7 @@ export function toFindingsLogShape(findings) {
  * @param {number} [maxReviewers] — default DEFAULT_MAX_FANOUT_REVIEWERS (8)
  * @returns {{ batches: string[][], degraded: boolean }}
  */
-export function planFanoutBatches(angles, maxReviewers = DEFAULT_MAX_FANOUT_REVIEWERS) {
+export function planFanoutBatches(angles: unknown, maxReviewers = DEFAULT_MAX_FANOUT_REVIEWERS) {
   const list = Array.isArray(angles)
     ? angles.filter((a) => typeof a === "string" && a.trim().length > 0).map((a) => a.trim())
     : [];
