@@ -232,7 +232,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
 const flags = (name, values = []) => values.flatMap((value) => [name, String(value)]);
 const given = (entries) => entries.flatMap(([name, value]) => (value === undefined ? [] : [name, String(value)]));
 
-// The milestones that a stubbed repository has.
+// The milestones that a stubbed repository has. A write resolves a title among these only; `4` is a title
+// that looks like a number.
 const MILESTONES = ["v1", "v1.0", "4"];
 const milestoneTitle = (number) => (number === null ? "" : MILESTONES[number - 1]);
 

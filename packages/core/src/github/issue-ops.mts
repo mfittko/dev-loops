@@ -63,7 +63,7 @@ export function resolveCommentBody(options) {
   return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: NO_OVERRIDE_BODY_REMEDY });
 }
 
-export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client }: WriteRuntime = {}) {
+export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
   const body = await resolveCommentBody(options);
   // ISSUE/PR-ID GUARD (#1731): a generated comment body must never emit a raw
@@ -71,7 +71,7 @@ export async function commentIssue(options: any, { env = process.env, run = defa
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client });
+  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────

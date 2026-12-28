@@ -47,6 +47,11 @@ const LOST_WRITES = [
   ["mergePullRequest", (c) => wire.mergePullRequest(c, { ...one, method: "squash", sha: "abc" }), "PUT /repos/o/r/pulls/7/merge", { "GET /repos/o/r/pulls/7": { merged: true, merge_commit_sha: "def", head: { sha: "abc" } } }, "confirmed"],
   ["addSubIssue", (c) => wire.addSubIssue(c, { ...one, subIssueId: 9 }), "POST /repos/o/r/issues/7/sub_issues", { "GET /repos/o/r/issues/7/sub_issues": [{ id: 9 }] }, "confirmed"],
   ["removeSubIssue", (c) => wire.removeSubIssue(c, { ...one, subIssueId: 9 }), "DELETE /repos/o/r/issues/7/sub_issue", { "GET /repos/o/r/issues/7/sub_issues": [] }, "confirmed"],
+  ["editIssue add-assignee", (c) => wire.editIssue(c, { ...one, addAssignees: ["Me"] }), "POST /repos/o/r/issues/7/assignees", { "GET /repos/o/r/assignees/Me": {}, "GET /repos/o/r/issues/7": { assignees: [{ login: "me" }] } }, "confirmed"],
+  ["editIssue remove-assignee", (c) => wire.editIssue(c, { ...one, removeAssignees: ["me"] }), "DELETE /repos/o/r/issues/7/assignees", { "GET /repos/o/r/issues/7": { assignees: [] } }, "confirmed"],
+  ["editIssue add-label", (c) => wire.editIssue(c, { ...one, addLabels: ["Bug"] }), "POST /repos/o/r/issues/7/labels", { "GET /repos/o/r/labels/Bug": {}, "GET /repos/o/r/issues/7": { labels: [{ name: "bug" }] } }, "confirmed"],
+  ["editIssue remove-label", (c) => wire.editIssue(c, { ...one, removeLabels: ["bug"] }), "DELETE /repos/o/r/issues/7/labels/bug", { "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/issues/7": { labels: [] } }, "confirmed"],
+  ["editPullRequest milestone", (c) => wire.editPullRequest(c, { ...one, milestone: "v1" }), "PATCH /repos/o/r/issues/7", { "GET /repos/o/r/milestones": [{ title: "v1", number: 2 }], "GET /repos/o/r/issues/7": { milestone: { number: 2 } } }, "confirmed"],
 ];
 
 for (const [name, run, route, reads, result] of LOST_WRITES) {
@@ -132,11 +137,79 @@ test("an edit sends its parts in order, and a failure after the first one is par
     'POST /repos/o/r/issues/7/assignees {"assignees":["me"]}',
     'POST /repos/o/r/issues/7/labels {"labels":["bug"]}',
   ]);
-  assert.throws(() => wire.unwrapWrite(outcome, "edit failed", "Read it."), (error) => error.reason === "blocked by policy" && /after edits were applied: title, add-assignee: Forbidden/.test(error.message));
+  assert.throws(() => wire.unwrapWrite(outcome, "edit failed", "Read it."), (error) => error.writeReason === "blocked by policy" && !("reason" in error) && /after edits were applied: title, add-assignee: Forbidden/.test(error.message));
+});
+
+test("a throw after a first part keeps the applied names", async () => {
+  const { client } = await github({ "GET /repos/o/r/labels/bug": {}, "PATCH /repos/o/r/issues/7": {} });
+  const request = client.request;
+  const limited = Object.assign(new Error("limit"), { code: "RATE_LIMITED" });
+  client.request = (route, params) => (route.startsWith("POST ") ? Promise.reject(limited) : request(route, params));
+  await assert.rejects(wire.editIssue(client, { ...one, title: "t", addLabels: ["bug"] }), (error) => error === limited && error.message === "limit (edits applied before: title)" && error.applied.join() === "title");
+});
+
+for (const name of ["@copilot", "copilot-swe-agent"]) {
+  test(`${name} assigns the Copilot bot without the assignable check`, async () => {
+    const route = "POST /repos/o/r/issues/7/assignees";
+    for (const [assignees, result] of [[[{ login: "Copilot" }], "confirmed"], [[], "rejected"]]) {
+      const { client, sent } = await github({ [route]: { assignees } });
+      assert.equal((await wire.editIssue(client, { ...one, addAssignees: [name] })).result, result);
+      assert.deepEqual(sent, [`${route} {"assignees":["copilot-swe-agent[bot]"]}`]);
+    }
+    const { client } = await github({ "POST /repos/o/r/issues": { number: 8, html_url: "https://x/8", assignees: [] } });
+    const created = await wire.createIssue(client, { ...at, title: "t", body: "b", assignees: [name] });
+    assert.deepEqual([created.result, created.applied], ["partial", ["issue https://x/8"]]);
+  });
+}
+
+test("a refused read before a write is rejected, and a missing repository is named", async () => {
+  const missing = { data: { repository: { issueOrPullRequest: null, pullRequest: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: "Could not resolve to a PullRequest" }] };
+  for (const [word, run] of [
+    ["WriteState", (c) => wire.setPullRequestState(c, { ...one, state: "closed" })],
+    ["WriteState", (c) => wire.markPullRequestReady(c, one)],
+    ["isDraft", (c) => wire.convertPullRequestToDraft(c, one)],
+  ]) {
+    const { client, sent } = await github({ [word]: missing });
+    const outcome = await run(client);
+    assert.deepEqual([outcome.result, outcome.reason, sent], ["rejected", "not found", []]);
+  }
+  const { client } = await github({});
+  const outcome = await wire.editIssue(client, { ...one, addLabels: ["bug"] });
+  assert.equal(outcome.error.message, "repository o/r not found");
+});
+
+test("a merged pull request keeps its state, and a closed or merged one does not become ready", async () => {
+  for (const [run, current] of [
+    [(c) => wire.setPullRequestState(c, { ...one, state: "closed" }), state({ prState: "MERGED" })],
+    [(c) => wire.markPullRequestReady(c, one), state({ prState: "CLOSED", isDraft: true })],
+    [(c) => wire.markPullRequestReady(c, one), state({ prState: "MERGED", isDraft: false })],
+  ]) {
+    const { client, sent } = await github({ WriteState: current });
+    assert.deepEqual([(await run(client)).reason, sent], ["invalid", []]);
+  }
+});
+
+test("removing a label that the issue does not carry is confirmed", async () => {
+  const routes = { "GET /repos/o/r/labels/bug": {} };
+  for (const [issue, result] of [[{ "GET /repos/o/r/issues/7": {} }, "confirmed"], [{}, "rejected"]]) {
+    const { client } = await github({ ...routes, ...issue });
+    assert.equal((await wire.editIssue(client, { ...one, removeLabels: ["bug"] })).result, result);
+  }
+});
+
+test("an answer without the data of the write is unknown", async () => {
+  for (const [route, run] of [
+    ["POST /repos/o/r/pulls", (c) => wire.createPullRequest(c, { ...at, title: "t", body: "b", head: "h", base: "main", draft: true })],
+    ["PUT /repos/o/r/pulls/7/merge", (c) => wire.mergePullRequest(c, { ...one, method: "squash", sha: "abc" })],
+    ["POST /repos/o/r/milestones", (c) => wire.createMilestone(c, { ...at, title: "v1" })],
+  ]) {
+    const { client } = await github({ [route]: {} });
+    assert.equal((await run(client)).result, "unknown", route);
+  }
 });
 
 test("an unknown write names the read as its recovery", async () => {
   const { client } = await github({ "POST /repos/o/r/issues/7/comments": LOST });
   const outcome = await wire.createIssueComment(client, { ...one, body: "b" });
-  assert.throws(() => wire.unwrapWrite(outcome, "comment failed", "Read the comments."), { reason: "unknown", unconfirmed: true, recovery: "Read the comments." });
+  assert.throws(() => wire.unwrapWrite(outcome, "comment failed", "Read the comments."), { writeReason: "unknown", unconfirmed: true, recovery: "Read the comments.", message: /connection lost Read the comments\.$/u });
 });

@@ -10,7 +10,7 @@ import { createIssue as sendIssue, createIssueComment, editIssue as sendEdit, se
  * caller applies its own guards before it calls a write. Part of the transport
  * group, so it imports only the transport and Node modules.
  *
- * A failed write throws an error with `result` and `reason`; `unconfirmed` marks a write that may have
+ * A failed write throws an error with `result` and `writeReason`;`unconfirmed` marks a write that may have
  * landed, and `recovery` then names the read before a retry. `runtime.client` replaces the client.
  */
 

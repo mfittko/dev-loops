@@ -2,7 +2,7 @@
  * The pull request, review thread and CI writes. They hold no dev-loops rule: a caller applies its
  * guards first and then calls the write. This module imports only the GitHub transport.
  *
- * A failed write throws an error with `result` and `reason`; `unconfirmed` marks a write that may have
+ * A failed write throws an error with `result` and `writeReason`;`unconfirmed` marks a write that may have
  * landed, and `recovery` then names the read before a retry. `runtime.client` replaces the client.
  */
 

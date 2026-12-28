@@ -32,9 +32,10 @@ export const rejected = (reason: RejectReason, message: string): Rejected => ({ 
 /**
  * Send one Octokit write and name its result. `send` passes `request` on, which turns the retry plugin off.
  * A refusal by GitHub is `rejected`. A server error, a lost connection or a GraphQL error that leaves the
- * write open is `unknown`. A write that was never sent, and `RATE_LIMITED`, throw.
+ * write open is `unknown`. A write that was never sent, and `RATE_LIMITED`, throw. `isRead` marks a call
+ * that runs no mutation, so the path and data of a GraphQL error do not matter.
  */
-export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>): Promise<{ result: "confirmed"; data: T } | Rejected | Unknown> {
+export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>, isRead = false): Promise<{ result: "confirmed"; data: T } | Rejected | Unknown> {
   try {
     return { result: "confirmed", data: await send({ retries: 0 }) };
   } catch (error: any) {
@@ -43,7 +44,7 @@ export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>
     if (error.name === "GraphqlResponseError") {
       // A refusal has only listed types, at most on the mutation field itself, and no data. A deeper path
       // means the mutation ran and only its answer failed.
-      const refused = error.errors.every((entry: any) => Object.hasOwn(REFUSAL_TYPES, entry.type) && !(entry.path?.length > 1)) && !holdsValue(error.data);
+      const refused = error.errors.every((entry: any) => Object.hasOwn(REFUSAL_TYPES, entry.type) && (isRead || !(entry.path?.length > 1))) && (isRead || !holdsValue(error.data));
       return refused ? { result: "rejected", reason: reasonOf(REFUSAL_TYPES[error.errors[0].type]!, error.message), error } : unknown;
     }
     if (typeof error.status !== "number") throw error;
@@ -53,17 +54,26 @@ export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>
   }
 }
 
+/** A read before a write. A refusal is `rejected` as for the write; every other failure throws. */
+export async function sendRead<T>(read: () => Promise<T>): Promise<{ result: "confirmed"; data: T } | Rejected> {
+  const outcome = await sendWrite(read, true);
+  if (outcome.result === "unknown") throw outcome.error;
+  return outcome;
+}
+
 /**
- * The data of a write that landed, or an error with `result`, `reason` and `recovery`. `unconfirmed` marks
- * a write that may have landed: `recovery` names the read before a retry.
+ * The data of a write that landed, or an error with `result`, `writeReason` and `recovery`. `unconfirmed`
+ * marks a write that may have landed: `recovery` names the read before a retry, and the message ends with it.
  */
 export function unwrapWrite<T>(outcome: WriteOutcome<T>, label: string, recovery: string): T {
   if (outcome.result === "confirmed" || outcome.result === "already satisfied") return outcome.data;
   const { result, reason } = outcome;
   const applied = outcome.result === "partial" ? ` after edits were applied: ${outcome.applied.join(", ")}` : "";
-  throw Object.assign(new Error(`${label}${applied}: ${outcome.error.message}`, { cause: outcome.error }), {
+  const next = reason === "unknown" ? ` ${recovery}` : "";
+  // Not `reason`: commands print that property for their own refusals.
+  throw Object.assign(new Error(`${label}${applied}: ${outcome.error.message}${next}`, { cause: outcome.error }), {
     result,
-    reason,
+    writeReason: reason,
     ...(reason === "unknown" && { unconfirmed: true, recovery }),
   });
 }

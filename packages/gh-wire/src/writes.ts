@@ -7,7 +7,7 @@
 import type { GitHubClient } from "./client.ts";
 import { getPullRequest } from "./pr-reads.ts";
 import type { RepoTarget } from "./rest-reads.ts";
-import { rejected, sendWrite, type Rejected, type WriteOutcome } from "./write-result.ts";
+import { rejected, sendRead, sendWrite, type Rejected, type WriteOutcome } from "./write-result.ts";
 
 type Send<T> = (request: { retries: 0 }) => Promise<T>;
 /** The data of the wanted state, or undefined when the state does not show that the write landed. */
@@ -50,7 +50,17 @@ async function runSteps(steps: Step[]): Promise<WriteOutcome<{ applied: string[]
   const applied: string[] = [];
   let readBack = false;
   for (const { names, send, check } of steps) {
-    const outcome = await write(send, check);
+    let outcome: WriteOutcome<unknown>;
+    try {
+      outcome = await write(send, check);
+    } catch (error: any) {
+      // A rate limit or an unsent write after a first part: the caller still learns what landed.
+      if (applied.length > 0) {
+        error.applied = [...applied];
+        error.message += ` (edits applied before: ${applied.join(", ")})`;
+      }
+      throw error;
+    }
     if (outcome.result !== "confirmed") {
       return applied.length > 0 && outcome.result !== "already satisfied" && outcome.result !== "partial"
         ? { result: "partial", applied, reason: outcome.reason, error: outcome.error }
@@ -72,12 +82,16 @@ async function exists(client: GitHubClient, route: string, params: object): Prom
   }
 }
 
-const ASSIGNEE_ALIASES: Record<string, () => string> = { "@copilot": () => "copilot-swe-agent[bot]" };
+const COPILOT = "copilot-swe-agent[bot]";
+// A write names Copilot by its bot login, and an answer names it `Copilot`.
+const sameLogin = (name: string) => (/^(@?copilot|copilot-swe-agent(\[bot\])?)$/iu.test(name) ? COPILOT : name.toLowerCase());
+const assigned = (rows: any[], name: string) => rows.some((row) => sameLogin(row.login) === sameLogin(name));
+const labelled = (rows: any[], name: string) => rows.some((row) => row.name.toLowerCase() === name.toLowerCase());
 
 /** `gh` accepts `@me` and `@copilot`; the REST API takes logins. */
 async function logins(client: GitHubClient, names: string[]): Promise<string[]> {
   const out: string[] = [];
-  for (const name of names) out.push(name === "@me" ? (await rest(client, "GET /user", {})).login : (ASSIGNEE_ALIASES[name]?.() ?? name));
+  for (const name of names) out.push(name === "@me" ? (await rest(client, "GET /user", {})).login : sameLogin(name) === COPILOT ? COPILOT : name);
   return out;
 }
 
@@ -85,19 +99,30 @@ async function logins(client: GitHubClient, names: string[]): Promise<string[]> 
  * Resolve the names of an edit. GitHub creates an unknown label and drops an unknown assignee without an
  * error, so both are refused before the first write.
  */
-async function resolveFields(client: GitHubClient, { owner, repo }: RepoTarget, fields: IssueFields): Promise<Rejected | { milestone?: number | null; add: string[]; remove: string[] }> {
+async function resolveFields(client: GitHubClient, target: RepoTarget, fields: IssueFields): Promise<Rejected | Resolved> {
+  const read = await sendRead(() => lookUpFields(client, target, fields));
+  return read.result === "rejected" ? read : read.data;
+}
+
+interface Resolved { milestone?: number | null; add: string[]; remove: string[] }
+
+async function lookUpFields(client: GitHubClient, { owner, repo }: RepoTarget, fields: IssueFields): Promise<Rejected | Resolved> {
+  // A missing repository also answers 404, so a miss reads the repository before it names the field.
+  const missing = async (message: string) =>
+    rejected("not found", await exists(client, "GET /repos/{owner}/{repo}", { owner, repo }) ? message : `repository ${owner}/${repo} not found`);
   for (const name of [...(fields.addLabels ?? []), ...(fields.removeLabels ?? [])]) {
-    if (!await exists(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name })) return rejected("not found", `label '${name}' not found`);
+    if (!await exists(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name })) return missing(`label '${name}' not found`);
   }
   const add = await logins(client, fields.addAssignees ?? []);
   for (const assignee of add) {
-    if (!await exists(client, "GET /repos/{owner}/{repo}/assignees/{assignee}", { owner, repo, assignee })) return rejected("not found", `user '${assignee}' cannot be assigned`);
+    // GitHub does not list Copilot as assignable; the answer of the write shows whether it was assigned.
+    if (assignee !== COPILOT && !await exists(client, "GET /repos/{owner}/{repo}/assignees/{assignee}", { owner, repo, assignee })) return missing(`user '${assignee}' cannot be assigned`);
   }
   // As with `gh`, an empty name removes the milestone.
   let milestone: number | null | undefined = fields.milestone === "" ? null : undefined;
   if (fields.milestone) {
     const wanted = fields.milestone.toLowerCase();
-    const rows: any[] = await client.paginate("GET /repos/{owner}/{repo}/milestones", { owner, repo, state: "all", per_page: 100 } as any);
+    const rows: any[] = await client.paginate("GET /repos/{owner}/{repo}/milestones", { owner, repo, state: "open", per_page: 100 } as any);
     milestone = rows.find((row: any) => row.title.toLowerCase() === wanted)?.number;
     if (milestone === undefined) return rejected("not found", `milestone '${fields.milestone}' not found`);
   }
@@ -106,15 +131,24 @@ async function resolveFields(client: GitHubClient, { owner, repo }: RepoTarget, 
 
 function listSteps(client: GitHubClient, { owner, repo, number }: RepoTarget & { number: number }, fields: IssueFields, { add, remove }: { add: string[]; remove: string[] }): Step[] {
   const target = { owner, repo, issue_number: number };
-  const step = (name: string, route: string, params: object): Step => ({ names: [name], send: (request) => rest(client, route, { ...target, ...params }, request) });
+  const landed = (holds: (issue: any) => boolean): Check<unknown> => async () =>
+    (holds(await rest(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", target)) ? done : undefined);
+  const step = (name: string, route: string, params: object, holds: (issue: any) => boolean, verify: (answer: any) => void = () => {}): Step => ({
+    names: [name],
+    send: async (request) => verify(await rest(client, route, { ...target, ...params }, request)),
+    check: landed(holds),
+  });
   const assignees = "/repos/{owner}/{repo}/issues/{issue_number}/assignees";
   const labels = "/repos/{owner}/{repo}/issues/{issue_number}/labels";
   return [
-    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add })] : []),
-    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove })] : []),
-    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels })] : []),
+    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) => add.every((name) => assigned(issue.assignees, name)), (answer) => {
+      if (add.includes(COPILOT) && !assigned(answer?.assignees ?? [], COPILOT)) throw Object.assign(new Error(`${COPILOT} was not assigned`), { status: 403 });
+    })] : []),
+    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) => !remove.some((name) => assigned(issue.assignees, name)))] : []),
+    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.every((name) => labelled(issue.labels, name)))] : []),
     ...(fields.removeLabels ?? []).map((name): Step => ({
       names: ["remove-label"],
+      check: landed((issue) => !labelled(issue.labels, name)),
       send: async (request) => {
         try {
           await rest(client, `DELETE ${labels}/{name}`, { ...target, name }, request);
@@ -132,15 +166,20 @@ export interface NewIssue extends RepoTarget { title: string; body: string; mile
 export async function createIssue(client: GitHubClient, { owner, repo, title, body, milestone, labels = [], assignees = [] }: NewIssue): Promise<WriteOutcome<{ number: number; url: string }>> {
   const fields = await resolveFields(client, { owner, repo }, { milestone, addLabels: labels, addAssignees: assignees });
   if ("result" in fields) return fields;
-  return post(client, "POST /repos/{owner}/{repo}/issues", {
+  let dropped = false;
+  const outcome = await post(client, "POST /repos/{owner}/{repo}/issues", {
     owner, repo, title, body,
     ...(typeof fields.milestone === "number" && { milestone: fields.milestone }),
     ...(labels.length && { labels }),
     ...(fields.add.length && { assignees: fields.add }),
   }, (data) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no parseable issue URL.");
+    dropped = fields.add.includes(COPILOT) && !assigned(data.assignees ?? [], COPILOT);
     return { number: data.number as number, url: data.html_url as string };
   });
+  return outcome.result === "confirmed" && dropped
+    ? { result: "partial", applied: [`issue ${outcome.data.url}`], reason: "blocked by policy", error: new Error(`${COPILOT} was not assigned`) }
+    : outcome;
 }
 
 export async function editIssue(client: GitHubClient, { owner, repo, number, title, body, ...fields }: RepoTarget & IssueFields & { number: number; title?: string; body?: string }): Promise<WriteOutcome<{ applied: string[] }>> {
@@ -180,6 +219,10 @@ export async function editPullRequest(client: GitHubClient, { owner, repo, numbe
   const milestone: Step[] = resolved.milestone === undefined ? [] : [{
     names: ["milestone"],
     send: (request) => rest(client, "PATCH /repos/{owner}/{repo}/issues/{issue_number}", { owner, repo, issue_number: number, milestone: resolved.milestone }, request),
+    check: async () => {
+      const issue = await rest(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", { owner, repo, issue_number: number });
+      return (issue.milestone?.number ?? null) === resolved.milestone ? done : undefined;
+    },
   }];
   return runSteps([...(text.length ? [main] : []), ...listSteps(client, { owner, repo, number }, fields, resolved), ...milestone]);
 }
@@ -198,10 +241,13 @@ async function writeState(client: GitHubClient, { owner, repo, number }: RepoTar
 type StateTarget = RepoTarget & { number: number; state: "open" | "closed" };
 
 async function setState(client: GitHubClient, { owner, repo, number, state }: StateTarget, route: string, extra: object = {}): Promise<WriteOutcome<object>> {
-  const current = await writeState(client, { owner, repo, number });
-  if (current.state === "MERGED") return rejected("invalid", `Pull request #${number} was already merged; its state cannot change.`);
-  if (current.state === state.toUpperCase()) return { result: "already satisfied", data: done };
-  return post(client, route, { owner, repo, issue_number: number, pull_number: number, state, ...extra }, () => done,
+  const current = await sendRead(() => writeState(client, { owner, repo, number }));
+  if (current.result === "rejected") return current;
+  if (current.data.state === "MERGED") return rejected("invalid", `Pull request #${number} was already merged; its state cannot change.`);
+  if (current.data.state === state.toUpperCase()) return { result: "already satisfied", data: done };
+  // Only the number that the route names: any other parameter goes into the body.
+  const key = route.includes("{pull_number}") ? "pull_number" : "issue_number";
+  return post(client, route, { owner, repo, [key]: number, state, ...extra }, () => done,
     async () => ((await writeState(client, { owner, repo, number })).state === state.toUpperCase() ? done : undefined));
 }
 
@@ -220,13 +266,14 @@ export async function convertPullRequestToDraft(client: GitHubClient, { owner, r
       throw error;
     });
     const pr = data.repository?.pullRequest;
-    if (!pr?.id) throw new Error(`Could not resolve PR node ID for #${number}`);
+    if (!pr?.id) throw Object.assign(new Error(`Could not resolve PR node ID for #${number}`), { status: 404 });
     return pr as { id: string; isDraft: boolean };
   };
-  const before = await read();
-  if (before.isDraft === true) return { result: "already satisfied", data: before };
+  const before = await sendRead(read);
+  if (before.result === "rejected") return before;
+  if (before.data.isDraft === true) return { result: "already satisfied", data: before.data };
   return write(async (request) => {
-    const data: any = await client.graphql(CONVERT_TO_DRAFT_MUTATION, { pullRequestId: before.id, request });
+    const data: any = await client.graphql(CONVERT_TO_DRAFT_MUTATION, { pullRequestId: before.data.id, request });
     const pr = data.convertPullRequestToDraft?.pullRequest;
     if (pr?.isDraft !== true) throw unusable(`PR #${number} was not set to draft state after mutation`);
     return pr;
@@ -237,11 +284,13 @@ export async function convertPullRequestToDraft(client: GitHubClient, { owner, r
 }
 
 export async function markPullRequestReady(client: GitHubClient, { owner, repo, number }: RepoTarget & { number: number }): Promise<WriteOutcome<object>> {
-  const current = await writeState(client, { owner, repo, number });
-  if (current.state === "CLOSED" || current.state === "MERGED") return rejected("invalid", `Pull request #${number} is ${current.state.toLowerCase()}; only an open one becomes ready.`);
-  if (current.isDraft === false) return { result: "already satisfied", data: done };
+  const current = await sendRead(() => writeState(client, { owner, repo, number }));
+  if (current.result === "rejected") return current;
+  const { id, state, isDraft } = current.data;
+  if (state === "CLOSED" || state === "MERGED") return rejected("invalid", `Pull request #${number} is ${state.toLowerCase()}; only an open one becomes ready.`);
+  if (isDraft === false) return { result: "already satisfied", data: done };
   return write<object>(async (request) => {
-    await client.graphql("mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id}}}", { pullRequestId: current.id, request });
+    await client.graphql("mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id}}}", { pullRequestId: id, request });
     return done;
   }, async () => ((await writeState(client, { owner, repo, number })).isDraft === false ? done : undefined));
 }
@@ -249,11 +298,17 @@ export async function markPullRequestReady(client: GitHubClient, { owner, repo, 
 // ── pull requests ──────────────────────────────────────────────────────
 
 export const createPullRequest = (client: GitHubClient, { owner, repo, title, body, head, base, draft }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean }) =>
-  post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, (data) => ({ number: data.number as number, url: data.html_url as string }));
+  post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, (data) => {
+    if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no pull request number and URL.");
+    return { number: data.number as number, url: data.html_url as string };
+  });
 
 /** Merges only the head `sha`; a moved head is a `conflict`. */
 export const mergePullRequest = (client: GitHubClient, { owner, repo, number, method, sha }: RepoTarget & { number: number; method: "merge" | "squash" | "rebase"; sha: string }) =>
-  post(client, "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge", { owner, repo, pull_number: number, merge_method: method, sha }, (data) => ({ sha: data.sha as string }), async () => {
+  post(client, "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge", { owner, repo, pull_number: number, merge_method: method, sha }, (data) => {
+    if (!data?.sha) throw unusable("The answer holds no merge commit.");
+    return { sha: data.sha as string };
+  }, async () => {
     const pr = await rest(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner, repo, pull_number: number });
     return pr.merged && pr.head.sha === sha ? { sha: pr.merge_commit_sha as string } : undefined;
   });
@@ -310,7 +365,10 @@ export interface MilestoneFields { title?: string; description?: string; dueOn?:
 
 const milestoneParams = ({ title, description, dueOn, state }: MilestoneFields) =>
   Object.fromEntries(Object.entries({ title, description, due_on: dueOn, state }).filter(([, value]) => value !== undefined));
-const milestoneData = (data: any) => ({ number: data.number as number, title: data.title as string, url: data.html_url as string });
+const milestoneData = (data: any) => {
+  if (!Number.isInteger(data?.number)) throw unusable("The answer holds no milestone number.");
+  return { number: data.number as number, title: data.title as string, url: data.html_url as string };
+};
 
 export const createMilestone = (client: GitHubClient, { owner, repo, ...fields }: RepoTarget & MilestoneFields & { title: string }) =>
   post(client, "POST /repos/{owner}/{repo}/milestones", { owner, repo, ...milestoneParams(fields) }, milestoneData);

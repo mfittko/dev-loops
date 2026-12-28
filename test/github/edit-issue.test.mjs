@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -158,6 +158,29 @@ test("editIssue: --body-file reads the body from a real file", async () => {
   );
   assert.deepEqual(result.edited, ["body"]);
   assert.deepEqual(calls[0], ["issue", "edit", "5", "--repo", "o/n", "--body", "Body from file\nsecond line"]);
+});
+
+test("editIssue: the --body-file snapshot is a private 0600 file that is removed afterwards", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "edit-issue-"));
+  const bodyPath = join(dir, "body.md");
+  writeFileSync(bodyPath, "Body");
+  const snapshotRoot = mkdtempSync(join(tmpdir(), "edit-issue-root-"));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = snapshotRoot;
+  let mode;
+  const { run: base } = stubGh();
+  const run = (cmd, args, env) => {
+    if (args[1] === "edit") mode = statSync(join(snapshotRoot, readdirSync(snapshotRoot)[0], "body.md")).mode & 0o777;
+    return base(cmd, args, env);
+  };
+  try {
+    await editIssue({ repo: "o/n", issue: 5, bodyFile: bodyPath, addAssignees: [], removeAssignees: [] }, { run: useGhBridge(run) });
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  }
+  assert.equal(mode, 0o600);
+  assert.deepEqual(readdirSync(snapshotRoot), []);
 });
 
 test("editIssue (#2898): a --body-file changed during the baseline read cannot bypass the guard (checked body is forwarded inline)", async () => {
