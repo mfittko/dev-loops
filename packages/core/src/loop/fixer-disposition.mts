@@ -7,6 +7,7 @@
 
 import { guardCommentBodyNoIssuePrIds } from "../github/comment-id-guard.mts";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mts";
+import { PR_CHECKPOINT_ACTION } from "./gate-actions.mts";
 import { isNonEmptyString } from "./normalize.mts";
 import { isSecurityAngle, normalizeSeverity } from "./finding.mts";
 import { pastCapBlockers } from "./gate-fanin.mts";
@@ -81,7 +82,7 @@ export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
 // literal (not imported from pr-gate-coordination.mts) so this module stays a
 // dependency-free leaf; pr-gate-coordination.mts's own PR_CHECKPOINT_ACTION
 // token for this action is asserted (by test) to equal this same string.
-export const COMPLETE_FIXER_DISPOSITION_ACTION = "complete_fixer_disposition";
+export const COMPLETE_FIXER_DISPOSITION_ACTION = PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION;
 
 // Broader than pr-gate-coordination's postDraftForbidden: the failure this
 // boundary closes is the NEXT review/gate round opening over a dirty review

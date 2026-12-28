@@ -10,7 +10,9 @@ import {
   MISSING_AC_DOD_MATRIX_FINDING,
   MISSING_EXPLICIT_NON_GOALS_FINDING,
 } from "./issue-refinement-artifact.mts";
-import { COMPLETE_FIXER_DISPOSITION_ACTION } from "./fixer-disposition.mts";
+import { PR_CHECKPOINT_ACTION } from "./gate-actions.mts";
+
+export { PR_CHECKPOINT_ACTION };
 
 // Parsed JSON from comments, artifacts and detector reads; each field is checked where it is read.
 type Json = Record<string, any>;
@@ -133,50 +135,50 @@ export const REFINEMENT_ARTIFACT_SPEC_SOURCE = Object.freeze({
   PLAN_FILE: "plan_file",
 });
 
-export const PR_CHECKPOINT_ACTION = Object.freeze({
-  RUN_DRAFT_GATE: "run_draft_gate",
-  MARK_READY_FOR_REVIEW: "mark_ready_for_review",
-  RESOLVE_ADR_TRIPWIRE: "resolve_adr_tripwire",
-  REQUEST_COPILOT_REVIEW: "request_copilot_review",
-  WAIT_FOR_COPILOT_REVIEW: "wait_for_copilot_review",
-  WAIT_FOR_CI: "wait_for_ci",
-  ADDRESS_REVIEW_FEEDBACK: "address_review_feedback",
-  REPLY_RESOLVE_REVIEW_THREADS: "reply_resolve_review_threads",
-  REREQUEST_COPILOT_REVIEW: "rerequest_copilot_review",
-  RESOLVE_MERGE_CONFLICTS: "resolve_merge_conflicts",
-  RUN_PRE_APPROVAL_GATE: "run_pre_approval_gate",
-  AWAIT_FINAL_HUMAN_APPROVAL: "await_final_human_approval",
-  DECLARE_MERGE_READY: "declare_merge_ready",
-  RECONCILE_DRAFT_GATE: "reconcile_draft_gate",
-  REPORT_BLOCKED: "report_blocked",
-  REPORT_DONE: "report_done",
-  RUN_UI_E2E_SUITE: "run_ui_e2e_suite",
-  RECORD_DESIGNER_REVIEW: "record_designer_review",
-  // The hand-back route for red CI; the evaluator never returns it.
-  FIX_CI_FAILURE: "fix_ci_failure",
-  // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the action name the pure evaluator
-  // and verify-fixer-disposition.mjs report. Gate coordination no longer routes
-  // on it (advisory, ADR 0155). Value is the shared literal fixer-disposition.mts's
-  // pure evaluator also returns as `nextAction` (asserted equal by test — see
-  // fixer-disposition.test.mjs).
-  COMPLETE_FIXER_DISPOSITION: COMPLETE_FIXER_DISPOSITION_ACTION,
-});
+const {
+  RUN_DRAFT_GATE: DRAFT_GATE,
+  RECONCILE_DRAFT_GATE: RECONCILE,
+  MARK_READY_FOR_REVIEW: READY,
+  REQUEST_COPILOT_REVIEW: REQUEST,
+  REREQUEST_COPILOT_REVIEW: REREQUEST,
+  WAIT_FOR_COPILOT_REVIEW: WAIT_COPILOT,
+  WAIT_FOR_CI: WAIT_CI,
+  ADDRESS_REVIEW_FEEDBACK: ADDRESS,
+  REPLY_RESOLVE_REVIEW_THREADS: REPLY_RESOLVE,
+  RUN_PRE_APPROVAL_GATE: PRE_APPROVAL,
+  AWAIT_FINAL_HUMAN_APPROVAL: AWAIT_HUMAN,
+  DECLARE_MERGE_READY: MERGE_READY,
+} = PR_CHECKPOINT_ACTION;
+
+// The forbidden lists of the gate decision. Their order is part of the result.
+const forbidden = (...actions: string[]): readonly string[] => Object.freeze(actions);
 
 // Actions forbidden while the head conflicts with, or is stale against, the base.
-export const CONFLICT_FORBIDDEN_ACTIONS: readonly string[] = Object.freeze([
-  PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-  PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
-  PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-  PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-  PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW,
-  PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
-  PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
-  PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
-  PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
-  PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-  PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-  PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-]);
+export const CONFLICT_FORBIDDEN_ACTIONS = forbidden(DRAFT_GATE, RECONCILE, READY, REQUEST, WAIT_COPILOT, WAIT_CI, ADDRESS, REPLY_RESOLVE, REREQUEST, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+/** A merge-blocking title marker. */
+const TITLE_MARKER_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+/** A Copilot review that the head still needs: the formal-request guard and the gate-entry re-check. */
+const COPILOT_UNSETTLED_FORBIDDEN = forbidden(DRAFT_GATE, READY, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+/** A PR past draft without clean draft_gate evidence. */
+const NO_DRAFT_EVIDENCE_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, WAIT_COPILOT, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+/** Done, a cap stop, a blocked lifecycle and an unmapped state. */
+const STOPPED_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, PRE_APPROVAL, MERGE_READY);
+const MERGEABILITY_UNKNOWN_FORBIDDEN = forbidden(DRAFT_GATE, RECONCILE, READY, REQUEST, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+/** Missing UI e2e or designer review evidence. */
+const UI_EVIDENCE_FORBIDDEN = forbidden(READY, REQUEST, PRE_APPROVAL, AWAIT_HUMAN, MERGE_READY);
+const MISSING_REFINEMENT_FORBIDDEN = forbidden(READY, DRAFT_GATE, REQUEST, WAIT_COPILOT, PRE_APPROVAL, MERGE_READY);
+/** Neither another draft round nor the ready flip. */
+const DRAFT_EXIT_FORBIDDEN = forbidden(DRAFT_GATE, READY);
+/** A draft PR; `mark_ready_for_review` joins it until the draft_gate evidence is clean. */
+const DRAFT_REVIEW_FORBIDDEN = forbidden(REQUEST, WAIT_COPILOT, PRE_APPROVAL, MERGE_READY);
+/** A ready PR before the pre_approval_gate window. */
+const POST_DRAFT_FORBIDDEN = forbidden(DRAFT_GATE, READY, PRE_APPROVAL, MERGE_READY);
+/** The pre_approval_gate window and final approval. */
+const PRE_APPROVAL_WINDOW_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, MERGE_READY);
+/** The pre_approval_gate fallback past the Copilot round cap. */
+const ROUND_CAP_WINDOW_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, REREQUEST, MERGE_READY);
+/** The thread, CI wait and CI failure routes past the Copilot round cap. */
+const ROUND_CAP_ROUTE_FORBIDDEN = forbidden(...POST_DRAFT_FORBIDDEN, REQUEST, REREQUEST);
 
 // Issue 3105: closed enum naming who must decide when a gate result is report_blocked.
 // OPERATOR_DECISION is a slice 1 catch-all for results with no runnable remedy; slice 9 narrows it.
@@ -600,14 +602,7 @@ function buildTitleMarkerBlockedResult({
   const allowedNextActions: string[] = [];
   const forbiddenActions: string[] = [];
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-  pushUnique(forbiddenActions, [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ]);
+  pushUnique(forbiddenActions, TITLE_MARKER_FORBIDDEN);
 
   return buildResult({
     repo: input.repo ?? null,
@@ -830,13 +825,7 @@ export function applyFormalRequestGuard(result: GateResult, guardFacts: GuardFac
     nextAction: PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
     reason: "No formal Copilot review request found — run request-copilot-review.mjs first.",
     allowedNextActions: [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW],
-    forbiddenActions: [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ],
+    forbiddenActions: [...COPILOT_UNSETTLED_FORBIDDEN],
   };
 }
 
@@ -1011,13 +1000,7 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
   // boundary result also forbade — dropping RUN_DRAFT_GATE/MARK_READY_FOR_REVIEW
   // here would let a draft_gate verdict post on a non-draft PR slip through where
   // the replaced result would have refused it.
-  pushUnique(forbiddenActions, [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ]);
+  pushUnique(forbiddenActions, COPILOT_UNSETTLED_FORBIDDEN);
 
   return buildResult({
     repo: input.repo ?? null,
@@ -1087,15 +1070,7 @@ function applyDraftGateEvidenceGuard(result: GateResult, { prDraft = false } = {
   const allowedNextActions: string[] = [];
   const forbiddenActions: string[] = [];
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
-  pushUnique(forbiddenActions, [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ]);
+  pushUnique(forbiddenActions, NO_DRAFT_EVIDENCE_FORBIDDEN);
   const evidenceReason = result.draftGate?.anyVisible
     ? "Clean draft_gate evidence is required before merge (no gate exemptions, #579). A draft_gate comment exists but is not clean; convert the PR back to draft before re-running draft_gate, or clear the existing evidence before running reconcile_draft_gate."
     : "Clean draft_gate evidence is required before merge (no gate exemptions, #579). No visible clean draft_gate comment exists for this PR; run reconcile_draft_gate before proceeding.";
@@ -1170,7 +1145,7 @@ function applyEarlySurfaceGuard(result: GateResult, input: ReadFacts) {
   const withFields = { ...result, ...(adr ? { adrTripwire: adr } : {}), ...(size ? { sizeBudget: size } : {}) };
   if (result.nextAction === PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE && adr?.outcome === "block") {
     const forbiddenActions = [...result.forbiddenActions];
-    pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
+    pushUnique(forbiddenActions, DRAFT_EXIT_FORBIDDEN);
     return {
       ...withFields,
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
@@ -1424,13 +1399,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (prMerged || prClosed || effectiveLifecycleState === STATE.DONE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_DONE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.DONE,
@@ -1483,13 +1452,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const capStopApplies = capStop?.action === "operator" && input.capBrakes!.operatorCleared !== true;
   if (capStopApplies || growthUnread) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
     const named = (input.capBrakes!.items ?? []).length > 0 ? ` Items: ${input.capBrakes!.items.join("; ")}.` : "";
     return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
@@ -1510,13 +1473,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (effectiveLifecycleState === STATE.BLOCKED_NEEDS_USER_DECISION || effectiveLifecycleState === STATE.REVIEW_REQUEST_UNAVAILABLE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
@@ -1536,15 +1493,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   // Casts below: copilot-loop-state.mts is not typed yet, so its null defaults infer the parameter types.
   if (mergeable !== null && classifyMergeability({ mergeable } as Json as Parameters<typeof classifyMergeability>[0]) === "unknown") {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, MERGEABILITY_UNKNOWN_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.PENDING,
@@ -1594,13 +1543,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const uiE2eScoping = evaluateUiE2eScoping(changedFiles as never[], { uiE2ePassed } as Json as Parameters<typeof evaluateUiE2eScoping>[1]);
   if (uiE2eScoping.required && !uiE2eScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, UI_EVIDENCE_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1624,13 +1567,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   } as Json as Parameters<typeof evaluateUiDesignerReviewScoping>[1]);
   if (uiDesignerScoping.required && !uiDesignerScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, UI_EVIDENCE_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1643,14 +1580,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   if (prDraft || effectiveLifecycleState === STATE.PR_DRAFT) {
     if (refinementArtifactStatus === REFINEMENT_ARTIFACT_STATUS.MISSING) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, MISSING_REFINEMENT_FORBIDDEN);
       return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
@@ -1660,13 +1590,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         reason: formatRefinementBlockedReason(refinementLinkedIssue, refinementArtifact),
       });
     }
-    const draftReviewForbidden = [
-      ...(draftReady ? [] : [PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]),
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ];
+    const draftReviewForbidden = draftReady ? DRAFT_REVIEW_FORBIDDEN : [READY, ...DRAFT_REVIEW_FORBIDDEN];
 
     // ADR 0088: the round's draft_gate marker verdict is ALREADY clean — CI
     // pending/failing or re-running draft_gate can never clear a dangling
@@ -1688,10 +1612,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         // conductor has no sanctioned way to take.
         PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       ]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        ...draftReviewForbidden,
-      ]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       const verifyPreApproval = input.hasPriorPreApprovalCodeActThreads === true && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(currentHeadSha!); // `!`: a null head fails the pattern
       // A converged verdict was posted at an earlier head, which holds the only ledger: the close reads that one.
       const convergedFrom = trimmedOrNull(input.draftGateMarker?.convergedFromHeadSha);
@@ -1725,10 +1646,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     // reused as-is rather than adding a new action for "retry the read".
     if (draftGate.markerCleanThreadStateUnreadable) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        ...draftReviewForbidden,
-      ]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       return result({
         lifecycleState: lifecycleState || STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -1742,11 +1660,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     if ((!draftReady || draftGateCarried) && draftGateRequireCi) {
       if (ciStatus === "failure") {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-        pushUnique(forbiddenActions, [
-          PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-          PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-          ...draftReviewForbidden,
-        ]);
+        pushUnique(forbiddenActions, [...DRAFT_EXIT_FORBIDDEN, ...draftReviewForbidden]);
         return result({
           lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
           loopDisposition: DISPOSITION.BLOCKED,
@@ -1759,11 +1673,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
       if (ciStatus !== "success") {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-        pushUnique(forbiddenActions, [
-          PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-          PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-          ...draftReviewForbidden,
-        ]);
+        pushUnique(forbiddenActions, [...DRAFT_EXIT_FORBIDDEN, ...draftReviewForbidden]);
         return result({
           lifecycleState: STATE.WAITING_FOR_CI,
           loopDisposition: DISPOSITION.PENDING,
@@ -1779,7 +1689,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     const lowOnly = input.lowOnlyExit;
     if (lowOnly && !draftReady && lowOnly.fixedHeadSha === String(currentHeadSha).toLowerCase()) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
@@ -1796,7 +1706,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     // Issue 3105 AC15 (ADR 0288): a posted findings_present verdict at the current head with an open act list goes to the fixer, not to another round.
     if (headActList && !bodyOnlyList && actBlockers.length === 0) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       return result({
         lifecycleState: STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1809,7 +1719,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
     if (deferredClean && !draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
@@ -1827,7 +1737,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     if (((input.draftRoundRefused === true && !bodyOnlyRetire) || actBlockers.length > 0 || bodyOnlyList) && !draftReady) {
       const recovery = actBlockers.length || bodyOnlyList ? null : roundRefusalReason(input, "draft_gate", input.draftFocusSpent, input.draftRefusedItems, refusedRoundGrant(input));
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
+      pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
       return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
@@ -1865,24 +1775,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     });
   }
 
-  const postDraftForbidden = [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ];
-
-  const internalOnlyPostDraftForbidden = [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ];
-
   // A ready PR has no legal draft round, so an invalidated draft_gate verdict goes back to draft first. The list holds only a verdict at the current head, or one carried or converged to it.
   if (!prDraft && invalidated.includes("draft_gate")) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
       loopDisposition: DISPOSITION.BLOCKED,
@@ -1910,7 +1806,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     && actListVerdict(preApprovalGate.verdict);
   if (preApprovalActList && actList.blockers?.length > 0) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
       loopDisposition: DISPOSITION.BLOCKED,
@@ -1923,7 +1819,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (preApprovalActList && !actList.bodyOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -1936,7 +1832,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (preApprovalDeferredClean) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
       loopDisposition: DISPOSITION.BLOCKED,
@@ -1957,7 +1853,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const preApprovalMarkerClean = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha).currentHeadClean;
   if (!prDraft && preApprovalMarkerClean && gateThreadsOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -1969,7 +1865,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   }
 
   // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
-  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }: { blockedReason: string; waitReason: string; remedy?: Remedy; forbidden?: string[] }) {
+  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = POST_DRAFT_FORBIDDEN }: { blockedReason: string; waitReason: string; remedy?: Remedy; forbidden?: readonly string[] }) {
     if (!preApprovalRequireCi) {
       return null;
     }
@@ -2009,14 +1905,14 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
           : "The current head has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
         waitReason: "The current head does not yet have green or credibly green CI, so `pre_approval_gate` remains illegal until CI settles.",
         remedy: ciAgentRemedy(input, ciStatus),
-        forbidden: internalOnlyPostDraftForbidden,
+        forbidden: PRE_APPROVAL_WINDOW_FORBIDDEN,
       });
       if (internalOnlyCiHold) {
         return internalOnlyCiHold;
       }
       if (preApprovalGate.currentHeadClean) {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
-        pushUnique(forbiddenActions, internalOnlyPostDraftForbidden);
+        pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
         return result({
           lifecycleState: effectiveLifecycleState,
           loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2029,7 +1925,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       }
 
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-      pushUnique(forbiddenActions, internalOnlyPostDraftForbidden);
+      pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
@@ -2042,7 +1938,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     }
 
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
@@ -2058,7 +1954,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       : PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW;
 
     pushUnique(allowedNextActions, [waitAction]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.PENDING,
@@ -2077,12 +1973,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -2096,7 +1987,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -2111,7 +2002,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
   if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !operatorClosedReplyResolve) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
-    pushUnique(forbiddenActions, postDraftForbidden);
+    pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -2146,7 +2037,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     // external-review PRs keep reviewMode null and hit the guard unchanged.
     if (!sameHeadCleanConverged && !postConvergenceReviewSuppressed && reviewMode !== "internal_only" && (!roundCapReached || roundCapNewCycleRequired)) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW]);
-      pushUnique(forbiddenActions, postDraftForbidden);
+      pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
@@ -2160,12 +2051,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
     if (operatorClosedReplyResolve) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -2177,12 +2063,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
 
     if (preApprovalGate.currentHeadClean) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2197,12 +2078,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     }
 
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2249,12 +2125,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       // Round-cap clean fallback with clean draft_gate evidence reaches final
       // approval when the current head also has clean pre_approval_gate evidence.
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2266,13 +2137,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       });
     }
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, ROUND_CAP_WINDOW_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2341,12 +2206,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     if (capThreadCount === 0 && ciConfirmedGreen && (copilotConvergenceOk || absentReviewFallback)) {
       if (preApprovalGate.currentHeadClean) {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
-        pushUnique(forbiddenActions, [
-          PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-          PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-          PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-          PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-        ]);
+        pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
         return result({
           lifecycleState: effectiveLifecycleState,
           loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2357,13 +2217,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       }
 
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, ROUND_CAP_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
@@ -2387,8 +2241,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         ? [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, ...(ciUnsettled ? [PR_CHECKPOINT_ACTION.WAIT_FOR_CI] : [])]
         : [PR_CHECKPOINT_ACTION.WAIT_FOR_CI];
       pushUnique(allowedNextActions, capActions);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW]);
+      pushUnique(forbiddenActions, ROUND_CAP_ROUTE_FORBIDDEN);
       return result({
         lifecycleState: capPending ? STATE.WAITING_FOR_CI : effectiveLifecycleState,
         loopDisposition: capPending ? DISPOSITION.PENDING : DISPOSITION.UNRESOLVED_FEEDBACK,
@@ -2404,8 +2257,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     // but name the fact-matched remedy (a bare re-resolve would loop).
     if (preApprovalRequireCi && capThreadCount === 0 && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
+      pushUnique(forbiddenActions, ROUND_CAP_ROUTE_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
@@ -2429,12 +2281,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     }
     if (preApprovalGate.currentHeadClean) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
-      pushUnique(forbiddenActions, [
-        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-      ]);
+      pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
       return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: DISPOSITION.DONE,
@@ -2444,12 +2291,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       });
     }
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
+    pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
     return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.DONE,
@@ -2460,13 +2302,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   }
 
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-  pushUnique(forbiddenActions, [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ]);
+  pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
   return result({
     lifecycleState: effectiveLifecycleState,
     loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
