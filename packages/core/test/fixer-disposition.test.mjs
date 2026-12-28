@@ -341,9 +341,7 @@ test("evaluateFixerDisposition is pure: identical input always yields identical 
 
 // ---------------------------------------------------------------------------
 // forbidden-action token drift guard: fixer-disposition.mts's literal tokens
-// must equal pr-gate-coordination.mts's PR_CHECKPOINT_ACTION values (no
-// circular import between the two, so this test is the single source of
-// truth that keeps them from silently drifting apart).
+// must be PR_CHECKPOINT_ACTION values.
 // ---------------------------------------------------------------------------
 
 test("FIXER_DISPOSITION_FORBIDDEN_ACTIONS tokens match PR_CHECKPOINT_ACTION values", () => {
@@ -353,8 +351,8 @@ test("FIXER_DISPOSITION_FORBIDDEN_ACTIONS tokens match PR_CHECKPOINT_ACTION valu
   }
 });
 
-test("COMPLETE_FIXER_DISPOSITION_ACTION matches PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION", () => {
-  assert.equal(COMPLETE_FIXER_DISPOSITION_ACTION, PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION);
+test("COMPLETE_FIXER_DISPOSITION_ACTION is complete_fixer_disposition", () => {
+  assert.equal(COMPLETE_FIXER_DISPOSITION_ACTION, "complete_fixer_disposition");
 });
 
 test("normalizeFixerDispositionHandoff refuses a threadId that is not a review-thread node id", () => {

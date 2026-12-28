@@ -66,7 +66,7 @@ export const GATE_ACTION_TRAITS: Readonly<Record<GateAction, GateActionTraits>> 
   record_designer_review:       traits(null,                    false, false, false),
   fix_ci_failure:               traits(null,                    false, false, false),
   complete_fixer_disposition:   traits(null,                    false, false, false),
-});
+} satisfies Record<GateAction, GateActionTraits>);
 
 /** The actions whose trait `flag` is set, in the order of the table. */
 export const gateActionsWith = (flag: "park" | "routine" | "releasesClaim"): GateAction[] =>

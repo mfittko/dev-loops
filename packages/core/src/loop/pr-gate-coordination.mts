@@ -995,7 +995,7 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
     ? PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW
     : PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW;
   pushUnique(allowedNextActions, [nextAction]);
-  // Full postDraftForbidden set (matching the canonical WAITING_FOR_COPILOT_REVIEW
+  // Full POST_DRAFT_FORBIDDEN set (matching the canonical WAITING_FOR_COPILOT_REVIEW
   // result this guard synthesizes) plus the final-approval actions the replaced
   // boundary result also forbade — dropping RUN_DRAFT_GATE/MARK_READY_FOR_REVIEW
   // here would let a draft_gate verdict post on a non-draft PR slip through where

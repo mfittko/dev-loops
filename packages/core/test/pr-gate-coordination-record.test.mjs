@@ -104,10 +104,13 @@ function random(seed) {
   };
 }
 
-// Full products for two narrow routes that random inputs rarely reach: the round-cap grant and the open gate thread on a draft.
+const CLEAN_DRAFT = { draftGate: comment("clean"), draftGateMarker: comment("clean") };
+
+// Full products for narrow routes that random inputs rarely reach: the round-cap grant, the open gate thread on a draft and a PR with both gates clean.
 const PRODUCTS = [
-  [{ lifecycleState: "round_cap_reached", copilotReviewRoundCount: 5, maxCopilotRounds: 5 }, ["preApprovalGateMarker", "copilotConvergenceOk", "copilotReviewOnCurrentHead", "copilotPriorHeadBodyFeedbackUnresolved", "ciStatus", "preApprovalRequireCi", "unresolvedThreadCount", "staleGateRoundThreadsOnly", "operatorClosedGateThreadsOnly"]],
+  [{ ...CLEAN_DRAFT, lifecycleState: "round_cap_reached", copilotReviewRoundCount: 5, maxCopilotRounds: 5 }, ["preApprovalGateMarker", "copilotConvergenceOk", "copilotReviewOnCurrentHead", "copilotPriorHeadBodyFeedbackUnresolved", "ciStatus", "preApprovalRequireCi", "unresolvedThreadCount", "staleGateRoundThreadsOnly", "operatorClosedGateThreadsOnly"]],
   [{ prDraft: true }, ["draftGate", "draftGateMarker", "unresolvedGateThreadCount", "hasPriorPreApprovalCodeActThreads", "operatorFocus", "ciStatus"]],
+  [{ ...CLEAN_DRAFT, preApprovalGate: comment("clean"), preApprovalGateMarker: comment("clean") }, ["lifecycleState", "reviewMode", "unresolvedThreadCount", "unresolvedGateThreadCount", "ciStatus"]],
 ];
 
 function* inputs() {
@@ -154,8 +157,8 @@ function record() {
 }
 
 const RECORDED = {
-  inputs: 143760,
-  digest: "fb08e8b1741151a23f1231cdedba379a4bf20878ff23a88aa67959b1fea8e4cc",
+  inputs: 145920,
+  digest: "47762f67d2ae360775c44455f0b93545f4341c3fbb76eb530a52540e8672284b",
   actions: 17,
   forbiddenLists: 36,
   remedyKinds: 16,

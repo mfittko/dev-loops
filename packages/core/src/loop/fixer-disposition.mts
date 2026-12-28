@@ -78,17 +78,14 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
 /** The review node id a review-body handoff entry and `emit-fixer-work-order.mjs --review-id` both accept. */
 export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
 
-// The only legal next action while disposition is incomplete. Kept as a plain
-// literal (not imported from pr-gate-coordination.mts) so this module stays a
-// dependency-free leaf; pr-gate-coordination.mts's own PR_CHECKPOINT_ACTION
-// token for this action is asserted (by test) to equal this same string.
+// The only legal next action while disposition is incomplete.
 export const COMPLETE_FIXER_DISPOSITION_ACTION = PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION;
 
-// Broader than pr-gate-coordination's postDraftForbidden: the failure this
+// Broader than pr-gate-coordination's POST_DRAFT_FORBIDDEN: the failure this
 // boundary closes is the NEXT review/gate round opening over a dirty review
 // surface, so every review-(re)request and gate-dispatch token is forbidden
-// too, not just the draft/merge transition tokens. Literal tokens (not
-// imported) for the same dependency-free-leaf reason as above.
+// too, not just the draft/merge transition tokens. A test asserts that each
+// literal token is a PR_CHECKPOINT_ACTION value.
 export const FIXER_DISPOSITION_FORBIDDEN_ACTIONS = Object.freeze([
   "run_draft_gate",
   "reconcile_draft_gate",
