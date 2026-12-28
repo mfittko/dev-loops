@@ -99,7 +99,10 @@ test("runCli: a failed list call still reports the created issue and skips the c
 test("runCli: finds a duplicate on the second page of the open issues", async () => {
   const { run } = stubGh();
   const page = (number, title, endCursor) => ({ data: { repository: { issues: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes: [{ number, title, state: "OPEN", labels: { nodes: [] } }] } } } });
-  const github = fakeGitHubFetch({ "POST /graphql": (_url, { variables }) => (variables.after === null ? page(3, "unrelated thing", "next") : page(4, "alpha bravo", null)) });
+  const github = fakeGitHubFetch({
+    "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42" },
+    "POST /graphql": (_url, { variables }) => (variables.after === null ? page(3, "unrelated thing", "next") : page(4, "alpha bravo", null)),
+  });
   github.fetch[Symbol.for("dev-loops.fake-github")] = true;
   globalThis.fetch = github.fetch;
   const stdout = captureStream();
@@ -110,7 +113,7 @@ test("runCli: finds a duplicate on the second page of the open issues", async ()
 test("runCli: a list read past its 15 s deadline is reported as a timeout", async () => {
   const { run } = stubGh();
   // The list read never answers, and the 15 s deadline is shortened.
-  useGhBridge(() => new Promise(() => {}));
+  useGhBridge((command, args) => (args[1] === "create" ? run(command, args) : new Promise(() => {})));
   const timeout = AbortSignal.timeout;
   onTestFinished(() => { AbortSignal.timeout = timeout; });
   AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 15_000 ? 20 : ms);
@@ -184,13 +187,13 @@ test("createIssue: builds gh issue create args and parses issueNumber + url", as
   ]);
 });
 
-test("createIssue: --body-file forwards the path to gh (after validating it reads non-empty)", async () => {
+test("createIssue: --body-file sends the text of the file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "create-issue-"));
   const bodyPath = join(dir, "body.md");
   writeFileSync(bodyPath, "Body from file\nsecond line");
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", bodyFile: bodyPath, labels: [], assignees: [] }, { run });
-  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body-file", bodyPath]);
+  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body", "Body from file\nsecond line"]);
 });
 
 test("createIssue: fails closed on an empty/whitespace-only --body-file (the real guard behind the stdin trap)", async () => {
@@ -249,7 +252,7 @@ test("createIssue: accepts a --body-file that is a symlink to a real regular fil
   symlinkSync(realPath, linkPath);
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", bodyFile: linkPath, labels: [], assignees: [] }, { run });
-  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body-file", linkPath]);
+  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body", "Body from a symlinked file"]);
 });
 
 test("createIssue: throws when gh fails", async () => {
@@ -380,6 +383,15 @@ test("createIssue (#3796): an allowlisted --label reaches gh issue create", asyn
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] });
   assert.equal(calls[0].includes("bug"), true);
+
+  // An answer that drops the label is a partial create, and its recovery names the skipped board step.
+  const github = fakeGitHubFetch({ "GET /repos/o/n/labels/bug": {}, "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42" } });
+  github.fetch[Symbol.for("dev-loops.fake-github")] = true;
+  globalThis.fetch = github.fetch;
+  await assert.rejects(createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] }), {
+    result: "partial",
+    recovery: /change it with edit-issue, and do not run the create command again\. When the repository uses a queue board, add the issue to it with scripts\/projects\/add-queue-item\.mts\./u,
+  });
 });
 
 test("createIssue (#3796): refuses a comma-joined --label even when the allowlist holds it", async () => {

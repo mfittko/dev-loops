@@ -16,12 +16,15 @@ import { formatCliError } from "../scripts/_core-helpers.mts";
 import { installGhBridge } from "./_github-fake.mjs";
 import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";
 
-// The CI and issue reads answer from `runChild` until the current test ends (`_gh-call-log-preload.mjs`
-// removes the bridge). Returns `runChild`.
+// The reads and writes of the package answer from `runChild` until the current test ends
+// (`_gh-call-log-preload.mjs` removes the bridge). Returns `runChild`.
 export function useGhBridge(runChild) {
   installGhBridge(runChild);
   return runChild;
 }
+
+// The import line of `useGhBridge` for a driver script that a test writes and starts.
+export const BRIDGE_IMPORT = `import { useGhBridge } from ${JSON.stringify(import.meta.url)};\n`;
 
 // The spawned result shape without a child process, for a case that reads only the exit code, output and files.
 // `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
@@ -307,7 +310,8 @@ export function makeGhMock(entries = [], {
       stderr: entry.stderr ?? "",
     };
   };
-  useGhBridge(runChild);
+  // The reads and writes of the package answer from the same entries.
+  if (command === "gh") useGhBridge(runChild);
   return { runChild, calls };
 }
 

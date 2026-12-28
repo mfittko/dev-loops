@@ -825,7 +825,7 @@ async function postPreApproval(tempDir, { declinedRepliedAt, focusDecision } = {
       repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean",
       findingsSummary: "closed act items", nextAction: "await final human approval", findingsLedger: ledgerPath,
       executionMode: "inline_single_agent", inlineReason: "act list test", operatorFocusFile,
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild });
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: useGhBridge(runChild) });
     return { body, posted: posted.join("\n") };
   } catch (error) {
     return { body, error: error instanceof Error ? error.message : String(error) };
