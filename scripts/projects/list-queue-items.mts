@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { main } from "@dev-loops/core/projects/list-queue-items";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
@@ -64,7 +65,22 @@ Exit codes:
   3 — project, field, or column not found
 `.trim();
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  column?: string;
+  limit?: number;
+  summary?: boolean;
+  table?: boolean;
+  doneLimit?: number;
+}
+
+interface Seams {
+  cwd?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   project: { type: "string" },
@@ -76,9 +92,9 @@ const OPTIONS = {
   "done-limit": { type: "string", integer: 0 },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const { groupBy, ...args } = parseCommandArgs(argv, OPTIONS, parseError);
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  const { groupBy, ...args } = parseCommandArgs<Args & { groupBy?: string }>(argv, OPTIONS, parseError);
   if (args.help) return args;
   if (groupBy !== undefined) {
     if (groupBy !== "status") throw parseError(`--group-by only supports "status", got "${groupBy}"`);
@@ -90,7 +106,7 @@ function parseCliArgs(argv) {
   return args;
 }
 
-export function renderItemsTable(items) {
+export function renderItemsTable(items: readonly { issueNumber?: number | null; prNumber?: number | null; status?: string | null; title?: string | null }[] | undefined) {
   if (!Array.isArray(items) || items.length === 0) {
     return "No items.\n";
   }
@@ -113,7 +129,7 @@ export function renderItemsTable(items) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args, { env, cwd = process.cwd() }) {
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   if (!args.repo) {
     const detected = detectRepoSlug(cwd);
     if (detected) {
@@ -127,22 +143,23 @@ async function operate(args, { env, cwd = process.cwd() }) {
   }
 
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
+  applyDevloopsBoard(args, cwd, undefined);
 
-  return main(args, { env, cwd });
+  // `repo` is set above.
+  return main({ ...args, repo: args.repo! }, { env, cwd });
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
   operate,
-  render: (result, args) => (args.table ? renderItemsTable(result.items) : undefined),
+  render: (result, args) => (args.table && "items" in result ? renderItemsTable(result.items) : undefined),
   formatError: formatCodedError,
   errorExit: classifyQueueExitCode,
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

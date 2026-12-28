@@ -10,6 +10,7 @@
 // converged board performs no moves.
 import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { main as moveItemByRef } from "@dev-loops/core/projects/move-queue-item";
+import type { runChild } from "@dev-loops/core/cli/primitives";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
@@ -17,13 +18,53 @@ import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUM
 import { validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
 
+/** A queue item of the board listing, the fields that reconcile reads. */
+export interface QueueItem {
+  itemId?: string | null;
+  issueNumber?: number | null;
+  prNumber?: number | null;
+  status: string | null;
+  contentState?: string | null;
+  url?: string | null;
+}
+
+/** The request of reconcile; `applyDevloopsBoard` fills `project` or `projectTitle`. */
+export interface ReconcileRequest {
+  repo?: string | null;
+  project?: string;
+  projectTitle?: string;
+}
+
+type MoveRequest = ReconcileRequest & { item: string; toColumn: string };
+type MoveResult = { item?: { unchanged?: boolean } } | undefined;
+type Facts = { itemKind: string; issueState: string | null; prState: string | null; gap?: string; liveClaim?: boolean; claimPr?: number };
+type RunOptions = { env?: NodeJS.ProcessEnv; runChild?: typeof runChild };
+
+interface GatherOptions extends RunOptions {
+  doneColumn?: string | null;
+  inProgressColumn?: string | null;
+  cwd?: string;
+}
+
+/** The seams of the operation; a test replaces a step. */
+export interface ReconcileOptions extends RunOptions {
+  cwd?: string;
+  listItems?: (request: ReconcileRequest & { repo: string },options: { env: NodeJS.ProcessEnv }) => Promise<{ items?: QueueItem[] }>;
+  gatherFacts?: (items: QueueItem[], repo: string, options: GatherOptions) => Promise<Map<string, Facts>>;
+  moveItem?: (request: MoveRequest, options: RunOptions & { cwd?: string; expectedColumn?: null }) => Promise<MoveResult>;
+  readStatus?: (request: ReconcileRequest, itemId: string, options: RunOptions) => Promise<string | null>;
+  skipTerminalColumn?: boolean;
+}
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : err);
+
 // Parse the words into the typed request of the core move.
-const moveQueueItem = async (args, options) => moveItemByRef(
+const moveQueueItem = async (args: MoveRequest, options: Parameters<typeof moveItemByRef>[1]) => moveItemByRef(
   { repo: validateProjectsRepo(args.repo), project: resolveProjectSelector(args), item: parseItemRef(args.item), toColumn: args.toColumn ?? "" },
   options,
 );
 
-async function readLiveClaim(repo, pr, cwd, env) {
+async function readLiveClaim(repo: string, pr: number, cwd: string, env: NodeJS.ProcessEnv | undefined) {
   const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
   return Boolean(state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale);
 }
@@ -36,7 +77,7 @@ async function readLiveClaim(repo, pr, cwd, env) {
 // record records a `gap` reason that planReconcile reports. `liveClaim` is true
 // when the open PR has a claim record with an active, non-stale run in the store
 // under `cwd`. No per-item gh call is made.
-export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, inProgressColumn, cwd = process.cwd() } = {}) {
+export async function gatherLiveFacts(items: QueueItem[], repo: string, { env, runChild, doneColumn, inProgressColumn, cwd = process.cwd() }: GatherOptions = {}) {
   const eligible = items.filter((item) => {
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     if (number == null || item.itemId == null) return false;
@@ -55,7 +96,7 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     return true;
   });
 
-  const isOpenIssue = (item) => item.prNumber == null && String(item.contentState ?? "").toUpperCase() === "OPEN";
+  const isOpenIssue = (item: QueueItem) =>item.prNumber == null && String(item.contentState ?? "").toUpperCase() === "OPEN";
   const openIssues = eligible.filter(isOpenIssue).map((item) => item.issueNumber);
   const linked = openIssues.length > 0
     ? await detectLinkedIssuePrs({ repo, issues: openIssues }, { env, runChild })
@@ -63,7 +104,7 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
 
   // Only an In Progress card consults the claim record; any other card cannot be
   // moved by it, so an unreadable record there is neither read nor a gap.
-  const claimFacts = async (pr, item) => {
+  const claimFacts = async (pr: number, item: QueueItem): Promise<Partial<Facts>> => {
     // An unread claim leaves `liveClaim` undefined so planReconcile cannot move the card.
     if (inProgressColumn == null || item.status !== inProgressColumn) return {};
     // Local claim records cover only this repo; another repo's card is not read.
@@ -73,29 +114,32 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     try {
       return { liveClaim: await readLiveClaim(repo, pr, cwd, env), claimPr: pr };
     } catch (err) {
-      return { gap: `claim record unreadable for PR ${pr}: ${err?.message ?? err}` };
+      return { gap: `claim record unreadable for PR ${pr}: ${messageOf(err)}` };
     }
   };
 
-  return new Map(await Promise.all(eligible.map(async (item) => {
+  const factsOf = async (item: QueueItem): Promise<Facts> => {
     const state = String(item.contentState ?? "").toUpperCase();
     const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null };
-    if (!state) return [item.itemId, { ...base, gap: "item state missing from the board listing" }];
+    if (!state) return { ...base, gap: "item state missing from the board listing" };
     if (item.prNumber != null) {
       const facts = { ...base, prState: state };
-      return [item.itemId, state === "OPEN" ? { ...facts, ...await claimFacts(item.prNumber, item) } : facts];
+      return state === "OPEN" ? { ...facts, ...await claimFacts(item.prNumber, item) } : facts;
     }
-    if (state === "CLOSED") return [item.itemId, { ...base, issueState: "CLOSED" }];
+    if (state === "CLOSED") return { ...base, issueState: "CLOSED" };
     const facts = { ...base, issueState: "OPEN" };
-    if (!isOpenIssue(item)) return [item.itemId, facts];
-    if (!linked.has(item.issueNumber)) return [item.itemId, { ...facts, gap: "issue missing from the linked-PR result" }];
+    if (!isOpenIssue(item)) return facts;
+    if (!linked.has(item.issueNumber)) return { ...facts, gap: "issue missing from the linked-PR result" };
     const pr = linked.get(item.issueNumber);
-    return [item.itemId, pr == null ? facts : { ...facts, prState: "OPEN", ...await claimFacts(pr, item) }];
-  })));
+    return pr == null ? facts : { ...facts, prState: "OPEN", ...await claimFacts(pr, item) };
+  };
+
+  // Every eligible item has an id.
+  return new Map(await Promise.all(eligible.map(async (item) => [item.itemId!, await factsOf(item)] as const)));
 }
 
 // Current Status of one card by node id, never from the lagging board listing.
-async function defaultReadStatus(args, itemId, { env }) {
+async function defaultReadStatus(args: ReconcileRequest, itemId: string, { env }: RunOptions) {
   const repo = validateProjectsRepo(args.repo);
   const client = await openBoard({ env });
   const project = await resolveBoardProject({ owner: repo.split("/")[0], selector: resolveProjectSelector(args), client });
@@ -103,8 +147,10 @@ async function defaultReadStatus(args, itemId, { env }) {
   return extractStatus(match);
 }
 
-export async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false } = {}) {
+export async function main(args: ReconcileRequest, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false }: ReconcileOptions = {}) {
   validateProjectsRepo(args.repo);
+  // The check above accepts only a slug.
+  const repoSlug = args.repo!;
   if (args.project === undefined) {
     const config = readDevloopsSettings(cwd);
     const { tracker, error, trackerError } = config;
@@ -119,17 +165,17 @@ export async function main(args, { env = process.env, runChild, cwd = process.cw
   }
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(
-    { repo: args.repo, project: args.project, projectTitle: args.projectTitle },
+    { repo: repoSlug, project: args.project, projectTitle: args.projectTitle },
     { env },
   );
-  const items = list.items ?? [];
+  const items: QueueItem[] = list.items ?? [];
 
   const { columnNames: configuredNames, error: columnError } = loadStateColumnMap(cwd);
   // Unreadable settings hide renamed columns, so only the exact names count then.
   const columnNames = columnError ? configuredNames : await resolveBoardColumnNames({
     statuses: items.map((item) => item.status),
     columnNames: configuredNames,
-    owner: args.repo.split("/")[0],
+    owner: repoSlug.split("/")[0],
     selector: resolveProjectSelector(args),
     env,
   });
@@ -142,14 +188,14 @@ export async function main(args, { env = process.env, runChild, cwd = process.cw
 
   const factsByItemId = await (gatherFacts ?? ((its, repo, o) => gatherLiveFacts(its, repo, o)))(
     items,
-    args.repo,
+    repoSlug,
     { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
-  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames, nonSuccessBoardColumn(cwd));
+  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items as never[], factsByItemId,columnNames, nonSuccessBoardColumn(cwd));
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
-  const reconciled = gaps.map((g) => ({ ...g, ok: false }));
+  const reconciled: { number: unknown; from?: unknown; to?: unknown; ok: boolean; error?: unknown }[] = gaps.map((g) => ({ ...g, ok: false }));
   let moved = 0;
   let unchanged = plannedUnchanged;
   for (const m of moves) {
@@ -160,9 +206,9 @@ export async function main(args, { env = process.env, runChild, cwd = process.cw
     if (claimPr != null && m.to === columnNames[LOGICAL_COLUMN.NEXT_UP]) {
       let live;
       try {
-        live = await readLiveClaim(args.repo, claimPr, cwd, env);
+        live = await readLiveClaim(repoSlug, claimPr, cwd, env);
       } catch (err) {
-        reconciled.push({ number: m.number, ok: false, error: `claim record unreadable for PR ${claimPr}: ${err?.message ?? err}` });
+        reconciled.push({ number: m.number, ok: false, error: `claim record unreadable for PR ${claimPr}: ${messageOf(err)}` });
         continue;
       }
       if (live) { unchanged += 1; continue; }
@@ -175,7 +221,7 @@ export async function main(args, { env = process.env, runChild, cwd = process.cw
       try {
         current = await (readStatus ?? defaultReadStatus)(args, m.itemId, { env, runChild });
       } catch (err) {
-        reconciled.push({ number: m.number, ok: false, error: `status re-read failed: ${err?.message ?? err}` });
+        reconciled.push({ number: m.number, ok: false, error: `status re-read failed: ${messageOf(err)}` });
         continue;
       }
       if (current != null) { unchanged += 1; continue; }
@@ -193,7 +239,7 @@ export async function main(args, { env = process.env, runChild, cwd = process.cw
       moved += 1;
     } catch (err) {
       // Best-effort: a single failed move does not abort the reconcile loop.
-      reconciled.push({ number: m.number, from: m.from, to: m.to, ok: false, error: err?.message ?? "move failed" });
+      reconciled.push({ number: m.number, from: m.from, to: m.to, ok: false, error: (err instanceof Error ? err.message : undefined) ?? "move failed" });
     }
   }
 

@@ -3,7 +3,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import type { runChild as runChildType } from "../_cli-primitives.mts";
 
 const LOGICAL_COLUMNS = Object.values(LOGICAL_COLUMN);
 
@@ -55,7 +57,21 @@ Exit codes:
   2 — invalid --jq filter
 `.trim();
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  item?: string;
+  pr?: string;
+  toColumn?: string;
+  logicalColumn?: string;
+}
+
+interface Seams {
+  cwd?: string;
+  runChild?: typeof runChildType;
+  syncBoardStatus?: typeof realSyncBoardStatus;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   // An empty value (`--item ""` from an unfilled template substitution) is the documented
@@ -66,8 +82,8 @@ const OPTIONS = {
   "logical-column": { type: "string" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) =>Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
   // A dropped `<linked-issue>` template substitution leaves a bare `--item`
   // directly followed by the next flag (or the end of argv). parseArgs would
   // bind that flag as --item's value and requireValue would reject it. The
@@ -78,14 +94,14 @@ function parseCliArgs(argv) {
   // substitution can never swallow its neighbouring flag. `--item=<value>`
   // and a space-separated real value are untouched.
   const argvList = argv.filter(
-    (arg, i, list) => !(arg === "--item" && (i + 1 >= list.length || list[i + 1].startsWith("-"))),
+    (arg: string, i: number, list: string[]) =>!(arg === "--item" && (i + 1 >= list.length || list[i + 1].startsWith("-"))),
   );
-  return parseCommandArgs(argvList, OPTIONS, parseError);
+  return parseCommandArgs<Args>(argvList, OPTIONS, parseError);
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
 
-function parseItemNumber(raw, flag = "--item") {
+function parseItemNumber(raw: unknown, flag = "--item") {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
     throw Object.assign(new Error(`${flag} is required`), { code: "INVALID_ITEM" });
   }
@@ -99,7 +115,7 @@ function parseItemNumber(raw, flag = "--item") {
 
 // The move target is --item when given, else --pr (the PR-is-the-queue-item
 // case a post-merge sync uses when no linked issue was passed).
-function resolveItemNumber(args) {
+function resolveItemNumber(args: Args) {
   if (typeof args.item === "string" && args.item.trim().length > 0) {
     return parseItemNumber(args.item);
   }
@@ -114,7 +130,7 @@ function resolveItemNumber(args) {
 // converges. Exactly one of the two must be given. On a config read/parse
 // error loadStateColumnMap falls back to the default names and syncBoardStatus
 // surfaces the same error as its own best-effort skip, so no guard is needed.
-function resolveTargetColumn(args, cwd) {
+function resolveTargetColumn(args: Args, cwd: string): string {
   const toColumn = (args.toColumn ?? "").trim();
   const logical = (args.logicalColumn ?? "").trim();
   if (toColumn && logical) {
@@ -124,18 +140,19 @@ function resolveTargetColumn(args, cwd) {
   if (!logical) {
     throw Object.assign(new Error("one of --to-column or --logical-column is required"), { code: "INVALID_COLUMN" });
   }
-  if (!LOGICAL_COLUMNS.includes(logical)) {
+  const key = LOGICAL_COLUMNS.find((name) => name === logical);
+  if (!key) {
     throw Object.assign(
       new Error(`--logical-column must be one of ${LOGICAL_COLUMNS.join(", ")}, got "${logical}"`),
       { code: "INVALID_COLUMN" },
     );
   }
-  return loadStateColumnMap(cwd).columnNames[logical];
+  return loadStateColumnMap(cwd).columnNames[key];
 }
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus } = {}) {
+async function main(args: Args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus }: Seams & { env?: NodeJS.ProcessEnv } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);
@@ -156,18 +173,18 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
 // never throws for board/API conditions, and any unexpected error is reported as a
 // skip with exit 0 (ok:true), so it never blocks the PR/merge caller. --jq/--silent
 // apply to that skip as to any result.
-async function operate(args, { env, cwd = process.cwd(), runChild, syncBoardStatus }) {
+async function operate(args: Args, { env, cwd = process.cwd(), runChild, syncBoardStatus }: CommandContext & Seams) {
   try {
     return await main(args, { env, cwd, runChild, syncBoardStatus });
   } catch (err) {
     if (classifyQueueExitCode(err) === 1) throw err;
-    return { ok: true, skipped: true, reason: err.message ?? "board sync failed" };
+    return { ok: true, skipped: true, reason: (err instanceof Error ? err.message : undefined) ?? "board sync failed" };
   }
 }
 
-const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, strictPaths: false };
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, strictPaths: false };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

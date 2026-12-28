@@ -47,7 +47,8 @@
 // this helper deliberately makes no further decisions.
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { runChild as defaultRunChild, parseCommandArgs } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { EMPTY_NEXT_UP_MESSAGE } from "@dev-loops/core/loop/queue-board-ordering";
@@ -112,36 +113,55 @@ follows the shared jq-output contract (0 = truthy/ok, 1 = falsy/non-ok, 2 =
 invalid filter) — fail closed surfaces as a falsy \`.ok\`, i.e. exit 1, not 3.
 `.trim();
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  nextUp?: boolean;
+}
+
+interface Seams {
+  cwd?: string;
+  runChild?: typeof defaultRunChild;
+}
+
+type RunContext = { env: NodeJS.ProcessEnv | undefined; runChild: typeof defaultRunChild };
+type Item = { issueNumber?: number | null; prNumber?: number | null; title?: string | null };
+type Target = { kind: "issue" | "pr"; number: number };
+type LoginBox = { login: string | null; resolved: boolean };
+type Skipped = { target: Target; reason: string };
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   project: { type: "string" },
   "next-up": { type: "boolean", inline: "refuse" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  return parseCommandArgs(argv, OPTIONS, parseError);
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
+  return parseCommandArgs<Args>(argv, OPTIONS, parseError);
 }
 
-function describeItem(item) {
+function describeItem(item: Item) {
   const ref = item.prNumber != null ? `PR #${item.prNumber}` : `issue #${item.issueNumber}`;
   return item.title ? `${ref} (${item.title})` : ref;
 }
 
 // Prefer the linked PR number when present (the canonical artifact once work is
 // in flight), else the issue. No routing opinion beyond that single pick.
-function itemToTarget(item) {
+function itemToTarget(item: Item): Target {
+  // An item without a PR number is an issue.
   return item.prNumber != null
     ? { kind: "pr", number: item.prNumber }
-    : { kind: "issue", number: item.issueNumber };
+    : { kind: "issue", number: item.issueNumber! };
 }
 
 // Collapse the "In Progress" column to a single continue target. The caller only
 // invokes this with a NON-EMPTY column (zero In Progress falls through to
 // resolveNextUpHead in main()), so this only decides among the in-progress items
 // and never guesses when there is more than one.
-function collapseToTarget(items) {
+function collapseToTarget(items: Item[]) {
   if (items.length > 1) {
     const listed = items.map(describeItem).join(", ");
     return {
@@ -154,12 +174,13 @@ function collapseToTarget(items) {
 
 // Memoized viewer-login resolution shared across Next Up candidates within one
 // resolveNextUpHead scan: resolves at most once, on first need.
-async function ensureViewerLogin(viewerLoginBox, ctx) {
+async function ensureViewerLogin(viewerLoginBox: LoginBox, ctx: RunContext) {
   if (!viewerLoginBox.resolved) {
     viewerLoginBox.login = await resolveViewerLogin(ctx);
     viewerLoginBox.resolved = true;
   }
-  return viewerLoginBox.login;
+  // resolveViewerLogin returns a login or throws.
+  return viewerLoginBox.login!;
 }
 
 // The sanctioned mutations this script performs, all on a Next Up item:
@@ -168,7 +189,7 @@ async function ensureViewerLogin(viewerLoginBox, ctx) {
 // lost claim-contested tiebreak), and — as the tiebreak WINNER — removing the
 // other contender's login(s) so the item converges to solely-owned (see
 // resolveNextUpHead below).
-async function editTargetAssignees(target, repo, { addAssignees = [], removeAssignees = [] }, { env, runChild }) {
+async function editTargetAssignees(target: Target, repo: string, { addAssignees = [], removeAssignees = [] }: { addAssignees?: string[]; removeAssignees?: string[] }, { env, runChild }: RunContext) {
   const options = { repo, addAssignees, removeAssignees };
   if (target.kind === "pr") {
     await editPr({ ...options, pr: target.number }, { env, ghCommand: "gh", run: runChild });
@@ -176,15 +197,15 @@ async function editTargetAssignees(target, repo, { addAssignees = [], removeAssi
     await editIssue({ ...options, issue: target.number }, { env, ghCommand: "gh", run: runChild });
   }
 }
-const claimTarget = (target, repo, ctx) => editTargetAssignees(target, repo, { addAssignees: ["@me"] }, ctx);
-const unclaimTarget = (target, repo, ctx) => editTargetAssignees(target, repo, { removeAssignees: ["@me"] }, ctx);
-const removeAssigneeLogins = (target, repo, logins, ctx) => editTargetAssignees(target, repo, { removeAssignees: logins }, ctx);
+const claimTarget = (target: Target, repo: string, ctx: RunContext) => editTargetAssignees(target, repo, { addAssignees: ["@me"] }, ctx);
+const unclaimTarget = (target: Target, repo: string, ctx: RunContext) => editTargetAssignees(target, repo, { removeAssignees: ["@me"] }, ctx);
+const removeAssigneeLogins = (target: Target, repo: string, logins: string[], ctx: RunContext) =>editTargetAssignees(target, repo, { removeAssignees: logins }, ctx);
 
 // Best-effort cleanup for a post-claim failure path (re-read error, or the
 // tiebreak-loser's own unclaim call failing): swallow the cleanup attempt's
 // own error and let the ORIGINAL error surface, so an orphaned self-claim
 // isn't left behind on an aborted pick, while the run still fails closed.
-async function bestEffortSelfUnclaim(target, repo, ctx) {
+async function bestEffortSelfUnclaim(target: Target, repo: string, ctx: RunContext) {
   try {
     await unclaimTarget(target, repo, ctx);
   } catch {
@@ -196,7 +217,7 @@ async function bestEffortSelfUnclaim(target, repo, ctx) {
 // posture: if `fn` throws, best-effort self-unclaim first (so an aborted pick
 // never strands a phantom claim), then rethrow the ORIGINAL error unchanged so
 // the run still fails closed.
-async function withSelfUnclaimOnError(target, repo, ctx, fn) {
+async function withSelfUnclaimOnError<T>(target: Target, repo: string, ctx: RunContext, fn: () => Promise<T>) {
   try {
     return await fn();
   } catch (err) {
@@ -210,7 +231,7 @@ async function withSelfUnclaimOnError(target, repo, ctx, fn) {
 // among a contested claim's contenders (viewer + the other human logins that
 // showed up on re-read) — case-insensitive lexicographically-smallest login
 // wins, so every racer computes the same winner independently.
-function pickTiebreakWinner(logins) {
+function pickTiebreakWinner(logins: string[]) {
   return [...logins].sort((a, b) => {
     const [al, bl] = [a.toLowerCase(), b.toLowerCase()];
     return al < bl ? -1 : al > bl ? 1 : 0;
@@ -235,12 +256,13 @@ function pickTiebreakWinner(logins) {
 //               -> { outcome: "skip", skipReason: "...claim_not_visible_post_read" }
 // Any gh read/mutation failure throws (fail closed) after a best-effort
 // self-unclaim — it never degrades into a skip outcome.
-async function attemptClaimAndArbitrate(target, repo, { env, runChild, itemLabel, viewerLoginBox }) {
+async function attemptClaimAndArbitrate(target: Target, repo: string, { env, runChild = defaultRunChild, itemLabel, viewerLoginBox }: Partial<RunContext> & { itemLabel: string; viewerLoginBox: LoginBox }) {
   const ctx = { env, runChild };
   await claimTarget(target, repo, ctx);
   const viewerLogin = await withSelfUnclaimOnError(target, repo, ctx, () => ensureViewerLogin(viewerLoginBox, ctx));
   const postClaimAssignees = await withSelfUnclaimOnError(target, repo, ctx, () => fetchAssignees(target, repo, ctx));
-  const postClaimOwnership = classifyOwnership(postClaimAssignees, viewerLogin);
+  // The core signature infers `null` from its default.
+  const postClaimOwnership = classifyOwnership(postClaimAssignees, viewerLogin as never);
   if (postClaimOwnership.state !== OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     return { outcome: "owned" };
   }
@@ -248,7 +270,7 @@ async function attemptClaimAndArbitrate(target, repo, { env, runChild, itemLabel
   // NOT guarantee our own claim is actually visible in this same read.
   const viewerLoginLower = viewerLogin.toLowerCase();
   const viewerVisible = postClaimAssignees.some(
-    (a) => typeof a?.login === "string" && a.login.toLowerCase() === viewerLoginLower,
+    (a: { login?: unknown }) => typeof a?.login === "string" && a.login.toLowerCase() === viewerLoginLower,
   );
   if (!viewerVisible) {
     await bestEffortSelfUnclaim(target, repo, ctx);
@@ -292,7 +314,9 @@ async function attemptClaimAndArbitrate(target, repo, { env, runChild, itemLabel
 // candidate is claimed (`@me`) and picked; a viewer-owned or copilot-owned
 // candidate is picked as-is. If every item is foreign-owned, pickup fails
 // closed with the skip reasons — parallel loopers naturally take disjoint work.
-async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = {}) {
+async function resolveNextUpHead(args: Args, { env, runChild = defaultRunChild, cwd = process.cwd() }: Partial<RunContext> & { cwd?: string } = {}) {
+  // The board resolution and the reads below refuse a missing repository.
+  const repo = args.repo!;
   // Resolve the next_up column name through the SAME statusColumns mapping
   // board-sync uses: a repo that renamed Next Up (e.g. to "Todo") gets
   // its configured column queried, not the literal default. Pickup SEMANTICS
@@ -310,22 +334,22 @@ async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = 
   }
   const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
   const listed = await listQueueItems(
-    { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: nextUpColumn },
+    { repo, project: args.project, projectTitle: args.projectTitle, column: nextUpColumn },
     { env, cwd },
   );
   const items = listed.items ?? [];
   if (items.length === 0) {
     return { ok: false, reason: EMPTY_QUEUE_REASON, source: "next-up" };
   }
-  const viewerLoginBox = { login: null, resolved: false };
-  const skipped = [];
+  const viewerLoginBox: LoginBox = { login: null, resolved: false };
+  const skipped: Skipped[] = [];
   for (const item of items) {
     const target = itemToTarget(item);
-    const assignees = await fetchAssignees(target, args.repo, { env, runChild });
+    const assignees = await fetchAssignees(target, repo, { env, runChild });
     if (ownershipNeedsViewerLogin(assignees)) {
       await ensureViewerLogin(viewerLoginBox, { env, runChild });
     }
-    const ownership = classifyOwnership(assignees, viewerLoginBox.login);
+    const ownership = classifyOwnership(assignees, viewerLoginBox.login as never);
     if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
       skipped.push({
         target,
@@ -335,14 +359,14 @@ async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = 
     }
     let claimNote;
     if (ownership.state === OWNERSHIP_STATE.UNASSIGNED) {
-      const attempt = await attemptClaimAndArbitrate(target, args.repo, {
+      const attempt = await attemptClaimAndArbitrate(target, repo, {
         env,
         runChild,
         itemLabel: describeItem(item),
         viewerLoginBox,
       });
       if (attempt.outcome === "skip") {
-        skipped.push({ target, reason: attempt.skipReason });
+        skipped.push({ target, reason: attempt.skipReason! });
         continue;
       }
       claimNote = attempt.claimNote;
@@ -363,7 +387,7 @@ async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = 
   };
 }
 
-async function main(args, { env = process.env, runChild = defaultRunChild, cwd = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, runChild = defaultRunChild, cwd = process.cwd() }: Partial<RunContext> & { cwd?: string } = {}) {
   // --next-up: the unattended-start pickup path. Ignore In Progress entirely
   // (it holds no ownership opinion for this flag) and resolve straight from
   // the Next Up HEAD, skipping the In Progress listing read altogether.
@@ -384,7 +408,7 @@ async function main(args, { env = process.env, runChild = defaultRunChild, cwd =
   }
   const inProgressColumn = columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   const listed = await listQueueItems(
-    { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: inProgressColumn },
+    { repo: args.repo!, project: args.project, projectTitle: args.projectTitle, column: inProgressColumn },
     { env, cwd },
   );
   const items = listed.items ?? [];
@@ -396,13 +420,13 @@ async function main(args, { env = process.env, runChild = defaultRunChild, cwd =
   return collapseToTarget(items);
 }
 
-async function operate(args, { env, runChild, cwd = process.cwd() }) {
+async function operate(args: Args, { env, runChild, cwd = process.cwd() }: CommandContext & Seams) {
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
+  applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, runChild, cwd });
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
   operate,
@@ -414,7 +438,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

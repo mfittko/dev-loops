@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Reconcile board Status columns from live GitHub state. The operation is in scripts/lib/reconcile-queue.mts.
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
-import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { parseCommandArgs, type runChild as runChildType } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { main } from "../lib/reconcile-queue.mts";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
@@ -44,14 +45,24 @@ Exit codes:
   3 — project, field, or column not found
 `.trim();
 
-const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, project: { type: "string" } };
-
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  return parseCommandArgs(argv, OPTIONS, parseError);
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
 }
 
-const SHELL = {
+interface Seams {
+  cwd?: string;
+  runChild?: typeof runChildType;
+}
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, project: { type: "string" } };
+
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
+  return parseCommandArgs<Args>(argv, OPTIONS, parseError);
+}
+
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
   operate: (args, { env, runChild, cwd = process.cwd() }) => main(args, { env, runChild, cwd }),
@@ -60,7 +71,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

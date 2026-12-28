@@ -2,17 +2,28 @@
 // node:-pure: this file is on the release-script import closure (see jq-output.mts).
 
 export class JqFilterError extends Error {
-  constructor(message) {
+  isJqFilterError = true;
+  /** The path of a strict filter that matches no field. */
+  missingPath?: string;
+
+  constructor(message: string) {
     super(message);
     this.name = "JqFilterError";
-    this.isJqFilterError = true;
   }
 }
+
+type PathStep = { field?: string; index?: number };
+type Predicate =
+  | { kind: "bare"; path: string }
+  | { kind: "compare"; leftRaw: string; op: string; literal: string | number | boolean | null };
+
+// A JSON object or array; its values are read by key.
+const isObject = (value: unknown): value is Record<string | number, unknown> => value !== null && typeof value === "object";
 
 // A jq "stream" is an array of values (jq filters are many-valued). We thread an
 // array through each pipe stage. Identity is [value].
 
-function parseLiteral(token) {
+function parseLiteral(token: string): { ok: false } | { ok: true; value: string | number | boolean | null } {
   const trimmed = token.trim();
   if (trimmed === "true") return { ok: true, value: true };
   if (trimmed === "false") return { ok: true, value: false };
@@ -32,7 +43,7 @@ function parseLiteral(token) {
 // path syntax. This is the syntactic core both resolvePath (real evaluation)
 // and assertJqFilterSyntax (parse-time pre-validation, no data) build on, so
 // the two never drift apart.
-function parsePathSteps(path) {
+function parsePathSteps(path: string): PathStep[] {
   const trimmed = path.trim();
   if (trimmed === "") {
     // An empty path is never valid jq (no empty filter). Fail closed so
@@ -49,7 +60,7 @@ function parsePathSteps(path) {
   // step token; consume it so the first `[N]` match aligns at the cursor.
   let lastIndex = trimmed.startsWith(".[") ? 1 : 0;
   stepRe.lastIndex = lastIndex;
-  const steps = [];
+  const steps: PathStep[] = [];
   let match;
   let consumedAny = false;
   while ((match = stepRe.exec(trimmed)) !== null) {
@@ -73,7 +84,7 @@ function parsePathSteps(path) {
 // Resolve a single-value path expression against real data. Returns undefined
 // for a missing path (jq yields null; we map missing->undefined then callers
 // coerce). Throws JqFilterError on malformed path syntax (via parsePathSteps).
-function resolvePath(value, path) {
+function resolvePath(value: unknown, path: string): unknown {
   const steps = parsePathSteps(path);
   let cursor = value;
   for (const step of steps) {
@@ -82,9 +93,9 @@ function resolvePath(value, path) {
       continue;
     }
     if (step.field !== undefined) {
-      cursor = typeof cursor === "object" && !Array.isArray(cursor) ? cursor[step.field] : undefined;
+      cursor = isObject(cursor) && !Array.isArray(cursor) ? cursor[step.field] : undefined;
     } else {
-      cursor = Array.isArray(cursor) ? cursor[step.index] : undefined;
+      cursor = Array.isArray(cursor) ? cursor[step.index!] : undefined;
     }
   }
   return cursor;
@@ -95,7 +106,7 @@ function resolvePath(value, path) {
 // JqFilterError for malformed path/operand syntax. Data-dependent checks
 // (order-comparing mismatched runtime types) happen later in evaluatePredicate,
 // once real data is available.
-function parsePredicateSyntax(predicate) {
+function parsePredicateSyntax(predicate: string): Predicate {
   const cmpRe = /^(.*?)(==|!=|<=|>=|<|>)(.*)$/;
   const m = predicate.match(cmpRe);
   if (!m) {
@@ -112,7 +123,7 @@ function parsePredicateSyntax(predicate) {
   return { kind: "compare", leftRaw, op, literal: lit.value };
 }
 
-function evaluatePredicate(value, predicate) {
+function evaluatePredicate(value: unknown, predicate: string): boolean {
   const parsed = parsePredicateSyntax(predicate);
   if (parsed.kind === "bare") {
     const resolved = resolvePath(value, parsed.path);
@@ -139,10 +150,11 @@ function evaluatePredicate(value, predicate) {
       if (typeof left !== typeof right) {
         throw new JqFilterError(`Cannot order-compare ${typeof left} and ${typeof right}`);
       }
-      if (parsed.op === "<") return left < right;
-      if (parsed.op === "<=") return left <= right;
-      if (parsed.op === ">") return left > right;
-      return left >= right;
+      // Both sides have one type here, or both are null.
+      if (parsed.op === "<") return left! < right!;
+      if (parsed.op === "<=") return left! <= right!;
+      if (parsed.op === ">") return left! > right!;
+      return left! >= right!;
     }
     default:
       throw new JqFilterError(`Unsupported operator: ${parsed.op}`);
@@ -154,24 +166,24 @@ function evaluatePredicate(value, predicate) {
 // an out-of-range index are legitimate nulls and stay present.
 const MISSING = Symbol("missing");
 
-function hasPath(value, path) {
+function hasPath(value: unknown, path: string): boolean {
   // MISSING is a path an earlier strict pipe stage did not find; only the identity path counts as present.
   if (value === MISSING) return parsePathSteps(path).length === 0;
   let cursor = value;
   for (const step of parsePathSteps(path)) {
     if (cursor === undefined || cursor === null) return true;
     if (step.field !== undefined) {
-      if (typeof cursor !== "object" || Array.isArray(cursor) || !Object.hasOwn(cursor, step.field)) return false;
+      if (!isObject(cursor) || Array.isArray(cursor) || !Object.hasOwn(cursor, step.field)) return false;
       cursor = cursor[step.field];
     } else {
       if (!Array.isArray(cursor)) return false;
-      cursor = cursor[step.index];
+      cursor = cursor[step.index!];
     }
   }
   return true;
 }
 
-function assertPathPresent(stream, path) {
+function assertPathPresent(stream: unknown[], path: string) {
   if (stream.length === 0 || stream.some((v) => hasPath(v, path))) return;
   const error = new JqFilterError(`path ${path.trim()} matches no field in the output`);
   error.missingPath = path.trim();
@@ -179,13 +191,13 @@ function assertPathPresent(stream, path) {
 }
 
 // A typo in a predicate path must not read as "false" (exit 1 under --silent).
-function assertPredicatePath(stream, predicate) {
+function assertPredicatePath(stream: unknown[], predicate: string) {
   const parsed = parsePredicateSyntax(predicate);
   assertPathPresent(stream, parsed.kind === "bare" ? parsed.path : parsed.leftRaw);
 }
 
 // Apply one pipe stage to a stream (array of values), returning a new stream.
-function applyStage(raw, rawStage, strict = false) {
+function applyStage(raw: unknown[], rawStage: string, strict = false): unknown[] {
   // MISSING only matters to the two strict presence stages below, which read raw.
   const stream = raw.map((v) => (v === MISSING ? undefined : v));
   const stage = rawStage.trim();
@@ -196,14 +208,14 @@ function applyStage(raw, rawStage, strict = false) {
     return stream.map((v) => {
       if (Array.isArray(v) || typeof v === "string") return v.length;
       // An own key holding undefined is absent from the printed JSON, so it is not counted or listed.
-      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).length;
+      if (isObject(v)) return Object.keys(v).filter((k) => v[k] !== undefined).length;
       throw new JqFilterError("length: input must be array, string, or object");
     });
   }
   if (stage === "keys") {
     return stream.map((v) => {
       if (Array.isArray(v)) return v.map((_, i) => i);
-      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).sort();
+      if (isObject(v)) return Object.keys(v).filter((k) => v[k] !== undefined).sort();
       throw new JqFilterError("keys: input must be array or object");
     });
   }
@@ -238,7 +250,7 @@ function applyStage(raw, rawStage, strict = false) {
 // iterating a scalar, order-comparing mismatched runtime types) are NOT
 // checked here — those can only be known once real data is present, so they
 // still surface at evaluation/emit time.
-function validateStageSyntax(stage) {
+function validateStageSyntax(stage: string) {
   const trimmed = stage.trim();
   if (trimmed === "") {
     throw new JqFilterError("Empty filter stage");
@@ -261,15 +273,15 @@ function validateStageSyntax(stage) {
   parsePathSteps(trimmed);
 }
 
-function iterate(v) {
+function iterate(v: unknown): unknown[] {
   if (Array.isArray(v)) return v;
-  if (v && typeof v === "object") return Object.values(v).filter((x) => x !== undefined);
+  if (isObject(v)) return Object.values(v).filter((x) => x !== undefined);
   throw new JqFilterError("Cannot iterate (.[]) over a non-array/object value");
 }
 
 // Split on top-level pipes, ignoring | inside quotes or parentheses.
-function splitPipes(filter) {
-  const parts = [];
+function splitPipes(filter: string) {
+  const parts: string[] = [];
   let depth = 0;
   let quote = null;
   let current = "";
@@ -299,7 +311,7 @@ function splitPipes(filter) {
 
 // Evaluate a jq-subset filter against a value. Returns the jq "stream" (array of
 // result values). Throws JqFilterError on unsupported syntax.
-export function evaluateJqFilter(value, filter, { strict = false } = {}) {
+export function evaluateJqFilter(value: unknown, filter: string, { strict = false } = {}): unknown[] {
   if (typeof filter !== "string" || filter.trim() === "") {
     throw new JqFilterError("Empty --jq filter");
   }
@@ -318,7 +330,7 @@ export function evaluateJqFilter(value, filter, { strict = false } = {}) {
 // that may still fail at evaluation time against a particular data shape
 // (e.g. `length` applied to a scalar) — those are data-dependent and stay at
 // emit time, never here.
-export function assertJqFilterSyntax(filter) {
+export function assertJqFilterSyntax(filter: string) {
   if (typeof filter !== "string" || filter.trim() === "") {
     throw new JqFilterError("Empty --jq filter");
   }

@@ -2,7 +2,8 @@
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveSettings } from "./_resolve-project.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { validateProjectsRepo, discoverProjects, openBoard, resolveBoardOwner, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 import { BOARD_COLUMNS, loadStateColumnMap, type BoardColumnKey } from "@dev-loops/core/projects/board-columns";
 
@@ -39,7 +40,30 @@ Exit codes:
   2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
 `;
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: number;
+  title?: string;
+  linkRepo?: string;
+  repairRename?: boolean;
+}
+
+interface Seams {
+  cwd?: string;
+}
+
+type Client = Awaited<ReturnType<typeof openBoard>>;
+type Mutation = ReturnType<typeof boardWire.linkProjectMutation>;
+interface FieldOption { id?: string; name: string; color?: string; description?: string }
+interface ProjectRef { id: string; number?: number; title?: string; url?: string }
+type Repairs = {
+  additive: string[];
+  renameCandidates: { from: string; to: string }[];
+  renamesApplied: { from: string; to: string }[];
+  conflicts: { option: string; reason: string }[];
+};
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   project: { type: "string", integer: 1 },
@@ -48,27 +72,27 @@ const OPTIONS = {
   "repair-rename": { type: "boolean", inline: "refuse" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  return parseCommandArgs(argv, OPTIONS, parseError);
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  return parseCommandArgs<Args>(argv, OPTIONS, parseError);
 }
 // ── Validation ───────────────────────────────────────────────────────────
 
 // Strict owner/name validation is shared (validateProjectsRepo); ensure keeps
 // its caller-specific error presentation by re-attaching its own `usage` to the
 // INVALID_REPO error. Same message and code as the shared owner, plus usage.
-function validateRepo(repo) {
+function validateRepo(repo: string | undefined) {
   try {
     return validateProjectsRepo(repo);
   } catch (err) {
-    if (err && err.code === "INVALID_REPO" && err.usage === undefined) err.usage = USAGE;
+    if (err instanceof Error && "code" in err && err.code === "INVALID_REPO" && !("usage" in err && err.usage !== undefined)) Object.assign(err, { usage: USAGE });
     throw err;
   }
 }
 
 // ── Repository ID resolution ─────────────────────────────────────────────
 
-async function resolveRepoId(slug, client) {
+async function resolveRepoId(slug: string, client: Client) {
   const [owner, name] = slug.split("/");
   const id = await boardWire.getRepositoryId(client, { owner, name });
   if (!id) {
@@ -82,12 +106,12 @@ async function resolveRepoId(slug, client) {
 
 // `queue list` shows none of the writes of this command; a second run reads the board first.
 // A second run finds a new board by title as an existing one, so only `--repair-rename` renames its columns.
-const send = async (client, mutation, created) => writtenData(await boardWire.sendBoardMutation(client, mutation), `run \`queue ensure${created ? " --repair-rename" : ""}\` again, because it reads the board before it writes`);
+const send = async (client: Client, mutation: Mutation, created: boolean) =>writtenData(await boardWire.sendBoardMutation(client, mutation), `run \`queue ensure${created ? " --repair-rename" : ""}\` again, because it reads the board before it writes`);
 
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
 
-function normalizeOptionName(name) {
+function normalizeOptionName(name: string) {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
@@ -109,7 +133,7 @@ function boardColumns(columnNames: Record<string, string> = {}): SetupColumn[] {
   return columns;
 }
 
-function buildOptionInput(option: any, columns: SetupColumn[]) {
+function buildOptionInput(option: FieldOption, columns: SetupColumn[]) {
   const standard = columns.find((c) => c.name === option.name);
   // The `id` keeps item Status values through an update.
   return {
@@ -124,7 +148,7 @@ const addedColumns = (columns: SetupColumn[], covered: Set<string>) => columns
   .filter((c) => !covered.has(c.name))
   .map(({ name, color, description }) => ({ name, color, description }));
 
-function classifyOptions(existingOptions: any[], repairRename: boolean, columns: SetupColumn[]) {
+function classifyOptions(existingOptions: FieldOption[],repairRename: boolean, columns: SetupColumn[]) {
   // Each wanted name is equivalent to its default and old names. A wanted name itself wins, then the
   // earlier column.
   const equivalents = new Map();
@@ -132,10 +156,10 @@ function classifyOptions(existingOptions: any[], repairRename: boolean, columns:
   for (const c of columns) {
     for (const name of c.names.map(normalizeOptionName)) if (!equivalents.has(name)) equivalents.set(name, c.name);
   }
-  const toInput = (option) => buildOptionInput(option, columns);
+  const toInput = (option: FieldOption) => buildOptionInput(option, columns);
   const exactPresent = new Set(existingOptions.map((o) => o.name));
-  const candidates = [];
-  const conflicts = [];
+  const candidates: { optionId?: string; from: string; to: string }[] = [];
+  const conflicts: Repairs["conflicts"] = [];
   const seenCandidateStandard = new Map(); // standard -> option name
 
   for (const option of existingOptions) {
@@ -172,7 +196,7 @@ function classifyOptions(existingOptions: any[], repairRename: boolean, columns:
   const candidateTargets = new Set(candidates.map((c) => c.to));
 
   if (repairRename && conflicts.length === 0) {
-    const appliedRenames = [];
+    const appliedRenames: Repairs["renamesApplied"] = [];
     const renamedOptions = existingOptions.map((option) => {
       const candidate = candidates.find((c) => c.optionId === option.id);
       if (!candidate) return toInput(option);
@@ -216,10 +240,10 @@ function classifyOptions(existingOptions: any[], repairRename: boolean, columns:
 }
 
 async function classifyAndRepairColumns(
-  fieldId,
-  existingOptions,
-  repairRename,
-  client,
+  fieldId: string,
+  existingOptions: FieldOption[],
+  repairRename: boolean,
+  client: Client,
   { sortStandard = false, columns = boardColumns() } = {},
 ) {
   const classification = classifyOptions(existingOptions, repairRename, columns);
@@ -238,7 +262,7 @@ async function classifyAndRepairColumns(
 
   if (sortStandard) {
     // Standard columns in their canonical order; unrecognized ones stay at the end.
-    const rank = (option) => {
+    const rank = (option: { name: string }) => {
       const index = columns.findIndex((c) => c.name === option.name);
       return index === -1 ? columns.length : index;
     };
@@ -261,18 +285,19 @@ async function classifyAndRepairColumns(
 
 // ── Column auto-repair ───────────────────────────────────────────────────
 
-const EMPTY_REPAIRS = Object.freeze({ additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
+const EMPTY_REPAIRS: Readonly<Repairs> = Object.freeze({ additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
 
 // ── Exit code classification ────────────────────────────────────────────
 
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT") return 1;
+function classifyExitCode(err: unknown) {
+  const code = err instanceof Error && "code" in err ? err.code : undefined;
+  if (code === "INVALID_REPO" || code === "INVALID_PROJECT") return 1;
   return 2;
 }
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, cwd = null }: any = {}) {
+async function main(args: Args, { env = process.env, cwd = null }: { env?: NodeJS.ProcessEnv; cwd?: string | null } = {}) {
   const repo = validateRepo(args.repo);
   // Names in the settings win. An unreadable file can hide a renamed column, so nothing is created or renamed.
   const { columnNames, error: configError } = cwd ? loadStateColumnMap(cwd) : { columnNames: undefined, error: null };
@@ -309,13 +334,13 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
   }
 
   // Link the project to the repo when requested; returns the linked slug or null.
-  const link = async (proj) => {
+  const link = async (proj: ProjectRef) => {
     if (!linkRepo) return null;
     const repoId = await resolveRepoId(linkRepo, client);
     await send(client, boardWire.linkProjectMutation(proj.id, repoId), created);
     return linkRepo;
   };
-  const report = (proj, statusFieldId, linkedRepo, repairs) => ({
+  const report = (proj: ProjectRef, statusFieldId: string, linkedRepo: string | null, repairs: Readonly<Repairs>) => ({
     ok: true,
     project: {
       id: proj.id,
@@ -367,22 +392,22 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args, { env, cwd = process.cwd() }) {
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Settings-based fallback for --project and --title
   const settings = resolveSettings(cwd);
-  if (args.project === undefined && settings?.project) {
-    args.project = settings.project;
+  if (args.project === undefined && settings && "project" in settings && settings.project) {
+    args.project = settings.project as number;
   }
-  if (args.title === undefined && settings?.title) {
-    args.title = settings.title;
+  if (args.title === undefined && settings && "title" in settings && settings.title) {
+    args.title = String(settings.title);
   }
 
   return main(args, { env, cwd });
 }
 
-const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, errorExit: classifyExitCode, strictPaths: false };
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, errorExit: classifyExitCode, strictPaths: false };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

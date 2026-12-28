@@ -35,10 +35,57 @@ import { dirname } from "node:path";
 import { formatCliError } from "./format-cli-error.mts";
 import { JqFilterError, evaluateJqFilter, assertJqFilterSyntax } from "./jq-filter.mts";
 
+/** A writable stream, or the sink of a test. */
+export interface Sink {
+  write(text: string): unknown;
+}
+
+/** The parsed output options that every command has. */
+export interface OutputOptions {
+  help?: boolean;
+  jq?: string;
+  silent?: boolean;
+  fields?: string;
+}
+
+/** What a command can inject into the runner; a command adds its own seams to it. */
+export interface CommandIo {
+  stdout?: Sink;
+  stderr?: Sink;
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  run?: unknown;
+}
+
+/** The second argument of an operation. */
+export interface CommandContext {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  run: unknown;
+  trust?: unknown;
+}
+
+/** The table of one command; runCommandCli lists what each value does. */
+export interface CommandShell<O extends OutputOptions, R, S extends object = object> {
+  usage: string;
+  parse: (argv: string[]) => O;
+  operate: (options: O, context: CommandContext & S) => R | Promise<R>;
+  argumentExit?: number;
+  loadTrust?: (options: O, context: CommandContext & S) => unknown;
+  formatError?: (error: unknown) => string;
+  errorExit?: (error: unknown) => number;
+  render?: (result: R, options: O) => string | undefined;
+  jqRootKey?: string;
+  strictPaths?: boolean;
+  exitCode?: (result: R, options: O, code: number) => number;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
+
 // One-level listing of the real paths in a result, for the missing-path error.
-function describeOutputPaths(result) {
+function describeOutputPaths(result: unknown) {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return ".";
-  const paths = [];
+  const paths: string[] = [];
   for (const [key, value] of Object.entries(result)) {
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       for (const sub of Object.keys(value)) paths.push(`.${key}.${sub}`);
@@ -52,7 +99,7 @@ function describeOutputPaths(result) {
 // jq truthiness for --silent: matches `jq -e` exit semantics — the status is
 // based on the LAST output value (empty output is falsy; a value is truthy
 // unless it is null or false).
-function streamIsTruthy(stream) {
+function streamIsTruthy(stream: unknown[]) {
   if (stream.length === 0) return false;
   const last = stream[stream.length - 1];
   return last !== null && last !== false && last !== undefined;
@@ -61,7 +108,7 @@ function streamIsTruthy(stream) {
 // Single source of truth for the invalid-filter stderr envelope, shared by
 // emitResult's own (data-dependent-inclusive) error path and the parse-time
 // preflightJqFilter check below, so the two byte-for-byte agree.
-function formatJqFilterErrorEnvelope(error) {
+function formatJqFilterErrorEnvelope(error: JqFilterError) {
   return JSON.stringify({ ok: false, error: `--jq (BASE-JQ-OUTPUT-GUARANTEE): ${error.message}` });
 }
 
@@ -73,7 +120,7 @@ function formatJqFilterErrorEnvelope(error) {
 // `jq` is absent or syntactically valid; the wrapper proceeds normally (its
 // own eventual emitResult call still handles data-dependent jq errors and
 // the success/failure path, unchanged).
-export function preflightJqFilter(jq, { stderr = process.stderr } = {}) {
+export function preflightJqFilter(jq: string | undefined, { stderr = process.stderr }: { stderr?: Sink } = {}) {
   if (jq === undefined) return undefined;
   try {
     assertJqFilterSyntax(jq);
@@ -97,7 +144,10 @@ export function preflightJqFilter(jq, { stderr = process.stderr } = {}) {
 // would produce (formatFieldsErrorEnvelope, the one shared formatter) and
 // returns 2 — the caller should return that code immediately, skipping the
 // mutation.
-export function preflightFieldsSpec(fields, { jq = undefined, silent = false, stderr = process.stderr } = {}) {
+export function preflightFieldsSpec(
+  fields: string | undefined,
+  { jq = undefined, silent = false, stderr = process.stderr }: { jq?: string; silent?: boolean; stderr?: Sink } = {},
+) {
   if (fields === undefined) return undefined;
   if (jq !== undefined || silent) {
     const conflict = jq !== undefined ? "--jq" : "--silent";
@@ -114,7 +164,7 @@ export function preflightFieldsSpec(fields, { jq = undefined, silent = false, st
   }
 }
 
-function renderJqStream(stream) {
+function renderJqStream(stream: unknown[]) {
   // jq prints each value on its own line; single value => just that value.
   return stream
     .map((v) => (typeof v === "string" ? v : JSON.stringify(v ?? null)))
@@ -123,7 +173,7 @@ function renderJqStream(stream) {
 
 // Single source of truth for the --fields stderr envelope, mirroring the --jq
 // one so the two fail-closed paths read identically (same rule ID, same shape).
-function formatFieldsErrorEnvelope(error) {
+function formatFieldsErrorEnvelope(error: JqFilterError) {
   return JSON.stringify({ ok: false, error: `--fields (BASE-JQ-OUTPUT-GUARANTEE): ${error.message}` });
 }
 
@@ -136,7 +186,7 @@ function formatFieldsErrorEnvelope(error) {
 // of truth for --fields syntax both renderFieldsTsv (real render) and
 // preflightFieldsSpec (parse-time pre-validation) build on, so the two can
 // never drift apart. Returns the parsed field names on success.
-function assertFieldsSpecSyntax(fieldsSpec) {
+function assertFieldsSpecSyntax(fieldsSpec: string) {
   const names = fieldsSpec.split(",").map((s) => s.trim());
   if (names.length === 0 || names.some((n) => n === "")) {
     throw new JqFilterError("requires a comma-separated list of field names");
@@ -157,14 +207,12 @@ function assertFieldsSpecSyntax(fieldsSpec) {
 // field, a value whose text would break the single-line TSV (embedded
 // tab/newline), or an empty/malformed field list — matching the jq-subset
 // fail-closed posture. Top-level scalar fields only (Non-goals: no nested access).
-function renderFieldsTsv(result, fieldsSpec) {
+function renderFieldsTsv(result: unknown, fieldsSpec: string) {
   const names = assertFieldsSpecSyntax(fieldsSpec);
-  const cells = [];
+  const cells: string[] = [];
   for (const name of names) {
-    const has =
-      typeof result === "object" && result !== null && Object.prototype.hasOwnProperty.call(result, name);
     // An own key holding undefined (an absent optional such as `recovery`) is no field either.
-    if (!has || result[name] === undefined) {
+    if (!isObject(result) || !Object.prototype.hasOwnProperty.call(result, name) || result[name] === undefined) {
       throw new JqFilterError(`unknown field: ${name}`);
     }
     const value = result[name];
@@ -182,7 +230,11 @@ function renderFieldsTsv(result, fieldsSpec) {
 
 // Standard option block to merge into a parseArgs `options` map so every script
 // exposes the same flags.
-export const JQ_OUTPUT_PARSE_OPTIONS = {
+export const JQ_OUTPUT_PARSE_OPTIONS: {
+  jq: { type: "string" };
+  silent: { type: "boolean"; short: string };
+  fields: { type: "string" };
+} = {
   jq: { type: "string" },
   silent: { type: "boolean", short: "s" },
   fields: { type: "string" },
@@ -215,7 +267,11 @@ export const JQ_OUTPUT_USAGE = `Output filtering:
 // `requireValue` extracts the `--jq <value>` argument; pass the script's own
 // value-extraction function (e.g. `(t) => requireTokenValue(t, parseError)`) to
 // preserve its existing error semantics. Defaults to the raw token value.
-export function matchJqOutputToken(token, options, requireValue = (t) => t.value) {
+export function matchJqOutputToken<T extends { name: string; value?: string }>(
+  token: T,
+  options: OutputOptions,
+  requireValue: (token: T) => string | undefined = (t) => t.value,
+) {
   if (token.name === "jq") {
     options.jq = requireValue(token);
     return true;
@@ -237,7 +293,7 @@ export function matchJqOutputToken(token, options, requireValue = (t) => t.value
 //
 //   ok: success of the underlying result (defaults to result.ok !== false).
 export function emitResult(
-  result,
+  result: unknown,
   {
     jq = undefined,
     silent = false,
@@ -246,8 +302,18 @@ export function emitResult(
     strictPaths = false,
     stdout = process.stdout,
     stderr = process.stderr,
-    ok = result?.ok !== false,
+    ok = !(isObject(result) && result.ok === false),
     out = undefined,
+  }: {
+    jq?: string;
+    silent?: boolean;
+    fields?: string;
+    jqRoot?: unknown;
+    strictPaths?: boolean;
+    stdout?: Sink;
+    stderr?: Sink;
+    ok?: boolean;
+    out?: string;
   } = {},
 ) {
   // `out` saves the full result JSON before any --jq/--silent handling, so a lane
@@ -309,15 +375,21 @@ export function emitResult(
 }
 
 // The options every command on runCommandCli has: `--help=<value>` is refused, `--silent=<value>` still means silent.
-export const COMMAND_OPTIONS = {
+export const COMMAND_OPTIONS: {
+  help: { type: "boolean"; short: string; inline: "refuse" };
+  jq: { type: "string" };
+  silent: { type: "boolean"; short: string; inline: "ignore" };
+  fields: { type: "string" };
+} = {
   help: { type: "boolean", short: "h", inline: "refuse" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
   silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
 };
 
 // The error envelope with the error code, which the queue commands print for a failed operation.
-export function formatCodedError(error) {
-  return JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" });
+export function formatCodedError(error: unknown) {
+  const { message, code } = isObject(error) ? error : {};
+  return JSON.stringify({ ok: false, error: message, code: code ?? "UNKNOWN" });
 }
 
 // The one shell of a command. It owns help, the output check before the
@@ -339,12 +411,13 @@ export function formatCodedError(error) {
 //   exitCode       (result, options, code) -> another exit code of an emitted result
 // `run` is threaded through when injected (tests) and otherwise left undefined, so
 // each operation's own `runChild` default applies.
-export async function runCommandCli(
-  { usage, parse, operate, argumentExit = 1, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode },
-  argv,
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = {},
-) {
-  let options;
+export async function runCommandCli<O extends OutputOptions, R, S extends object = object>(
+  { usage, parse, operate, argumentExit = 1, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode }: CommandShell<O, R, S>,
+  argv: string[],
+  io?: CommandIo & S,
+): Promise<number> {
+  const { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = io ?? {};
+  let options: O;
   try {
     options = parse(argv);
   } catch (error) {
@@ -359,7 +432,8 @@ export async function runCommandCli(
   if (refused !== undefined) return refused;
   let result;
   try {
-    const context = { env, ghCommand, run, ...seams };
+    // The rest of `io` holds the seams of the command.
+    const context = { env, ghCommand, run, ...seams } as CommandContext & S;
     if (loadTrust) context.trust = await loadTrust(options, context);
     result = await operate(options, context);
   } catch (error) {
@@ -371,8 +445,8 @@ export async function runCommandCli(
     stdout.write(text);
     return 0;
   }
-  const inner = jqRootKey === undefined ? undefined : result?.[jqRootKey];
-  const jqRoot = inner !== null && typeof inner === "object" && !Array.isArray(inner) ? { ...inner, ...result } : undefined;
+  const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];
+  const jqRoot = isObject(inner) && !Array.isArray(inner) ? { ...inner, ...(result as object) } : undefined;
   const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout, stderr });
   return exitCode ? exitCode(result, options, code) : code;
 }

@@ -2,7 +2,8 @@
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveProjectSelector, applyDevloopsBoard, parseItemRef, readDevloopsSettings } from "./_resolve-project.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import { resolvePriorities } from "@dev-loops/core/config";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
@@ -60,7 +61,34 @@ Exit codes:
 
 const SUBCOMMANDS = new Set(["move-to-top", "move-after", "order", "by-priority"]);
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  item?: string;
+  after?: string;
+  dryRun?: boolean;
+  _positional?: string[];
+  _subcommand?: string;
+}
+
+interface Seams {
+  cwd?: string;
+}
+
+type Client = Awaited<ReturnType<typeof openBoard>>;
+type Project = Awaited<ReturnType<typeof resolveBoardProject>>;
+type ItemRef = ReturnType<typeof parseItemRef>;
+type ItemNode = Awaited<ReturnType<typeof resolveProjectItem>>;
+type BoardItem = ReturnType<typeof describeItem>;
+interface Board {
+  client: Client;
+  repo: string;
+  project: Project;
+}
+type Recovery = (applied: number, total: number) => string;
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   project: { type: "string" },
@@ -69,14 +97,14 @@ const OPTIONS = {
   "dry-run": { type: "boolean", inline: "refuse" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
   const subcommand = SUBCOMMANDS.has(argv[0]) ? argv[0] : undefined;
-  const args = parseCommandArgs(subcommand ? argv.slice(1) : argv, OPTIONS, parseError, { allowPositionals: true });
+  const args = parseCommandArgs<Args>(subcommand ? argv.slice(1) : argv, OPTIONS, parseError, { allowPositionals: true });
   if (subcommand) args._subcommand = subcommand;
   return args;
 }
-function describeItem(node) {
+function describeItem(node: { id: string; content?: { __typename: string; number: number } | null; fieldValues?: unknown }) {
   return {
     itemId: node.id,
     issueNumber: node.content?.__typename === "Issue" ? node.content.number : null,
@@ -87,14 +115,14 @@ function describeItem(node) {
 
 // Build a diff-friendly snapshot of items in `repo` (optionally a single Status
 // column), in board position order, from a pre-fetched item list.
-function snapshotFromItems(items, repo, statusFilter) {
+function snapshotFromItems(items: Awaited<ReturnType<typeof fetchAllItems>>, repo: string, statusFilter: string | null) {
   return items
     .filter((it) => it.content && repoSlugEquals(it.content.repository?.nameWithOwner, repo))
     .filter((it) => (statusFilter == null ? true : extractStatus(it) === statusFilter))
     .map(describeItem);
 }
 
-async function snapshotOrder(projectId, repo, statusFilter, client) {
+async function snapshotOrder(projectId: string, repo: string, statusFilter: string | null, client: Client) {
   const items = await fetchAllItems(client, projectId);
   return snapshotFromItems(items, repo, statusFilter);
 }
@@ -102,14 +130,14 @@ async function snapshotOrder(projectId, repo, statusFilter, client) {
 // Resolve a ref (number or item node ID) from the issue side or by node, never
 // from the board listing, which can lag behind GitHub and omit new items.
 // Project and repo scope mismatches fail closed with ITEM_NOT_FOUND.
-async function resolveRef(itemRef, { projectId, projectTitle, repo, client }) {
+async function resolveRef(itemRef: ItemRef, { projectId, projectTitle, repo, client }: { projectId: string; projectTitle: string; repo: string; client: Client }) {
   return describeItem(await resolveProjectItem({ projectId, projectTitle, repo, itemRef, client }));
 }
 
 // ── Legacy flag form: --item [--after] ────────────────────────────────────
 
 // The flag form is a move-to-top or move-after through the shared executeReorder path.
-function mainFlagForm(args, ctx) {
+function mainFlagForm(args: Args, ctx: Board) {
   const refs = [parseItemRef(args.item)];
   if (args.after !== undefined) refs.push(parseItemRef(args.after, "--after"));
   return executeReorder(refs.length === 1 ? "move-to-top" : "move-after", refs, args, ctx);
@@ -117,7 +145,7 @@ function mainFlagForm(args, ctx) {
 
 // ── Subcommand forms: move-to-top / move-after / order ────────────────────
 
-function requirePositionals(subcommand, positional) {
+function requirePositionals(subcommand: string, positional: string[]) {
   if (subcommand === "move-to-top") {
     if (positional.length !== 1) {
       throw Object.assign(new Error("move-to-top requires exactly one <ref>"), { code: "INVALID_ARGS", usage: USAGE });
@@ -137,21 +165,22 @@ function requirePositionals(subcommand, positional) {
   }
 }
 
-function mainSubcommand(args, ctx) {
-  const subcommand = args._subcommand;
+function mainSubcommand(args: Args, ctx: Board) {
+  // main() calls this only with a subcommand.
+  const subcommand = args._subcommand!;
   const positional = args._positional ?? [];
   requirePositionals(subcommand, positional);
   return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
 }
 
-async function executeReorder(subcommand, refs, args, { client, repo, project }, { describeRecovery } = {}) {
+async function executeReorder(subcommand: string, refs: ItemRef[], args: Args, { client, repo, project }: Board, { describeRecovery }: { describeRecovery?: Recovery } = {}) {
   // Resolve all referenced items up-front (fail closed before any mutation).
   // The board listing is read only for the before/after snapshot. Every
   // caller, by-priority included, resolves each ref through the per-item
   // GraphQL lookup so a card that left the column between the board scan and
   // this resolution still trips the mixed-Status-column guard below.
   const scope = { projectId: project.id, projectTitle: project.title, repo, client };
-  const resolved = [];
+  const resolved: BoardItem[] = [];
   for (const ref of refs) resolved.push(await resolveRef(ref, scope));
 
   // Reordering positions within a single Status column. The before/after snapshot is scoped
@@ -172,7 +201,7 @@ async function executeReorder(subcommand, refs, args, { client, repo, project },
   }
 
   // Build the ordered list of position moves, each { item, afterItem|null }.
-  let plan;
+  let plan: { item: BoardItem; afterItem: BoardItem | null }[];
   if (subcommand === "move-to-top") {
     plan = [{ item: resolved[0], afterItem: null }];
   } else if (subcommand === "move-after") {
@@ -205,7 +234,7 @@ async function executeReorder(subcommand, refs, args, { client, repo, project },
   // thrown error reports how many moves were applied before failing.
   const recoveryFor = describeRecovery
     ?? (subcommand === "order"
-      ? (i, total) => `order partially applied: ${i} of ${total} moves completed; re-run the same order command to recover`
+      ? (i: number, total: number) => `order partially applied: ${i} of ${total} moves completed; re-run the same order command to recover`
       : null);
   for (let i = 0; i < mutations.length; i++) {
     const mutation = mutations[i];
@@ -213,10 +242,9 @@ async function executeReorder(subcommand, refs, args, { client, repo, project },
     try {
       payload = writtenData(await boardWire.sendBoardMutation(client, mutation));
     } catch (err) {
-      if (recoveryFor) {
+      if (recoveryFor && err instanceof Error) {
         err.message = `${err.message} (${recoveryFor(i, mutations.length)})`;
-        err.appliedMoves = i;
-        err.totalMoves = mutations.length;
+        Object.assign(err, { appliedMoves: i, totalMoves: mutations.length });
       }
       throw err;
     }
@@ -275,7 +303,7 @@ async function executeReorder(subcommand, refs, args, { client, repo, project },
 // board resolution: read first so a malformed file or `priorities` key fails
 // CLOSED with CONFIG_ERROR (exit 2), rather than surfacing as a plain
 // "--project is required" (exit 1) once the project lookup is reached.
-function resolveByPriorityConfig(cwd) {
+function resolveByPriorityConfig(cwd: string) {
   const settings = readDevloopsSettings(cwd);
   if (settings.error) {
     throw Object.assign(
@@ -294,7 +322,7 @@ function resolveByPriorityConfig(cwd) {
   return { priorities, columnNames };
 }
 
-async function executeByPriority(args, ctx) {
+async function executeByPriority(args: Args, ctx: Board & ReturnType<typeof resolveByPriorityConfig>) {
   const { client, repo, project, priorities, columnNames } = ctx;
   // The same column that the pickup reads: a default or old name counts.
   const { columnRef } = await resolveStatusColumn({ project, column: columnNames[LOGICAL_COLUMN.NEXT_UP], columnNames, client });
@@ -311,7 +339,7 @@ async function executeByPriority(args, ctx) {
     .sort((a, b) => a.item.rank - b.item.rank || a.index - b.index)
     .map(({ item }) => item);
 
-  const snapshot = (list) => list.map(({ itemId, issueNumber, prNumber, status }) => ({ itemId, issueNumber, prNumber, status }));
+  const snapshot = (list: BoardItem[]) => list.map(({ itemId, issueNumber, prNumber, status }) => ({ itemId, issueNumber, prNumber, status }));
   const before = snapshot(candidates);
 
   // No-write short-circuit: when the column is already in the desired order,
@@ -328,7 +356,8 @@ async function executeByPriority(args, ctx) {
   // GraphQL query's own owner/name variables with no such comparison). This
   // also re-trips the shared mixed-Status-column guard in executeReorder when
   // a card left Next Up between this scan and the resolve.
-  const refs = desired.map((item) => ({ kind: "number", value: item.issueNumber ?? item.prNumber }));
+  // A card of this repo is an issue or a PR, so one of the numbers is set.
+  const refs: ItemRef[] = desired.map((item) => ({ kind: "number", value: (item.issueNumber ?? item.prNumber)! }));
   return executeReorder("order", refs, args, { client, repo, project }, {
     describeRecovery: (i, total) => `by-priority partially applied: ${i} of ${total} moves completed; run \`queue reorder by-priority\` again to recover`,
   });
@@ -336,7 +365,7 @@ async function executeByPriority(args, ctx) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, cwd = process.cwd() }: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
 
@@ -344,7 +373,7 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
   // token (e.g. `reorder 630 --item ...`) must not be silently ignored.
   if (!args._subcommand && (args._positional?.length ?? 0) > 0) {
     throw Object.assign(
-      new Error(`Unexpected argument: ${args._positional[0]}`),
+      new Error(`Unexpected argument: ${args._positional![0]}`),
       { code: "INVALID_ARGS", usage: USAGE },
     );
   }
@@ -371,15 +400,15 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args, { env, cwd = process.cwd() }) {
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
+  applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, cwd });
 }
 
-const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

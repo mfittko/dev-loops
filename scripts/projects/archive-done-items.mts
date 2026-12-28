@@ -2,7 +2,8 @@
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
@@ -39,7 +40,36 @@ Exit codes:
   3 — project not found
 `.trim();
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  olderThan?: string;
+  olderThanDefault?: string;
+  dryRun?: boolean;
+  now?: number;
+}
+
+interface Seams {
+  cwd?: string;
+}
+
+/** The fields of a board item node that the selection reads. */
+interface ItemNode {
+  id: string;
+  isArchived?: boolean;
+  content?: { __typename: string; number: number; closed?: boolean; closedAt?: string | null; repository?: { nameWithOwner?: string } } | null;
+  fieldValues?: unknown;
+}
+
+interface ArchiveItem {
+  id?: string;
+  isArchived?: boolean;
+  status?: string | null;
+  content?: { __typename?: string; number?: number; closed?: boolean; closedAt?: string | null } | null;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   project: { type: "string" },
@@ -47,21 +77,21 @@ const OPTIONS = {
   "dry-run": { type: "boolean", inline: "refuse" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
-  return parseCommandArgs(argv, OPTIONS, parseError);
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
+  return parseCommandArgs<Args>(argv, OPTIONS, parseError);
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
 
 const DURATION_RE = /^(\d+)(h|d|w)$/;
-const UNIT_MS = {
+const UNIT_MS: Record<string, number> = {
   h: 60 * 60 * 1000,
   d: 24 * 60 * 60 * 1000,
   w: 7 * 24 * 60 * 60 * 1000,
 };
 
-function parseDuration(raw) {
+function parseDuration(raw: unknown) {
   if (!raw || typeof raw !== "string") {
     throw Object.assign(new Error(`--older-than must be <n>(h|d|w), got "${raw}"`), { code: "INVALID_DURATION" });
   }
@@ -77,7 +107,7 @@ function parseDuration(raw) {
 }
 
 // Normalize a raw GraphQL item node into the shape selectArchivable expects.
-function normalizeItem(node) {
+function normalizeItem(node: ItemNode) {
   return {
     id: node.id,
     isArchived: Boolean(node.isArchived),
@@ -99,7 +129,7 @@ function normalizeItem(node) {
 // Select items whose issue/PR is closed and has been closed for >= olderThanMs.
 // `doneColumn` defaults to the literal "Done" for direct/pure-unit callers;
 // main() always passes the configured column name.
-function selectArchivable(items, { now, olderThanMs, doneColumn = "Done" }) {
+function selectArchivable<T extends ArchiveItem>(items: T[], { now, olderThanMs, doneColumn = "Done" }: { now: number; olderThanMs: number; doneColumn?: string }) {
   return items.filter((it) => {
     if (it.isArchived) return false;
     // Only archive items in the Done column — a closed issue/PR parked in
@@ -115,7 +145,7 @@ function selectArchivable(items, { now, olderThanMs, doneColumn = "Done" }) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, cwd = process.cwd() }: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   const repo = validateProjectsRepo(args.repo);
   // Resolve the done column name through the SAME statusColumns mapping
   // board-sync uses: a repo that renamed Done gets its
@@ -162,7 +192,7 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
     };
   }
 
-  const archived = [];
+  const archived: { itemId: string; issueNumber: number | null; prNumber: number | null; closedAt: string | null }[] = [];
   for (const it of archivable) {
     const data = writtenData(await boardWire.sendBoardMutation(client, boardWire.archiveItemMutation(project.id, it.id)));
     if (!data?.archiveProjectV2Item?.item) {
@@ -170,9 +200,10 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
     }
     archived.push({
       itemId: it.id,
-      issueNumber: it.content.__typename === "Issue" ? it.content.number : null,
-      prNumber: it.content.__typename === "PullRequest" ? it.content.number : null,
-      closedAt: it.content.closedAt,
+      // selectArchivable keeps only items with a closed content.
+      issueNumber: it.content!.__typename === "Issue" ? it.content!.number : null,
+      prNumber: it.content!.__typename === "PullRequest" ? it.content!.number : null,
+      closedAt: it.content!.closedAt,
     });
   }
 
@@ -187,22 +218,22 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args, { env, cwd = process.cwd() }) {
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Resolve board + threshold defaults from .devloops when the flags are absent.
   // Precedence: explicit --project flag > tracker.board.number/title.
   //             explicit --older-than flag > queue.archiveOlderThanDays > 7d.
-  applyDevloopsBoard(args, cwd);
+  applyDevloopsBoard(args, cwd, undefined);
   const settings = resolveSettings(cwd);
-  if (args.olderThan === undefined && settings?.olderThanDays) {
+  if (args.olderThan === undefined && settings && "olderThanDays" in settings && settings.olderThanDays) {
     args.olderThanDefault = `${settings.olderThanDays}d`;
   }
 
   return main(args, { env, cwd });
 }
 
-const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
