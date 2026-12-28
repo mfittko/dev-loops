@@ -879,6 +879,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
     );
     reviewRequestStatus = requestResult.status;
     // ADR 0155: advisory only; carry it into the output, never route on it.
+    // Intended: only the requester reads the disposition, so a hand-off that does not call it prints no warning.
     fixerDispositionWarning = requestResult.fixerDispositionWarning;
     snapshot = applyConfirmedReviewRequest(snapshot, reviewRequestStatus);
     interpretation = interpretLoopState(snapshot, refinementConfig);
