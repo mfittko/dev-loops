@@ -177,8 +177,7 @@ export function validateReviewerUnit(unit: any): { run: string; gateContext: any
     if (!isNonEmptyString(angle)) {
       throw new TypeError("unit.angles must contain only non-empty strings");
     }
-    // isNonEmptyString above checked that it is a string.
-    const trimmed = (angle as string).trim();
+    const trimmed = angle.trim();
     const lower = trimmed.toLowerCase();
     if (seen.has(lower)) {
       throw new TypeError(`unit.angles must not contain duplicate angle (case-insensitive): ${trimmed}`);
@@ -244,8 +243,7 @@ export function assertReviewerOperationAllowed<T extends { kind: string; angle?:
     const assignedLower = new Set(
       assignedAngles.filter((a) => isNonEmptyString(a)).map((a) => a.trim().toLowerCase()),
     );
-    // isNonEmptyString checks `angle` first.
-    if (!isNonEmptyString(angle) || !assignedLower.has(angle!.trim().toLowerCase())) {
+    if (!isNonEmptyString(angle) || !assignedLower.has(angle.trim().toLowerCase())) {
       throw new Error(`review_unassigned_angle: ${JSON.stringify(angle ?? null)} is not assigned to this reviewer unit`);
     }
     return operation;
@@ -301,8 +299,7 @@ function normalizeCompletedAngles(completedAngles: any) {
   }
   const completed = new Set<string>();
   for (const angle of completedAngles) {
-    // isNonEmptyString checked the string.
-    if (isNonEmptyString(angle)) completed.add((angle as string).trim().toLowerCase());
+    if (isNonEmptyString(angle)) completed.add(angle.trim().toLowerCase());
   }
   return completed;
 }

@@ -50,7 +50,7 @@ export function classifyValidationCommand(command: string) {
 }
 
 // The `.devloops` family in loader order.
-const DEVLOOPS_FAMILY: string[] =DEVLOOPS_CONFIG_VARIANTS.map((variant: string) => `.devloops${variant}`);
+const DEVLOOPS_FAMILY: string[] = DEVLOOPS_CONFIG_VARIANTS.map((variant: string) => `.devloops${variant}`);
 
 interface ValidationPathRule {
   match: string | string[];

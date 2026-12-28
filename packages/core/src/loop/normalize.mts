@@ -6,8 +6,8 @@ export function trimmedOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-/** @param {unknown} value @returns {boolean} */
-export function isNonEmptyString(value: unknown): boolean {
+/** @param {unknown} value @returns {value is string} */
+export function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 

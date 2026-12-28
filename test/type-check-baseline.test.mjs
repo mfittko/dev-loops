@@ -210,9 +210,12 @@ test("a tracked .mts file with a ts comment that hides an error fails the strict
   strictFixture(({ repo, write }) => {
     // tsc reads `@ts-nocheck` in any case.
     const comments = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck", "@TS-NoCheck"];
-    comments.forEach((comment, i) => write(`scripts/${i}.mts`, `export const a = 1;\n// ${comment}\nexport const n: number = "text";\n`));
+    comments.forEach((comment, i) => write(`scripts/${i}.mts`, `// fixture\n// ${comment}\nexport const n: number = "text";\n`));
     runGitFixture(repo, ["add", "scripts"]);
     const message = strictFailure(repo);
+    const [summary, rerun] = message.split("\n");
+    assert.ok(summary.endsWith(": remove each comment that a line names."), message);
+    assert.equal(rerun, `Rerun: ${TEST_RERUN}`);
     comments.forEach((comment, i) => assert.ok(message.includes(`scripts/${i}.mts:2: ${comment} hides a type error`), message));
   });
 }, 120_000);

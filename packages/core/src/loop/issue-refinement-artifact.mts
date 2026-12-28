@@ -1764,8 +1764,7 @@ export async function runPickupRefinementGate({ issueNumber, repo, env, runChild
     body,
     resolveLinkedDoc: (p: string) => existsSync(path.isAbsolute(p) ? p : path.resolve(docAnchor, p)),
   });
-  // Cast: refinement-grill-state.mts is not typed yet, so its defaults infer never[] and null.
-  const specChangedSinceGrill = detectSpecChangedSinceGrill({ comments, bodyLastEditedAt: lastEditedAt, commentsTruncated } as unknown as Parameters<typeof detectSpecChangedSinceGrill>[0]);
+  const specChangedSinceGrill = detectSpecChangedSinceGrill({ comments, bodyLastEditedAt: lastEditedAt, commentsTruncated });
   const decision = decideEnqueueRefinementGate({ artifact, targetIsPickup: true, auto, specChangedSinceGrill });
   if (decision.action === "block") {
     throw Object.assign(new Error(decision.reason), {

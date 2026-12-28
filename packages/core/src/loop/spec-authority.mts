@@ -521,7 +521,7 @@ export function validateSpecAuthorityDecision(decision: unknown, { specDigest, h
   }
   // Parsed JSON; the object check is above and every field is checked below.
   const d = (decision) as Record<string, any>;
-  if (!Number.isInteger(d.index) || (d.index) as number < 0) {
+  if (!Number.isInteger(d.index) || (d.index as number) < 0) {
     throw new Error("spec-authority decision.index must be a non-negative integer");
   }
   if (!SPEC_AUTHORITY_OUTCOME_VALUES.includes(d.outcome)) {

@@ -404,7 +404,7 @@ export async function provisionAndBoot(
   // A late exit (after the last probe, before the deadline break) is still an exit.
   if (!ready && !exitInfo) exitInfo = boot.exited?.() ?? null;
 
-  const bootResult: Record<string, unknown> = { pid:boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
+  const bootResult: Record<string, unknown> = { pid: boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
   if (boot.logFile) bootResult.logFile = boot.logFile;
   if (!ready && exitInfo) {
     const code = exitInfo.code ?? null;

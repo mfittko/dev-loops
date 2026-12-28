@@ -97,7 +97,7 @@ export function resolveSizeBudgetHumanApprovalRequired({
   // whenever size evidence is missing (the deadlock class this gate must
   // never reintroduce).
   // `has` is the check; any other value is not in the set.
-  const sizeEvidenceUsable = VALID_SIZE_OUTCOMES.has(sizeOutcome as string) &&typeof touchesT1 === "boolean";
+  const sizeEvidenceUsable = VALID_SIZE_OUTCOMES.has(sizeOutcome as string) && typeof touchesT1 === "boolean";
   const requiresEscalatedReview =
     !sizeEvidenceUsable || sizeOutcome === "escalate" || sizeOutcome === "block" || touchesT1 === true;
   if (!requiresEscalatedReview) return false; // pass, T1 untouched — no size-imposed requirement

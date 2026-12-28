@@ -25,7 +25,7 @@ export const FIXER_DISPOSITION_KIND = Object.freeze({
 });
 
 /** The dispositions that claim a fixing commit in the PR head. */
-export const FIXER_COMMIT_CLAIM_KINDS: readonly string[] =Object.freeze([FIXER_DISPOSITION_KIND.TACKLED, FIXER_DISPOSITION_KIND.PARTIALLY_FIXED]);
+export const FIXER_COMMIT_CLAIM_KINDS: readonly string[] = Object.freeze([FIXER_DISPOSITION_KIND.TACKLED, FIXER_DISPOSITION_KIND.PARTIALLY_FIXED]);
 
 /** The fields that a reply body reads. */
 interface ReplyEntry {
@@ -201,7 +201,7 @@ function normalizeSiteCoverage(entry: any, label: string, ruleIds: Set<string> |
     if (out.noSitesReason!.startsWith("FILL:")) throw new Error(`${label} noSitesReason is the unedited skeleton placeholder; replace it with the outcome of running the siteQuery`);
   }
   if (entry.ruleCitations !== undefined) {
-    if (!Array.isArray(entry.ruleCitations) || !entry.ruleCitations.every((id: unknown) => typeof id === "string" &&RULE_ID_PATTERN.test(id.trim()))) {
+    if (!Array.isArray(entry.ruleCitations) || !entry.ruleCitations.every((id: unknown) => typeof id === "string" && RULE_ID_PATTERN.test(id.trim()))) {
       throw new Error(`${label} ruleCitations must be rule IDs such as LOCAL-COMMENT-DISCIPLINE`);
     }
     out.ruleCitations = entry.ruleCitations.map((id: string) => id.trim());
@@ -258,8 +258,7 @@ export function siteCoverageGaps(actItems: any[], siteCoverage: (SiteCoverage & 
     for (const form of [...(item.acceptedForms ?? []), ...(item.rejectedForms ?? [])]) {
       const site = disposed.get(form);
       if (site?.kind !== "input_form") gaps.push(`act item ${key} records no input_form site for form ${JSON.stringify(form)}`);
-      // isNonEmptyString checked `reason`.
-      else if (site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason!.trim().startsWith("FILL:")) continue;
+      else if (site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason.trim().startsWith("FILL:")) continue;
       else if (site.status !== SITE_STATUS.FIXED || !isNonEmptyString(site.test)) gaps.push(`act item ${key} input_form site ${JSON.stringify(form)} needs a fixed status and a test; record the site as fixed with a test, or as skipped with a reason`);
     }
   }

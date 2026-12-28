@@ -50,8 +50,7 @@ export function computeRootCauseKey(finding: any, { headSha }: { headSha?: unkno
   if (!isNonEmptyString(recommendation)) return null;
 
   const normalizedRecommendation = recommendation.trim().toLowerCase().replace(/\s+/g, " ");
-  // isNonEmptyString above checked that it is a string.
-  return [(headSha as string).trim(),`${file}:${line}`, normalizedRecommendation].join(ROOT_CAUSE_KEY_SEPARATOR);
+  return [headSha.trim(), `${file}:${line}`, normalizedRecommendation].join(ROOT_CAUSE_KEY_SEPARATOR);
 }
 
 /**

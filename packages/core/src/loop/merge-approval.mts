@@ -660,7 +660,7 @@ export function projectMergeApproval({
     : null;
   const eligibleDrain = approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly;
   // The added key is part of the report shape.
-  if (codexApproval) (approval as { codexRecovery?: string }).codexRecovery =eligibleDrain
+  if (codexApproval) (approval as { codexRecovery?: string }).codexRecovery = eligibleDrain
     ? `If no recorded standing authorization applies, follow the fresh approval procedure. ${codexApproval.recovery}`
     : codexApproval.recovery;
   const preconditionFailures = codexApproval?.failures ?? verdict.failures;

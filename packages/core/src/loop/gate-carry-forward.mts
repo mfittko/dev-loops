@@ -75,7 +75,7 @@ const KIND_TO_CATEGORIES: Record<string, (keyof typeof CATEGORY_ANGLE_MAP)[]> = 
  * destination path alone. Derived from the single source of truth so it never
  * drifts from the dynamic-angle rules.
  */
-export const RENAME_ONLY_ANGLES: string[] =(CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
+export const RENAME_ONLY_ANGLES: string[] = (CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
   (angle) => !ALWAYS_INCLUDE.has(angle),
 );
 

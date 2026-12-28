@@ -79,7 +79,7 @@ function normalizeCommits(commits: unknown) {
     }))
     .filter((commit) => commit.committedAtMs !== null)
     // The filter above drops a null time.
-    .sort((left, right) => left.committedAtMs! - right.committedAtMs! ||left.sortKey - right.sortKey);
+    .sort((left, right) => left.committedAtMs! - right.committedAtMs! || left.sortKey - right.sortKey);
 }
 
 function normalizeReviewThreadSummary(summary: any) {
@@ -162,7 +162,7 @@ export function summarizeCopilotLoopIterations({
   const fixCommitsAfterFeedback = firstCopilotFeedbackAtMs === null
     ? 0
     // The normalized list holds no null time.
-    : normalizedCommits.filter((commit) => commit.committedAtMs! >firstCopilotFeedbackAtMs && commit.authorLogin.length > 0 && !isCopilotLogin(commit.authorLogin)).length;
+    : normalizedCommits.filter((commit) => commit.committedAtMs! > firstCopilotFeedbackAtMs && commit.authorLogin.length > 0 && !isCopilotLogin(commit.authorLogin)).length;
 
   return {
     available: true,

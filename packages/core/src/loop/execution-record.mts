@@ -81,8 +81,7 @@ function resolveProviderTokenDimension({ harness, dim, value, reason, role, obse
     const defaultReason = observable
       ? `harness ${harness} exposes token telemetry but no value was reported for this ${role}`
       : `harness ${harness} does not expose provider token usage telemetry`;
-    // isNonEmptyString checks that it is a string.
-    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? (reason as string).trim() : defaultReason });
+    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? reason.trim() : defaultReason });
   }
   if (!observable) {
     throw new Error(`GATE-EXEC-EXECUTION-RECORD: execution-unit record failed validation; refusing to proceed (harness ${harness} does not expose provider token usage telemetry — providerTokens.${dim} must never report a value, got ${JSON.stringify(value)})`);
@@ -101,7 +100,7 @@ function resolveProviderTokenDimension({ harness, dim, value, reason, role, obse
 function resolveChildWallTime({ value, reason, role }: { value: unknown; reason: unknown; role: string }) {
   if (value === null || value === undefined) {
     const defaultReason = `child wall time not reported by harness for this ${role}`;
-    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? (reason as string).trim() : defaultReason });
+    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? reason.trim() : defaultReason });
   }
   if (!isNonNegativeFiniteNumber(value)) {
     throw new TypeError(`childWallTimeMs must be a finite non-negative number or null, got ${JSON.stringify(value)}`);

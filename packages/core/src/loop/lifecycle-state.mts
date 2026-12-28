@@ -98,7 +98,7 @@ export const LIFECYCLE_NONTERMINAL_STATES = Object.freeze([
   LIFECYCLE_STATE.PRE_APPROVAL_GATE,
 ]);
 
-const LIFECYCLE_TERMINAL_SET: Set<string> =new Set(LIFECYCLE_TERMINAL_STATES);
+const LIFECYCLE_TERMINAL_SET: Set<string> = new Set(LIFECYCLE_TERMINAL_STATES);
 
 /** High-level graph metadata for visualization and inspection. */
 export const LIFECYCLE_GRAPH = Object.freeze({
