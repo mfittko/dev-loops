@@ -50,5 +50,6 @@ test("RUNNER-HANDOFF-TEARDOWN names the routed handoff form and the stale-claim 
     assert.ok(rule.includes(`\`${prefix} loop runner-coordination handoff --repo <owner/name> --pr <number>\``), rel);
     assert.match(rule, /with no `--run-id`, no `DEVLOOPS_RUN_ID=` prefix and no `export`/, rel);
     assert.match(rule, /Stale-claim recovery: .*takeover --repo <owner\/name> --pr <number> --run-id/, rel);
+    assert.ok(rule.includes(`\`${prefix} loop runner-coordination release --repo <owner/name> --pr <number> --run-id X\`, then \`loop startup --claim\``), rel);
   }
 });
