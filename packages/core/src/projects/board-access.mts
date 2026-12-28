@@ -221,7 +221,9 @@ export async function resolveBoardProject({ owner, selector, env, runChild }) {
  * the option with that name. Throws FIELD_NOT_FOUND or COLUMN_NOT_FOUND.
  * Returns `{ field, option }` (option is null without an option name).
  */
-export async function resolveFieldOption({ project, fieldName, optionName = null, env, runChild }) {
+export async function resolveFieldOption({ project, fieldName, optionName = null, env, runChild }: {
+  project: any; fieldName: string; optionName?: string | ((names: string[]) => string) | null; env?: any; runChild?: any;
+}) {
   const fieldNodes = await listProjectFields(project.id, env, runChild);
   const field = fieldNodes.find((f) => f.name === fieldName && f.options);
   if (!field) {

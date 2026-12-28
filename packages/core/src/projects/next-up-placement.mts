@@ -51,7 +51,9 @@ export function decideAdmission({ refinement, ownership }: AdmissionFacts): { re
  * card is refused. `auto` turns a missing refinement into `action: "divert"` in place of a refusal.
  * The claim and the Status write are two calls; a crash between them is safe to run again.
  */
-export async function admitToNextUp({ issueNumber, repo, env, runChild, repoRoot, auto = false }): Promise<RefinementFact> {
+export async function admitToNextUp({ issueNumber, repo, env, runChild, repoRoot, auto = false }: {
+  issueNumber: number; repo: string; env: any; runChild: any; repoRoot: string | null; auto?: boolean;
+}): Promise<RefinementFact> {
   const facts: AdmissionFacts = { refinement: NOT_READ, ownership: NOT_READ };
   if (repoRoot) {
     facts.refinement = await runPickupRefinementGate({ issueNumber, repo, env, runChild, auto, repoRoot });
@@ -97,7 +99,7 @@ export function priorityRank(labelNames, priorities) {
 }
 
 /** Label names on a board item. */
-export const contentLabelNames = (item) => (item.content?.labels?.nodes ?? []).map((l) => l?.name).filter(Boolean);
+export const contentLabelNames = (item: any): string[] => (item.content?.labels?.nodes ?? []).map((l) => l?.name).filter(Boolean);
 
 /**
  * The id of the last other same-repo `nextUpColumn` card whose rank is the same or higher

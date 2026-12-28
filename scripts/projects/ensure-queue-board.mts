@@ -248,9 +248,11 @@ function normalizeOptionName(name) {
 
 // The columns that setup wants on a board, in board order: the names of the settings over the table's.
 // Columns that share a name are one column (Ready for Review is In Progress unless configured).
-function boardColumns(columnNames = {}) {
-  const columns = [];
-  for (const key of ["backlog", "next_up", "in_progress", "ready_for_review", "done"]) {
+interface SetupColumn { name: string; color: string; description: string; names: string[] }
+
+function boardColumns(columnNames: Record<string, string> = {}): SetupColumn[] {
+  const columns: SetupColumn[] = [];
+  for (const key of ["backlog", "next_up", "in_progress", "ready_for_review", "done"] as const) {
     const { name, color, oldNames } = BOARD_COLUMNS[key];
     const wanted = columnNames[key] ?? name;
     if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames] });
@@ -258,7 +260,7 @@ function boardColumns(columnNames = {}) {
   return columns;
 }
 
-function buildOptionInput(option, columns) {
+function buildOptionInput(option: any, columns: SetupColumn[]) {
   const standard = columns.find((c) => c.name === option.name);
   // `name` stays first (ghGraphql list encoding); the `id` keeps item Status values through an update.
   return {
@@ -269,11 +271,11 @@ function buildOptionInput(option, columns) {
   };
 }
 
-const addedColumns = (columns, covered) => columns
+const addedColumns = (columns: SetupColumn[], covered: Set<string>) => columns
   .filter((c) => !covered.has(c.name))
   .map(({ name, color, description }) => ({ name, color, description }));
 
-function classifyOptions(existingOptions, repairRename, columns) {
+function classifyOptions(existingOptions: any[], repairRename: boolean, columns: SetupColumn[]) {
   // Each wanted name is equivalent to its default and old names; a wanted name itself wins.
   const equivalents = new Map();
   for (const c of columns) for (const name of c.names) equivalents.set(normalizeOptionName(name), c.name);
@@ -424,7 +426,7 @@ function classifyExitCode(err) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = null } = {}) {
+async function main(args, { env = process.env, runChild, cwd = null }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateRepo(args.repo);
   // Names in the settings win. An unreadable file can hide a renamed column, so nothing is created or renamed.

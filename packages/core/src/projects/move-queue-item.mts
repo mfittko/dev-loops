@@ -7,7 +7,7 @@ import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardPr
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = null, expectedColumn } = {}) {
+async function main(args, { env = process.env, runChild, cwd = null, expectedColumn }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");

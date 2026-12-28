@@ -187,7 +187,7 @@ const ADD_PROJECT_ITEM = [
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
+async function main(args, { env = process.env, runChild, cwd = process.cwd() }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner, repoName] = repo.split("/");

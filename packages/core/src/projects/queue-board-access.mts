@@ -28,9 +28,12 @@ export const extractStatus = (node) => readFieldValue(node, STATUS_FIELD_NAME);
  * `resolveFieldOption` for the Status field. A column word can be a configured, default or old name;
  * `columnRef` is the typed column it names. Returns `{ statusField, option, columnRef }`.
  */
-export async function resolveStatusColumn({ project, column = null, columnNames = DEFAULT_STATE_COLUMN_NAMES, env, runChild }) {
-  let columnRef = null;
-  const pick = column === null ? null : (names) => (columnRef = resolveColumnRef(column, names, columnNames)).name;
+export async function resolveStatusColumn({ project, column = null, columnNames = DEFAULT_STATE_COLUMN_NAMES, env, runChild }: {
+  project: any; column?: string | null; columnNames?: Readonly<Record<string, string>>; env?: any; runChild?: any;
+}) {
+  // Null only without a column word.
+  let columnRef: any = null;
+  const pick = column === null ? null : (names: string[]) => (columnRef = resolveColumnRef(column, names, columnNames)).name;
   const { field, option } = await resolveFieldOption({ project, fieldName: STATUS_FIELD_NAME, optionName: pick, env, runChild });
   return { statusField: field, option, columnRef };
 }
