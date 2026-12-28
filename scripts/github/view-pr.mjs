@@ -2,7 +2,7 @@
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { viewPr } from "@dev-loops/core/github/pr-reads";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { parseViewCliArgs } from "./view-issue.mjs";
 
 // Default PR facts a follow-up run reads: the fields loop info surfaces plus the
@@ -43,7 +43,7 @@ export function parseViewPrCliArgs(argv) {
 export { viewPr };
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runReadCommandCli({ parse: parseViewPrCliArgs, operate: viewPr, usage: USAGE, jqRootKey: "pr" }, argv, io);
+  return runCommandCli({ parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`, jqRootKey: "pr" }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {

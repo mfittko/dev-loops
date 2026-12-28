@@ -35,9 +35,14 @@ const EXCLUDED = new Set([
 async function projectScripts(dir = projectsRoot) {
   const names = (await readdir(dir)).filter((n) => isSourceModule(n) && !EXCLUDED.has(commandName(n)));
   return Promise.all(
-    names.map(async (name) => ({ name, source: await readFile(path.join(dir, name), "utf8") })),
+    names.map(async (name) => ({ name, source: await readFile(path.join(dir, name), "utf8") + await operationSource(name) })),
   );
 }
+
+// The reconcile operation is in scripts/lib, so the scan reads it with its command.
+const operationSource = async (name) => (commandName(name) === "reconcile-queue.mjs"
+  ? readFile(path.join(repoRoot, "scripts/lib/reconcile-queue.mts"), "utf8")
+  : "");
 
 test("the queue command scan reads .mts scripts and keeps the exclusions", () =>
   withFiles({ "x.mts": "x", "ensure-queue-board.mts": "x" }, async (dir) => {

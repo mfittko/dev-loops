@@ -4,7 +4,7 @@ import { requireTokenValue } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { listIssues as coreListIssues } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 
 const STATES = new Set(["open", "closed", "all"]);
 
@@ -116,7 +116,7 @@ export async function listIssues(options, runtime = {}) {
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runReadCommandCli({ parse: parseListIssuesCliArgs, operate: listIssues, usage: USAGE }, argv, io);
+  return runCommandCli({ parse: parseListIssuesCliArgs, operate: listIssues, usage: `${USAGE}\n` }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {

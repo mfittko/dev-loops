@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { main } from "@dev-loops/core/projects/list-queue-items";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -65,99 +65,48 @@ Exit codes:
   3 — project, field, or column not found
 `.trim();
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      column: { type: "string" },
-      limit: { type: "string" },
-      summary: { type: "boolean" },
-      table: { type: "boolean" },
-      "group-by": { type: "string" },
-      "done-limit": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  column?: string;
+  limit?: number;
+  summary?: boolean;
+  table?: boolean;
+  doneLimit?: number;
+}
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "column":
-        args.column = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "limit": {
-        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        const val = Number(raw);
-        if (!Number.isInteger(val) || val < 1) {
-          throw parseError(`--limit must be a positive integer, got "${raw}"`);
-        }
-        args.limit = val;
-        break;
-      }
-      case "summary":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.summary = true;
-        break;
-      case "table":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.table = true;
-        break;
-      case "group-by": {
-        const val = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        if (val !== "status") {
-          throw parseError(`--group-by only supports "status", got "${val}"`);
-        }
-        args.summary = true;
-        break;
-      }
-      case "done-limit": {
-        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        const val = Number(raw);
-        if (!Number.isInteger(val) || val < 0) {
-          throw parseError(`--done-limit must be a non-negative integer, got "${raw}"`);
-        }
-        args.doneLimit = val;
-        break;
-      }
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
+interface Seams {
+  cwd?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string" },
+  column: { type: "string" },
+  limit: { type: "string", integer: 1 },
+  summary: { type: "boolean", inline: "refuse" },
+  table: { type: "boolean", inline: "refuse" },
+  "group-by": { type: "string" },
+  "done-limit": { type: "string", integer: 0 },
+};
+
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  const { groupBy, ...args } = parseCommandArgs<Args & { groupBy?: string }>(argv, OPTIONS, parseError);
+  if (args.help) return args;
+  if (groupBy !== undefined) {
+    if (groupBy !== "status") throw parseError(`--group-by only supports "status", got "${groupBy}"`);
+    args.summary = true;
+  }
+  if (args.table && (args.summary || args.jq !== undefined || args.silent)) {
+    throw parseError("--table is a human-readable flat render; it is mutually exclusive with --summary, --jq, and --silent");
   }
   return args;
 }
 
-export function renderItemsTable(items) {
+export function renderItemsTable(items: readonly { issueNumber?: number | null; prNumber?: number | null; status?: string | null; title?: string | null }[] | undefined) {
   if (!Array.isArray(items) || items.length === 0) {
     return "No items.\n";
   }
@@ -180,58 +129,40 @@ export function renderItemsTable(items) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  if (args.table && (args.summary || args.jq !== undefined || args.silent)) {
-    stderr.write(`${formatCliError(Object.assign(new Error("--table is a human-readable flat render; it is mutually exclusive with --summary, --jq, and --silent"), { usage: USAGE }))}\n`);
-    process.exitCode = 1;
-    return;
-  }
-
-  try {
-    if (!args.repo) {
-      const detected = detectRepoSlug(cwd);
-      if (detected) {
-        args.repo = detected;
-      } else {
-        throw Object.assign(
-          new Error("--repo is required and could not be auto-detected from the git origin remote. Set an origin remote pointing at a github.com repo, or pass --repo <owner/name>."),
-          { code: "INVALID_REPO" },
-        );
-      }
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
+  if (!args.repo) {
+    const detected = detectRepoSlug(cwd);
+    if (detected) {
+      args.repo = detected;
+    } else {
+      throw Object.assign(
+        new Error("--repo is required and could not be auto-detected from the git origin remote. Set an origin remote pointing at a github.com repo, or pass --repo <owner/name>."),
+        { code: "INVALID_REPO" },
+      );
     }
-
-    // Resolve the board from .devloops when --project is absent.
-    applyDevloopsBoard(args, cwd);
-
-    const result = await main(args, { env, cwd });
-    if (args.table) {
-      stdout.write(renderItemsTable(result.items));
-      return;
-    }
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
   }
+
+  // Resolve the board from .devloops when --project is absent.
+  applyDevloopsBoard(args, cwd, undefined);
+
+  // `repo` is set above.
+  return main({ ...args, repo: args.repo! }, { env, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate,
+  render: (result, args) => (args.table && "items" in result ? renderItemsTable(result.items) : undefined),
+  formatError: formatCodedError,
+  errorExit: classifyQueueExitCode,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

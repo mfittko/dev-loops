@@ -10,7 +10,7 @@ import {
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { isBranchName } from "../lib/anchor-base-ref.mts";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mjs";
 
 const DEFAULT_LIMIT = 100;
@@ -219,7 +219,7 @@ export async function ghRead(options, { env = process.env, fetch, retryBaseMs } 
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runReadCommandCli({ parse: parseGhReadCliArgs, operate: ghRead, usage: USAGE }, argv, io);
+  return runCommandCli({ parse: parseGhReadCliArgs, operate: ghRead, usage: `${USAGE}\n` }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {
