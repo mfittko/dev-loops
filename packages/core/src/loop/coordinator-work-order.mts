@@ -31,7 +31,8 @@ export const RULE_REFERENCES = {
 };
 
 export class CoordinatorWorkOrderRefusal extends Error {
-  constructor(message, recovery) { super(message); this.recovery = recovery; }
+  declare recovery: string | undefined;
+  constructor(message: string, recovery?: string) { super(message); this.recovery = recovery; }
 }
 
 /** The route flags a fresh entry carries as `startup`: `review`, `uiReview`, `uxRefine` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
@@ -49,9 +50,9 @@ const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], -
  * rejects: two identities, `review` and `uiReview` without `pr` or together, `uxRefine` without `issue` or with `lightweight`, `lightweight` with anything but `issue` or the
  * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
  */
-export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
-  const positive = (n) => Number.isInteger(n) && n > 0;
-  const refuse = (message) => new CoordinatorWorkOrderRefusal(message, `re-run the emitter with ${FRESH_FORMS}`);
+export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }: { repo?: string; issue?: number; pr?: number; startup?: Record<string, any> } = {}) {
+  const positive = (n: number) => Number.isInteger(n) && n > 0;
+  const refuse = (message: string) =>new CoordinatorWorkOrderRefusal(message, `re-run the emitter with ${FRESH_FORMS}`);
   if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw refuse("a fresh coordinator target needs --repo <owner/name>");
   if ((issue !== undefined && !positive(issue)) || (pr !== undefined && !positive(pr))) throw refuse("--issue and --pr take a positive integer");
   const badField = Object.entries(startup).find(([key, value]) => FRESH_STARTUP_VALUES.includes(key) ? typeof value !== "string" || value.trim() === "" : !FRESH_STARTUP_FLAGS.includes(key) || value !== true);
@@ -76,7 +77,7 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
  * Build the coordinator work order and its digest. Throws CoordinatorWorkOrderRefusal
  * for an unknown input, an invalid envelope or an envelope carrying overrides.
  */
-export function buildCoordinatorWorkOrder(input) {
+export function buildCoordinatorWorkOrder(input: { envelope?: any; pinnedReads?: any } | null | undefined) {
   const unknown = Object.keys(input ?? {}).filter((key) => !INPUT_KEYS.has(key));
   if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
   const { envelope, pinnedReads } = input ?? {};
@@ -95,7 +96,7 @@ export function buildCoordinatorWorkOrder(input) {
   const { derivedAt: _derivedAt, ...semanticGateState } = gateState ?? {};
   // stopRules and requiredReads order is semantic (consumed in order) and stays verbatim.
   // The digest drops absolute strings, so an absolute read has no portable identity: refuse it.
-  if (Array.isArray(handoff.requiredReads) && handoff.requiredReads.some((p) => path.isAbsolute(p))) {
+  if (Array.isArray(handoff.requiredReads) && handoff.requiredReads.some((p: string) => path.isAbsolute(p))) {
     throw new CoordinatorWorkOrderRefusal("requiredReads must be repository-relative paths");
   }
   // The context pins each read (ADR 2482): `pinnedReads` holds one `{ kind, path, sha256, bytes, required }` per envelope path, in order.

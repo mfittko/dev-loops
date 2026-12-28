@@ -15,7 +15,20 @@ export const EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY = Object.freeze({
   defaultTimeoutMs: 1_800_000,
 });
 
-function formatTimeoutDuration(timeoutMs) {
+interface TimeoutPolicy {
+  classification: string;
+  minimumTimeoutMs: number;
+  defaultTimeoutMs: number;
+}
+
+interface TimeoutRequest {
+  timeoutMs?: number;
+  explicitProbe?: boolean;
+  contextLabel?: string;
+  contractLabel?: string;
+}
+
+function formatTimeoutDuration(timeoutMs: number) {
   if (timeoutMs === 3_600_000) {
     return "1 hour";
   }
@@ -27,7 +40,7 @@ function formatTimeoutDuration(timeoutMs) {
   return `${timeoutMs} ms`;
 }
 
-function enforceTimeoutPolicy(policy, { timeoutMs = policy.defaultTimeoutMs, explicitProbe = false, contextLabel, contractLabel }) {
+function enforceTimeoutPolicy(policy: TimeoutPolicy, { timeoutMs = policy.defaultTimeoutMs, explicitProbe = false, contextLabel, contractLabel }: TimeoutRequest) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
     throw new Error(`${contextLabel} timeout must be a non-negative integer`);
   }
@@ -47,7 +60,7 @@ function enforceTimeoutPolicy(policy, { timeoutMs = policy.defaultTimeoutMs, exp
   return timeoutMs;
 }
 
-export function enforcePersistentInternalWaitTimeout(options = {}) {
+export function enforcePersistentInternalWaitTimeout(options: TimeoutRequest = {}) {
   return enforceTimeoutPolicy(
     PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,
     {
@@ -58,7 +71,7 @@ export function enforcePersistentInternalWaitTimeout(options = {}) {
   );
 }
 
-export function enforceExternalHealthyWaitTimeout(options = {}) {
+export function enforceExternalHealthyWaitTimeout(options: TimeoutRequest = {}) {
   return enforceTimeoutPolicy(
     EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
     {

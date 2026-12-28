@@ -47,7 +47,7 @@ export const DEFAULT_AGENT_STALL_THRESHOLD_MS = 5 * 60 * 1000;
  * to {@link DEFAULT_AGENT_STALL_THRESHOLD_MS} for missing/invalid input.
  * Mirrors `resolveStaleRunnerMaxAgeMs` conventions in `_stale-runner-detection.mjs`.
  */
-export function resolveAgentStallThresholdMs(thresholdMinutes) {
+export function resolveAgentStallThresholdMs(thresholdMinutes?: unknown): number {
   const n = Number(thresholdMinutes);
   if (!Number.isFinite(n) || n <= 0) {
     return DEFAULT_AGENT_STALL_THRESHOLD_MS;
@@ -55,7 +55,7 @@ export function resolveAgentStallThresholdMs(thresholdMinutes) {
   return Math.floor(n * 60 * 1000);
 }
 
-function normalizeMs(value) {
+function normalizeMs(value: unknown) {
   if (value === null || value === undefined) return null;
   const n = typeof value === "number" ? value : Date.parse(String(value));
   return Number.isFinite(n) ? n : null;
@@ -82,6 +82,12 @@ export function detectAgentStall({
   pendingRequest = false,
   now = Date.now(),
   thresholdMs = DEFAULT_AGENT_STALL_THRESHOLD_MS,
+}: {
+  lastActivityAt?: number | string | null;
+  sanctionedWatchAt?: number | string | null;
+  pendingRequest?: boolean;
+  now?: number | string;
+  thresholdMs?: number;
 } = {}) {
   const nowMs = normalizeMs(now) ?? Date.now();
   const actMs = normalizeMs(lastActivityAt);
@@ -94,8 +100,9 @@ export function detectAgentStall({
       status: AGENT_STALL_STATUS.NOT_STALLED,
       reason: AGENT_STALL_REASON.PENDING_REQUEST,
       stalled: false,
-      turnAgeMs: hasTurn ? Math.max(0, nowMs - actMs) : null,
-      watchAgeMs: hasWatch ? Math.max(0, nowMs - watchMs) : null,
+      // hasTurn and hasWatch are the null checks.
+      turnAgeMs: hasTurn ? Math.max(0, nowMs - actMs!) : null,
+      watchAgeMs: hasWatch ? Math.max(0, nowMs - watchMs!) : null,
       thresholdMs,
     };
   }
@@ -111,8 +118,9 @@ export function detectAgentStall({
     };
   }
 
-  const turnAgeMs = hasTurn ? Math.max(0, nowMs - actMs) : Infinity;
-  const watchAgeMs = hasWatch ? Math.max(0, nowMs - watchMs) : Infinity;
+  // `hasTurn` and `hasWatch` checked that each time is a number.
+  const turnAgeMs = hasTurn ? Math.max(0, nowMs - actMs!) : Infinity;
+  const watchAgeMs = hasWatch ? Math.max(0, nowMs - watchMs!) : Infinity;
 
   // Active turn progress within the window => clearly not stalled.
   if (turnAgeMs <= thresholdMs) {
@@ -179,7 +187,7 @@ export function buildAgentStallRecoveryBrief({
   cwd = null,
   lastAction = null,
   reason = "",
-} = {}) {
+}: { runId?: string | null; cwd?: string | null; lastAction?: string | null; reason?: string } = {}) {
   const r = trimmedOrNull(runId);
   const work = trimmedOrNull(cwd);
   const action = typeof lastAction === "string" && lastAction.trim().length > 0

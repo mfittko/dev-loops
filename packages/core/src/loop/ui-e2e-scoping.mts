@@ -66,14 +66,14 @@ export const VIEWER_ARTIFACT_ID = "inspect-run-viewer";
 // job whose name appears here; an absent check is unknown → fails closed.
 export const UI_E2E_CHECK_NAMES = Object.freeze(["viewer-smoke", "deck-smoke", "article-smoke"]);
 
-function normalizePath(filePath) {
+function normalizePath(filePath: unknown) {
   return String(filePath ?? "").trim().replace(/^\.\/+/u, "");
 }
 
 // Classify one changed path into a rendered-artifact descriptor, or null.
 // A descriptor carries the path, a stable `id` (the deck filename or the
 // viewer id) and whether that id is registered in the e2e suite.
-export function classifyRenderedArtifactPath(filePath) {
+export function classifyRenderedArtifactPath(filePath: unknown) {
   const normalized = normalizePath(filePath);
   if (normalized.length === 0) return null;
 
@@ -112,8 +112,8 @@ export function classifyRenderedArtifactPath(filePath) {
  *   reason: string|null,
  * }}
  */
-export function evaluateUiE2eScoping(changedPaths = [], { uiE2ePassed = null } = {}) {
-  const artifacts = [];
+export function evaluateUiE2eScoping(changedPaths: string[] = [], { uiE2ePassed = null }: { uiE2ePassed?: boolean | null } = {}) {
+  const artifacts: NonNullable<ReturnType<typeof classifyRenderedArtifactPath>>[] = [];
   const seen = new Set();
   for (const p of Array.isArray(changedPaths) ? changedPaths : []) {
     const descriptor = classifyRenderedArtifactPath(p);

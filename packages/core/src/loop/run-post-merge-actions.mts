@@ -23,7 +23,20 @@
  * True when at least one changed path contains at least one `onlyIfChanged`
  * pattern (plain substring match — never a shell-out, never a regex).
  */
-function matchesOnlyIfChanged(patterns, changedPaths) {
+interface PostMergeAction {
+  name: string;
+  run: string;
+  onlyIfChanged: string[] | null;
+  verify: string | null;
+  timeoutMs: number;
+  verifyTimeoutMs: number;
+  verifyIntervalMs: number;
+}
+
+type Exec = (command: string, opts: { cwd: string; timeoutMs: number }) => Promise<{ code: number | null; killed: boolean; stdout: string; stderr: string }>;
+type Clock = { delay: (ms: number) => Promise<unknown>; now: () => number };
+
+function matchesOnlyIfChanged(patterns: string[], changedPaths: string[]) {
   return patterns.some((pattern) => changedPaths.some((changedPath) => changedPath.includes(pattern)));
 }
 
@@ -34,7 +47,7 @@ function matchesOnlyIfChanged(patterns, changedPaths) {
  * `onlyIfChanged` action to still run in that case (never silently skipped),
  * so the bypass is a run, not a skip.
  */
-function decideSkip(action, changedPaths) {
+function decideSkip(action: PostMergeAction, changedPaths: string[] | null) {
   if (!Array.isArray(action.onlyIfChanged) || action.onlyIfChanged.length === 0) return null;
   if (changedPaths === null) return null; // AC5: scoping unresolved — run unscoped
   if (matchesOnlyIfChanged(action.onlyIfChanged, changedPaths)) return null;
@@ -42,11 +55,11 @@ function decideSkip(action, changedPaths) {
 }
 
 /** Run `command` bounded by `timeoutMs` via the injected `exec` seam. */
-async function execBounded(exec, command, cwd, timeoutMs) {
+async function execBounded(exec: Exec, command: string, cwd: string, timeoutMs: number) {
   let result;
   try {
     result = await exec(command, { cwd, timeoutMs });
-  } catch (err) {
+  } catch (err: any) {
     return { ok: false, detail: (err && err.message) || String(err) };
   }
   if (result?.killed) return { ok: false, detail: `timed out after ${timeoutMs}ms` };
@@ -62,7 +75,7 @@ async function execBounded(exec, command, cwd, timeoutMs) {
  * exits 0 or `verifyTimeoutMs` elapses. Mirrors the readiness poll in
  * `ui-review-provision.mjs`'s `provisionAndBoot` (never a fixed sleep).
  */
-async function pollVerify(exec, verifyCommand, cwd, verifyTimeoutMs, verifyIntervalMs, { delay, now }) {
+async function pollVerify(exec: Exec, verifyCommand: string, cwd: string, verifyTimeoutMs: number, verifyIntervalMs: number, { delay, now }: Clock) {
   const deadline = now() + verifyTimeoutMs;
   let lastDetail = "verify never ran";
   while (now() <= deadline) {
@@ -70,8 +83,8 @@ async function pollVerify(exec, verifyCommand, cwd, verifyTimeoutMs, verifyInter
     let result;
     try {
       result = await exec(verifyCommand, { cwd, timeoutMs: attemptBudget });
-    } catch (err) {
-      result = { code: 1, killed: false, stdout: "", stderr: (err && err.message) || String(err) };
+    } catch (err: any) {
+      result ={ code: 1, killed: false, stdout: "", stderr: (err && err.message) || String(err) };
     }
     if (!result?.killed && result?.code === 0) return { ok: true, detail: null };
     const verifyStderr = typeof result?.stderr === "string" ? result.stderr.trim() : "";
@@ -105,14 +118,19 @@ async function pollVerify(exec, verifyCommand, cwd, verifyTimeoutMs, verifyInter
  * @returns {Promise<{ok:boolean, results:{name:string,status:"ok"|"skipped"|"failed",detail:string|null}[]}>}
  */
 export async function runPostMergeActions(
-  { actions = [], changedPaths = null, changedPathsUnavailableReason = "unknown reason", cwd },
-  { exec, delay = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), log = () => {} } = {},
-) {
+  { actions = [], changedPaths = null, changedPathsUnavailableReason = "unknown reason", cwd }: {
+    actions?: PostMergeAction[];
+    changedPaths?: string[] | null;
+    changedPathsUnavailableReason?: string;
+    cwd: string;
+  },
+  { exec, delay = (ms: number) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), log = () => {} }: { exec?: Exec; delay?: Clock["delay"]; now?: Clock["now"]; log?: (msg: string) => void } = {},
+): Promise<{ ok: boolean; results: { name: string; status: "ok" | "skipped" | "failed"; detail: string | null }[] }> {
   if (changedPaths === null && actions.some((a) => Array.isArray(a.onlyIfChanged) && a.onlyIfChanged.length > 0)) {
     log(`WARNING: changed-file list unavailable (${changedPathsUnavailableReason}) — onlyIfChanged scoping bypassed (affected actions run unscoped)`);
   }
 
-  const results = [];
+  const results: { name: string; status: "ok" | "skipped" | "failed"; detail: string | null }[] = [];
   for (const action of actions) {
     const skipReason = decideSkip(action, changedPaths);
     if (skipReason) {
@@ -122,7 +140,8 @@ export async function runPostMergeActions(
     }
 
     log(`run ${action.name}: ${action.run}`);
-    const runResult = await execBounded(exec, action.run, cwd, action.timeoutMs);
+    // A missing `exec` throws inside execBounded, which records the failure.
+    const runResult = await execBounded(exec!, action.run, cwd, action.timeoutMs);
     if (!runResult.ok) {
       const detail = `run failed: ${runResult.detail}`;
       log(`FAILED ${action.name}: ${detail}`);
@@ -132,7 +151,8 @@ export async function runPostMergeActions(
 
     if (action.verify) {
       log(`verify ${action.name}: ${action.verify}`);
-      const verifyResult = await pollVerify(exec, action.verify, cwd, action.verifyTimeoutMs, action.verifyIntervalMs, { delay, now });
+      // A missing exec already failed at the action call above.
+      const verifyResult = await pollVerify(exec!, action.verify, cwd, action.verifyTimeoutMs, action.verifyIntervalMs, { delay, now });
       if (!verifyResult.ok) {
         log(`FAILED ${action.name}: ${verifyResult.detail}`);
         results.push({ name: action.name, status: "failed", detail: verifyResult.detail });

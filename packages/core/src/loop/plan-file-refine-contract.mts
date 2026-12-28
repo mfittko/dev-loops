@@ -65,7 +65,7 @@ const VALID_SIZE_TIERS = new Set(["default", "t1", "t3"]);
  * @param {string[]} [sizeEstimate.sourceFiles]  forecast source files
  * @returns {{ ok: boolean, reason?: string, logicLoc?: number|null, tier?: string, sourceFiles?: string[], body?: string }}
  */
-export function validatePhaseSizeEstimate(sizeEstimate) {
+export function validatePhaseSizeEstimate(sizeEstimate?: any): { ok: boolean; reason?: string; logicLoc?: number | null; tier?: string; sourceFiles?: string[]; body?: string } {
   if (sizeEstimate === undefined || sizeEstimate === null) {
     return {
       ok: true,
@@ -84,7 +84,7 @@ export function validatePhaseSizeEstimate(sizeEstimate) {
     return { ok: false, reason: "invalid_size_estimate_tier" };
   }
   const sourceFiles = Array.isArray(sizeEstimate.sourceFiles)
-    ? sizeEstimate.sourceFiles.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => f.trim())
+    ? sizeEstimate.sourceFiles.filter((f: unknown) => typeof f === "string" && f.trim().length > 0).map((f: string) => f.trim())
     : [];
   const body = [
     `- Estimated logic LOC: ${logicLoc}`,
@@ -99,7 +99,7 @@ export function validatePhaseSizeEstimate(sizeEstimate) {
  * from markdown so a refine re-run replaces it rather than appending a duplicate.
  * Returns the markdown unchanged when the heading is absent.
  */
-function stripSection(markdownText, headingText) {
+function stripSection(markdownText: string, headingText: string) {
   const headingPattern = buildSectionHeadingPattern(headingText);
   const match = headingPattern.exec(markdownText);
   if (!match || match.index === undefined) return markdownText;
@@ -120,12 +120,12 @@ function stripSection(markdownText, headingText) {
  * check verifies the append actually happened (rather than re-asserting the
  * inputs).
  */
-function hasSection(markdownText, headingText) {
+function hasSection(markdownText: string, headingText: string) {
   return extractSection(markdownText, headingText) !== null;
 }
 
 /** Append a `## <heading>` section with the given body to markdown. */
-function appendSection(markdownText, headingText, body) {
+function appendSection(markdownText: string, headingText: string, body: unknown) {
   const trimmed = markdownText.replace(/\s+$/u, "");
   return `${trimmed}\n\n## ${headingText}\n\n${String(body).trim()}\n`;
 }
@@ -136,7 +136,7 @@ function appendSection(markdownText, headingText, body) {
  * findings, an explicit "none recorded" line keeps the section idempotent and
  * non-empty so the plan file always carries the grill evidence.
  */
-function renderGrillFindings(classified) {
+function renderGrillFindings(classified: any[]) {
   if (classified.length === 0) {
     return "- None recorded; the docs-grill step ran and surfaced no findings.";
   }
@@ -183,7 +183,21 @@ export function refinePlanFileInPlace({
   hasAcceptanceCriteria,
   hasDefinitionOfDone,
   payload,
-} = {}) {
+}: {
+  markdownText?: string;
+  baseSectionsValid?: boolean;
+  hasAcceptanceCriteria?: boolean;
+  hasDefinitionOfDone?: boolean;
+  payload?: any;
+} = {}): {
+  ok: boolean;
+  reason?: string;
+  planFileIntakeState?: string;
+  refinedMarkdown?: string;
+  grillDispositions?: any[];
+  sizeEstimate?: { logicLoc: number | null; tier: string };
+  stop?: { kind: string };
+} {
   if (typeof markdownText !== "string" || markdownText.length === 0) {
     return { ok: false, reason: "missing_plan_markdown" };
   }
@@ -283,8 +297,9 @@ export function refinePlanFileInPlace({
     refinedMarkdown,
     grillDispositions,
     sizeEstimate: {
-      logicLoc: sizeEstimateResult.logicLoc,
-      tier: sizeEstimateResult.tier,
+      // An `ok` result of validatePhaseSizeEstimate always holds both.
+      logicLoc: sizeEstimateResult.logicLoc!,
+      tier: sizeEstimateResult.tier!,
     },
     // Generalized proposal-first stop: the refined plan is the local artifact,
     // it is written in-place, and the loop stops here for human review before

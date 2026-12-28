@@ -8,11 +8,11 @@ import { parseRepoSlugParts } from "../github/repo-slug.mts";
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const PROFILES = ["targeted", "full-repository"];
 
-function assertHeadSha(headSha) {
+function assertHeadSha(headSha: unknown) {
   if (typeof headSha !== "string" || !SHA_RE.test(headSha)) throw new Error("headSha must be a full 40- or 64-character lowercase hex SHA");
 }
 
-export function validationRecordPath({ repo, headSha, tmpRoot = "tmp" }) {
+export function validationRecordPath({ repo, headSha, tmpRoot = "tmp" }: { repo: string; headSha: string; tmpRoot?: string }) {
   const { owner, name } = parseRepoSlugParts(repo, { errorMessage: `repo must be owner/name with safe segments, got: ${JSON.stringify(repo)}` });
   assertHeadSha(headSha);
   if (typeof tmpRoot !== "string" || tmpRoot.trim() === "") throw new Error("tmpRoot must be a non-empty string");
@@ -20,10 +20,10 @@ export function validationRecordPath({ repo, headSha, tmpRoot = "tmp" }) {
   return `${tmpRoot.replace(/\/+$/, "")}/validation-records/${owner}/${name}/${headSha}.json`;
 }
 
-const isString = (value) => typeof value === "string" && value !== "";
+const isString = (value: unknown) => typeof value === "string" && value !== "";
 
-export function parseValidationRecord(value, { repo, headSha }) {
-  const refuse = (reason) => ({ ok: false, reason });
+export function parseValidationRecord(value: any, { repo, headSha }: { repo: string; headSha: string }) {
+  const refuse = (reason: string) => ({ ok: false, reason });
   if (value === null || typeof value !== "object" || Array.isArray(value)) return refuse("record is not an object");
   if (value.repo !== repo) return refuse("record repo differs from the expected repo");
   if (value.headSha !== headSha) return refuse("record head differs from the expected head");
@@ -41,8 +41,8 @@ export function parseValidationRecord(value, { repo, headSha }) {
     }
   }
   const requested = new Set(value.requestedSuites);
-  const named = new Set(value.suites.map((suite) => suite.name));
-  if (requested.size !== value.requestedSuites.length || named.size !== value.suites.length || named.size !== requested.size || !value.suites.every((suite) => requested.has(suite.name))) return refuse("suites must match requestedSuites");
-  if (value.allPassed !== value.suites.every((suite) => suite.exitCode === 0)) return refuse("allPassed disagrees with the suite exit codes");
+  const named = new Set(value.suites.map((suite: any) => suite.name));
+  if (requested.size !== value.requestedSuites.length || named.size !== value.suites.length || named.size !== requested.size || !value.suites.every((suite: any) => requested.has(suite.name))) return refuse("suites must match requestedSuites");
+  if (value.allPassed !== value.suites.every((suite: any) => suite.exitCode === 0)) return refuse("allPassed disagrees with the suite exit codes");
   return { ok: true, record: value };
 }

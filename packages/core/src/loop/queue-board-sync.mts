@@ -21,7 +21,7 @@ export { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap };
  *   gap:        string | undefined,   // reason a fact could not be read; planReconcile reports it and moves nothing
  * }
  */
-export function deriveReconcileColumn(facts = {}) {
+export function deriveReconcileColumn(facts: { itemKind?: string; issueState?: string | null; prState?: string | null } = {}) {
   const { itemKind, issueState, prState } = facts;
   // Merged PR (item is a PR, or issue's linked PR merged) => Done.
   if (prState === "MERGED") return LOGICAL_COLUMN.DONE;
@@ -52,16 +52,16 @@ export function deriveReconcileColumn(facts = {}) {
  * counted in `unchanged`. A card with no Status and no derived column moves to
  * `parkColumn`.
  */
-export function planReconcile(items = [], factsByItemId = new Map(), columnNames = {}, parkColumn = DEFAULT_NON_SUCCESS_COLUMN) {
-  const moves = [];
-  const gaps = [];
+export function planReconcile(items: any[] = [], factsByItemId: Map<string, any> = new Map(), columnNames: Partial<Record<string, string>> = {}, parkColumn: string = DEFAULT_NON_SUCCESS_COLUMN) {
+  const moves: { itemId: string; number: number; from: string | null; to: string }[] = [];
+  const gaps: { number: number; error: string }[] = [];
   let unchanged = 0;
   for (const item of items) {
     const facts = factsByItemId.get(item.itemId);
     // `number` is kept only for reporting; the move is applied by node id.
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     if (facts?.gap) { gaps.push({ number, error: facts.gap }); continue; }
-    let logical = facts ? deriveReconcileColumn(facts) : null;
+    let logical: string | null = facts ? deriveReconcileColumn(facts) : null;
     if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
       && item.status === columnNames[LOGICAL_COLUMN.IN_PROGRESS]) {
       logical = LOGICAL_COLUMN.NEXT_UP;
@@ -86,7 +86,14 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
 
 // ── Local config loader ─────────────────────────────────────────────────
 
-export function loadBoardConfig(repoRoot) {
+interface BoardConfig {
+  enabled: boolean;
+  reason?: string;
+  projectNumber?: any;
+  boardTitle?: string;
+}
+
+export function loadBoardConfig(repoRoot: string): BoardConfig {
   const { tracker, error } = readDevloopsSettings(repoRoot);
   if (error) {
     return { enabled: false, reason: `config read/parse error: ${error}` };
@@ -105,18 +112,18 @@ export function loadBoardConfig(repoRoot) {
 // Board-sync tolerates null project nodes (defensive against a partial page);
 // the shared discovery returns raw nodes, so this caller keeps its own null
 // filter at the call site rather than in the shared traversal.
-async function listAllProjects(login, kind, client) {
+async function listAllProjects(login: any, kind: any, client: any): Promise<any[]> {
   const projects = await discoverProjects(login, kind, client);
-  return projects.filter((n) => n != null);
+  return projects.filter((n: unknown) => n != null);
 }
 
 const projectNumberCache = new Map();
 
-function projectCacheKey(repo, boardTitle) {
+function projectCacheKey(repo: string, boardTitle: string) {
   return `${repo}::${boardTitle}`;
 }
 
-export async function resolveProjectNumber(repo, config, env, bounds = {}) {
+export async function resolveProjectNumber(repo: string, config: { projectNumber?: any; boardTitle?: string }, env?: Record<string, string | undefined>, bounds: { signal?: AbortSignal } = {}): Promise<any> {
   if (config.projectNumber) return config.projectNumber;
   if (config.boardTitle) {
     const key = projectCacheKey(repo, config.boardTitle);
@@ -127,7 +134,7 @@ export async function resolveProjectNumber(repo, config, env, bounds = {}) {
     const client = await openBoard({ env, ...bounds });
     const { kind } = await resolveBoardOwner(owner, client);
     const projects = await listAllProjects(owner, kind, client);
-    const match = projects.find((p) => p.title === config.boardTitle);
+    const match = projects.find((p: any) => p.title === config.boardTitle);
     if (!match) {
       throw Object.assign(
         new Error(`Board title "${config.boardTitle}" not found under "${owner}"`),
@@ -156,20 +163,20 @@ function boardBounds({ runChild, signal }: any) {
 // ── Public API ──────────────────────────────────────────────────────────
 
 export async function syncBoardStatus(
-  repo,
-  repoRoot,
-  itemNumber,
-  targetColumn,
-  env = process.env,
-  dependencies = {},
-) {
+  repo: string,
+  repoRoot: string,
+  itemNumber: number | string,
+  targetColumn: string,
+  env: Record<string, string | undefined> = process.env,
+  dependencies: any = {},
+): Promise<{ ok: boolean; skipped: boolean; reason?: string; result?: any; code?: string }> {
   // AC4: the not-on-board / fail-open path is a logged no-op. Default to
   // console.error so it logs in real runs; tests inject their own stub. The
   // log fires at most once per syncBoardStatus call (single catch, no internal
   // retry), so it cannot spam.
   const log = typeof dependencies.log === "function"
     ? dependencies.log
-    : (msg) => console.error(msg);
+    : (msg: string) => console.error(msg);
 
   const config = loadBoardConfig(repoRoot);
   if (!config.enabled) {
@@ -180,7 +187,7 @@ export async function syncBoardStatus(
   let projectNumber;
   try {
     projectNumber = await resolveProjectNumber(repo, config, env, bounds);
-  } catch (err) {
+  } catch (err: any) {
     return { ok: true, skipped: true, reason: err.message ?? "board lookup failed" };
   }
   if (!projectNumber) {
@@ -195,7 +202,7 @@ export async function syncBoardStatus(
       { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn, ...bounds },
     );
     return { ok: true, skipped: false, result };
-  } catch (err) {
+  } catch (err: any) {
     // Fail-open: a board hiccup (rate limit, missing column, item not on board)
     // must never break the loop.
     const reason = err?.message ?? "board sync failed";
@@ -213,7 +220,7 @@ export async function syncBoardStatus(
   }
 }
 
-export function nonSuccessBoardColumn(repoRoot, fallback = DEFAULT_NON_SUCCESS_COLUMN) {
+export function nonSuccessBoardColumn(repoRoot: string, fallback: string = DEFAULT_NON_SUCCESS_COLUMN): string {
   const { settings: queue } = readDevloopsSettings(repoRoot);
   const configured = queue?.nonSuccessStatus;
   return typeof configured === "string" && configured.trim().length > 0

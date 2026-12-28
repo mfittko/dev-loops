@@ -26,6 +26,8 @@
 import path from "node:path";
 import { MUST_FIX } from "./ui-review-drive.mts";
 
+type ClearablePromise<T> = Promise<T> & { clear?: () => void };
+
 /**
  * Run the provision+boot sequence.
  *
@@ -65,7 +67,7 @@ import { MUST_FIX } from "./ui-review-drive.mts";
  * @returns {Promise<object>} A result envelope (see fields assembled below).
  */
 export async function provisionAndBoot(
-  { repoRoot, pr, branch, ackDestructiveMigration = false },
+  { repoRoot, pr, branch, ackDestructiveMigration = false }: { repoRoot: string; pr?: number | null; branch?: string | null; ackDestructiveMigration?: boolean },
   {
     ensureWorktree,
     assertNotPrimary,
@@ -78,40 +80,56 @@ export async function provisionAndBoot(
     applyMigrations,
     bootApp,
     probe,
-    probeTimeout = (ms) => {
-      let t;
-      const p = /** @type {Promise<false> & {clear?:()=>void}} */ (
-        new Promise((resolve) => {
-          t = setTimeout(() => resolve(false), ms);
-        })
-      );
+    probeTimeout = (ms: number) => {
+      let t: ReturnType<typeof setTimeout>;
+      const p = (new Promise<false>((resolve) => {
+        t = setTimeout(() => resolve(false), ms);
+        // `clear` is assigned below.
+      })) as ClearablePromise<false>;
       // Self-clearing: the poll calls clear() after the race resolves, so a
       // still-pending timer is cancelled outright (never left to fire, never
       // holds the process open) — bounding any injected probe seam.
       p.clear = () => clearTimeout(t);
       return p;
     },
-    delay = (ms) => {
-      let t;
-      const p = /** @type {Promise<void> & {clear?:()=>void}} */ (new Promise((r) => { t = setTimeout(r, ms); }));
+    delay = (ms: number) => {
+      let t: ReturnType<typeof setTimeout>;
+      const p = (new Promise<void>((r) => { t = setTimeout(r, ms); })) as ClearablePromise<void>;
       p.clear = () => clearTimeout(t);
       return p;
     },
     now = () => Date.now(),
     log = () => {},
+  }: {
+    // The seams are the caller's IO; their payloads are untyped results.
+    ensureWorktree?: any;
+    assertNotPrimary?: any;
+    pinPrHead?: any;
+    detectDepDelta?: any;
+    installDeps?: any;
+    resolveRunRecipe?: any;
+    refuseRecipe?: any;
+    inspectMigrations?: any;
+    applyMigrations?: any;
+    bootApp?: any;
+    probe?: any;
+    probeTimeout?: (ms: number) => ClearablePromise<unknown>;
+    delay?: (ms: number) => ClearablePromise<unknown>;
+    now?: () => number;
+    log?: (msg: string) => void;
   } = {},
-) {
-  const logs = [];
-  const findings = [];
-  const record = (msg) => {
+): Promise<any> {
+  const logs: string[] = [];
+  const findings: any[] = [];
+  const record = (msg: string) => {
     logs.push(msg);
     log(msg);
   };
-  let headSha = null;
+  let headSha: string | null = null;
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
   const base = () => ({ pr: pr ?? null, branch: branch ?? null, headSha, findings, logs });
-  const stop = (stopReason, finding, extra = {}) => {
+  const stop = (stopReason: string, finding: object | null, extra: object = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
     return { ok: false, stopped: true, stopReason, ...base(), ...extra };
@@ -346,7 +364,7 @@ export async function provisionAndBoot(
   // A late exit (after the last probe, before the deadline break) is still an exit.
   if (!ready && !exitInfo) exitInfo = boot.exited?.() ?? null;
 
-  const bootResult = { pid: boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
+  const bootResult: Record<string, unknown> = { pid:boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
   if (boot.logFile) bootResult.logFile = boot.logFile;
   if (!ready && exitInfo) {
     const code = exitInfo.code ?? null;

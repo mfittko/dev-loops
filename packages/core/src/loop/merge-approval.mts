@@ -28,18 +28,38 @@ import { resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } fro
 import { deriveLoopCiStatusFromRollup } from "./copilot-ci-status.mts";
 import { escapeRegExp } from "./normalize.mts";
 
+interface FreshApproval {
+  satisfied: boolean;
+  via: string | null;
+  matchKind: string | null;
+  reason: string | null;
+}
+
+interface CopilotConvergence {
+  ok: boolean;
+  state: string | null;
+  disposition: string | null;
+  reason: string | null;
+  reviewId?: string | null;
+}
+
+interface TiedReview {
+  disposition: string | null;
+  reviewId: string | null;
+}
+
 // A GitHub login: 1-39 chars, alphanumeric or single internal hyphens, never
 // leading/trailing hyphen. This rejects a bare boolean, empty/whitespace, and
 // free text, so `--human-approved-by` is a real login, not a boolean or free text.
 const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:-?[A-Za-z0-9])*$/;
 
 /** True when `login` is shaped like a real GitHub login (fails closed on non-string). */
-export function isValidGithubLogin(login) {
+export function isValidGithubLogin(login: unknown): boolean {
   return typeof login === "string" && login.length >= 1 && login.length <= 39 && GITHUB_LOGIN_RE.test(login);
 }
 
 /** One review fact from a GitHub REST review entry; the shape the merge gate and gate evidence share. */
-export function toReviewFact(r) {
+export function toReviewFact(r: any) {
   return { id: r?.node_id ?? null, login: r?.user?.login ?? null, state: r?.state ?? null, commit_id: r?.commit_id ?? null, type: r?.user?.type ?? null, body: r?.body ?? "", submitted_at: r?.submitted_at ?? null };
 }
 
@@ -47,8 +67,8 @@ export function toReviewFact(r) {
  * The approval-fact projection: only SUBMITTED_REVIEW_STATES survive, so a PENDING
  * draft never shadows an earlier submitted APPROVED review from the same login.
  */
-export function projectSubmittedReviewFacts(apiReviews) {
-  return (Array.isArray(apiReviews) ? apiReviews : []).filter((r) => SUBMITTED_REVIEW_STATES.has(r?.state)).map(toReviewFact);
+export function projectSubmittedReviewFacts(apiReviews: unknown) {
+  return (Array.isArray(apiReviews) ? apiReviews : []).filter((r) =>SUBMITTED_REVIEW_STATES.has(r?.state)).map(toReviewFact);
 }
 
 export const MERGE_CLASS = Object.freeze({ DRAIN: "drain", ESCALATED: "escalated" });
@@ -59,14 +79,14 @@ export const MERGE_CLASS = Object.freeze({ DRAIN: "drain", ESCALATED: "escalated
  * never satisfies it; it needs a fresh per-merge operator approval. Everything
  * else is a normal DRAIN merge.
  */
-export function resolveMergeClass({ sizeOutcome = null, touchesT1 = false, stableRelease = false } = {}) {
+export function resolveMergeClass({ sizeOutcome = null, touchesT1 = false, stableRelease = false }: { sizeOutcome?: string | null; touchesT1?: boolean | null; stableRelease?: boolean } = {}) {
   if (stableRelease === true) return MERGE_CLASS.ESCALATED;
   if (sizeOutcome === "escalate" || sizeOutcome === "block") return MERGE_CLASS.ESCALATED;
   if (touchesT1 === true) return MERGE_CLASS.ESCALATED;
   return MERGE_CLASS.DRAIN;
 }
 
-function reviewLogin(entry) {
+function reviewLogin(entry: any): string | null {
   if (typeof entry?.user?.login === "string" && entry.user.login.length > 0) return entry.user.login;
   if (typeof entry?.login === "string" && entry.login.length > 0) return entry.login;
   return null;
@@ -78,7 +98,7 @@ function reviewLogin(entry) {
 // login can never satisfy the human-approval requirement. (A `[bot]` login can
 // never be the named `--human-approved-by <login>` either — isValidGithubLogin
 // rejects the brackets — so this only ever fires on a review/comment AUTHOR.)
-function isNonHumanLogin(login) {
+function isNonHumanLogin(login: string) {
   return isCopilotLogin(login) || /\[bot\]$/i.test(login);
 }
 
@@ -86,11 +106,11 @@ function isNonHumanLogin(login) {
 // account carries `user.type === "Bot"` even when its login has no `[bot]`
 // suffix — reject it by that authoritative type so a bracket-free bot login can
 // never satisfy the named fresh approver.
-function isNonHumanAuthor(entry, login) {
+function isNonHumanAuthor(entry: any, login: string) {
   return isNonHumanLogin(login) || (typeof entry?.type === "string" && entry.type.toLowerCase() === "bot");
 }
 
-function reviewCommit(entry) {
+function reviewCommit(entry: any): string | null {
   if (typeof entry?.commit_id === "string" && entry.commit_id.length > 0) return entry.commit_id;
   if (typeof entry?.commitId === "string" && entry.commitId.length > 0) return entry.commitId;
   return null;
@@ -100,7 +120,7 @@ function reviewCommit(entry) {
 // `gh pr view` GraphQL shape (author.login) in addition to the REST shape
 // (user.login | login) reviewLogin reads. Scoped to the Copilot-convergence
 // eval so verifyFreshHumanApproval's human-approval matching is unchanged.
-function copilotConvergenceReviewLogin(entry) {
+function copilotConvergenceReviewLogin(entry: any) {
   if (typeof entry?.author?.login === "string" && entry.author.login.length > 0) return entry.author.login;
   return reviewLogin(entry);
 }
@@ -128,7 +148,13 @@ function copilotConvergenceReviewLogin(entry) {
  * @param {{ currentPatchId?: string|null }} [input] `currentPatchId` is null when no patch-id was computed, so only a head match counts.
  * @returns {{ satisfied: boolean, via: "approved_review"|"comment_marker"|null, matchKind: "head"|"patch_id"|null, reason: string|null }}
  */
-export function verifyFreshHumanApproval({ approvedBy, currentHeadSha, currentPatchId = null, reviews = [], comments = [] } = {}) {
+export function verifyFreshHumanApproval({ approvedBy, currentHeadSha, currentPatchId = null, reviews = [], comments = [] }: {
+  approvedBy?: string;
+  currentHeadSha?: string | null;
+  currentPatchId?: string | null;
+  reviews?: any[];
+  comments?: any[];
+} = {}): FreshApproval {
   if (!isValidGithubLogin(approvedBy)) {
     return { satisfied: false, via: null, matchKind: null, reason: "approvedBy is not a valid GitHub login" };
   }
@@ -150,7 +176,8 @@ export function verifyFreshHumanApproval({ approvedBy, currentHeadSha, currentPa
   const approverReview = latestReviewByLogin.get(approvedBy);
   if (
     approverReview
-    && !isNonHumanAuthor(approverReview, approvedBy) // agent/bot review never satisfies
+    // The login check at the top of this function makes approvedBy a string.
+    && !isNonHumanAuthor(approverReview, approvedBy!) // agent/bot review never satisfies
     && (typeof approverReview.state === "string" ? approverReview.state : null) === "APPROVED"
     && reviewCommit(approverReview) === head // head-pinned — a stale/earlier-commit approval never satisfies
   ) {
@@ -242,7 +269,11 @@ const SANCTIONED_ABSENT_REVIEW_DISPOSITIONS = new Set(Object.values(COPILOT_ABSE
  *
  * @returns {{ ok: boolean, state: string|null, disposition: string|null, reason: string|null }}
  */
-export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = [], absentReviewDisposition = null } = {}) {
+export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = [], absentReviewDisposition = null }: {
+  currentHeadSha?: string | null;
+  reviews?: any[];
+  absentReviewDisposition?: { kind?: any; headSha?: string } | null;
+} = {}): CopilotConvergence {
   const head = typeof currentHeadSha === "string" ? currentHeadSha.trim() : "";
   // Head unknown: no current-head review can be pinned. Fail closed (matches
   // verifyFreshHumanApproval), so this precondition can never pass without a
@@ -260,12 +291,12 @@ export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = []
   // sets the finding), pick the latest by submittedAt string, and on an
   // equal-string tie (or both-null) fold toward the most-blocking disposition so
   // array order never silently drops a finding.
-  let latestDisposition = null;
-  let latestAt = null;
+  let latestDisposition: string | null = null;
+  let latestAt: string | null = null;
   // The id of the review that owns latestDisposition: the review a
   // copilot-body-disposition record must name to clear a finding. Null when two
   // tied reviews both block, so no single record can clear the tie.
-  let latestReviewId = null;
+  let latestReviewId: string | null = null;
   for (const entry of Array.isArray(reviews) ? reviews : []) {
     // Shape-tolerant Copilot-login + commit extraction: the merge gate feeds
     // REST-shaped reviews (user.login/commit_id) while the gate-ENTRY detector
@@ -335,7 +366,7 @@ const COPILOT_DISPOSITION_BLOCKING_ORDER = [
   COPILOT_DISPOSITION.CLEAN,
   COPILOT_DISPOSITION.NONE,
 ];
-function moreBlockingDisposition(a, b) {
+function moreBlockingDisposition(a: any, b: any) {
   const ia = COPILOT_DISPOSITION_BLOCKING_ORDER.indexOf(a);
   const ib = COPILOT_DISPOSITION_BLOCKING_ORDER.indexOf(b);
   // A value absent from the order (defensive) sorts last.
@@ -347,8 +378,8 @@ function moreBlockingDisposition(a, b) {
 // Fold one tied current-head review into the running latest. The disposition
 // folds toward the most blocking. The owning review id follows the blocking
 // review; two tied blocking reviews leave no single owner (null).
-const BLOCKING_CONVERGENCE_DISPOSITIONS = new Set([COPILOT_DISPOSITION.CHANGES_RECOMMENDED, COPILOT_DISPOSITION.UNRECOGNIZED]);
-function foldTiedReview(latest, next) {
+const BLOCKING_CONVERGENCE_DISPOSITIONS = new Set<string | null>([COPILOT_DISPOSITION.CHANGES_RECOMMENDED, COPILOT_DISPOSITION.UNRECOGNIZED]);
+function foldTiedReview(latest: TiedReview, next: TiedReview): TiedReview {
   if (latest.disposition === null) return next;
   if (BLOCKING_CONVERGENCE_DISPOSITIONS.has(latest.disposition) && BLOCKING_CONVERGENCE_DISPOSITIONS.has(next.disposition)) {
     return { disposition: moreBlockingDisposition(latest.disposition, next.disposition), reviewId: null };
@@ -367,7 +398,11 @@ function foldTiedReview(latest, next) {
  *
  * @returns {{ authorized: boolean, via: string|null, matchKind: "head"|"patch_id"|null, reason: string|null }}
  */
-export function resolveMergeApprovalDecision({ mergeClass, standingAuthorized = false, freshApproval = null } = {}) {
+export function resolveMergeApprovalDecision({ mergeClass, standingAuthorized = false, freshApproval = null }: {
+  mergeClass?: string;
+  standingAuthorized?: boolean;
+  freshApproval?: { satisfied?: boolean; via?: string | null; matchKind?: string | null; reason?: string | null } | null;
+} = {}) {
   const fresh = freshApproval != null && freshApproval.satisfied === true;
   if (mergeClass === MERGE_CLASS.ESCALATED) {
     if (fresh) return { authorized: true, via: freshApproval.via, matchKind: freshApproval.matchKind ?? null, reason: null };
@@ -400,7 +435,7 @@ export function resolveMergeApprovalDecision({ mergeClass, standingAuthorized = 
  * not. An empty or no-CI rollup normalizes to `none`, which is NOT green (a PR
  * with no visible CI does not auto-satisfy this precondition).
  */
-export function resolveCiGreenFromRollup(rollup) {
+export function resolveCiGreenFromRollup(rollup: unknown) {
   if (!Array.isArray(rollup)) return { green: false, reason: "CI status rollup unavailable" };
   const { status, excludedFailureDetails } = deriveLoopCiStatusFromRollup(rollup);
   if (status === "success") return { green: true, reason: null };
@@ -447,8 +482,28 @@ export function evaluateMergePreconditions({
   // pendingRetrospectives }`. null means enforcement is off
   // (workflow.requireRetrospective unset/false): no precondition is evaluated.
   retrospective = null,
+}: {
+  humanApprovedBy?: string;
+  mergeable?: string | null;
+  mergeStateStatus?: string | null;
+  ciGreen?: { green?: boolean; reason?: string | null } | null;
+  title?: string | null;
+  gateEvidence?: { ok?: boolean; failures?: string[] } | null;
+  sizeOutcome?: string | null;
+  touchesT1?: boolean | null;
+  unresolvedChangesRequestedCount?: number | null;
+  currentHeadSha?: string | null;
+  currentPatchId?: string | null;
+  reviews?: any[];
+  comments?: any[];
+  standingAuthorized?: boolean;
+  stableRelease?: boolean;
+  copilotAbsentReviewDisposition?: { kind?: any; headSha?: string } | null;
+  copilotBodyDisposition?: { headSha?: string; reviewId?: unknown } | null;
+  copilotLaterReviewRefusal?: string | null;
+  retrospective?: { pendingRetrospectives?: any[]; recordedState?: string } | null;
 } = {}) {
-  const failures = [];
+  const failures: { precondition: string; reason: any }[] = [];
 
   if (retrospective !== null) {
     const pending = retrospective?.pendingRetrospectives;
@@ -553,8 +608,8 @@ export function evaluateMergePreconditions({
   };
 }
 
-function describeApproval({ verdict, headSha, patchId = null, sizeClass }) {
-  const viaPath = { standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
+function describeApproval({ verdict, headSha, patchId = null, sizeClass }: { verdict: any; headSha: string; patchId?: string | null; sizeClass?: string | null }) {
+  const viaPath: Record<string, string> ={ standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
   const approvalPath = viaPath[verdict.approvalVia] ?? "comment_marker";
   return {
     mergeClass: verdict.mergeClass,
@@ -567,6 +622,17 @@ function describeApproval({ verdict, headSha, patchId = null, sizeClass }) {
 export function projectMergeApproval({
   verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
   stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
+}: {
+  // The verdict and the facts come from evaluateMergePreconditions and parsed gh output.
+  verdict: any;
+  askApproval: { codexRecovery?: string | null; refusals: string[] };
+  currentHeadSha: string;
+  currentPatchId?: string | null;
+  evidence: any;
+  evidenceHeadMismatch?: boolean;
+  stableRelease?: boolean;
+  unresolvedChangesRequestedCount?: number | null;
+  humanMergeOnly?: boolean;
 }) {
   // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
   const approval = {
@@ -579,22 +645,25 @@ export function projectMergeApproval({
       ? { sizeClass: null, ...(stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
       : {}),
   };
-  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }) =>
+  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }: { precondition: string; reason: string }) =>
     precondition === "merge_approval"
     || (precondition === "size_budget_human_approval" && unresolvedChangesRequestedCount === 0)
-    || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery)));
+    // The `&&` above checked codexRecovery.
+    || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery!)));
   const codexApproval = reportCodexRecovery
-    ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery, askApproval.refusals)
+    // reportCodexRecovery is truthy only with a codexRecovery text.
+    ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery!, askApproval.refusals)
     : null;
   const eligibleDrain = approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly;
-  if (codexApproval) approval.codexRecovery = eligibleDrain
+  // The added key is part of the report shape.
+  if (codexApproval) (approval as { codexRecovery?: string }).codexRecovery =eligibleDrain
     ? `If no recorded standing authorization applies, follow the fresh approval procedure. ${codexApproval.recovery}`
     : codexApproval.recovery;
   const preconditionFailures = codexApproval?.failures ?? verdict.failures;
-  const failures = preconditionFailures.map((f) => ({
+  const failures = preconditionFailures.map((f: any) => ({
     ...f,
     ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-      ? { reason: f.precondition === "merge_approval" ? (eligibleDrain ? "The drain needs recorded standing authorization or fresh approval." : "The merge requires fresh approval.") : signedSizeApprovalBlocker(unresolvedChangesRequestedCount) }
+      ? { reason: f.precondition === "merge_approval" ? (eligibleDrain ? "The drain needs recorded standing authorization or fresh approval." : "The merge requires fresh approval.") : signedSizeApprovalBlocker(unresolvedChangesRequestedCount as number) } // a missing count compares false, the approval text
       : askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
       ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
       : {}),
@@ -606,7 +675,7 @@ export function projectMergeApproval({
   return { approval, failures };
 }
 
-function consolidateSignedApprovalRecovery(failures, recovery, refusals) {
+function consolidateSignedApprovalRecovery(failures: any[], recovery: string, refusals: string[]) {
   const details = [...new Set([recovery, ...refusals])];
   return {
     recovery: details.join(" "),

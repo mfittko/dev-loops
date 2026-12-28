@@ -57,15 +57,15 @@ if (profileKeys.length !== harnessKeys.length || profileKeys.some((k, i) => k !=
 }
 
 /** @param {unknown} value @returns {boolean} */
-function isHexHeadSha(value) {
+function isHexHeadSha(value: unknown): boolean {
   return typeof value === "string" && /^[0-9a-f]{7,64}$/i.test(value.trim());
 }
 /** @param {unknown} value @returns {boolean} discrete non-negative counter. */
-function isNonNegativeInteger(value) {
+function isNonNegativeInteger(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 /** @param {unknown} value @returns {boolean} a genuine measurable non-negative duration/count. */
-function isNonNegativeFiniteNumber(value) {
+function isNonNegativeFiniteNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 /**
@@ -76,12 +76,13 @@ function isNonNegativeFiniteNumber(value) {
  * and fails closed (a harness that cannot observe the metric must never
  * report a number for it).
  */
-function resolveProviderTokenDimension({ harness, dim, value, reason, role, observable }) {
+function resolveProviderTokenDimension({ harness, dim, value, reason, role, observable }: { harness: string; dim: string; value: unknown; reason: unknown; role: string; observable: boolean }) {
   if (value === null || value === undefined) {
     const defaultReason = observable
       ? `harness ${harness} exposes token telemetry but no value was reported for this ${role}`
       : `harness ${harness} does not expose provider token usage telemetry`;
-    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? reason.trim() : defaultReason });
+    // isNonEmptyString checks that it is a string.
+    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? (reason as string).trim() : defaultReason });
   }
   if (!observable) {
     throw new Error(`GATE-EXEC-EXECUTION-RECORD: execution-unit record failed validation; refusing to proceed (harness ${harness} does not expose provider token usage telemetry — providerTokens.${dim} must never report a value, got ${JSON.stringify(value)})`);
@@ -97,10 +98,10 @@ function resolveProviderTokenDimension({ harness, dim, value, reason, role, obse
  * measurement, not provider telemetry) — measured-or-unavailable-with-reason,
  * never gated on the provider-token profile.
  */
-function resolveChildWallTime({ value, reason, role }) {
+function resolveChildWallTime({ value, reason, role }: { value: unknown; reason: unknown; role: string }) {
   if (value === null || value === undefined) {
     const defaultReason = `child wall time not reported by harness for this ${role}`;
-    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? reason.trim() : defaultReason });
+    return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? (reason as string).trim() : defaultReason });
   }
   if (!isNonNegativeFiniteNumber(value)) {
     throw new TypeError(`childWallTimeMs must be a finite non-negative number or null, got ${JSON.stringify(value)}`);
@@ -136,6 +137,20 @@ export function buildExecutionUnitRecord({
   childWallTimeMsReason,
   waitOwner = null,
   outcome,
+}: {
+  harness?: any;
+  role?: any;
+  identity?: any;
+  promptBytes?: number;
+  contextBytes?: number;
+  turns?: number;
+  toolCalls?: number;
+  providerTokens?: any;
+  localToolTimeMs?: number;
+  childWallTimeMs?: number | null;
+  childWallTimeMsReason?: string;
+  waitOwner?: string | null;
+  outcome?: string;
 } = {}) {
   if (!HARNESS_VALUES.includes(harness)) {
     throw new TypeError(`buildExecutionUnitRecord requires harness to be one of ${HARNESS_VALUES.join(", ")}, got ${JSON.stringify(harness)}`);
@@ -159,7 +174,7 @@ export function buildExecutionUnitRecord({
     throw new TypeError("buildExecutionUnitRecord requires waitOwner to be a non-empty string or null");
   }
 
-  const localMetric = (value, label) => {
+  const localMetric = (value: unknown, label: string) => {
     if (!isNonNegativeInteger(value)) {
       throw new TypeError(`${label} must be a finite non-negative integer, got ${JSON.stringify(value)}`);
     }
@@ -176,7 +191,8 @@ export function buildExecutionUnitRecord({
     localToolTimeMs,
   });
 
-  const observable = TELEMETRY_HARNESS_PROFILES[harness].providerTokens === "available";
+  // The HARNESS_VALUES check above covers every profile key.
+  const observable = TELEMETRY_HARNESS_PROFILES[harness as keyof typeof TELEMETRY_HARNESS_PROFILES].providerTokens === "available";
   const reasons = providerTokens.reasons ?? {};
   const providerTokensNorm = Object.freeze({
     input: resolveProviderTokenDimension({ harness, dim: "input", value: providerTokens.input ?? null, reason: reasons.input, role, observable }),

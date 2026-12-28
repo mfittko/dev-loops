@@ -103,16 +103,29 @@ const NO_INPUTS = /^error TS18003: /u;
 // tsc does not report a file that the config skips, so only this test can rerun that failure.
 const TEST_RERUN = "bun scripts/run-bun-test.mjs test/type-check-baseline.test.mjs";
 
-function uncheckedMts(cwd) {
-  const { config } = ts.readConfigFile(path.join(cwd, STRICT), ts.sys.readFile);
-  const checked = new Set(ts.parseJsonConfigFileContent(config, ts.sys, cwd).fileNames.map((file) => path.resolve(file)));
+function trackedMts(cwd) {
   // Git hooks set these, and they override cwd.
   const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined };
   return execFileSync("git", ["ls-files", "-z", "--", "*.mts"], { cwd, env, encoding: "utf8", timeout: 30_000 })
     .split("\0")
     // A file that is deleted but not staged has nothing to check.
-    .filter((file) => file && existsSync(path.join(cwd, file)) && !checked.has(path.resolve(cwd, file)))
+    .filter((file) => file && existsSync(path.join(cwd, file)));
+}
+
+function uncheckedMts(cwd) {
+  const { config } = ts.readConfigFile(path.join(cwd, STRICT), ts.sys.readFile);
+  const checked = new Set(ts.parseJsonConfigFileContent(config, ts.sys, cwd).fileNames.map((file) => path.resolve(file)));
+  return trackedMts(cwd)
+    .filter((file) => !checked.has(path.resolve(cwd, file)))
     .map((file) => `${file}: the strict check skips this tracked file: change the include and exclude lists of ${STRICT} to match it.`);
+}
+
+// tsc reports no error where one of these comments applies.
+function hiddenErrorComments(cwd) {
+  return trackedMts(cwd).flatMap((file) => readFileSync(path.join(cwd, file), "utf8").split("\n").flatMap((line, i) => {
+    const match = /@ts-(?:ignore|expect-error|nocheck)/u.exec(line);
+    return match ? [`${file}:${i + 1}: ${match[0]} hides a type error: remove the comment and fix the type.`] : [];
+  }));
 }
 
 function strictFailure(cwd = root, baseline = {}) {
@@ -122,12 +135,15 @@ function strictFailure(cwd = root, baseline = {}) {
   const current = countFiles(counted);
   const errors = counted.filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0)).map(({ line }) => line);
   const unchecked = uncheckedMts(cwd);
-  const lines = [...unchecked, ...errors];
+  const comments = hiddenErrorComments(cwd);
+  const lines = [...unchecked, ...comments, ...errors];
   if (lines.length === 0) return "";
   const counts = compareCounts(current, baseline, { hidden, config: STRICT });
+  const recovery = errors.length > 0 ? "fix the type annotation that each error names"
+    : unchecked.length > 0 ? `change the include and exclude lists of ${STRICT}` : "remove each comment that a line names";
   return [
-    `${lines.length} errors in the strict check of .mts files: ${errors.length > 0 ? "fix the type annotation that each error names" : `change the include and exclude lists of ${STRICT}`}.`,
-    `Rerun: ${unchecked.length > 0 ? TEST_RERUN : `${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`}`,
+    `${lines.length} errors in the strict check of .mts files: ${recovery}.`,
+    `Rerun: ${unchecked.length + comments.length > 0 ? TEST_RERUN : `${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`}`,
     ...lines,
     ...(counts ? [counts] : []),
   ].join("\n");
@@ -187,6 +203,16 @@ test("a .mts file with a type error fails the strict check, and the message name
     assert.match(message, /gone\.mts\(2,19\): error TS2307/u);
     assert.match(message, /implicit\.mts\(1,19\): error TS7006/u);
     assert.match(message, /enum\.mts\(1,13\): error TS1294/u);
+  });
+}, 120_000);
+
+test("a tracked .mts file with a ts comment that hides an error fails the strict check by file and line", () => {
+  strictFixture(({ repo, write }) => {
+    const comments = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
+    comments.forEach((comment, i) => write(`scripts/${i}.mts`, `export const a = 1;\n// ${comment}\nexport const n: number = "text";\n`));
+    runGitFixture(repo, ["add", "scripts"]);
+    const message = strictFailure(repo);
+    comments.forEach((comment, i) => assert.ok(message.includes(`scripts/${i}.mts:2: ${comment} hides a type error`), message));
   });
 }, 120_000);
 

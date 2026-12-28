@@ -15,19 +15,25 @@ const MAX_HITS = 100;
 // An identifier found in more files than this is too common to be a specific stale reference.
 const MAX_FILES_PER_IDENTIFIER = 5;
 
-const isMarkdown = (file) => /\.md$/i.test(file);
-const isTestFile = (file) => /(^|\/)test\/|\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
+const isMarkdown = (file: string) => /\.md$/i.test(file);
+const isTestFile = (file: string) =>/(^|\/)test\/|\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
 // Tests and docs come first so the caps drop source hits before the hits that pin old text.
-const priority = (file) => (isTestFile(file) ? 0 : isMarkdown(file) ? 1 : 2);
+const priority = (file: string) =>(isTestFile(file) ? 0 : isMarkdown(file) ? 1 : 2);
 
 /**
  * Per file: the removed and added line texts of a unified diff. Hunk state is tracked so a removed
  * line that starts with `--` is content, and a deleted file (`+++ /dev/null`) keeps its old path.
  */
-function parseDiff(diffText) {
-  const files = [];
-  let current = null;
-  let oldPath = null;
+interface DiffFile {
+  file: string;
+  removed: string[];
+  added: string[];
+}
+
+function parseDiff(diffText: unknown) {
+  const files: DiffFile[] = [];
+  let current: DiffFile | null = null;
+  let oldPath: string | null = null;
   let inHunk = false;
   for (const line of String(diffText).split("\n")) {
     if (line.startsWith("diff --git ")) { inHunk = false; current = null; oldPath = null; continue; }
@@ -55,28 +61,29 @@ function parseDiff(diffText) {
 }
 
 // Code with string literals and comments removed, so only identifiers remain.
-function codeOnly(line) {
+function codeOnly(line: string) {
   if (/^\s*(\*|\/\*|\/\/|#)/u.test(line)) return "";
   return line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gu, '""').replace(/\/\*.*?\*\//gu, "").replace(/\/\/.*$/u, "");
 }
 
-const wordsOf = (lines) => new Set(lines.join("\n").match(/[A-Za-z_$][\w$]*/gu) ?? []);
-const escapeRe = (s) => s.replace(/[$]/gu, "\\$");
+const wordsOf = (lines: string[]): Set<string> => new Set<string>(lines.join("\n").match(/[A-Za-z_$][\w$]*/gu) ?? []);
+const escapeRe = (s: string) =>s.replace(/[$]/gu, "\\$");
 
 // A removed identifier counts when a removed line declares it (function, class, binding, method or property).
-function isDeclaredIn(name, codeLines) {
+function isDeclaredIn(name: string, codeLines: string[]) {
   const n = escapeRe(name);
   const declaration = new RegExp(`\\b(?:function\\*?|class|const|let|var|def|fn|func|type|interface|enum|struct)\\s+${n}(?![\\w$])|(?:^|[\\s,{])(?:async\\s+)?${n}\\s*(?:[:=](?!=)|\\([^)]*\\)\\s*\\{)`, "u");
   return codeLines.some((line) => declaration.test(line));
 }
 
-const squash = (s) => s.replace(/\s+/gu, " ");
+const squash = (s: string) => s.replace(/\s+/gu, " ");
 
 // Removed Markdown lines as blocks: a list item, heading or table row starts a block, a blank line
 // (or a hunk boundary) ends one, and the markers are stripped. Table cells are separate blocks.
-function markdownBlocks(removed) {
-  const blocks = [];
-  let block = null;
+function markdownBlocks(removed: string[]) {
+  const blocks: string[] = [];
+  // The cast stops the narrowing to null that the closure assignments would get.
+  let block = null as string[] | null;
   const flush = () => { if (block) blocks.push(block.join(" ")); block = null; };
   for (const line of removed) {
     if (!line.trim()) { flush(); continue; }
@@ -93,14 +100,14 @@ function markdownBlocks(removed) {
   return blocks;
 }
 
-function sentencesOf(file, removed, addedAll) {
+function sentencesOf(file: string, removed: string[], addedAll: string) {
   const candidates = isMarkdown(file)
     ? markdownBlocks(removed).flatMap((b) => squash(b).split(/(?<=[.!?])\s+/u))
     : removed.flatMap((line) => [...line.matchAll(/"([^"]+)"|'([^']+)'|`([^`]+)`/gu)].map((m) => m[1] ?? m[2] ?? m[3]));
   return candidates.map((s) => squash(s).trim()).filter((s) => s.length >= MIN_SENTENCE && !addedAll.includes(s));
 }
 
-function identifiersOf(removed, addedCode) {
+function identifiersOf(removed: string[], addedCode: string[]) {
   const code = removed.map(codeOnly);
   return [...wordsOf(code)].filter((w) => w.length >= MIN_IDENTIFIER && isDeclaredIn(w, code) && !isDeclaredIn(w, addedCode));
 }
@@ -111,20 +118,20 @@ function identifiersOf(removed, addedCode) {
  * @returns {{ hits: Array<{ kind: "sentence"|"identifier", needle: string, file: string, line: number, site: string }>, truncated: boolean }}
  *   truncated is true when a cap dropped hits; truncatedNeedles names the identifiers dropped as too common.
  */
-export function collectStaleSurface({ diffText, grep }) {
+export function collectStaleSurface({ diffText, grep }: { diffText: string; grep: (needle: string, options: { word: boolean }) => { file: string; line: number }[] }) {
   const files = parseDiff(diffText);
   // "Still added" is diff-wide: text moved to another file is not removed.
   const addedLines = files.flatMap((f) => f.added);
   const addedAll = squash(addedLines.join(" "));
   // Only a declaration shape on an added code line re-adds an identifier: a call or a Markdown mention does not.
   const addedCode = files.filter((f) => !isMarkdown(f.file)).flatMap((f) => f.added).map(codeOnly);
-  const hits = [];
+  const hits: { kind: "sentence" | "identifier"; needle: string; file: string; line: number; site: string }[] = [];
   let truncated = false;
-  const truncatedNeedles = [];
+  const truncatedNeedles: { kind: "sentence" | "identifier"; needle: string; fileCount: number }[] = [];
   for (const { file: source, removed } of files) {
-    const items = [];
-    if (isMarkdown(source) || isTestFile(source)) items.push(...sentencesOf(source, removed, addedAll).map((needle) => ({ kind: "sentence", needle })));
-    if (!isMarkdown(source)) items.push(...identifiersOf(removed, addedCode).map((needle) => ({ kind: "identifier", needle })));
+    const items: { kind: "sentence" | "identifier"; needle: string }[] = [];
+    if (isMarkdown(source) || isTestFile(source)) items.push(...sentencesOf(source, removed, addedAll).map((needle) => ({ kind: "sentence" as const, needle })));
+    if (!isMarkdown(source)) items.push(...identifiersOf(removed, addedCode).map((needle) => ({ kind: "identifier" as const, needle })));
     for (const { kind, needle } of items) {
       const found = grep(needle, { word: kind === "identifier" });
       // An identifier that still occurs in the file that dropped it was not removed.

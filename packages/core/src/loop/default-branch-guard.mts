@@ -22,7 +22,7 @@ export const GUARD_OVERRIDE_ENV = "DEVLOOPS_ALLOW_MAIN";
 // guarded branch land while a plain commit on the same branch was refused.
 export const GUARDED_HOOKS = Object.freeze(["pre-commit", "pre-merge-commit", "pre-push"]);
 
-const REFUSAL_BODY = (what, branchExpr) => `  echo "dev-loops: WORKTREE-DEFAULT-BRANCH-GUARD refusing to ${what} ($${branchExpr}) from this checkout." >&2
+const REFUSAL_BODY = (what: string, branchExpr: string) =>`  echo "dev-loops: WORKTREE-DEFAULT-BRANCH-GUARD refusing to ${what} ($${branchExpr}) from this checkout." >&2
   echo "  The dev-loop works in a linked worktree; a cwd that silently reset to the" >&2
   echo "  primary checkout is the usual cause. Re-run from the worktree, addressing it" >&2
   echo "  explicitly (git -C <absolute-worktree-path> ...)." >&2
@@ -46,10 +46,10 @@ const SHELL_SAFE_BRANCH = /^[A-Za-z0-9._/-]+$/;
  * `.devloops` `workflow.baseBranch` of `develop` in a repo whose real default
  * is still `main`: a stray commit on EITHER must be refused.
  */
-function normalizeBranchList(branches) {
-  const list = branches == null ? [] : Array.isArray(branches) ? branches : [branches];
-  const seen = new Set();
-  const out = [];
+function normalizeBranchList(branches: unknown): string[] {
+  const list: unknown[] = branches == null ? [] : Array.isArray(branches) ? branches : [branches];
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const raw of list) {
     if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
@@ -77,7 +77,7 @@ function normalizeBranchList(branches) {
  *   just its installDefaultBranchGuard caller — is the trust boundary and
  *   must refuse on its own rather than rely on every caller re-checking first.
  */
-export function renderGuardHook(hookName, defaultBranches = null, explicitBranches = null) {
+export function renderGuardHook(hookName: string, defaultBranches: string | string[] | null = null, explicitBranches: string | string[] | null = null): string {
   if (!GUARDED_HOOKS.includes(hookName)) {
     throw new Error(`renderGuardHook: unknown hook ${JSON.stringify(hookName)}; expected one of ${GUARDED_HOOKS.join(", ")}`);
   }
@@ -187,13 +187,13 @@ const GUARD_MARKER_LINE = new RegExp(`^# ${GUARD_MARKER}$`, "mu");
  * written" invariant. Dropping the unsafe entry here keeps the contract:
  * install refuses on genuinely new bad input, and self-heals a tampered file.
  */
-function extractBakedBranches(contents, varName) {
+function extractBakedBranches(contents: string, varName: string) {
   const match = contents.match(new RegExp(`^${varName}="([^"]*)"$`, "mu"));
   if (!match) return [];
   return match[1].split(/\s+/u).filter((branch) => branch.length > 0 && SHELL_SAFE_BRANCH.test(branch));
 }
 
-function readHookState(hookPath) {
+function readHookState(hookPath: string) {
   if (!fs.existsSync(hookPath)) return { ours: true, absent: true, existingBranches: [], existingExplicitBranches: [] };
   const contents = fs.readFileSync(hookPath, "utf8");
   const ours = GUARD_MARKER_LINE.test(contents);
@@ -235,8 +235,13 @@ export function installDefaultBranchGuard({
   defaultBranches = null,
   explicitBaseBranches = null,
   hooksPathOverride = null,
+}: {
+  gitDir: string;
+  defaultBranches?: string | string[] | null;
+  explicitBaseBranches?: string | string[] | null;
+  hooksPathOverride?: string | null;
 }) {
-  const refuse = (reason, skipReason) => ({
+  const refuse = (reason: string, skipReason: string) => ({
     ok: false,
     installed: [],
     refreshed: [],
@@ -345,9 +350,9 @@ export function installDefaultBranchGuard({
   // of accumulating every branch anyone ever stacked a worktree off.
   const finalExplicitBranches = explicitBranches;
 
-  const installed = [];
-  const refreshed = [];
-  const skipped = [];
+  const installed: string[] = [];
+  const refreshed: string[] = [];
+  const skipped: { hook: string; reason: string }[] = [];
   let anyWritten = false;
 
   for (const state of hookStates) {

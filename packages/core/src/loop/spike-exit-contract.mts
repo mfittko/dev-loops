@@ -43,7 +43,7 @@ const DISPOSITIONS = Object.values(SPIKE_EXIT_DISPOSITION);
  * @param {string} facts.disposition  one of SPIKE_EXIT_DISPOSITION values
  * @returns {{ ok: boolean, action?: string, reason?: string, spikeIntakeState?: string | null }}
  */
-export function evaluateSpikeExit({ spikeIntakeState, disposition } = {}) {
+export function evaluateSpikeExit({ spikeIntakeState, disposition }: { spikeIntakeState?: string | null; disposition?: string } = {}): { ok: boolean; action?: string; reason?: string; spikeIntakeState?: string | null } {
   // The ready gate: an exit decision is only meaningful once a recommendation
   // exists. Fail closed otherwise — never guess an exit for an in-progress or
   // malformed spike.
@@ -51,7 +51,8 @@ export function evaluateSpikeExit({ spikeIntakeState, disposition } = {}) {
     return { ok: false, reason: "not_ready_for_exit", spikeIntakeState: spikeIntakeState ?? null };
   }
 
-  if (!DISPOSITIONS.includes(disposition)) {
+  // `includes` is the check; a missing disposition is not in the list.
+  if (!(DISPOSITIONS as readonly unknown[]).includes(disposition)) {
     return { ok: false, reason: "unknown_disposition", spikeIntakeState };
   }
 
@@ -82,7 +83,7 @@ export function evaluateSpikeExit({ spikeIntakeState, disposition } = {}) {
  * @param {string} sections.recommendation
  * @returns {string} markdown plan-file body
  */
-export function buildGraduatedPlanBody({ question, approach, findings, recommendation } = {}) {
+export function buildGraduatedPlanBody({ question, approach, findings, recommendation }: { question?: string | null; approach?: string | null; findings?: string | null; recommendation?: string | null } = {}) {
   const q = String(question ?? "").trim();
   const a = String(approach ?? "").trim();
   const f = String(findings ?? "").trim();

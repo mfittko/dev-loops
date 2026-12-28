@@ -10,7 +10,7 @@ import { isClaudeHarness } from "./run-context.mjs";
  * @param {{env?: Record<string, string|undefined>}} [options]
  * @returns {string}
  */
-export function renderCliText(text, { env = process.env } = {}) {
+export function renderCliText(text: unknown, { env = process.env }: { env?: Record<string, string | undefined> } = {}): string {
   // The launcher form is rendered before a quoted `--title '` value, so quoted PR title data keeps its bytes.
   const at = String(text).indexOf(" --title '");
   if (at >= 0) return renderCliText(String(text).slice(0, at), { env }) + String(text).slice(at);
@@ -20,4 +20,4 @@ export function renderCliText(text, { env = process.env } = {}) {
 }
 
 /** An `Error` whose message names CLI calls in the active harness's launcher form. */
-export const cliError = (message, options) => new Error(renderCliText(message, options));
+export const cliError = (message: unknown, options?: { env?: Record<string, string | undefined> }) => new Error(renderCliText(message, options));

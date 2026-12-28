@@ -108,18 +108,20 @@ const BYPASS_LINE_RE = /^bypass: operator-authorized by @?([A-Za-z0-9][A-Za-z0-9
 // DESIGN-SIMPLEST-FIRST: the latest results comment records the simplicity review.
 const SIMPLICITY_REVIEW_LINE_RE = /^simplicity-review: (\d+) findings?, (\d+) corrected, (\d+) rejected\s*$/m;
 
-function normalizeCount(value) {
+type Comment = string | { body?: string; createdAt?: string } | null | undefined;
+
+function normalizeCount(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : 0;
 }
 
-function commentBody(comment) {
+function commentBody(comment: Comment) {
   if (typeof comment === "string") return comment;
   return comment && typeof comment.body === "string" ? comment.body : null;
 }
 
-function firstNonEmptyLine(body) {
+function firstNonEmptyLine(body: string) {
   return body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
 }
 
@@ -127,7 +129,7 @@ function firstNonEmptyLine(body) {
 // trimmed, is EXACTLY the "## " heading -- this rejects a bare title, a
 // different heading level (`###`), a missing space (`##🔬`), the title merely
 // quoted in a code fence, or the title appearing later in an unrelated reply.
-function isResultsComment(body) {
+function isResultsComment(body: string) {
   return firstNonEmptyLine(body) === RESULTS_COMMENT_HEADING;
 }
 
@@ -137,9 +139,9 @@ export const SPEC_CHANGED_SINCE_GRILL_REASON = "spec_changed_since_grill";
 // a `<!-- dev-loops:` marker comment, a merge record, an operator-owned line,
 // and the grill's own results comment.
 // The approve-release matcher fires mid-prose; only a line that opens with it is the operator line.
-const isProseApproveRelease = (line) => /approve\s+release/i.test(line) && !/^[ \t>*-]*approve\s+release/i.test(line);
+const isProseApproveRelease = (line: string) =>/approve\s+release/i.test(line) && !/^[ \t>*-]*approve\s+release/i.test(line);
 
-function isLoopOwnedComment(body) {
+function isLoopOwnedComment(body: string) {
   const first = firstNonEmptyLine(body);
   return first.startsWith("<!-- dev-loops:")
     || first.startsWith("merge-pr record:")
@@ -147,7 +149,7 @@ function isLoopOwnedComment(body) {
     || (findOperatorOwnedLineRefusal(first) !== null && !isProseApproveRelease(first));
 }
 
-function timestampOrNull(value) {
+function timestampOrNull(value: unknown) {
   const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(time) ? null : time;
 }
@@ -163,13 +165,15 @@ function timestampOrNull(value) {
  * @param {{comments?: Array<string|{body?: string, createdAt?: string}>, commentsTruncated?: boolean, bodyLastEditedAt?: string|null}} input
  * @returns {boolean}
  */
-export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = null, commentsTruncated = false } = {}) {
+export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = null, commentsTruncated = false }: { comments?: Comment[]; bodyLastEditedAt?: string | null; commentsTruncated?: boolean } = {}): boolean {
   const list = Array.isArray(comments) ? comments : [];
-  let latestGrill = null;
+  let latestGrill: number | null = null;
   let undatedResults = false;
   for (const comment of list) {
     const body = commentBody(comment);
-    const time = timestampOrNull(comment?.createdAt);
+    // A string comment has no `createdAt`, so it reads undefined.
+    // timestampOrNull checks the value.
+    const time = timestampOrNull((comment as { createdAt?: string } | null | undefined)?.createdAt);
     if (body !== null && time === null && isResultsComment(body)) undatedResults = true;
     if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) latestGrill = time;
   }
@@ -179,9 +183,11 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
   const through = commentsThroughOf(latestResultsBody(list));
   return list.some((comment) => {
     const body = commentBody(comment);
-    const time = timestampOrNull(comment?.createdAt);
+    // timestampOrNull checks the value.
+    const time = timestampOrNull((comment as { createdAt?: string } | null | undefined)?.createdAt);
     if (body === null || time === null) return false;
-    if (time > latestGrill) return !isLoopOwnedComment(body);
+    // `latestGrill` returned above when null.
+    if (time > latestGrill!) return !isLoopOwnedComment(body);
     // The `comments-through` window: any comment but a results comment, marked or not (ADR 4227).
     return through !== null && time > through && !isResultsComment(body);
   });
@@ -191,7 +197,7 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
 // No line gives null (no window), and so does a prose mention. `none`, a non-ISO or unparseable value, or a
 // line-shaped variant (bullet, quote, upper-case, bold, code, indented) gives -Infinity (fail closed). Several lines: the earliest wins.
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
-function commentsThroughOf(body) {
+function commentsThroughOf(body: string | null) {
   const lines = [...(body ?? "").matchAll(/^comments-through:[ \t]*(.*?)\s*$/gm)];
   if (lines.length === 0) return /^[ \t>*+\-`_]*comments-through[ \t`*_]*:/im.test(body ?? "") ? Number.NEGATIVE_INFINITY : null;
   return Math.min(...lines.map(([, value]) => (ISO_TIMESTAMP.test(value) ? timestampOrNull(value) : null) ?? Number.NEGATIVE_INFINITY));
@@ -210,7 +216,7 @@ const SPEC_CHANGE_FACTS_QUERY = `query($owner:String!,$name:String!,$number:Int!
  * @param {{repo: string, number: number|string}} input
  * @returns {string[]}
  */
-export function buildSpecChangeFactsGhArgs({ repo, number }) {
+export function buildSpecChangeFactsGhArgs({ repo, number }: { repo: string; number: number | string }): string[] {
   const { owner, name } = parseRepoSlugParts(repo);
   return [
     "api", "graphql",
@@ -228,7 +234,7 @@ export function buildSpecChangeFactsGhArgs({ repo, number }) {
  * @param {unknown} node
  * @returns {{body: string, lastEditedAt: string|null, commentsTruncated: boolean, comments: Array<{body?: string, createdAt?: string}>}}
  */
-export function parseSpecChangeFacts(node) {
+export function parseSpecChangeFacts(node: any): { body: string; lastEditedAt: string | null; commentsTruncated: boolean; comments: { body?: string; createdAt?: string }[] } {
   const comments = node?.comments?.nodes;
   if (node?.comments !== undefined && !Array.isArray(comments)) {
     throw new TypeError("spec change facts: comments must be { nodes: [] }");
@@ -246,7 +252,12 @@ export function parseSpecChangeFacts(node) {
  * (`{code, stdout, stderr}`) and parse the result. A failed or unparseable
  * read throws with code `GH_API_ERROR`.
  */
-export async function fetchSpecChangeFacts({ repo, number, env, runChild }) {
+export async function fetchSpecChangeFacts({ repo, number, env, runChild }: {
+  repo: string;
+  number: number | string;
+  env?: Record<string, string | undefined>;
+  runChild: (command: string, args: string[], env?: Record<string, string | undefined>) => Promise<{ code: number; stdout: string; stderr?: string }>;
+}) {
   const result = await runChild("gh", buildSpecChangeFactsGhArgs({ repo, number }), env);
   if (result.code !== 0) {
     const detail = result.stderr?.trim() || `exit code ${result.code}`;
@@ -269,14 +280,14 @@ export async function fetchSpecChangeFacts({ repo, number, env, runChild }) {
  * @param {Array<string|{body?: string}>} comments
  * @returns {{provenanceRecorded: boolean, bypass: boolean, bypassBy: string|null}}
  */
-export function detectGrillProvenance(comments) {
+export function detectGrillProvenance(comments: unknown): { provenanceRecorded: boolean; bypass: boolean; bypassBy: string | null } {
   if (!Array.isArray(comments)) {
     return { provenanceRecorded: false, bypass: false, bypassBy: null };
   }
 
   let provenanceRecorded = false;
   let bypass = false;
-  let bypassBy = null;
+  let bypassBy: string | null = null;
 
   for (const comment of comments) {
     const body = commentBody(comment);
@@ -302,14 +313,15 @@ export function detectGrillProvenance(comments) {
 }
 
 // The latest results comment has the greatest parseable createdAt (a later position breaks ties); undated ones never count.
-export function latestResultsBody(comments) {
-  let latest = null;
-  let latestTime = null;
+export function latestResultsBody(comments: unknown): string | null {
+  let latest: string | null = null;
+  let latestTime: number | null = null;
   for (const comment of Array.isArray(comments) ? comments : []) {
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
     if (body === null || time === null || !isResultsComment(body)) continue;
-    if (latest === null || time >= latestTime) {
+    // `latest` and `latestTime` are set together.
+    if (latest === null || time >= latestTime!) {
       latest = body;
       latestTime = time;
     }
@@ -328,7 +340,7 @@ const SIMPLICITY_REVIEW_PREFIX_RE = /^[ \t]*simplicity-review:.*$/m;
  * @param {Array<string|{body?: string, createdAt?: string}>} comments
  * @returns {{reason: string|null, detail: {line: string}|null}}
  */
-export function readSimplicityReview(comments) {
+export function readSimplicityReview(comments: unknown): { reason: string | null; detail: { line: string } | null } {
   const body = latestResultsBody(comments) ?? "";
   const match = SIMPLICITY_REVIEW_LINE_RE.exec(body);
   if (match !== null) {
@@ -346,7 +358,7 @@ export function readSimplicityReview(comments) {
  * @param {object} raw
  * @returns {object}
  */
-export function normalizeGrillSnapshot(raw) {
+export function normalizeGrillSnapshot(raw: any) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Snapshot must be a non-null object");
   }
@@ -417,7 +429,7 @@ const REASON_NEXT_ACTIONS = {
  * @param {object} snapshot
  * @returns {{state: string, allowedTransitions: string[], nextAction: string, reason: string|null, detail: {line: string}|null, bypass: boolean}}
  */
-export function interpretRefinementGrillState(snapshot) {
+export function interpretRefinementGrillState(snapshot: unknown) {
   const s = normalizeGrillSnapshot(snapshot);
 
   let state;
@@ -484,7 +496,8 @@ export function interpretRefinementGrillState(snapshot) {
     state = GRILL_STATE.DETECT_GAPS;
   }
 
-  const nextAction = REASON_NEXT_ACTIONS[reason] ?? GRILL_NEXT_ACTIONS[state];
+  // A null or unlisted reason gives undefined, which `??` handles.
+  const nextAction = REASON_NEXT_ACTIONS[reason as keyof typeof REASON_NEXT_ACTIONS] ?? GRILL_NEXT_ACTIONS[state];
 
   return {
     state,

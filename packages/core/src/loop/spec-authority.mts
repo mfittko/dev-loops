@@ -26,6 +26,14 @@
 import { sha256Hex } from "./review-dispatch-plan.mts";
 import { extractChecklistItems, detectAcDodMatrix, readSpecSectionBodies } from "./issue-refinement-artifact.mts";
 
+interface NormalizedSpec {
+  acceptanceCriteria: string[];
+  definitionOfDone: string[];
+  nonGoals: string[];
+  specKind?: "pr_scope";
+  scope?: string[];
+}
+
 /**
  * Canonical spec category keys, in the fixed order the digest serializes them.
  * A criterion's identity is (category, source-index) under one `specDigest`; the
@@ -121,7 +129,7 @@ export const SPEC_AUTHORITY_CONFLICT_OUTCOMES = Object.freeze([
  * @param {string} outcome
  * @returns {boolean}
  */
-export function outcomeRequiresHumanDecision(outcome) {
+export function outcomeRequiresHumanDecision(outcome: unknown) {
   return outcome === HUMAN_SPEC_DECISION_OUTCOME;
 }
 
@@ -133,7 +141,7 @@ export function outcomeRequiresHumanDecision(outcome) {
  * @param {unknown} text
  * @returns {string}
  */
-export function normalizeCriterionText(text) {
+export function normalizeCriterionText(text: unknown) {
   return String(text ?? "")
     .replace(/^\s*(?:>|\s)*(?:[-*+]|\d+[.)])\s+/u, "")
     .replace(/^\[[ xX]\]\s+/u, "")
@@ -156,11 +164,11 @@ export function normalizeCriterionText(text) {
  * @param {{ acceptanceCriteria?: unknown, definitionOfDone?: unknown, nonGoals?: unknown, specKind?: unknown, scope?: unknown }} spec
  * @returns {{ acceptanceCriteria: string[], definitionOfDone: string[], nonGoals: string[], specKind?: "pr_scope", scope?: string[] }}
  */
-export function normalizeSpec(spec) {
+export function normalizeSpec(spec: any): NormalizedSpec {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
     throw new Error("spec must be an object with acceptanceCriteria/definitionOfDone/nonGoals arrays");
   }
-  const normalizeList = (value, label) => {
+  const normalizeList = (value: unknown, label: string) => {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value)) {
       throw new Error(`spec.${label} must be an array of strings`);
@@ -169,7 +177,7 @@ export function normalizeSpec(spec) {
       .map((item) => normalizeCriterionText(item))
       .filter((item) => item.length > 0);
   };
-  const normalized = {
+  const normalized: NormalizedSpec = {
     acceptanceCriteria: normalizeList(spec.acceptanceCriteria, "acceptanceCriteria"),
     definitionOfDone: normalizeList(spec.definitionOfDone, "definitionOfDone"),
     nonGoals: normalizeList(spec.nonGoals, "nonGoals"),
@@ -194,7 +202,7 @@ export function normalizeSpec(spec) {
  * @param {object} spec
  * @returns {string[]}
  */
-export function specCriterionIds(spec) {
+export function specCriterionIds(spec: unknown) {
   // ALWAYS normalize — never trust the input to be pre-normalized. normalizeSpec
   // is idempotent on already-normalized text, and normalizing here is what keeps
   // the criterion id set byte-aligned with computeSpecDigest's own normalized
@@ -202,8 +210,9 @@ export function specCriterionIds(spec) {
   // yield a phantom id (and shift every later index) that the digested set does
   // not, so the two revision-identity views would disagree on the same input.
   const normalized = normalizeSpec(spec);
-  const ids = [];
-  for (const category of [...SPEC_CATEGORIES, "scope"]) {
+  const ids: string[] = [];
+  // SPEC_CATEGORIES holds keys of the prefix table.
+  for (const category of [...SPEC_CATEGORIES, "scope"] as (keyof typeof CATEGORY_ID_PREFIX)[]) {
     (normalized[category] ?? []).forEach((_item, index) => {
       ids.push(`${CATEGORY_ID_PREFIX[category]}:${index}`);
     });
@@ -218,7 +227,7 @@ export function specCriterionIds(spec) {
  * @param {object} spec
  * @returns {string} `sha256:<hex>`
  */
-export function computeSpecDigest(spec) {
+export function computeSpecDigest(spec: unknown) {
   const normalized = normalizeSpec(spec);
   return sha256Hex({
     domain: SPEC_DIGEST_DOMAIN,
@@ -237,18 +246,18 @@ export function computeSpecDigest(spec) {
  * @param {unknown} content
  * @returns {string} `sha256:<hex>`
  */
-export function computeContentDigest(content) {
+export function computeContentDigest(content: unknown) {
   return sha256Hex({ domain: CONTENT_DIGEST_DOMAIN, v: 1, content: String(content ?? "") });
 }
 
-function assertDigestShape(value, label) {
+function assertDigestShape(value: unknown, label: string) {
   if (typeof value !== "string" || !DIGEST_RE.test(value)) {
     throw new Error(`${label} must be a "sha256:<64 hex>" digest`);
   }
   return value;
 }
 
-function normalizeHeadSha(value, label = "headSha") {
+function normalizeHeadSha(value: unknown, label = "headSha") {
   const sha = String(value ?? "").trim().toLowerCase();
   if (!HEAD_SHA_RE.test(sha)) {
     throw new Error(`${label} must be a 7-64 char hex git SHA`);
@@ -270,7 +279,13 @@ function normalizeHeadSha(value, label = "headSha") {
  * @param {string} [input.contentDigest]
  * @returns {{ specDigest: string, headSha: string, contentDigest: string }}
  */
-export function buildRevisionIdentity({ spec, specDigest, headSha, content, contentDigest } = {}) {
+export function buildRevisionIdentity({ spec, specDigest, headSha, content, contentDigest }: {
+  spec?: unknown;
+  specDigest?: string;
+  headSha?: string;
+  content?: unknown;
+  contentDigest?: string;
+} = {}) {
   const resolvedSpecDigest = assertDigestShape(
     specDigest ?? computeSpecDigest(spec),
     "specDigest",
@@ -294,11 +309,11 @@ export function buildRevisionIdentity({ spec, specDigest, headSha, content, cont
   return { specDigest: resolvedSpecDigest, headSha: sha, contentDigest: resolvedContentDigest };
 }
 
-function normalizeIdSet(value, label) {
+function normalizeIdSet(value: unknown, label: string) {
   if (!Array.isArray(value)) {
     throw new Error(`${label} must be an array of criterion ids`);
   }
-  const set = new Set();
+  const set = new Set<string>();
   for (const raw of value) {
     if (typeof raw !== "string" || raw.trim().length === 0) {
       throw new Error(`${label} must contain only non-empty criterion id strings`);
@@ -390,14 +405,14 @@ export const SPEC_AUTHORITY_VERDICT_SCHEMA = Object.freeze({
   ]),
 });
 
-function nonEmptyStringList(value) {
+function nonEmptyStringList(value: unknown) {
   return Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim().length > 0)
     ? value.map((v) => v.trim())
     : null;
 }
 
 // A form is an input, a surface is a location: inputs stay verbatim ("" and padding are real inputs).
-function inputFormList(value) {
+function inputFormList(value: unknown) {
   return Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string") ? [...value] : null;
 }
 
@@ -409,13 +424,13 @@ function inputFormList(value) {
  * or fragment lag lists every stated surface of the changed rule.
  */
 const REMEDY_KINDS_NO_SITE = ["evidence_only", "pr_body"];
-function validateRemediationScope(d) {
+function validateRemediationScope(d: any) {
   // A remedy that changes no file has no defect class or site; it never reaches the fixer.
   if (d.remedyKind !== undefined && !REMEDY_KINDS_NO_SITE.includes(d.remedyKind)) {
     throw Object.assign(new Error(`spec-authority decision ${d.index} remedyKind must be one of: ${REMEDY_KINDS_NO_SITE.join(", ")}`), { code: "spec_authority_decision_invalid", decisionIndex: d.index, field: "remedyKind" });
   }
   if (REMEDY_KINDS_NO_SITE.includes(d.remedyKind)) return { remedyKind: d.remedyKind };
-  const missing = (field, what) => Object.assign(
+  const missing = (field: string, what: string) =>Object.assign(
     new Error(`spec-authority valid_compliant decision ${d.index} requires a non-empty ${field} (${what})`),
     { code: "spec_authority_decision_invalid", decisionIndex: d.index, field },
   );
@@ -430,7 +445,7 @@ function validateRemediationScope(d) {
     throw new Error(`spec-authority decision.defectKind must be one of: ${DEFECT_KINDS.join(", ")}`);
   }
   // A list that does not match the kind would be dropped silently and skip its check, so it is refused.
-  const supplied = (v) => v != null && !(Array.isArray(v) && v.length === 0);
+  const supplied = (v: unknown) =>v != null && !(Array.isArray(v) && v.length === 0);
   if (defectKind !== "matcher" && (supplied(d.acceptedForms) || supplied(d.rejectedForms))) {
     throw new Error(`spec-authority decision supplies acceptedForms/rejectedForms but its defectKind is ${d.defectKind === undefined ? "absent (other)" : defectKind}; set defectKind "matcher"`);
   }
@@ -487,7 +502,12 @@ function validateRemediationScope(d) {
  * @param {string[]} context.criterionIds — the COMPLETE ordered criterion id set
  * @returns {object} the normalized decision
  */
-export function validateSpecAuthorityDecision(decision, { specDigest, headSha, contentDigest, criterionIds } = {}) {
+export function validateSpecAuthorityDecision(decision: unknown, { specDigest, headSha, contentDigest, criterionIds }: {
+  specDigest?: string;
+  headSha?: string;
+  contentDigest?: string;
+  criterionIds?: string[];
+} = {}) {
   const currentSpecDigest = assertDigestShape(specDigest, "context.specDigest");
   const currentHead = normalizeHeadSha(headSha, "context.headSha");
   const currentContentDigest = assertDigestShape(contentDigest, "context.contentDigest");
@@ -499,8 +519,9 @@ export function validateSpecAuthorityDecision(decision, { specDigest, headSha, c
   if (!decision || typeof decision !== "object" || Array.isArray(decision)) {
     throw new Error("spec-authority decision must be an object");
   }
-  const d = /** @type {Record<string, unknown>} */ (decision);
-  if (!Number.isInteger(d.index) || /** @type {number} */ (d.index) < 0) {
+  // Parsed JSON; the object check is above and every field is checked below.
+  const d = (decision) as Record<string, any>;
+  if (!Number.isInteger(d.index) || (d.index) as number < 0) {
     throw new Error("spec-authority decision.index must be a non-negative integer");
   }
   if (!SPEC_AUTHORITY_OUTCOME_VALUES.includes(d.outcome)) {
@@ -542,7 +563,7 @@ export function validateSpecAuthorityDecision(decision, { specDigest, headSha, c
   // conflictingCriteria drawn from the spec. Autonomous rejection is only
   // legitimate when it names what the finding/remedy conflicts with.
   const isConflict = SPEC_AUTHORITY_CONFLICT_OUTCOMES.includes(d.outcome);
-  let conflictingCriteria = [];
+  let conflictingCriteria: string[] = [];
   if (isConflict) {
     // Absent, non-array, and empty all mean "no conflict evidence". Route them
     // to the named rule (not the generic id-set shape error) so a human hitting
@@ -575,7 +596,7 @@ export function validateSpecAuthorityDecision(decision, { specDigest, headSha, c
   const remediationScope = d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT ? validateRemediationScope(d) : {};
 
   const rejectedRemediations = Array.isArray(d.rejectedRemediations)
-    ? d.rejectedRemediations.filter((r) => typeof r === "string" && r.trim().length > 0).map((r) => r.trim())
+    ? d.rejectedRemediations.filter((r: unknown) => typeof r === "string" && r.trim().length > 0).map((r: string) => r.trim())
     : [];
 
   return {
@@ -610,15 +631,21 @@ export function validateSpecAuthorityDecision(decision, { specDigest, headSha, c
  *   decisions: object[], humanDecisionRequired: boolean,
  *   humanDecisionIndices: number[], outcomeCounts: Record<string, number> }}
  */
-export function validateSpecAuthorityVerdict(verdict, { findingsCount, criterionIds, clusterIds } = {}) {
+export function validateSpecAuthorityVerdict(verdict: unknown, { findingsCount, criterionIds, clusterIds }: {
+  findingsCount?: number;
+  criterionIds?: string[];
+  clusterIds?: (number | undefined)[];
+} = {}) {
   if (!verdict || typeof verdict !== "object" || Array.isArray(verdict)) {
     throw new Error("spec-authority verdict must be an object");
   }
-  const v = /** @type {Record<string, unknown>} */ (verdict);
+  // Parsed JSON; every field is checked below.
+  const v = (verdict) as Record<string, unknown>;
   const specDigest = assertDigestShape(v.specDigest, "verdict.specDigest");
   const headSha = normalizeHeadSha(v.headSha, "verdict.headSha");
   const contentDigest = assertDigestShape(v.contentDigest, "verdict.contentDigest");
-  if (!Number.isInteger(findingsCount) || findingsCount < 0) {
+  // The next check refuses a missing count, so each later `!` is safe.
+  if (!Number.isInteger(findingsCount) || findingsCount! < 0) {
     throw new Error("context.findingsCount must be a non-negative integer");
   }
   if (!Array.isArray(v.decisions)) {
@@ -630,7 +657,7 @@ export function validateSpecAuthorityVerdict(verdict, { findingsCount, criterion
   const humanDecisionIndices = [];
   for (const raw of v.decisions) {
     const decision = validateSpecAuthorityDecision(raw, { specDigest, headSha, contentDigest, criterionIds });
-    if (decision.index >= findingsCount) {
+    if (decision.index >= findingsCount!) {
       throw new Error(`spec-authority decision index ${decision.index} is out of range (findings has ${findingsCount} entries)`);
     }
     if (seen.has(decision.index)) {
@@ -644,15 +671,16 @@ export function validateSpecAuthorityVerdict(verdict, { findingsCount, criterion
   // The judge keys a decision by clusterId; expand it to every member finding.
   // Expand only a well-formed stamp: every entry an integer naming a representative that names itself.
   const wellFormed = Array.isArray(clusterIds)
-    && Array.from({ length: findingsCount }, (_, i) => clusterIds[i]).every((id) => Number.isInteger(id) && clusterIds[id] === id);
+    // Number.isInteger is true for a number only; wellFormed implies clusterIds is an array.
+    && Array.from({ length: findingsCount! }, (_, i) => clusterIds[i]).every((id) => Number.isInteger(id) && clusterIds[id as number] === id);
   const byIndex = new Map(decisions.map((d) => [d.index, d]));
-  for (let i = 0; i < findingsCount; i += 1) {
-    const clusterDecision = wellFormed ? byIndex.get(clusterIds[i]) : undefined;
+  for (let i = 0; i < findingsCount!; i += 1) {
+    const clusterDecision = wellFormed ? byIndex.get(clusterIds![i] as number) : undefined;
     if (!clusterDecision || clusterDecision.index === i) continue;
     const own = byIndex.get(i);
     if (own) {
       if (own.outcome !== clusterDecision.outcome) {
-        const error = new Error(
+        const error: Error & { code?: string } = new Error(
           `spec-authority cluster ${clusterDecision.index} decides ${clusterDecision.outcome} but member finding ${i} has its own decision ${own.outcome} (fail closed; refusal rule SPEC-AUTHORITY-CLUSTER-EXPANSION)`,
         );
         error.code = "spec_authority_cluster_conflict";
@@ -665,12 +693,12 @@ export function validateSpecAuthorityVerdict(verdict, { findingsCount, criterion
     outcomeCounts[clusterDecision.outcome] += 1;
     if (clusterDecision.requiresHumanDecision) humanDecisionIndices.push(i);
   }
-  const uncovered = [];
-  for (let i = 0; i < findingsCount; i += 1) {
+  const uncovered: number[] = [];
+  for (let i = 0; i < findingsCount!; i += 1) {
     if (!seen.has(i)) uncovered.push(i);
   }
   if (uncovered.length > 0) {
-    const error = new Error(
+    const error: Error & { code?: string } = new Error(
       `spec-authority verdict does not dispose ${uncovered.length} finding(s) (indexes: ${uncovered.join(", ")}) — every finding needs a whole-spec outcome (fail closed; refusal rule SPEC-AUTHORITY-CLUSTER-EXPANSION)`,
     );
     error.code = "spec_authority_uncovered_finding";
@@ -703,7 +731,7 @@ export function validateSpecAuthorityVerdict(verdict, { findingsCount, criterion
  * @param {Iterable<number>} conflictIndices — the `finding_conflicts` indexes
  * @returns {object[]} the same `findings` array
  */
-export function rejectFindingConflicts(findings, conflictIndices) {
+export function rejectFindingConflicts(findings: any[], conflictIndices: Iterable<number>) {
   const rejected = new Set(conflictIndices);
   for (const [i, f] of findings.entries()) {
     if (rejected.has(i) && f.judgeDisposition !== "reject") {
@@ -727,7 +755,7 @@ export const HUMAN_DECISION_RECOVERY = "operator: answer the decision in an Acce
  * @param {Iterable<number>} indices — the `spec_cannot_decide` indexes
  * @returns {object[]} the same `findings` array
  */
-export function markPendingHumanDecisions(findings, indices) {
+export function markPendingHumanDecisions(findings: any[], indices: Iterable<number>) {
   const pending = new Set(indices);
   for (const [i, f] of findings.entries()) {
     if (!pending.has(i)) continue;
@@ -768,11 +796,17 @@ export function resolveCriterionInvalidation({
   priorApprovedCriteria,
   affectedCriteria = [],
   carryForwardProof = {},
+}: {
+  priorSpecDigest?: string;
+  currentSpecDigest?: string;
+  priorApprovedCriteria?: string[];
+  affectedCriteria?: string[];
+  carryForwardProof?: Record<string, { specTextUnchanged?: boolean; coveredSurfaceUnchanged?: boolean }>;
 } = {}) {
   const prior = assertDigestShape(priorSpecDigest, "priorSpecDigest");
   const current = assertDigestShape(currentSpecDigest, "currentSpecDigest");
   const approved = [...normalizeIdSet(priorApprovedCriteria, "priorApprovedCriteria")];
-  const reasons = {};
+  const reasons: Record<string, string> = {};
 
   if (prior !== current) {
     // Human-approved spec change: a new specDigest invalidates every derived
@@ -782,8 +816,8 @@ export function resolveCriterionInvalidation({
   }
 
   const affected = normalizeIdSet(affectedCriteria, "affectedCriteria");
-  const stale = [];
-  const carried = [];
+  const stale: string[] = [];
+  const carried: string[] = [];
   for (const id of approved) {
     if (affected.has(id)) {
       stale.push(id);
@@ -826,7 +860,12 @@ export function resolveCriterionInvalidation({
  * @param {string[]} identity.checkedCriteria
  * @returns {object} `{ ...record, specAuthority: { specDigest, headSha, contentDigest, checkedCriteria } }`
  */
-export function stampSpecAuthorityIdentity(record, { specDigest, headSha, contentDigest, checkedCriteria } = {}) {
+export function stampSpecAuthorityIdentity(record: unknown, { specDigest, headSha, contentDigest, checkedCriteria }: {
+  specDigest?: string;
+  headSha?: string;
+  contentDigest?: string;
+  checkedCriteria?: string[];
+} = {}) {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     throw new Error("stampSpecAuthorityIdentity: record must be an object");
   }
@@ -857,7 +896,7 @@ export function stampSpecAuthorityIdentity(record, { specDigest, headSha, conten
 // exists in this repo (checked packages/core/src and
 // analysis/change-classifier.mts); upgrade to picomatch/minimatch if a
 // coverage map ever needs a richer subset (brace expansion, mid-pattern `**`).
-function matchesCoverageGlob(pattern, filePath) {
+function matchesCoverageGlob(pattern: string, filePath: string) {
   if (pattern === filePath) return true;
   if (pattern.endsWith("/**")) {
     const prefix = pattern.slice(0, -3);
@@ -884,7 +923,7 @@ function matchesCoverageGlob(pattern, filePath) {
  * @param {Record<string, string[]>} input.criterionCoverage — criterionId -> glob pattern array
  * @returns {{ affectedCriteria: string[], uncertain: boolean, unmatchedPaths: string[] }}
  */
-export function resolveAffectedCriteria({ changedPaths, criterionCoverage } = {}) {
+export function resolveAffectedCriteria({ changedPaths, criterionCoverage }: { changedPaths?: unknown; criterionCoverage?: unknown } = {}) {
   if (!Array.isArray(changedPaths)) {
     throw new Error("changedPaths must be an array of repo-relative path strings");
   }
@@ -897,7 +936,7 @@ export function resolveAffectedCriteria({ changedPaths, criterionCoverage } = {}
   if (!criterionCoverage || typeof criterionCoverage !== "object" || Array.isArray(criterionCoverage)) {
     throw new Error("criterionCoverage must be an object mapping criterionId -> glob pattern array");
   }
-  const coverageEntries = Object.entries(criterionCoverage).map(([rawCriterionId, globs]) => {
+  const coverageEntries = Object.entries(criterionCoverage).map(([rawCriterionId, globs]): [string, string[]] => {
     const criterionId = rawCriterionId.trim();
     if (criterionId.length === 0) {
       throw new Error("criterionCoverage keys must be non-empty criterion id strings");
@@ -914,8 +953,8 @@ export function resolveAffectedCriteria({ changedPaths, criterionCoverage } = {}
     return [criterionId, patterns];
   });
 
-  const affected = new Set();
-  const unmatchedPaths = [];
+  const affected = new Set<string>();
+  const unmatchedPaths: string[] = [];
   for (const filePath of paths) {
     let matchedAny = false;
     for (const [criterionId, patterns] of coverageEntries) {
@@ -956,7 +995,7 @@ export function resolveAffectedCriteria({ changedPaths, criterionCoverage } = {}
  * @param {string} body — the tracker issue markdown body
  * @returns {{ acceptanceCriteria: string[], definitionOfDone: string[], nonGoals: string[] }}
  */
-export function extractSpecFromBody(body) {
+export function extractSpecFromBody(body: string) {
   const sectionBodies = readSpecSectionBodies(body);
   const nonGoals = sectionBodies.nonGoals ? extractChecklistItems(sectionBodies.nonGoals) : [];
 
@@ -989,7 +1028,7 @@ export const EXPECTED_SPEC_SHAPE =
  * @param {string} body
  * @returns {{ acceptanceCriteria: string[], definitionOfDone: string[], nonGoals: string[] }}
  */
-export function requireSpecFromBody(body) {
+export function requireSpecFromBody(body: string) {
   const spec = extractSpecFromBody(body);
   const missing = [
     ...(spec.acceptanceCriteria.length === 0 ? ["acceptance criteria"] : []),
@@ -1004,9 +1043,9 @@ export function requireSpecFromBody(body) {
 // Verbatim paragraph and top-level-bullet excerpts of a PR description, in source order.
 // Headings and blank lines end an excerpt and are never excerpts themselves, so a template
 // of empty headings yields none. Indented lines continue the open bullet.
-function extractScopeExcerpts(body) {
-  const excerpts = [];
-  let open = null;
+function extractScopeExcerpts(body: string) {
+  const excerpts: string[] = [];
+  let open: string[] | null = null;
   const flush = () => {
     if (open) excerpts.push(open.join("\n"));
     open = null;
@@ -1045,7 +1084,7 @@ function extractScopeExcerpts(body) {
  * @param {string} body
  * @returns {{ specSource: "pr_body"|"pr_scope", spec: object } | { specSource: "none", reason: "no_usable_scope" }}
  */
-export function resolvePrDescriptionSpec(body) {
+export function resolvePrDescriptionSpec(body: string) {
   try {
     return { specSource: "pr_body", spec: requireSpecFromBody(body) };
   } catch {
@@ -1060,12 +1099,12 @@ export function resolvePrDescriptionSpec(body) {
  * The one spec-source branch shared by spec-context.mjs and the gate context builder: a PR description resolves through
  * {@link resolvePrDescriptionSpec} (which may report no spec), any other body must be a formal spec and throws otherwise.
  */
-export function resolveSpecFromBody(body, { prDescription = false, specSource = "issue" } = {}) {
+export function resolveSpecFromBody(body: string, { prDescription = false, specSource = "issue" } = {}) {
   return prDescription ? resolvePrDescriptionSpec(body) : { specSource, spec: requireSpecFromBody(body) };
 }
 
 /** The digest of a body's spec, or null when it holds none. Throws on a non-formal issue body. */
-export function specDigestFromBody(body, options) {
+export function specDigestFromBody(body: string, options?: { prDescription?: boolean; specSource?: string }) {
   const { spec } = resolveSpecFromBody(body, options);
   return spec ? computeSpecDigest(spec) : null;
 }

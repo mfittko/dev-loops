@@ -53,7 +53,7 @@ const OPERATION_GATE_KEY = Object.freeze({ ...GATE_CONFIG_KEY, spike: "spike" })
  * @param {"draft_gate"|"pre_approval_gate"|"review"|"spike"} operation
  * @returns {string[]}
  */
-export function resolveOperationAnglePool(config, operation) {
+export function resolveOperationAnglePool(config: any, operation: string): string[] {
   if (!REVIEW_OPERATIONS.includes(operation)) {
     throw new Error(`Unknown review operation: ${JSON.stringify(operation)} (expected one of ${REVIEW_OPERATIONS.join(", ")})`);
   }
@@ -63,23 +63,29 @@ export function resolveOperationAnglePool(config, operation) {
       ...(resolveGateAngles(config, "preApproval") ?? []),
     ])];
   }
-  return resolveGateAngleContract(config, OPERATION_GATE_KEY[operation]).pool ?? [];
+  // REVIEW_OPERATIONS is checked above, and "review" returned.
+  return resolveGateAngleContract(config, OPERATION_GATE_KEY[operation as keyof typeof OPERATION_GATE_KEY]).pool ?? [];
 }
 
-/**
- * @typedef {object} OperationReviewerRoleResult
- * @property {boolean} ok - Fail-closed reviewer safety boundary: `configErrors.length === 0 && pool.includes(angle)`.
- * @property {"draft_gate"|"pre_approval_gate"|"review"|"spike"} operation
- * @property {string} angle
- * @property {"claude"|"pi"|"codex"} harness
- * @property {string} persona
- * @property {string|null} prompt
- * @property {string|null} model - Authoritative merged model tier (`resolveRoleModel(..., { kind: "angle" })`).
- * @property {boolean} fallback
- * @property {"config-error"|"non-member"|"fallback"|"prompt-missing"|"resolved"} status - Diagnostic only; never a reviewer decision branch.
- * @property {string[]} warnings
- * @property {Array<unknown>} configErrors
- */
+type ReviewOperation = "draft_gate" | "pre_approval_gate" | "review" | "spike";
+type ReviewHarness = "claude" | "pi" | "codex";
+
+interface OperationReviewerRoleResult {
+  /** Fail-closed reviewer safety boundary: `configErrors.length === 0 && pool.includes(angle)`. */
+  ok: boolean;
+  operation: ReviewOperation;
+  angle: string;
+  harness: ReviewHarness;
+  persona: string;
+  prompt: string | null;
+  /** Authoritative merged model tier (`resolveRoleModel(..., { kind: "angle" })`). */
+  model: string | null;
+  fallback: boolean;
+  /** Diagnostic only; never a reviewer decision branch. */
+  status: "config-error" | "non-member" | "fallback" | "prompt-missing" | "resolved";
+  warnings: string[];
+  configErrors: unknown[];
+}
 
 /**
  * Resolve one angle's reviewer role for a review operation, authorized
@@ -91,7 +97,7 @@ export function resolveOperationAnglePool(config, operation) {
  * @param {{ operation: "draft_gate"|"pre_approval_gate"|"review"|"spike", angle: string, harness: "claude"|"pi"|"codex" }} params
  * @returns {OperationReviewerRoleResult}
  */
-export function resolveOperationReviewerRole(loadResult, { operation, angle, harness }) {
+export function resolveOperationReviewerRole(loadResult: { config?: any; errors?: unknown[] } | null | undefined, { operation, angle, harness }: { operation: ReviewOperation; angle: string; harness: ReviewHarness }): OperationReviewerRoleResult {
   const config = loadResult?.config;
   const configErrors = Array.isArray(loadResult?.errors) ? loadResult.errors : [];
   const configErrorPresent = configErrors.length > 0;
@@ -102,7 +108,7 @@ export function resolveOperationReviewerRole(loadResult, { operation, angle, har
   if (!REVIEW_OPERATIONS.includes(operation)) {
     throw new Error(`Unknown review operation: ${JSON.stringify(operation)} (expected one of ${REVIEW_OPERATIONS.join(", ")})`);
   }
-  let pool;
+  let pool: string[];
   try {
     pool = resolveOperationAnglePool(config, operation);
   } catch (error) {
@@ -121,10 +127,11 @@ export function resolveOperationReviewerRole(loadResult, { operation, angle, har
   const ok = !configErrorPresent && member;
 
   const role = resolveReviewerRole(config, angle);
-  const model = resolveRoleModel(config, { role: angle, harness, kind: "angle", gate: OPERATION_GATE_KEY[operation] });
+  // "review" has no gate key; the lookup then gives undefined, as before.
+  const model = resolveRoleModel(config, { role: angle, harness, kind: "angle", gate: OPERATION_GATE_KEY[operation as keyof typeof OPERATION_GATE_KEY] });
 
   const warnings = [];
-  let status;
+  let status: OperationReviewerRoleResult["status"];
   if (configErrorPresent) {
     status = "config-error";
     warnings.push(

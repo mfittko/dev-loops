@@ -121,8 +121,8 @@ process.exit(0);
  *
  * @param {{ gitDir: string, hooksPathOverride?: string|null }} target
  */
-export function installCommitMsgGuard({ gitDir, hooksPathOverride = null }) {
-  const refuse = (reason) => ({ ok: false, installed: false, refreshed: false, skipped: true, reason });
+export function installCommitMsgGuard({ gitDir, hooksPathOverride = null }: { gitDir: string; hooksPathOverride?: string | null }) {
+  const refuse = (reason: string) => ({ ok: false, installed: false, refreshed: false, skipped: true, reason });
 
   if (typeof hooksPathOverride === "string") {
     const configured = hooksPathOverride.trim();

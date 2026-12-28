@@ -2,7 +2,9 @@
 // skills/docs/usability-study-contract.md under a heading with the rule ID.
 // No imports: the config schema reads this module.
 
-const rule = (id, title, consumerApp = false) => Object.freeze({ id, title, consumerApp });
+type UsabilityRule = Readonly<{ id: string; title: string; consumerApp: boolean }>;
+
+const rule = (id: string, title: string, consumerApp = false): UsabilityRule => Object.freeze({ id, title, consumerApp });
 
 export const USABILITY_RULES = Object.freeze([
   rule("ux-named-heuristics", "Full UX practice with named heuristics"),
@@ -17,12 +19,12 @@ export const USABILITY_RULES = Object.freeze([
 ]);
 
 /** The shipped rules, then the repository rules of the `usabilityRules` config key. */
-export function resolveUsabilityRuleCatalog(config) {
+export function resolveUsabilityRuleCatalog(config?: { usabilityRules?: UsabilityRule[] | null } | null): UsabilityRule[] {
   return [...USABILITY_RULES, ...(config?.usabilityRules ?? [])];
 }
 
 /** The consumer-app rules that testers rate. */
-export const testerRubricRules = (catalog) => catalog.filter((entry) => entry.consumerApp);
+export const testerRubricRules = (catalog: readonly UsabilityRule[]) => catalog.filter((entry) => entry.consumerApp);
 
 /** The rule IDs a finding can cite. */
-export const judgeCitationIds = (catalog) => catalog.map((entry) => entry.id);
+export const judgeCitationIds = (catalog: readonly UsabilityRule[]) => catalog.map((entry) => entry.id);

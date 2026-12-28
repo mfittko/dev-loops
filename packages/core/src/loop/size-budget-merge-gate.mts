@@ -83,13 +83,21 @@ export function resolveSizeBudgetHumanApprovalRequired({
   reviewDecision,
   humanApprovalSatisfied,
   unresolvedChangesRequestedCount,
-} = {}) {
+}: {
+  // A missing or unknown value fails closed below, so the types take any string and null.
+  sizeOutcome?: string | null;
+  touchesT1?: boolean | null;
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | null;
+  humanApprovalSatisfied?: boolean;
+  unresolvedChangesRequestedCount?: number | null;
+} = {}): boolean {
   // Absent/unreadable size evidence folds into the escalated-review path
   // instead of returning early, so it STILL reaches the approval check below
   // — an early return here would make a fresh human approval unsatisfiable
   // whenever size evidence is missing (the deadlock class this gate must
   // never reintroduce).
-  const sizeEvidenceUsable = VALID_SIZE_OUTCOMES.has(sizeOutcome) && typeof touchesT1 === "boolean";
+  // `has` is the check; any other value is not in the set.
+  const sizeEvidenceUsable = VALID_SIZE_OUTCOMES.has(sizeOutcome as string) &&typeof touchesT1 === "boolean";
   const requiresEscalatedReview =
     !sizeEvidenceUsable || sizeOutcome === "escalate" || sizeOutcome === "block" || touchesT1 === true;
   if (!requiresEscalatedReview) return false; // pass, T1 untouched — no size-imposed requirement
@@ -114,8 +122,8 @@ export function resolveSizeBudgetHumanApprovalRequired({
  * @param {Array<{ login?: string, state?: string }>} reviews
  * @returns {Map<string, string>}
  */
-function latestHumanReviewStatesByLogin(reviews) {
-  const latestByLogin = new Map();
+function latestHumanReviewStatesByLogin(reviews: any) {
+  const latestByLogin = new Map<string, string>();
   for (const review of Array.isArray(reviews) ? reviews : []) {
     const login = typeof review?.login === "string" ? review.login : null;
     const state = typeof review?.state === "string" ? review.state : null;
@@ -135,7 +143,7 @@ function latestHumanReviewStatesByLogin(reviews) {
  * @param {Array<{ login?: string, state?: string }>} reviews
  * @returns {"APPROVED"|"CHANGES_REQUESTED"|null}
  */
-export function resolveHumanReviewDecision(reviews) {
+export function resolveHumanReviewDecision(reviews: any): "APPROVED" | "CHANGES_REQUESTED" | null {
   const states = [...latestHumanReviewStatesByLogin(reviews).values()];
   if (states.includes("CHANGES_REQUESTED")) return "CHANGES_REQUESTED";
   if (states.includes("APPROVED")) return "APPROVED";
@@ -150,12 +158,12 @@ export function resolveHumanReviewDecision(reviews) {
  * @param {Array<{ login?: string, state?: string }>} reviews
  * @returns {number}
  */
-export function countUnresolvedHumanChangesRequested(reviews) {
+export function countUnresolvedHumanChangesRequested(reviews: any): number {
   const states = [...latestHumanReviewStatesByLogin(reviews).values()];
   return states.filter((state) => state === "CHANGES_REQUESTED").length;
 }
 
-export function signedSizeApprovalBlocker(unresolvedChangesRequestedCount) {
+export function signedSizeApprovalBlocker(unresolvedChangesRequestedCount: number) {
   return unresolvedChangesRequestedCount > 0
     ? "The size-budget merge gate requires resolution of the outstanding human change requests."
     : "The size-budget merge gate requires fresh human approval.";

@@ -42,7 +42,7 @@ const MUTATING_ACTIONS = new Set(["click", "select", "upload", "dispatch"]);
  * outside 2xx/3xx. 3xx redirects are normal navigation (login/canonical), not
  * errors, so they are not flagged. Shared by the CLI listener's pre-filter (for
  * buffer bounding) and the classifier, so the policy has a single source. */
-export function isErrorResponseStatus(status) {
+export function isErrorResponseStatus(status: unknown) {
   return typeof status === "number" && (status < 200 || status >= 400);
 }
 
@@ -53,7 +53,7 @@ export function isErrorResponseStatus(status) {
  * "NS_BINDING_ABORTED". Matching is case-insensitive and substring-based because
  * engines wrap the token in longer text. A genuine DNS/connection/TLS failure
  * carries a different token and is still classified must-fix. */
-export function isAbortedRequestFailure(failure) {
+export function isAbortedRequestFailure(failure: unknown) {
   if (typeof failure !== "string") return false;
   const f = failure.toLowerCase();
   return f.includes("cancelled") || f.includes("canceled") || f.includes("err_aborted") || f.includes("ns_binding_aborted");
@@ -83,11 +83,18 @@ export const DEFAULT_DRIVE_CAPS = Object.freeze({
   retries: 0,
 });
 
+interface DriveCaps {
+  maxScreenshots?: unknown;
+  maxFlows?: unknown;
+  maxStepsPerFlow?: unknown;
+}
+
 /** Merge project caps onto the defaults, clamping each to its ceiling so a
  * recipe can only tighten a cap, never loosen it past the diagnostic budget. */
-export function resolveCaps(caps = {}) {
-  const clamp = (v, ceiling) =>
-    Number.isInteger(v) && v >= 0 ? Math.min(v, ceiling) : ceiling;
+export function resolveCaps(caps: DriveCaps = {}) {
+  // Number.isInteger is true for a number only.
+  const clamp = (v: unknown, ceiling: number) =>
+    Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, ceiling) : ceiling;
   return {
     maxScreenshots: clamp(caps.maxScreenshots, DEFAULT_DRIVE_CAPS.maxScreenshots),
     maxFlows: clamp(caps.maxFlows, DEFAULT_DRIVE_CAPS.maxFlows),
@@ -110,18 +117,18 @@ export function resolveCaps(caps = {}) {
  *
  * @returns {{ selected: object[], skipped: {name:string, reason:string}[] }}
  */
-export function selectFlows({ flows = [], changedPaths = [], caps = DEFAULT_DRIVE_CAPS } = {}) {
+export function selectFlows({ flows = [], changedPaths = [], caps = DEFAULT_DRIVE_CAPS }: { flows?: any[]; changedPaths?: string[]; caps?: { maxFlows: number } } = {}) {
   const paths = Array.isArray(changedPaths) ? changedPaths : [];
   const haveDiff = paths.length > 0;
-  const matched = [];
-  const skipped = [];
+  const matched: any[] = [];
+  const skipped: { name: string; reason: string }[] = [];
   for (const flow of flows) {
     const patterns = Array.isArray(flow.pathPatterns) ? flow.pathPatterns : [];
     let inScope;
     if (!haveDiff || patterns.length === 0) {
       inScope = true; // unknown diff, or an always-on flow
     } else {
-      inScope = patterns.some((p) => paths.some((cp) => cp.includes(p)));
+      inScope = patterns.some((p: string) => paths.some((cp) => cp.includes(p)));
     }
     if (inScope) matched.push(flow);
     else skipped.push({ name: flow.name, reason: "no changed path matched its pathPatterns" });
@@ -153,8 +160,14 @@ export function classifyFailures({
   pageErrors = [],
   serverLogTail = "",
   serverLogExceptionPattern,
+}: {
+  responses?: any[];
+  requestFailures?: any[];
+  pageErrors?: any[];
+  serverLogTail?: string;
+  serverLogExceptionPattern?: string;
 } = {}) {
-  const failures = [];
+  const failures: any[] = [];
 
   for (const r of responses) {
     // A swallowed 500 lands here even when the page rendered a success state,
@@ -209,7 +222,7 @@ export function classifyFailures({
     let re;
     try {
       re = new RegExp(serverLogExceptionPattern, "iu");
-    } catch (err) {
+    } catch (err: any) {
       failures.push({
         kind: "server-log-pattern-invalid",
         severity: "note",
@@ -241,6 +254,27 @@ export function classifyFailures({
   return failures;
 }
 
+/** Recipe values are parsed JSON from config; see the parameter list of `driveUiReview`. */
+interface DriveInput {
+  appUrl?: string | null;
+  login?: any;
+  flows?: any[];
+  interstitials?: any[];
+  changedPaths?: string[];
+  serverLogExceptionPattern?: string;
+  caps?: DriveCaps;
+  driveSession?: string | null;
+}
+
+interface DriveSeams {
+  authenticate: (args: { appUrl?: string | null; login?: any }) => Promise<{ ok: boolean; detail?: string }>;
+  dismissInterstitials?: (args: { interstitials: any[] }) => Promise<{ dismissed?: string[] }>;
+  runStep: (args: any) => Promise<any>;
+  getCapturedEvents: () => { responses?: any[]; requestFailures?: any[]; pageErrors?: any[] } | undefined;
+  readServerLogTail?: () => Promise<string>;
+  log?: (msg: string) => void;
+}
+
 /**
  * Run the auth + drive sequence over the changed flows.
  *
@@ -265,7 +299,7 @@ export function classifyFailures({
  * @returns {Promise<object>} Result envelope (steps, captures, failures, caps, logs).
  */
 export async function driveUiReview(
-  { appUrl, login, flows = [], interstitials = [], changedPaths = [], serverLogExceptionPattern, caps = {}, driveSession = null },
+  { appUrl, login, flows = [], interstitials = [], changedPaths = [], serverLogExceptionPattern, caps = {}, driveSession = null }: DriveInput,
   {
     authenticate,
     dismissInterstitials = async () => ({ dismissed: [] }),
@@ -273,10 +307,11 @@ export async function driveUiReview(
     getCapturedEvents,
     readServerLogTail = async () => "",
     log = () => {},
-  } = {},
+  // The default only keeps the destructure safe; a caller passes the three required seams.
+  }: DriveSeams = {} as DriveSeams,
 ) {
-  const logs = [];
-  const record = (msg) => {
+  const logs: string[] = [];
+  const record = (msg: string) => {
     logs.push(msg);
     log(msg);
   };
@@ -321,12 +356,12 @@ export async function driveUiReview(
   // 4. Walk each flow's steps, capturing every step, until the screenshot cap.
   //    No retry: a step that throws is recorded as a step failure and the walk
   //    moves on — deterministic, bounded, never re-run.
-  const steps = [];
-  const captures = [];
+  const steps: any[] = [];
+  const captures: any[] = [];
   // Row manifest: one session-tagged record per mutating step driven, so Stage-5
   // teardown can drop exactly the dev-DB rows this walk created. Only built when a
   // session is present (no session => nothing to tag => no manifest to drop).
-  const rowManifest = [];
+  const rowManifest: any[] = [];
   let screenshots = 0;
   let screensSkipped = 0;
   for (const flow of selected) {
@@ -344,8 +379,8 @@ export async function driveUiReview(
       let outcome;
       try {
         outcome = await runStep({ appUrl, flow, step, index: screenshots });
-      } catch (err) {
-        outcome = { ok: false, detail: (err?.message ?? String(err)).slice(0, 500) };
+      } catch (err: any) {
+        outcome ={ ok: false, detail: (err?.message ?? String(err)).slice(0, 500) };
       }
       const ok = outcome?.ok !== false;
       screenshots += 1;
@@ -415,15 +450,21 @@ export async function driveUiReview(
  * @param {object} input - `light` is `{states, viewports, locales?}`; the rest is `driveUiReview` input minus flows and changedPaths.
  * @param {{openSession: (locale:string|null)=>Promise<{seams:object, dispose?:()=>Promise<void>}>, log?:(msg:string)=>void}} deps
  */
-export async function driveUiReviewLight({ light, appUrl, login, interstitials = [], serverLogExceptionPattern, caps = {}, driveSession = null }, { openSession, log = () => {} }) {
-  const locales = light.locales?.length ? light.locales : [null];
-  const cellOf = (state, viewport, locale) => ({ state, viewport: { width: viewport.width, height: viewport.height }, locale });
+export async function driveUiReviewLight(
+  { light, appUrl, login, interstitials = [], serverLogExceptionPattern, caps = {}, driveSession = null }: DriveInput & { light: { states: any[]; viewports: any[]; locales?: string[] } },
+  { openSession, log = () => {} }: {
+    openSession: (locale: string | null) => Promise<{ seams: DriveSeams; dispose?: () => Promise<void> }>;
+    log?: (msg: string) => void;
+  },
+) {
+  const locales: (string | null)[] = light.locales?.length ? light.locales : [null];
+  const cellOf = (state: string, viewport: { width: number; height: number }, locale: string | null) =>({ state, viewport: { width: viewport.width, height: viewport.height }, locale });
   const expected = locales.flatMap((locale) => light.states.flatMap((s) => light.viewports.map((v) => cellOf(s.name, v, locale))));
-  const keyOf = (cell) => JSON.stringify([cell.state, cell.viewport.width, cell.viewport.height, cell.locale]);
+  const keyOf = (cell: ReturnType<typeof cellOf>) =>JSON.stringify([cell.state, cell.viewport.width, cell.viewport.height, cell.locale]);
   const captured = new Set();
-  const merged = { steps: [], captures: [], failures: [], logs: [], screensSkipped: 0 };
-  let first = null;
-  let stopped = null;
+  const merged: { steps: any[]; captures: any[]; failures: any[]; logs: any[]; screensSkipped: number } = { steps: [], captures: [], failures: [], logs: [], screensSkipped: 0 };
+  let first: any = null;
+  let stopped: any = null;
   for (const locale of locales) {
     const session = await openSession(locale);
     try {
@@ -437,7 +478,7 @@ export async function driveUiReviewLight({ light, appUrl, login, interstitials =
           cell: keyOf(cellOf(s.name, viewport, locale)),
         })),
       }));
-      const runStep = async (args) => {
+      const runStep = async (args: any) => {
         const outcome = await session.seams.runStep(args);
         if (outcome?.ok !== false && outcome?.screenshotPath) captured.add(args.step.cell);
         return outcome;
@@ -447,8 +488,10 @@ export async function driveUiReviewLight({ light, appUrl, login, interstitials =
         { ...session.seams, runStep, log },
       );
       first ??= r;
-      for (const k of ["steps", "captures", "failures", "logs"]) merged[k].push(...r[k]);
-      merged.screensSkipped += r.screensSkipped ?? 0;
+      // Each result holds the four lists.
+      for (const k of ["steps", "captures", "failures", "logs"] as const) merged[k].push(...(r as Record<typeof k, any[]>)[k]);
+      // A stopped result has no such field.
+      merged.screensSkipped += (r as { screensSkipped?: number }).screensSkipped ?? 0;
       if (r.stopped) stopped = r;
     } finally {
       await session.dispose?.();

@@ -11,10 +11,9 @@
  * produces the `unknown` canonical state.
  */
 
-/** @typedef {"drafting"|"needs_triage"|"in_progress"|"in_review"|"merge_ready"|"blocked"|"completed"|"unknown"} TrackerState */
+type TrackerState = "drafting" | "needs_triage" | "in_progress" | "in_review" | "merge_ready" | "blocked" | "completed" | "unknown";
 
-/** @type {readonly TrackerState[]} */
-export const TRACKER_STATES = Object.freeze([
+export const TRACKER_STATES: readonly TrackerState[] = Object.freeze<TrackerState[]>([
   "drafting",
   "needs_triage",
   "in_progress",
@@ -25,8 +24,7 @@ export const TRACKER_STATES = Object.freeze([
   "unknown",
 ]);
 
-/** @type {Readonly<Record<TrackerState, readonly TrackerState[]>>} */
-export const TRACKER_TRANSITIONS = Object.freeze({
+export const TRACKER_TRANSITIONS: Readonly<Record<TrackerState, readonly TrackerState[]>> = Object.freeze<Record<TrackerState, readonly TrackerState[]>>({
   drafting:        ["needs_triage", "blocked", "unknown"],
   needs_triage:    ["in_progress", "blocked", "drafting", "unknown"],
   in_progress:     ["in_review", "blocked", "needs_triage", "unknown"],
@@ -45,14 +43,14 @@ export const TRACKER_TRANSITIONS = Object.freeze({
  * @param {object} [input.prContext] - Optional PR context (linked PR, CI status)
  * @returns {{ ok: true, state: TrackerState, snapshot: object, allowedTransitions: readonly TrackerState[], nextAction: string }}
  */
-export function interpretTrackerLoopState(input) {
+export function interpretTrackerLoopState(input: { trackerState?: string; prContext?: unknown }) {
   const raw = input.trackerState;
 
   // Map raw tracker states to canonical states.
   // Fail-closed: unrecognized/ambiguous states → needs_triage.
   // Only explicit "unknown" → the canonical `unknown` state.
   const lower = (raw || "").toLowerCase().trim();
-  let state = /** @type {TrackerState} */ ("needs_triage");
+  let state = ("needs_triage") as TrackerState;
 
   if (lower === "draft" || lower === "drafting") state = "drafting";
   else if (lower === "open" || lower === "needs_triage") state = "needs_triage";

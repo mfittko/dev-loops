@@ -36,9 +36,10 @@ export const REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE = Object.freeze({ maxModelTurn
  * @param {unknown} [requested]
  * @returns {number}
  */
-export function resolveReviewerUnitBound(requested) {
-  if (!Number.isInteger(requested) || requested < 1) return REVIEWER_UNIT_MAX_ANGLES;
-  return Math.min(requested, REVIEWER_UNIT_COMBINED_ANGLES_LIMIT);
+export function resolveReviewerUnitBound(requested?: unknown): number {
+  // `Number.isInteger` is the number check for the two casts.
+  if (!Number.isInteger(requested) || (requested as number) < 1) return REVIEWER_UNIT_MAX_ANGLES;
+  return Math.min(requested as number, REVIEWER_UNIT_COMBINED_ANGLES_LIMIT);
 }
 
 /**
@@ -78,12 +79,13 @@ export const REVIEWER_UNIT_BUDGET_PER_CHANGED_LINE = 0.002;
  * @param {{ files: number, changedLines: number, angles?: number, unitBound?: number }} size
  * @returns {{ maxToolCalls: number, maxModelTurns: number, maxAngles: number }}
  */
-export function computeReviewerUnitBudget({ files, changedLines, angles = 0, unitBound } = {}) {
+export function computeReviewerUnitBudget({ files, changedLines, angles = 0, unitBound }: { files?: number; changedLines?: number; angles?: number; unitBound?: number } = {}): { maxToolCalls: number; maxModelTurns: number; maxAngles: number } {
   if (!isNonNegativeInteger(files) || !isNonNegativeInteger(changedLines) || !isNonNegativeInteger(angles)) {
     throw new TypeError(`computeReviewerUnitBudget requires non-negative integer files, changedLines and angles, got ${JSON.stringify({ files, changedLines, angles })}`);
   }
   // ponytail: toFixed drops float noise (e.g. 1.0000000000000002) before ceil.
-  const extra = Math.ceil(Number((REVIEWER_UNIT_BUDGET_PER_FILE * files + REVIEWER_UNIT_BUDGET_PER_CHANGED_LINE * changedLines).toFixed(9)));
+  // isNonNegativeInteger above checked both.
+  const extra = Math.ceil(Number((REVIEWER_UNIT_BUDGET_PER_FILE * files! + REVIEWER_UNIT_BUDGET_PER_CHANGED_LINE * changedLines!).toFixed(9)));
   const extraAngles = Math.max(0, angles - REVIEWER_UNIT_MAX_ANGLES);
   return Object.freeze({
     maxToolCalls: Math.min(REVIEWER_UNIT_BUDGET_CAP.maxToolCalls, REVIEWER_UNIT_BUDGET_FLOOR.maxToolCalls + extra + extraAngles * REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE.maxToolCalls),
@@ -98,12 +100,12 @@ export function computeReviewerUnitBudget({ files, changedLines, angles = 0, uni
  * @param {unknown} budget
  * @returns {{ maxToolCalls: number, maxModelTurns: number, maxAngles: number }}
  */
-function validateBudget(budget, maxAngles = REVIEWER_UNIT_MAX_ANGLES) {
+function validateBudget(budget: any, maxAngles = REVIEWER_UNIT_MAX_ANGLES) {
   if (budget == null) return Object.freeze({ ...REVIEWER_UNIT_BUDGET_FLOOR, maxAngles });
   if (typeof budget !== "object") {
     throw new TypeError("enforceReviewerUnitBound requires budget to be an object with maxModelTurns and maxToolCalls");
   }
-  for (const key of ["maxModelTurns", "maxToolCalls"]) {
+  for (const key of ["maxModelTurns", "maxToolCalls"] as const) {
     const value = budget[key];
     if (!Number.isInteger(value) || value < REVIEWER_UNIT_BUDGET_FLOOR[key] || value > REVIEWER_UNIT_BUDGET_CAP[key]) {
       throw new TypeError(`budget.${key} must be an integer between ${REVIEWER_UNIT_BUDGET_FLOOR[key]} and ${REVIEWER_UNIT_BUDGET_CAP[key]}, got ${JSON.stringify(value)}`);
@@ -141,7 +143,7 @@ const PROHIBITED_REVIEWER_OPERATIONS_SET = new Set(PROHIBITED_REVIEWER_OPERATION
  * @param {{run:string, gateContext:object, angles:string[]}} unit
  * @returns {{run:string, gateContext:object, angles:string[]}} frozen, normalized.
  */
-export function validateReviewerUnit(unit) {
+export function validateReviewerUnit(unit: any): { run: string; gateContext: any; angles: readonly string[] } {
   if (!unit || typeof unit !== "object") {
     throw new TypeError("validateReviewerUnit requires a unit object");
   }
@@ -169,13 +171,14 @@ export function validateReviewerUnit(unit) {
     throw new TypeError(`unit.angles must not exceed ${unitBound} angles, got ${angles.length}; name gateContext.unitBound (CLI --unit-bound) up to ${REVIEWER_UNIT_COMBINED_ANGLES_LIMIT} or split the unit`);
   }
 
-  const normalizedAngles = [];
-  const seen = new Set();
+  const normalizedAngles: string[] = [];
+  const seen = new Set<string>();
   for (const angle of angles) {
     if (!isNonEmptyString(angle)) {
       throw new TypeError("unit.angles must contain only non-empty strings");
     }
-    const trimmed = angle.trim();
+    // isNonEmptyString above checked that it is a string.
+    const trimmed = (angle as string).trim();
     const lower = trimmed.toLowerCase();
     if (seen.has(lower)) {
       throw new TypeError(`unit.angles must not contain duplicate angle (case-insensitive): ${trimmed}`);
@@ -222,7 +225,7 @@ export function validateReviewerUnit(unit) {
  * @param {{assignedAngles?: string[]}} [options]
  * @returns {object} the operation, unchanged, when allowed.
  */
-export function assertReviewerOperationAllowed(operation, { assignedAngles = [] } = {}) {
+export function assertReviewerOperationAllowed(operation: any, { assignedAngles = [] }: { assignedAngles?: string[] } = {}): any {
   if (!operation || typeof operation !== "object" || !isNonEmptyString(operation.kind)) {
     // Malformed op fails closed — never silently allowed.
     throw new TypeError("assertReviewerOperationAllowed requires operation.kind to be a non-empty string");
@@ -256,7 +259,7 @@ export function assertReviewerOperationAllowed(operation, { assignedAngles = [] 
 }
 
 /** @param {unknown} value @returns {boolean} */
-function isNonNegativeInteger(value) {
+function isNonNegativeInteger(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
@@ -264,7 +267,7 @@ function isNonNegativeInteger(value) {
  * @param {{modelTurns:unknown, toolCalls:unknown}} consumed
  * @returns {{modelTurns:number, toolCalls:number}}
  */
-function validateConsumed(consumed) {
+function validateConsumed(consumed: any): { modelTurns: number; toolCalls: number } {
   if (!consumed || typeof consumed !== "object") {
     throw new TypeError("enforceReviewerUnitBound requires consumed to be an object with modelTurns and toolCalls");
   }
@@ -284,7 +287,7 @@ function validateConsumed(consumed) {
  * @param {Iterable<string>|null|undefined} completedAngles
  * @returns {Set<string>} lower-cased, trimmed angle names.
  */
-function normalizeCompletedAngles(completedAngles) {
+function normalizeCompletedAngles(completedAngles: any) {
   if (completedAngles == null) return new Set();
   if (typeof completedAngles === "string") {
     // A bare string is iterable (per-character) but must never be accepted
@@ -295,9 +298,10 @@ function normalizeCompletedAngles(completedAngles) {
   if (typeof completedAngles[Symbol.iterator] !== "function") {
     throw new TypeError("enforceReviewerUnitBound requires completedAngles to be an iterable of angle names");
   }
-  const completed = new Set();
+  const completed = new Set<string>();
   for (const angle of completedAngles) {
-    if (isNonEmptyString(angle)) completed.add(angle.trim().toLowerCase());
+    // isNonEmptyString checked the string.
+    if (isNonEmptyString(angle)) completed.add((angle as string).trim().toLowerCase());
   }
   return completed;
 }
@@ -319,7 +323,7 @@ function normalizeCompletedAngles(completedAngles) {
  *   success, or the durable blocker `{ ok: false, verdict: "blocked",
  *   reason, unreviewedAngles, headSha, unit, consumed, budget }` on failure.
  */
-export function enforceReviewerUnitBound({ unit, consumed, completedAngles, budget } = {}) {
+export function enforceReviewerUnitBound({ unit, consumed, completedAngles, budget }: { unit?: any; consumed?: unknown; completedAngles?: Iterable<string>; budget?: unknown } = {}) {
   const normalizedBudget = validateBudget(budget, resolveReviewerUnitBound(unit?.gateContext?.unitBound));
   const normalizedUnit = validateReviewerUnit(unit);
   const normalizedConsumed = validateConsumed(consumed);
@@ -329,7 +333,7 @@ export function enforceReviewerUnitBound({ unit, consumed, completedAngles, budg
   const unreviewedAngles = assignedAngles.filter((angle) => !completedSet.has(angle.toLowerCase()));
 
   /** @param {string} reason @param {string[]} angles @returns {object} the durable blocker. */
-  const blockedResult = (reason, angles) => ({
+  const blockedResult = (reason: string, angles: string[]) => ({
     ok: false,
     verdict: "blocked",
     reason,

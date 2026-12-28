@@ -143,7 +143,23 @@ const OWNERSHIP_DUPLICATE_LOCAL_OWNERS = "duplicate_local_owners";
 // Input normalization helpers
 // ---------------------------------------------------------------------------
 
-function normalizeTarget(target) {
+interface RoutingContext {
+  targetValid?: boolean;
+  copilotState: string;
+  reviewerState: string;
+  ownershipState: string | null;
+}
+
+interface RoutingFacts {
+  target?: any;
+  ownershipState?: string | null;
+  copilotState: string;
+  reviewerState: string;
+}
+
+type RoutingInput = RoutingFacts & { sourceMode?: string; requiresLocalIsolation?: boolean };
+
+function normalizeTarget(target: any) {
   if (!target || typeof target !== "object") {
     return null;
   }
@@ -157,7 +173,7 @@ function normalizeTarget(target) {
   return { repo: repo.trim().toLowerCase(), pr };
 }
 
-function describeMalformedTarget(target) {
+function describeMalformedTarget(target: any) {
   if (!target || typeof target !== "object") {
     return null;
   }
@@ -172,7 +188,7 @@ function describeMalformedTarget(target) {
   return { repo, pr };
 }
 
-function resolveConfidence(sourceMode) {
+function resolveConfidence(sourceMode: string | undefined) {
   if (sourceMode === SOURCE_MODE.AUTHORITATIVE) {
     return SOURCE_MODE.AUTHORITATIVE;
   }
@@ -186,43 +202,45 @@ function resolveConfidence(sourceMode) {
 // Statechart runner: guards and reason texts for conductor-routing-statechart.json
 // ---------------------------------------------------------------------------
 
-const isBlank = (value) => typeof value !== "string" || value.trim().length === 0;
-const isLiveOwner = (c) => c.ownershipState === OWNERSHIP_LIVE_OWNER;
-const copilotClass = (c) => copilotStateRow(c.copilotState)?.routerClass;
-const isCopilotDraft = (c) => copilotClass(c) === "draft";
-const isReviewerActive = (c) => REVIEWER_ACTIVE.has(c.reviewerState);
+const isBlank = (value: unknown) => typeof value !== "string" || value.trim().length === 0;
+const isLiveOwner = (c: RoutingContext) => c.ownershipState === OWNERSHIP_LIVE_OWNER;
+const copilotClass = (c: RoutingContext) => copilotStateRow(c.copilotState)?.routerClass;
+const isCopilotDraft = (c: RoutingContext) => copilotClass(c) === "draft";
+const isReviewerActive = (c: RoutingContext) => REVIEWER_ACTIVE.has(c.reviewerState);
 // Strong active states win over reviewer wait states; weak active states yield to them.
-const isCopilotStrongActive = (c) => copilotClass(c) === "strong_active";
-const isCopilotWeakActive = (c) => copilotClass(c) === "weak_active";
+const isCopilotStrongActive = (c: RoutingContext) => copilotClass(c) === "strong_active";
+const isCopilotWeakActive = (c: RoutingContext) => copilotClass(c) === "weak_active";
 
 // Guard predicates named by the chart's `guard` keys.
 export const ROUTING_GUARDS = Object.freeze({
-  invalidTarget: (c) => c.targetValid === false,
-  missingCopilotState: (c) => isBlank(c.copilotState),
-  missingReviewerState: (c) => isBlank(c.reviewerState),
-  duplicateOwners: (c) => c.ownershipState === OWNERSHIP_DUPLICATE_LOCAL_OWNERS,
-  copilotDone: (c) => copilotClass(c) === "done",
-  copilotNoPr: (c) => copilotClass(c) === "no_pr",
-  reviewUnavailable: (c) => copilotClass(c) === "review_unavailable",
-  copilotBlocked: (c) => copilotClass(c) === "blocked",
-  reviewerBlocked: (c) => c.reviewerState === "blocked_needs_user_decision",
+  invalidTarget: (c: RoutingContext) => c.targetValid === false,
+  missingCopilotState: (c: RoutingContext) => isBlank(c.copilotState),
+  missingReviewerState: (c: RoutingContext) => isBlank(c.reviewerState),
+  duplicateOwners: (c: RoutingContext) => c.ownershipState === OWNERSHIP_DUPLICATE_LOCAL_OWNERS,
+  copilotDone: (c: RoutingContext) => copilotClass(c) === "done",
+  copilotNoPr: (c: RoutingContext) => copilotClass(c) === "no_pr",
+  reviewUnavailable: (c: RoutingContext) => copilotClass(c) === "review_unavailable",
+  copilotBlocked: (c: RoutingContext) => copilotClass(c) === "blocked",
+  reviewerBlocked: (c: RoutingContext) => c.reviewerState === "blocked_needs_user_decision",
   copilotDraft: isCopilotDraft,
-  copilotDraftAndLiveOwner: (c) => isCopilotDraft(c) && isLiveOwner(c),
-  waitingForCopilotReview: (c) => copilotClass(c) === "review_wait",
+  copilotDraftAndLiveOwner: (c: RoutingContext) => isCopilotDraft(c) && isLiveOwner(c),
+  waitingForCopilotReview: (c: RoutingContext) => copilotClass(c) === "review_wait",
   reviewerActive: isReviewerActive,
-  reviewerActiveAndLiveOwner: (c) => isReviewerActive(c) && isLiveOwner(c),
+  reviewerActiveAndLiveOwner: (c: RoutingContext) => isReviewerActive(c) && isLiveOwner(c),
   copilotStrongActive: isCopilotStrongActive,
-  copilotStrongActiveAndLiveOwner: (c) => isCopilotStrongActive(c) && isLiveOwner(c),
-  anyWait: (c) => ["review_wait", "wait"].includes(copilotClass(c)) || REVIEWER_WAIT.has(c.reviewerState),
+  copilotStrongActiveAndLiveOwner: (c: RoutingContext) => isCopilotStrongActive(c) && isLiveOwner(c),
+  // `includes` gives false for an undefined class.
+  anyWait: (c: RoutingContext) => ["review_wait", "wait"].includes(copilotClass(c)!) || REVIEWER_WAIT.has(c.reviewerState),
   copilotWeakActive: isCopilotWeakActive,
-  copilotWeakActiveAndLiveOwner: (c) => isCopilotWeakActive(c) && isLiveOwner(c),
+  copilotWeakActiveAndLiveOwner: (c: RoutingContext) => isCopilotWeakActive(c) && isLiveOwner(c),
 });
 
-const liveOwnerReason = ({ copilotState, reviewerState }) =>
+type ReasonContext = { copilotState: string; reviewerState: string };
+const liveOwnerReason = ({ copilotState, reviewerState }: ReasonContext) =>
   `A live owner is already active for this scope; no new handoff issued: copilot_state=${copilotState}, reviewer_state=${reviewerState}`;
-const waitReason = ({ copilotState, reviewerState }) =>
+const waitReason = ({ copilotState, reviewerState }: ReasonContext) =>
   `Outer-loop wait state: copilot_state=${copilotState}, reviewer_state=${reviewerState}`;
-const copilotActionReason = ({ copilotState }) => `Copilot loop requires action: copilot_state=${copilotState}`;
+const copilotActionReason = ({ copilotState }: ReasonContext) =>`Copilot loop requires action: copilot_state=${copilotState}`;
 
 // Reason texts keyed by chart arrow rule.
 const REASONS = Object.freeze({
@@ -236,21 +254,23 @@ const REASONS = Object.freeze({
   5: () => "Copilot loop is blocked and requires human decision",
   6: () => "Reviewer loop is blocked and requires human decision",
   7: liveOwnerReason,
-  8: ({ copilotState }) => `PR is in draft state; copilot loop required: copilot_state=${copilotState}`,
+  8: ({ copilotState }: ReasonContext) =>`PR is in draft state; copilot loop required: copilot_state=${copilotState}`,
   9: waitReason,
   10: liveOwnerReason,
-  11: ({ reviewerState }) => `Reviewer loop requires action: reviewer_state=${reviewerState}`,
+  11: ({ reviewerState }: ReasonContext) =>`Reviewer loop requires action: reviewer_state=${reviewerState}`,
   12: liveOwnerReason,
   13: copilotActionReason,
   14: waitReason,
   15: liveOwnerReason,
   16: copilotActionReason,
-  17: ({ copilotState, reviewerState }) =>
+  17: ({ copilotState, reviewerState }: ReasonContext) =>
     `Unrecognized combined state: copilot_state=${copilotState}, reviewer_state=${reviewerState}`,
 });
 
 // Freeze the shared JSON arrows so a consumer of selectRoutingArrow cannot mutate routing.
-const ROUTE_ARROWS = routingChart.states[routingChart.initial].always;
+// The chart is our own JSON file; its final states hold the `meta` that the evaluator reads.
+// The chart JSON is indexed by a state name it holds.
+const ROUTE_ARROWS: any[] = (routingChart.states as Record<string, any>)[routingChart.initial].always;
 for (const arrow of ROUTE_ARROWS) {
   Object.freeze(arrow.meta);
   Object.freeze(arrow);
@@ -259,14 +279,15 @@ Object.freeze(ROUTE_ARROWS);
 
 // First `always` arrow whose guard holds wins; the last arrow is unguarded.
 // Exported so tests can see which rule fired.
-export function selectRoutingArrow({ target, ownershipState, copilotState, reviewerState }) {
+export function selectRoutingArrow({ target, ownershipState, copilotState, reviewerState }: RoutingFacts): any {
   const context = {
     targetValid: normalizeTarget(target) !== null,
     copilotState,
     reviewerState,
     ownershipState: ownershipState ?? null,
   };
-  return ROUTE_ARROWS.find((arrow) => arrow.guard === undefined || (Object.hasOwn(ROUTING_GUARDS, arrow.guard) && ROUTING_GUARDS[arrow.guard](context)));
+  // `hasOwn` is the check for the guard key.
+  return ROUTE_ARROWS.find((arrow) => arrow.guard === undefined || (Object.hasOwn(ROUTING_GUARDS, arrow.guard) && ROUTING_GUARDS[arrow.guard as keyof typeof ROUTING_GUARDS](context)));
 }
 
 // ---------------------------------------------------------------------------
@@ -311,13 +332,14 @@ export function evaluateConductorRouting({
   reviewerState,
   sourceMode,
   requiresLocalIsolation = false,
-}) {
+}: RoutingInput): any {
   const confidence = resolveConfidence(sourceMode);
   const normalizedTarget = normalizeTarget(target);
   const context = { copilotState, reviewerState };
 
   const arrow = selectRoutingArrow({ target, ownershipState, copilotState, reviewerState });
-  const final = routingChart.states[arrow.target];
+  // An arrow target names a state of the chart.
+  const final = (routingChart.states as Record<string, any>)[arrow.target];
   return {
     routingOutcome: arrow.target,
     outerAction: final.meta.outerAction,
@@ -326,7 +348,8 @@ export function evaluateConductorRouting({
       targetIdentity: normalizedTarget ?? describeMalformedTarget(target),
       loopFamily: final.meta.loopFamily ?? LOOP_FAMILY.NONE,
       entrypoint: final.meta.entrypoint ?? ENTRYPOINT.NONE,
-      reason: REASONS[arrow.meta.rule](context),
+      // Each chart arrow names a rule of REASONS.
+      reason: REASONS[arrow.meta.rule as keyof typeof REASONS](context),
       // pre-check arrows carry no requiredArgs
       requiredArgs: arrow.meta.preCheck ? {} : { ...normalizedTarget },
       requiresLocalIsolation,
@@ -341,7 +364,7 @@ export function evaluateConductorRouting({
  * `branchMatches`/`headMatches` are null when the PR fact was not read, and no
  * mismatch follows from it. A local fact that was not read counts as a mismatch.
  */
-export function evaluatePrLocalIdentity({ localBranch, localHeadSha, prBranch, prHeadSha }) {
+export function evaluatePrLocalIdentity({ localBranch, localHeadSha, prBranch, prHeadSha }: { localBranch?: string | null; localHeadSha?: string | null; prBranch?: string | null; prHeadSha?: string | null }) {
   const branchMatches = typeof prBranch === "string" && prBranch.length > 0
     ? localBranch === prBranch
     : null;
@@ -363,7 +386,7 @@ export function evaluatePrLocalIdentity({ localBranch, localHeadSha, prBranch, p
 }
 
 /** The stop routing that replaces the router result on a local identity mismatch. */
-export function buildPrLocalIdentityStopRouting({ repo, pr, branchIdentity }) {
+export function buildPrLocalIdentityStopRouting({ repo, pr, branchIdentity }: { repo: string; pr: number; branchIdentity: ReturnType<typeof evaluatePrLocalIdentity> }) {
   const reason = branchIdentity.mismatchReason === "unsafe_local_branch_mismatch_requires_reconcile"
     ? `Local branch '${branchIdentity.localBranch ?? "(unknown)"}' does not match PR head branch '${branchIdentity.prBranch ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`
     : `Local HEAD '${branchIdentity.localHeadSha ?? "(unknown)"}' does not match PR head '${branchIdentity.prHeadSha ?? "(unknown)"}'; reconcile local branch/worktree before PR-local follow-up.`;
@@ -397,7 +420,8 @@ export function buildPrLocalIdentityStopRouting({ repo, pr, branchIdentity }) {
 export const OUTER_STATE = ROUTING_OUTCOME;
 
 const OUTER_STATE_VALUES = Object.freeze(Object.values(OUTER_STATE));
-const OUTER_STATE_SET = new Set(OUTER_STATE_VALUES);
+const OUTER_STATE_SET: Set<string> = new Set(OUTER_STATE_VALUES);
+type OuterState = (typeof OUTER_STATE)[keyof typeof OUTER_STATE];
 
 export const OUTER_TERMINAL_STATES = Object.freeze([
   OUTER_STATE.STOP_NEEDS_HUMAN,
@@ -405,7 +429,7 @@ export const OUTER_TERMINAL_STATES = Object.freeze([
   OUTER_STATE.NEEDS_RECONCILE,
 ]);
 
-const OUTER_TERMINAL_STATE_SET = new Set(OUTER_TERMINAL_STATES);
+const OUTER_TERMINAL_STATE_SET: Set<string> = new Set(OUTER_TERMINAL_STATES);
 
 export const OUTER_GRAPH = Object.freeze({
   start: Object.freeze({ id: "outer_start", label: "Start", semantic: true }),
@@ -434,15 +458,17 @@ export const OUTER_TRANSITIONS = Object.freeze({
   [OUTER_STATE.NEEDS_RECONCILE]: Object.freeze([]),
 });
 
-export function getAllowedOuterTransitions(state) {
-  return Array.isArray(OUTER_TRANSITIONS[state]) ? [...OUTER_TRANSITIONS[state]] : [];
+export function getAllowedOuterTransitions(state: string): string[] {
+  // `Array.isArray` is the check for an unknown state.
+  return Array.isArray(OUTER_TRANSITIONS[state as OuterState]) ? [...OUTER_TRANSITIONS[state as OuterState]] : [];
 }
 
-function normalizeOuterState(routingOutcome) {
-  return OUTER_STATE_SET.has(routingOutcome) ? routingOutcome : OUTER_STATE.NEEDS_RECONCILE;
+function normalizeOuterState(routingOutcome: string): OuterState {
+  // `has` is the check for the cast.
+  return OUTER_STATE_SET.has(routingOutcome) ? routingOutcome as OuterState : OUTER_STATE.NEEDS_RECONCILE;
 }
 
-export function isKnownOuterState(value) {
+export function isKnownOuterState(value: string): boolean {
   return OUTER_STATE_SET.has(value);
 }
 
@@ -454,7 +480,7 @@ export function interpretOuterLoopState({
   sourceMode,
   requiresLocalIsolation = false,
   routing = null,
-} = {}) {
+}: Partial<RoutingInput> & { routing?: any } = {}) {
   const effectiveRouting = routing && typeof routing === "object" && typeof routing.routingOutcome === "string"
     ? routing
     : evaluateConductorRouting({
@@ -464,7 +490,8 @@ export function interpretOuterLoopState({
       reviewerState,
       sourceMode,
       requiresLocalIsolation,
-    });
+      // A missing state routes to the fail-closed rules 0b and 0c.
+    } as RoutingInput);
 
   const state = normalizeOuterState(effectiveRouting.routingOutcome);
   const allowedTransitions = getAllowedOuterTransitions(state);

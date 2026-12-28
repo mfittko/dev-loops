@@ -4,7 +4,7 @@ import { trimmedOrNull } from "./normalize.mts";
 
 const ACTIVE_COPILOT_REVIEW_REQUEST_STATUSES = new Set(["requested", "already-requested"]);
 
-function normalizeReviewRequestEvents(events) {
+function normalizeReviewRequestEvents(events: unknown) {
   if (!Array.isArray(events)) {
     return [];
   }
@@ -17,10 +17,12 @@ function normalizeReviewRequestEvents(events) {
         : "",
     }))
     .filter((event) => event.createdAtMs !== null && isSanctionedCopilotReviewerLogin(event.requestedReviewerLogin))
-    .sort((left, right) => left.createdAtMs - right.createdAtMs);
+    // The filter above drops a null time.
+    // The filter above drops a null time.
+    .sort((left, right) => left.createdAtMs! - right.createdAtMs!);
 }
 
-function normalizeReviews(reviews) {
+function normalizeReviews(reviews: unknown) {
   if (!Array.isArray(reviews)) {
     return [];
   }
@@ -45,10 +47,11 @@ function normalizeReviews(reviews) {
       };
     })
     .filter((review) => review.submittedAtMs !== null && isSanctionedCopilotReviewerLogin(review.authorLogin) && SUBMITTED_REVIEW_STATES.has(review.state))
-    .sort((left, right) => left.submittedAtMs - right.submittedAtMs || left.sortKey - right.sortKey);
+    // The filter above drops a null time.
+    .sort((left, right) => left.submittedAtMs! - right.submittedAtMs! || left.sortKey - right.sortKey);
 }
 
-function normalizeReviewComments(comments) {
+function normalizeReviewComments(comments: unknown) {
   if (!Array.isArray(comments)) {
     return [];
   }
@@ -59,10 +62,11 @@ function normalizeReviewComments(comments) {
       authorLogin: typeof comment?.authorLogin === "string" ? comment.authorLogin.trim() : "",
     }))
     .filter((comment) => comment.createdAtMs !== null && isSanctionedCopilotReviewerLogin(comment.authorLogin))
-    .sort((left, right) => left.createdAtMs - right.createdAtMs);
+    // The filter above drops a null time.
+    .sort((left, right) => left.createdAtMs! - right.createdAtMs!);
 }
 
-function normalizeCommits(commits) {
+function normalizeCommits(commits: unknown) {
   if (!Array.isArray(commits)) {
     return [];
   }
@@ -75,10 +79,11 @@ function normalizeCommits(commits) {
       sha: trimmedOrNull(commit?.sha),
     }))
     .filter((commit) => commit.committedAtMs !== null)
-    .sort((left, right) => left.committedAtMs - right.committedAtMs || left.sortKey - right.sortKey);
+    // The filter above drops a null time.
+    .sort((left, right) => left.committedAtMs! - right.committedAtMs! ||left.sortKey - right.sortKey);
 }
 
-function normalizeReviewThreadSummary(summary) {
+function normalizeReviewThreadSummary(summary: any) {
   const totalThreads = typeof summary?.totalThreads === "number" && summary.totalThreads >= 0
     ? Math.floor(summary.totalThreads)
     : 0;
@@ -102,6 +107,16 @@ export function summarizeCopilotLoopIterations({
   currentReviewRequestStatus = "none",
   degraded = false,
   degradedReasons = [],
+}: {
+  reviewRequestEvents?: unknown;
+  reviews?: unknown;
+  reviewComments?: unknown;
+  commits?: unknown;
+  reviewThreadSummary?: unknown;
+  currentHeadSha?: string | null;
+  currentReviewRequestStatus?: string;
+  degraded?: boolean;
+  degradedReasons?: string[];
 } = {}) {
   const normalizedReviewRequests = normalizeReviewRequestEvents(reviewRequestEvents);
   const normalizedReviews = normalizeReviews(reviews);
@@ -116,12 +131,14 @@ export function summarizeCopilotLoopIterations({
   const pendingCopilotReviewRounds = hasActivePendingRequest
     && (
       latestCompletedReviewAtMs === null
-      || normalizedReviewRequests.some((event) => event.createdAtMs > latestCompletedReviewAtMs)
+      // The normalized lists hold no null time.
+      || normalizedReviewRequests.some((event) => event.createdAtMs! > latestCompletedReviewAtMs)
       || (
         typeof currentHeadSha === "string"
         && currentHeadSha.length > 0
         && latestCompletedReview?.commitSha !== null
-        && latestCompletedReview.commitSha !== currentHeadSha
+        // A null review has a null time, which the first branch took.
+        && latestCompletedReview!.commitSha !== currentHeadSha
       )
     )
     ? 1
@@ -145,7 +162,8 @@ export function summarizeCopilotLoopIterations({
   const firstCopilotFeedbackAtMs = normalizedReviewComments[0]?.createdAtMs ?? null;
   const fixCommitsAfterFeedback = firstCopilotFeedbackAtMs === null
     ? 0
-    : normalizedCommits.filter((commit) => commit.committedAtMs > firstCopilotFeedbackAtMs && commit.authorLogin.length > 0 && !isCopilotLogin(commit.authorLogin)).length;
+    // The normalized list holds no null time.
+    : normalizedCommits.filter((commit) => commit.committedAtMs! >firstCopilotFeedbackAtMs && commit.authorLogin.length > 0 && !isCopilotLogin(commit.authorLogin)).length;
 
   return {
     available: true,

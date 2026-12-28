@@ -55,10 +55,8 @@ import { ALWAYS_INCLUDE, CATEGORY_ANGLE_MAP } from "../analysis/change-classifie
  * CLI notices any rename/copy row and forces {@link RENAME_ONLY_ANGLES} to
  * re-run for that run (fail-closed), instead of encoding a phantom "rename" file
  * kind here.
- *
- * @type {Record<string, string[]>}
  */
-const KIND_TO_CATEGORIES = {
+const KIND_TO_CATEGORIES: Record<string, (keyof typeof CATEGORY_ANGLE_MAP)[]> = {
   // A docs file is PROSE_PRESENT when it lands on the prose surface, so
   // deslop's carry-forward surface is the `docs` kind (a non-docs delta never
   // re-runs a clean deslop verdict).
@@ -76,10 +74,8 @@ const KIND_TO_CATEGORIES = {
  * test/code shifting scope/contract-surface) is not captured by classifying the
  * destination path alone. Derived from the single source of truth so it never
  * drifts from the dynamic-angle rules.
- *
- * @type {string[]}
  */
-export const RENAME_ONLY_ANGLES = (CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
+export const RENAME_ONLY_ANGLES: string[] =(CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
   (angle) => !ALWAYS_INCLUDE.has(angle),
 );
 
@@ -88,10 +84,8 @@ export const RENAME_ONLY_ANGLES = (CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
  * SOLID entries stay out of CATEGORY_ANGLE_MAP so dynamic resolution does not
  * select them. threat-model also covers config and ci files that can route credentials to
  * workflow output.
- *
- * @type {Record<string, string[]>}
  */
-const CARRY_ONLY_SURFACE_KINDS = {
+const CARRY_ONLY_SURFACE_KINDS: Record<string, string[]> = {
   "threat-model": ["code", "config", "ci"],
   srp: ["code", "test"],
   soc: ["code", "test"],
@@ -107,17 +101,16 @@ const CARRY_ONLY_SURFACE_KINDS = {
  * KIND_TO_CATEGORIES; angles with no derived surface take their kinds from
  * CARRY_ONLY_SURFACE_KINDS. Built once at module load. ALWAYS_INCLUDE angles are NOT
  * given a kinds surface here — they always re-run (handled in angleReviewSurface).
- *
- * @type {Map<string, Set<string>>}
  */
-const ANGLE_SURFACE_KINDS = (() => {
-  const map = new Map();
+const ANGLE_SURFACE_KINDS: Map<string, Set<string>> = (() => {
+  const map = new Map<string, Set<string>>();
   for (const [kind, categories] of Object.entries(KIND_TO_CATEGORIES)) {
     for (const category of categories) {
       for (const angle of CATEGORY_ANGLE_MAP[category] ?? []) {
         if (ALWAYS_INCLUDE.has(angle)) continue;
         if (!map.has(angle)) map.set(angle, new Set());
-        map.get(angle).add(kind);
+        // The line above sets the entry.
+        map.get(angle)!.add(kind);
       }
     }
   }
@@ -127,11 +120,10 @@ const ANGLE_SURFACE_KINDS = (() => {
   return map;
 })();
 
-/**
- * @typedef {{ kind: "always" }
- *   | { kind: "unknown" }
- *   | { kind: "kinds", kinds: Set<string> }} AngleReviewSurface
- */
+type AngleReviewSurface =
+  | { kind: "always" }
+  | { kind: "unknown" }
+  | { kind: "kinds"; kinds: Set<string> };
 
 /**
  * Resolve an angle's declared review surface (the pure angle -> surface mapping).
@@ -156,7 +148,7 @@ const ANGLE_SURFACE_KINDS = (() => {
  * @param {{ alwaysRerun?: Iterable<string> }} [options]
  * @returns {AngleReviewSurface}
  */
-export function angleReviewSurface(angle, { alwaysRerun } = {}) {
+export function angleReviewSurface(angle: unknown, { alwaysRerun }: { alwaysRerun?: Iterable<string> } = {}): AngleReviewSurface {
   // Normalized ONCE here (trim+lowercase) so every caller — the hardcoded
   // ALWAYS_INCLUDE check below, the configured alwaysRerun match, and the
   // kinds lookup — agrees on one predicate regardless of whether the caller
@@ -211,8 +203,16 @@ const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean"]);
  *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
-export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, prevVerdict, deltaComplete = false, rules }) {
-  if (!CARRY_FORWARD_ELIGIBLE_VERDICTS.has(prevVerdict)) {
+export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, prevVerdict, deltaComplete = false, rules }: {
+  angle: string;
+  angleSurface?: AngleReviewSurface;
+  changedFiles?: string[] | null;
+  prevVerdict?: string | null;
+  deltaComplete?: boolean;
+  rules?: Parameters<typeof classifyFile>[1];
+}): { carryForward: boolean; reason: string } {
+  // `has` is the check; a missing verdict is not in the set.
+  if (!CARRY_FORWARD_ELIGIBLE_VERDICTS.has(prevVerdict as string)) {
     return {
       carryForward: false,
       reason: `prior verdict is ${JSON.stringify(prevVerdict ?? null)}, not carry-forward-eligible (only clean carries)`,
@@ -285,7 +285,11 @@ const COPILOT_REVIEW_SURFACE_KINDS = new Set(["code", "test", "config", "ci"]);
  *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
-export function resolveConvergenceCarryForward({ changedFiles, deltaComplete = false, rules }) {
+export function resolveConvergenceCarryForward({ changedFiles, deltaComplete = false, rules }: {
+  changedFiles?: string[] | null;
+  deltaComplete?: boolean;
+  rules?: Parameters<typeof classifyFile>[1];
+}): { carryForward: boolean; reason: string } {
   if (!Array.isArray(changedFiles)) {
     return { carryForward: false, reason: "delta is unavailable (fail-closed)" };
   }
