@@ -130,7 +130,7 @@ test("#1585: an unreadable thread-fetch state (-1) folds draftGateSatisfied to f
     { stdout: "[]" },
     // Thread-fetch fails → fetchGithubReviewThreadsPayload throws → main()'s catch sets
     // unresolvedThreadCount=-1 AND unresolvedGateThreadCount=-1 → draftGateSatisfied folds to false.
-    { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: "", code: 1, stderr: "HTTP 500" },
+    { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
   ], { repeatLastOnOverflow: true });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
@@ -241,7 +241,7 @@ test("#2381: a login-resolution failure (after a marker-only candidate is found)
         ] } } } },
       }) + "\n",
     },
-    { assertArgs: ["api", "user"], stdout: "", code: 1, stderr: "HTTP 500" },
+    { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
   ], { repeatLastOnOverflow: true });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
