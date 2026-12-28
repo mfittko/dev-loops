@@ -9712,6 +9712,28 @@ test("issue 4716: without a previous context a return to the first body keeps th
   }
 });
 
+test("issue 4716: a build with an earlier body refreshes its pr-body read, so it survives a lost context", async () => {
+  const gate = "pre_approval_gate";
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    const readPath = (result) => path.resolve(repoRoot, result.artifact.requiredReads.find((r) => r.kind === "pr-body").path);
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    const second = await rebuild("Edited");
+    assert.equal(second.retiredRound.sentinels.length, 3);
+    for (const [result, ageMs] of [[first, 60_000], [second, 30_000]]) {
+      const time = new Date(Date.now() - ageMs);
+      await utimes(readPath(result), time, time);
+    }
+    const third = await rebuild("Original");
+    assert.equal(readPath(third), readPath(first));
+    assert.ok((await stat(readPath(third))).mtimeMs > (await stat(readPath(second))).mtimeMs);
+    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+    await rm(path.join(repoRoot, buildGateContextPath(specIds(gate))));
+    // A stale file time on the body 1 read would name body 2 as reviewed and refuse this rebuild.
+    await rebuild("Original");
+  });
+});
+
 test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, async () => {
   const gate = "pre_approval_gate";
   await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
