@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { parseQuarantineArgs, quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mjs";
-import { listPriorFindingsLogHeads } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
 import { main as resolveMain } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";

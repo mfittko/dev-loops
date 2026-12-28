@@ -5,7 +5,8 @@ import { initGitFixture, runInProcess, seedFaninProvenance, spawnSyncTrusted as 
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
 import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";

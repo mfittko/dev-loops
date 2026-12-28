@@ -27,7 +27,8 @@ import { buildLogPath, mapGateToConfigKey, repoSlugFor } from "../github/_gate-a
 import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mjs";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
 import { renderRequiredReadLine } from "../github/_gate-context-reader.mts";
-import { closureFromHeadOf, countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
+import { countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
+import { closureFromHeadOf, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";

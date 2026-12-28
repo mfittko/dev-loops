@@ -12,7 +12,7 @@ import { ROUND_CAUSES, deriveRoundCause, findSameHeadRerun } from "../github/_ro
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { buildLogPath } from "../github/_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mjs";
-import { readClosedPriorRoundLogs } from "../github/write-gate-context.mjs";
+import { readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage:
