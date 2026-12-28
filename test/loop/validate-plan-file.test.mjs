@@ -5,8 +5,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { validatePlanFile } from "../../scripts/refine/validate-plan-file.mts";
-import { validateSpikeFile } from "../../scripts/refine/validate-spike-file.mts";
+import { validatePlanFile } from "../../scripts/refine/_plan-file-validator.mts";
+import { validateSpikeFile } from "../../scripts/refine/_spike-file-validator.mts";
 
 // `sections` rows are [heading, valid body, code when missing or empty].
 const VALIDATORS = [

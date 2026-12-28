@@ -9,20 +9,12 @@
 // the spike-mode contract — so this scaffolds an in-progress spike, not a
 // ready-for-exit one. No new spike behavior; the intake/gate/exit machinery is
 // the existing shipped surface.
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { SPIKE_FILE_EXPLORATION_SECTIONS } from "./validate-spike-file.mts";
-
-// Placeholder bodies the operator fills in during the spike. Non-empty so the
-// exploration scaffold validates; explicitly marked TBD so they are obviously
-// stubs, not findings. (`Recommendation` is intentionally omitted — it is the
-// exit marker, written when the spike concludes.)
-const PLACEHOLDER = "TBD — filled in during the spike.";
+import { scaffoldSpikeFile, type SpikeScaffoldArgs } from "./_spike-scaffold.mts";
 
 const USAGE = `Usage:
   scaffold-spike-file.mjs --question <text> --out <path>
@@ -44,27 +36,7 @@ Output (stdout):
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-// Pure builder: question text -> a findings-artifact markdown body carrying the
-// exploration scaffold. Question gets the operator's text; Approach/Findings get
-// non-empty placeholder bodies so the exploration scaffold validates. A caller
-// that already holds findings (the usability judge) seeds them.
-export function buildSpikeScaffold(question: unknown, findings?: string) {
-  const trimmed = String(question ?? "").trim();
-  if (trimmed.length === 0) {
-    throw Object.assign(new Error("--question must be non-empty"), { code: "INVALID_ARGS" });
-  }
-  const bodies: Record<string, string> = { Question: trimmed, Approach: PLACEHOLDER, Findings: findings || PLACEHOLDER };
-  const sections = SPIKE_FILE_EXPLORATION_SECTIONS.map(
-    (heading) => `## ${heading}\n\n${bodies[heading]}\n`,
-  );
-  return `# Spike\n\n${sections.join("\n")}`;
-}
-
-interface Args extends OutputOptions {
-  question?: string;
-  out?: string;
-  findings?: string;
-}
+type Args = OutputOptions & SpikeScaffoldArgs;
 
 interface Token {
   value?: string;
@@ -135,37 +107,10 @@ function parseCliArgs(argv: string[]) {
   return args;
 }
 
-export async function main(args: Args, { writeFileImpl = writeFile, mkdirImpl = mkdir } = {}) {
-  if (!args.question) {
-    throw Object.assign(new Error("--question is required"), { usage: USAGE, code: "INVALID_ARGS" });
-  }
-  if (!args.out) {
-    throw Object.assign(new Error("--out is required"), { usage: USAGE, code: "INVALID_ARGS" });
-  }
-  const body = buildSpikeScaffold(args.question, args.findings);
-  const outPath = path.resolve(args.out);
-  await mkdirImpl(path.dirname(outPath), { recursive: true });
-  // Fail closed on an existing file: the slash-command picks a fresh path and
-  // must never clobber a spike already in progress. `wx` makes write+exclusive
-  // atomic, so a concurrent create still loses (no overwrite).
-  try {
-    await writeFileImpl(outPath, body, { encoding: "utf8", flag: "wx" });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
-      throw Object.assign(new Error(`--out already exists, refusing to overwrite: ${outPath}`), {
-        usage: USAGE,
-        code: "INVALID_ARGS",
-      });
-    }
-    throw err;
-  }
-  return { ok: true, path: outPath, question: String(args.question).trim() };
-}
-
-const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>> = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof scaffoldSpikeFile>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: (args) => main(args),
+  operate: (args) => scaffoldSpikeFile(args, { usage: USAGE }),
   formatError: formatCliError,
   errorExit: (error) => ((error as NodeJS.ErrnoException).code === "INVALID_ARGS" ? 1 : 2),
   strictPaths: false,

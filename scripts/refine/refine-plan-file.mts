@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { buildParseError, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { validatePlanFile } from "./validate-plan-file.mts";
+import { validatePlanFile } from "./_plan-file-validator.mts";
 import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {

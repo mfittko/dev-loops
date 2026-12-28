@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildParseError } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
-import { validatePlanFile } from "./validate-plan-file.mts";
+import { validatePlanFile } from "./_plan-file-validator.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";

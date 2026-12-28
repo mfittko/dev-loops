@@ -48,11 +48,11 @@ import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { validatePlanFile } from "../refine/validate-plan-file.mts";
+import { validatePlanFile } from "../refine/_plan-file-validator.mts";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
-} from "../refine/validate-spike-file.mts";
+} from "../refine/_spike-file-validator.mts";
 import { extractSection } from "../refine/_refine-helpers.mts";
 import {
   evaluatePlanFileIntakeState,

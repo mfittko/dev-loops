@@ -7,10 +7,10 @@ import { test } from "bun:test";
 import { runNode, writeGhStub } from "../_helpers.mjs";
 import { parseRefineVerifyCliArgs } from "../../scripts/refine/verify.mts";
 import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mts";
-import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-detector.mts";
-import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mts";
-import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mts";
-import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mts";
+import { runProseLinkageDetector } from "../../scripts/refine/_prose-linkage.mts";
+import { runScopeBoundaryCrossChecker } from "../../scripts/refine/_scope-boundary.mts";
+import { runRefinementCompletenessChecker } from "../../scripts/refine/_refinement-completeness.mts";
+import { runTreeIntegrityValidator } from "../../scripts/refine/_tree-integrity.mts";
 
 const verifyScriptPath = path.resolve("scripts/refine/verify.mts");
 const cliPath = path.resolve("cli/index.mjs");

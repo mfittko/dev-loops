@@ -7,7 +7,7 @@ import { afterAll as after, test } from "bun:test";
 import { useGhBridge } from "../_helpers.mjs";
 import { parseJudgeOutput, parseRunCosts } from "@dev-loops/core/loop/usability-judge";
 import { resolveUsabilityRuleCatalog } from "@dev-loops/core/loop/usability-rule-catalog";
-import { validateSpikeExplorationSections } from "../../scripts/refine/validate-spike-file.mts";
+import { validateSpikeExplorationSections } from "../../scripts/refine/_spike-file-validator.mts";
 import { parseUsabilityJudgeCliArgs, writeJudgeBrief, writeJudgeOutput } from "../../scripts/loop/usability-judge.mjs";
 import { writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mjs";
 

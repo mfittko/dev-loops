@@ -9,7 +9,7 @@ import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
-} from "./validate-spike-file.mts";
+} from "./_spike-file-validator.mts";
 import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
 import {
   evaluateSpikeExit,

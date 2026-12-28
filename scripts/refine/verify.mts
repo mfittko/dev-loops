@@ -5,10 +5,10 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 
 import { ACTION_SHELL, REFINE_OPTIONS, isDirectCliRun, loadTreeFromInput, loadTreeOnline, type RefineOptions, type Tree } from "./_refine-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-import { runProseLinkageDetector } from "./prose-linkage-detector.mts";
-import { runScopeBoundaryCrossChecker } from "./scope-boundary-cross-checker.mts";
-import { runRefinementCompletenessChecker } from "./refinement-completeness-checker.mts";
-import { runTreeIntegrityValidator } from "./tree-integrity-validator.mts";
+import { runProseLinkageDetector } from "./_prose-linkage.mts";
+import { runScopeBoundaryCrossChecker } from "./_scope-boundary.mts";
+import { runRefinementCompletenessChecker } from "./_refinement-completeness.mts";
+import { runTreeIntegrityValidator } from "./_tree-integrity.mts";
 import { JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
