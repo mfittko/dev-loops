@@ -1035,9 +1035,10 @@ test("readRunContext returns lastHeartbeatAt only when it is a string (issue 196
 const claudeSession = (session) => ({ [CLAUDE_HARNESS_MARKER]: "1", CLAUDE_CODE_SESSION_ID: session });
 
 test("a lane id of the earlier format resolves unchanged, and an older writer's stamp keeps the session key", () => {
-  const { root } = laneWorktree("devloops-lane");
+  const earlier = mintRunId();
+  const { root } = laneWorktree(earlier);
   for (const env of [claudeSession("session-a"), claudeSession("session-b"), {}]) {
-    assert.equal(ensureLaneRunContext({ env, cwd: root }).runId, "devloops-lane");
+    assert.equal(ensureLaneRunContext({ env, cwd: root }).runId, earlier);
   }
   const keyed = laneWorktree(null).root;
   const { runId } = ensureLaneRunContext({ env: claudeSession("session-a"), cwd: keyed });
