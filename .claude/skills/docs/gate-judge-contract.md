@@ -37,6 +37,8 @@ durable log with `write-gate-findings-log.mjs` without `--judge-verdict` and wit
 This is the same rule as `REVIEW-GATE-JUDGE-PHASE` on the review gate. A skipped round has no
 `judge-emit-plan.json` and no approvals record.
 
+**Open items across a base merge:** when only base merges (a conflicted one included) follow the latest closed round of the same gate, the gate context lists that round's open act items in `scope.openBeforeMerge`, and `consolidate-fanin` adds each one to the ledger as an `unjudged` finding with `openSince: <head of that round>`. The judge disposes it like any other cluster: it checks the item at the reviewed head and rejects it when that head already fixes it. The round number and a missing repeat are no reason to reject it, and a `high` stays `act`. For an item with `openSince` below `high`, this check of the reviewed head is an exception to `GATE-EXEC-JUDGE-AUTHORITY-SPLIT`.
+
 **Inputs:** the consolidated disposition ledger (`consolidate-fanin`'s `{overallVerdict,
 findings}`), the linked issue's AC / DoD / non-goals, the PR's declared scope, the
 prior-round judge verdict artifacts for this gate, and — engaged by default on every gate
@@ -93,7 +95,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
 - `index` is the cluster's `clusterId` from the consolidated ledger (the finding's 0-based
   position in `findings` only when the ledger carries no `clusterId`). One disposition per cluster.
   `title`, `detail` and `fix` are required on every disposition and `reason` on `defer` and `reject`.
-  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
+  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect, or on a finding with `openSince` that already carries `failOpen: true` (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
   `lowException` is an optional string, one of `unmet_ac`, `regression` or `security`, that keeps a `defer` on a `low` cluster at the judge's disposition from draft round 2 on; `GATE-EXEC-LOW-ROUND-FLOOR` owns its meaning.
 - `act` — a genuine defect or in-scope gap relevant to this PR's acceptance criteria / definition
   of done (a correctness bug, a fail-open/fail-closed gap, a security regression, or an AC-breaking

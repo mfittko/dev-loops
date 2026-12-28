@@ -26,7 +26,7 @@ import { link, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 
 import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
@@ -59,7 +59,7 @@ import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
-import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
+import { declineClosedActFps, resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -2079,6 +2079,32 @@ async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination })
   return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest });
 }
 
+/**
+ * The open act items of the latest closed round of this gate, when only base merges (a conflicted one included) follow that round: `{ fromHead, items }`, else null.
+ * An operator `defer` or `reject:`, a coordinator decline after that round's ledger and a posted clean verdict close an item.
+ * The Copilot body finding is left out, because the detector carries it to the judge.
+ */
+export async function openItemsBeforeBaseMerge(options, { repoRoot, prBase, coordination }) {
+  const ledger = { ...options, tmpRoot: undefined };
+  const latest = (await readClosedPriorRoundLogs(ledger, { repoRoot })).at(-1);
+  if (!latest) return null;
+  const fromHead = String(latest.headSha).trim().toLowerCase();
+  const open = listOpenActItems(latest.findings);
+  const focus = await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined);
+  const closed = new Set([...closedFingerprints(focus), ...declineClosedActFps({ ...coordination, currentHeadSha: fromHead }, [latest], open)]);
+  const items = open.filter((f) => f.angle !== COPILOT_BODY_ANGLE && !closed.has(fingerprintFinding(f)));
+  if (items.length === 0) return null;
+  if (!(await isBaseMergeRound({ fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot }))) return null;
+  if (await isCleanRoundBefore(ledger, { repoRoot, fromHead, coordination })) return null;
+  return {
+    fromHead,
+    items: items.map((f) => ({
+      angle: f.angle, severity: f.severity, summary: f.summary, file: resolveFindingFile(f) ?? null, line: f.line ?? null,
+      recommendation: f.recommendation ?? null, failingCase: f.failingCase ?? null, defectKey: f.defectKey ?? null, failOpen: f.failOpen === true,
+    })),
+  };
+}
+
 // The direct emitter command covers a merged head with no ledger of its own, where gate coordination can name no fixer step.
 const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }) =>
   `rerun loop gate-coordination --repo ${repo} --pr ${pr} to route the act items of ${closureRound.fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --act-list-file <judge-pass --out of the ${closureRound.fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`;
@@ -2739,6 +2765,8 @@ export function buildGateContextArtifact(options) {
       validationResultsPath: options.validationResultsPath ?? null,
     },
   };
+  // Act items no fix pass handled before a base merge; consolidate-fanin adds them to the round's ledger.
+  if (options.openBeforeMerge) artifact.scope.openBeforeMerge = options.openBeforeMerge;
   // AC3: each resolved angle's declared surface scope (fail-open
   // default "full" — resolveGateAngleScope). Only present when the caller
   // actually computed it (CLI main does, for a non-empty
@@ -4678,6 +4706,7 @@ export async function main(
       options.fanoutDispatch = await planFanout();
       options.replanFanout = planFanout;
     }
+    if (options.gate !== "review") options.openBeforeMerge = await openItemsBeforeBaseMerge(options, { repoRoot, prBase, coordination });
     const result = await writeGateContext(options, { repoRoot });
     if (carryPlan) {
       await mkdir(path.dirname(carryPlan.path), { recursive: true });
