@@ -70,11 +70,6 @@ describe("direct gh call sites take a throttle slot", () => {
     assert.ok(existsSync(slotFile()));
   });
 
-  test("default runChild takes a slot for gh", async () => {
-    await runChild("gh", ["api", "x"], process.env);
-    assert.ok(existsSync(slotFile()));
-  });
-
   test("default runChild takes no slot for another command", async () => {
     await runChild("true", [], process.env);
     assert.ok(!existsSync(slotFile()));

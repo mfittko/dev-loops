@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { parseArgs } from "node:util";
 import {
   parseMainWorktreePath,
@@ -99,28 +100,29 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
   // Shared decision, site-local guidance keyed on the classifier's `detail`.
   // tmp/worktrees stays the default and recommended location; an outside
   // checkout is admitted only when the real core-isolation invariant holds.
+  const ensureWorktree = `  ${renderCliText("node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>", { env })}\n`;
   const GUIDANCE = {
     main_checkout:
       `Current directory appears to be the main git checkout (${mainWorktreePath}).\n` +
       "Local implementation requires worktree isolation. Create a worktree:\n" +
-      "  node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>\n" +
+      ensureWorktree +
       "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
       "Then re-run from the worktree directory.",
     outside_not_isolated:
       "Local implementation requires worktree isolation, but this checkout is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Create a worktree:\n" +
-      "  node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>\n" +
+      ensureWorktree +
       "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
       "Then re-run from the worktree directory.",
     fake_worktree:
       "Current directory is under tmp/worktrees/ but is not a real git worktree.\n" +
       "Create a worktree with:\n" +
-      "  node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>\n" +
+      ensureWorktree +
       "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
       "Then re-run from the worktree directory.",
     core_escapes:
       "Worktree isolation violation: node_modules/@dev-loops/core resolves OUTSIDE this worktree's own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION). " +
       "A worktree must resolve its own packages/core, not the main checkout's. Re-provision the worktree with:\n" +
-      "  node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>\n" +
+      ensureWorktree +
       "Then re-run from the worktree directory.",
   };
   return {

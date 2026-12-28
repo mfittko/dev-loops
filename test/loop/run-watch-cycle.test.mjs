@@ -755,7 +755,7 @@ test("runWatchCycle stops with round cap reached when maxCopilotRounds is exceed
         action: "stop",
         state: "round_cap_reached",
         allowedTransitions: [],
-        nextAction: "Stop: Copilot review round limit reached with unresolved threads or failing CI",
+        nextAction: "Copilot review round limit reached with unresolved threads or failing CI; request no further Copilot review and follow the next action of `loop gate-coordination`",
         snapshot: {
           prExists: true,
           prNumber: 17,
