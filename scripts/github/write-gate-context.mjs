@@ -3470,8 +3470,8 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       // The latest log (live, or retained when a retirement stopped halfway) must be the log of the round this context briefed: it recorded the reviewed digest.
       const logs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
       log = logs.filter((entry) => String(entry.headSha).trim().toLowerCase().startsWith(String(options.headSha).trim().toLowerCase())).at(-1);
-      // A failed base fetch deletes the context file and keeps the round, so the log then supplies the reviewed digest.
-      reviewedPrBodySha256 ??= typeof log?.prBodySha256 === "string" ? log.prBodySha256 : null;
+      // A failed base fetch deletes the context file and keeps the round, so the log then supplies the reviewed digest, else the sticky baseline file.
+      reviewedPrBodySha256 ??= typeof log?.prBodySha256 === "string" ? log.prBodySha256 : await readPrBodyBaselineSha256(options, { repoRoot });
     }
     if (reviewedPrBodySha256 !== null && reviewedPrBodySha256 !== currentPrBodySha256) {
       changedSpecBodySha256 = reviewedPrBodySha256;

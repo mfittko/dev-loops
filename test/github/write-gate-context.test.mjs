@@ -9652,6 +9652,31 @@ test("issue 4716: without a previous context the findings log supplies the revie
     await assert.rejects(round.rebuild("Edited again"), (err) => /^wait for the running reviewers.*operator: .*retire-gate-round\.mjs/.test(err.recovery));
     assert.deepEqual(await roundFiles(round.repoRoot), before);
   });
+  // No log supplies a digest either, so the sticky baseline file does.
+  const unknownDigest = {
+    "blocked log": [/^operator: /, async ({ repoRoot, first }) => postSpecRound(repoRoot, gate, first, { verdict: "blocked" })],
+    "truncated log": [/^operator: /, async ({ repoRoot, first }) => {
+      await postSpecRound(repoRoot, gate, first);
+      await writeFile(specLedger(repoRoot, gate), "{\"verdict\":", "utf8");
+    }],
+    "log without prBodySha256": [/^operator: /, async ({ repoRoot, first }) => postSpecRound(repoRoot, gate, first, { prBodySha256: undefined })],
+    "finished run without a log": [/^wait for the running reviewers.*operator: /, async () => {}],
+  };
+  for (const [label, [recovery, post]] of Object.entries(unknownDigest)) {
+    await withSpecRoot(gate, async (round) => {
+      await seedSpecRound(round.repoRoot, gate);
+      await post(round);
+      await dropContext(round.repoRoot);
+      const before = await roundFiles(round.repoRoot);
+      await assert.rejects(round.rebuild("Edited"), (err) => recovery.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(round.repoRoot), before, label);
+    });
+  }
+  await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
+    await seedSpecRound(repoRoot, gate);
+    await dropContext(repoRoot);
+    await rebuild("Original");
+  });
 });
 
 test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, async () => {
