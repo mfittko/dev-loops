@@ -68,14 +68,17 @@ const MATCH_ORDER: readonly BoardColumnKey[] = ["next_up", "in_progress", "done"
 /**
  * Resolve `word` to a column of this board. A configured, default or old name of a logical column names that
  * column. A board that holds both the word and the configured name has two distinct columns, so the word
- * then names only its own.
+ * then names only its own. A default or old name that the settings give to another column is not an alias.
  */
 export function resolveColumnRef(word: string, optionNames: readonly string[], columnNames: Record<string, string>): BoardColumnRef {
   const has = (name: string) => optionNames.includes(name);
   for (const logical of MATCH_ORDER) {
     const { name, oldNames } = BOARD_COLUMNS[logical];
     const configured = columnNames[logical] ?? name;
-    const aliases = [configured, name, ...oldNames];
+    const taken = new Set(Object.entries(columnNames)
+      .filter(([key, value]) => key !== logical && value !== BOARD_COLUMNS[key]?.name)
+      .map(([, value]) => value));
+    const aliases = [configured, ...[name, ...oldNames].filter((alias) => !taken.has(alias))];
     if (!aliases.includes(word)) continue;
     // Another name on a board that holds both is a distinct column.
     if (word !== configured && has(word) && has(configured)) continue;

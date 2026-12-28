@@ -5,7 +5,7 @@ import { requireTokenValue } from "../_cli-primitives.mts";
 import { resolveSettings } from "./_resolve-project.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { validateProjectsRepo, discoverProjects, openBoard, resolveBoardOwner, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
-import { BOARD_COLUMNS, loadStateColumnMap } from "@dev-loops/core/projects/board-columns";
+import { BOARD_COLUMNS, loadStateColumnMap, type BoardColumnKey } from "@dev-loops/core/projects/board-columns";
 
 const USAGE = `Usage: dev-loops queue ensure --repo <owner/name> [--project <number>] [--title <title>] [--link-repo <owner/name>] [--repair-rename]
        (dev-loops project ensure … is a back-compat alias)
@@ -147,7 +147,7 @@ interface SetupColumn { name: string; color: string; description: string; names:
 
 function boardColumns(columnNames: Record<string, string> = {}): SetupColumn[] {
   const columns: SetupColumn[] = [];
-  for (const key of ["backlog", "next_up", "in_progress", "ready_for_review", "done"] as const) {
+  for (const key of Object.keys(BOARD_COLUMNS) as BoardColumnKey[]) {
     const { name, color, oldNames } = BOARD_COLUMNS[key];
     const wanted = columnNames[key] ?? name;
     if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames] });
@@ -171,10 +171,13 @@ const addedColumns = (columns: SetupColumn[], covered: Set<string>) => columns
   .map(({ name, color, description }) => ({ name, color, description }));
 
 function classifyOptions(existingOptions: any[], repairRename: boolean, columns: SetupColumn[]) {
-  // Each wanted name is equivalent to its default and old names; a wanted name itself wins.
+  // Each wanted name is equivalent to its default and old names. A wanted name itself wins, then the
+  // earlier column.
   const equivalents = new Map();
-  for (const c of columns) for (const name of c.names) equivalents.set(normalizeOptionName(name), c.name);
   for (const c of columns) equivalents.set(normalizeOptionName(c.name), c.name);
+  for (const c of columns) {
+    for (const name of c.names.map(normalizeOptionName)) if (!equivalents.has(name)) equivalents.set(name, c.name);
+  }
   const toInput = (option) => buildOptionInput(option, columns);
   const exactPresent = new Set(existingOptions.map((o) => o.name));
   const candidates = [];

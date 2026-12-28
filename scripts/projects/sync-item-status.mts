@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { parseArgs } from "node:util";
@@ -181,7 +181,6 @@ function resolveTargetColumn(args, cwd) {
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus } = {}) {
-  const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);
@@ -190,7 +189,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
   // item not on the board, or any gh/API failure resolves to a skipped/failure
   // result rather than throwing. We surface that result verbatim and exit 0.
   // cwd lets the core move run the pickup-column checks (QUEUE-NEXT-UP-OWNERSHIP).
-  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child, cwd });
+  // `runChild` goes through as received: a caller's own runner sets a board deadline that refuses the
+  // rate-limit retry, and this command keeps the retry.
+  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild, cwd });
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────

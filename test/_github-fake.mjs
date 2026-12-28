@@ -134,7 +134,7 @@ function boardCommand(query, variables) {
     // Output of another shape ends at once: a status 200 without `data` would be repeated as a server error.
     answer: (stdout) => {
       const payload = parsed(stdout);
-      return payload?.data || payload?.errors ? payload :githubAnswer({ message: "fake GitHub: the gh stub gave no GraphQL answer" }, 422);
+      return payload?.data || payload?.errors ? payload : githubAnswer({ message: "fake GitHub: the gh stub gave no GraphQL answer" }, 422);
     },
   };
 }

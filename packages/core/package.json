@@ -108,7 +108,7 @@
     "./loop/ui-review-teardown": "./src/loop/ui-review-teardown.mts",
     "./security/secret-scan": "./src/security/secret-scan.mts",
     "./projects/board-columns": "./src/projects/board-columns.mts",
-    "./projects/list-queue-items":"./src/projects/list-queue-items.mts",
+    "./projects/list-queue-items": "./src/projects/list-queue-items.mts",
     "./projects/move-queue-item": "./src/projects/move-queue-item.mts",
     "./projects/next-up-placement": "./src/projects/next-up-placement.mts",
     "./projects/projects-access": "./src/projects/queue-board-access.mts",

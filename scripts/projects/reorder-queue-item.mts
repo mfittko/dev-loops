@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import { resolvePriorities } from "@dev-loops/core/config";
+import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
@@ -140,7 +141,7 @@ function describeItem(node) {
 // column), in board position order, from a pre-fetched item list.
 function snapshotFromItems(items, repo, statusFilter) {
   return items
-    .filter((it) => it.content && it.content.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
+    .filter((it) => it.content && repoSlugEquals(it.content.repository?.nameWithOwner, repo))
     .filter((it) => (statusFilter == null ? true : extractStatus(it) === statusFilter))
     .map(describeItem);
 }
@@ -349,7 +350,7 @@ async function executeByPriority(args, ctx) {
   const { client, repo, project, priorities, nextUpColumn } = ctx;
   const rawItems = await fetchAllItems(client, project.id);
   const candidates = rawItems
-    .filter((it) => it.content?.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
+    .filter((it) => repoSlugEquals(it.content?.repository?.nameWithOwner, repo))
     .filter((it) => extractStatus(it) === nextUpColumn)
     .map((it) => ({ ...describeItem(it), rank: priorityRank(contentLabelNames(it), priorities) }));
 

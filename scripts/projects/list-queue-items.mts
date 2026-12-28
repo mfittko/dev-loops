@@ -214,7 +214,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     // Resolve the board from .devloops when --project is absent.
     applyDevloopsBoard(args, cwd);
 
-    const result = await main(args, { env });
+    const result = await main(args, { env, cwd });
     if (args.table) {
       stdout.write(renderItemsTable(result.items));
       return;

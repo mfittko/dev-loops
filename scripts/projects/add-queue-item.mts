@@ -192,12 +192,11 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
   // misplace the card. An unparseable file hides a renamed pickup column, so this covers only
   // --next-up and the default name "Next Up". It runs before the flag comparison below, which would
   // otherwise report that fallback name as a conflict.
-  if (configError && (args.nextUp || explicitColumn?.trim() === nextUpColumn)) {
-    throw Object.assign(
-      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
-      { code: "CONFIG_ERROR" },
-    );
-  }
+  const unresolved = () => Object.assign(
+    new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
+    { code: "CONFIG_ERROR" },
+  );
+  if (configError && (args.nextUp || explicitColumn?.trim() === nextUpColumn)) throw unresolved();
   if (args.nextUp && explicitColumn != null && explicitColumn.trim() !== nextUpColumn) {
     throw Object.assign(
       new Error(`Conflicting --next-up and --column/--status ("${explicitColumn}") — pass only one.`),
@@ -215,6 +214,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
   const client = await openBoard({ env, signal });
   const project = await resolveBoardProject({ owner, selector, client });
   const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: targetStatus, columnNames, client });
+  // An old column name also names the pickup column; the board shows that only now.
+  if (configError && columnRef.logical === "next_up") throw unresolved();
 
   // 2. Check if the item is already on the board, from the item's own projectItems
   // (not the whole-board listing, which lags and pages by board position).

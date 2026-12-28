@@ -5,6 +5,7 @@ import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue archive-done --repo <owner/name> [--project <number|id|board-uri>] [--older-than <duration>] [--dry-run]
@@ -187,7 +188,7 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
   const rawItems = await boardWire.listArchiveItems(client, project.id);
   // Only consider items whose content belongs to the target repo (single-repo scope).
   const repoItems = rawItems
-    .filter((n) => n.content && n.content.repository?.nameWithOwner === repo)
+    .filter((n) => n.content && repoSlugEquals(n.content.repository?.nameWithOwner, repo))
     .map(normalizeItem);
 
   const archivable = selectArchivable(repoItems, { now, olderThanMs, doneColumn });

@@ -75,7 +75,7 @@ function makeContent(type, number, repo = "mfittko/dev-loops") {
 // The issue-side lookup envelope: `issueOrPullRequest(n).projectItems` on the project.
 function issueSideItemsResponse(items) {
   const nodes = items.map((n) => ({ isArchived: false, project: { id: EXISTING_PROJECT.id }, ...n }));
-  return { data: { repository: { issueOrPullRequest: { projectItems: { nodes } } } } };
+  return { data: { repository: { issueOrPullRequest: { projectItems: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } };
 }
 
 function getItemsResponse(items) {

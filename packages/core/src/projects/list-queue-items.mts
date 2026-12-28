@@ -1,4 +1,5 @@
 import { resolveProjectSelector } from "./resolve-project.mts";
+import { loadStateColumnMap } from "./board-columns.mts";
 import {
   validateProjectsRepo,
   extractStatus,
@@ -10,7 +11,7 @@ import {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env }: any = {}) {
+async function main(args, { env = process.env, cwd = null }: any = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
@@ -39,7 +40,8 @@ async function main(args, { env = process.env }: any = {}) {
   // 1. Resolve the project, its Status field and the optional target column
   const client = await openBoard({ env });
   const project = await resolveBoardProject({ owner, selector, client });
-  const { statusField } = await resolveStatusColumn({ project, column: args.column || null, client });
+  const columnNames = cwd ? loadStateColumnMap(cwd).columnNames : undefined;
+  const { statusField, columnRef } = await resolveStatusColumn({ project, column: args.column || null, columnNames, client });
 
   // 4. List and filter items (ordered by position ascending, GraphQL default)
   const rawItems = await boardWire.listProjectItems(client, project.id);
@@ -53,7 +55,7 @@ async function main(args, { env = process.env }: any = {}) {
     const status = extractStatus(item);
 
     // Filter by column
-    if (args.column && status !== args.column) continue;
+    if (columnRef && status !== columnRef.name) continue;
 
     const isPr = content.__typename === "PullRequest";
 

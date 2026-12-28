@@ -7,7 +7,7 @@ import {
   classifyQueueExitCode,
 } from "@dev-loops/core/projects/projects-access";
 import { createGitHubClient } from "../../packages/core/src/github/ci-issue-transport.mts";
-import { readFieldValue, resolveFieldOption, resolveProjectItem } from "../../packages/core/src/projects/board-access.mts";
+import { readFieldValue, resolveBoardOwner, resolveFieldOption, resolveProjectItem } from "../../packages/core/src/projects/board-access.mts";
 import { FAKE_GITHUB_ENV, fakeGitHubFetch } from "../_github-fake.mjs";
 
 // A client whose GraphQL requests `answer(body)` serves.
@@ -107,6 +107,27 @@ describe("board-access with a field other than Status", () => {
     const queries = [];
     await lookup({ kind: "number", value: 1 }, onItem({ name: "Review" }), queries, 'My "Stage"');
     assert.ok(queries[0].includes('fieldValueByName(name: "My \\"Stage\\"")'), queries[0]);
+  });
+
+  it("finds an item by id when the repository differs only in case", async () => {
+    const node = { ...item({ name: "Review" }), content: { repository: { nameWithOwner: "A/B" } } };
+    assert.equal((await lookup({ kind: "id", value: "I_1" }, { data: { node } })).id, "I_1");
+  });
+
+  it("refuses a content lookup page without hasNextPage, and a repeated cursor", async () => {
+    const page = (pageInfo) => ({ data: { repository: { issueOrPullRequest: { projectItems: { nodes: [], pageInfo } } } } });
+    await assert.rejects(lookup({ kind: "number", value: 1 }, page(undefined)), { code: "GH_API_ERROR", message: /hasNextPage is missing/ });
+    await assert.rejects(lookup({ kind: "number", value: 1 }, page({ hasNextPage: true, endCursor: "c" })), { code: "GH_API_ERROR", message: /endCursor repeated/ });
+  });
+
+  it("probes the organization only after a GraphQL error of the user probe", async () => {
+    let probes = 0;
+    const client = await clientOf(() => {
+      probes += 1;
+      return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401, headers: { "content-type": "application/json" } });
+    });
+    await assert.rejects(resolveBoardOwner("acme", client), (error) => error.code !== "NO_USER_ID");
+    assert.equal(probes, 1);
   });
 
   it("names Stage in the error of a failed lookup", async () => {

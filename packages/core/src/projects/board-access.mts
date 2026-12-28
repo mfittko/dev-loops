@@ -3,7 +3,7 @@
 //
 // Project, item, field and value are parameters. It holds no queue policy, settings read,
 // cache or result shaping: each caller owns those and passes a `client`.
-// It imports only the gh transport; dev-loops callers import queue-board-access.mts, which
+// It imports only the gh transport and repo slugs; dev-loops callers import queue-board-access.mts, which
 // loads the throttle settings and binds the field name.
 import {
   createGitHubClient,
@@ -13,6 +13,7 @@ import {
   listProjectFields,
   listProjects,
 } from "../github/board-transport.mts";
+import { repoSlugEquals } from "../github/repo-slug.mts";
 
 // The wait of a secondary rate limit is longer than the deadline of any caller, or ends at it.
 const refuseBackoff = () => Promise.reject(new Error("gh rate limit or transport failure: the backoff retry would end after the board deadline"));
@@ -69,8 +70,9 @@ export function validateProjectsRepo(repo) {
 
 /**
  * Resolve a board owner login to its node id and kind. The user namespace is probed first;
- * a failed probe (an org login is no user) falls through to the org namespace. A login that
- * is neither fails closed with NO_USER_ID, with the error of the org probe as `cause`.
+ * a GRAPHQL_ERROR answer (an org login is no user) falls through to the org namespace, and any
+ * other error is rethrown. A login that is neither fails closed with NO_USER_ID, with the error
+ * of the org probe as `cause`.
  */
 export async function resolveBoardOwner(login: string, client: any): Promise<{ id: string; kind: "user" | "org" }> {
   let cause: unknown;
@@ -79,7 +81,8 @@ export async function resolveBoardOwner(login: string, client: any): Promise<{ i
       const id = await getOwnerId(client, login, kind);
       if (id) return { id, kind };
       cause = undefined;
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.code !== "GRAPHQL_ERROR") throw error;
       cause = error;
     }
   }
@@ -238,12 +241,16 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
   if (itemRef.kind === "number") {
     const [owner, name] = repo.split("/");
     let after = null;
+    const seen = new Set<string>();
     while (true) {
       const payload = await getItemsOfContent(client, { owner, name, number: itemRef.value, fieldName, after });
       const connection = payload?.data?.repository?.issueOrPullRequest?.projectItems;
       // A page without `nodes` is never an empty page: the add would move a present card.
       if (connection && !Array.isArray(connection.nodes)) {
         throw Object.assign(new Error("Invalid projectItems payload: nodes is missing"), { code: "GH_API_ERROR" });
+      }
+      if (connection && typeof connection.pageInfo?.hasNextPage !== "boolean") {
+        throw Object.assign(new Error("Invalid projectItems payload: pageInfo.hasNextPage is missing"), { code: "GH_API_ERROR" });
       }
       const match = (connection?.nodes ?? []).find((n) => n && n.project?.id === projectId && !n.isArchived);
       // Other boards can be unreadable. A populated value on this board still
@@ -261,6 +268,10 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
         );
       }
       after = pageInfo.endCursor;
+      if (seen.has(after)) {
+        throw Object.assign(new Error("Invalid projectItems payload: endCursor repeated"), { code: "GH_API_ERROR" });
+      }
+      seen.add(after);
     }
   }
 
@@ -276,7 +287,7 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
     );
   }
   const itemRepo = node.content?.repository?.nameWithOwner ?? null;
-  if (itemRepo !== repo) {
+  if (!repoSlugEquals(itemRepo, repo)) {
     throw itemNotFound(`Item "${itemRef.value}" is for repo "${itemRepo ?? "(none)"}", not "${repo}"`);
   }
   return checkedItem(node, payload.errors, fieldName);

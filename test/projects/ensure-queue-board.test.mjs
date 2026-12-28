@@ -577,20 +577,14 @@ describe("ensure-queue-board", () => {
       await assert.rejects(() => main({}), /required/);
     });
 
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on GraphQL API error", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       await assert.rejects(
         () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
         (error) => {
-          assert.equal(error.code, "NO_USER_ID");
-          assert.match(error.cause.message, /authentication required|gh: /);
+          assert.equal(error.code, "GH_API_ERROR");
+          assert.match(error.message, /authentication required/);
           return true;
         },
       );

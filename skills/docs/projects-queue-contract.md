@@ -78,10 +78,9 @@ Status options.
 Operators **MUST NOT remove or rename** the four conventional columns — tooling fails closed
 when expected columns are missing. An operator may rename `Next Up`, `In Progress` or `Done`
 when `queue.statusColumns` names the new column.
-The authorized `--repair-rename` path below restores recognized equivalents to the canonical
-names; it does not rename a canonical column away. Do not run this option on a board that uses
-names from `queue.statusColumns`, because it does not read that key and can rename those columns
-back.
+The authorized `--repair-rename` path below renames recognized equivalents to the wanted names:
+a name from `queue.statusColumns` wins over the canonical name, so a default or old name on the
+board is renamed to the configured one.
 
 ## Queue ordering
 
@@ -142,7 +141,7 @@ When tooling fails closed, it emits a structured JSON error on stderr in one of 
 
 ## Column auto-repair
 
-When the Status field exists but has non-standard columns, `node <dev-loops-package-root>/cli/index.mjs queue ensure` calls `updateProjectV2Field` to add missing standard columns (`Backlog`, `Next Up`, `In Progress`, `Done`) instead of throwing. This covers a subset of standard columns, entirely non-standard columns (e.g. `Todo`/`Doing`/`Done`), and a mix. Default auto-repair does NOT remove or rename existing columns. Column removal/reordering on an existing board remains a manual operation in the GitHub Projects UI. Every repair sends the `id` of each existing option, so items keep their Status values.
+When the Status field exists but has non-standard columns, `node <dev-loops-package-root>/cli/index.mjs queue ensure` calls `updateProjectV2Field` to add missing standard columns (`Backlog`, `Next Up`, `In Progress`, `Done`, each under its `queue.statusColumns` name when one is set) instead of throwing. This covers a subset of standard columns, entirely non-standard columns (e.g. `Todo`/`Doing`/`Done`), and a mix. Default auto-repair does NOT remove or rename existing columns. Column removal/reordering on an existing board remains a manual operation in the GitHub Projects UI. Every repair sends the `id` of each existing option, so items keep their Status values.
 
 A new Projects V2 board has a built-in `Status` field (`Todo`, `In Progress`, `Done`). When the wrapper creates the board, it reuses that field, renames its columns without `--repair-rename` and orders them as `Backlog`, `Next Up`, `In Progress`, `Done`, with unrecognized columns last.
 

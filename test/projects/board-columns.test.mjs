@@ -6,6 +6,7 @@ import nodePath from "node:path";
 
 import { main as add } from "../../scripts/projects/add-queue-item.mts";
 import { main as ensure } from "../../scripts/projects/ensure-queue-board.mts";
+import { main as list } from "../../scripts/projects/list-queue-items.mts";
 import { main as move } from "../../scripts/projects/move-queue-item.mts";
 import { decideAdmission, NOT_READ } from "../../packages/core/src/projects/next-up-placement.mts";
 import { resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "../../packages/core/src/projects/board-columns.mts";
@@ -18,7 +19,7 @@ writeFileSync(nodePath.join(checkout, ".devloops"), "version: 1\nqueue:\n  statu
 afterAll(() => rmSync(checkout, { recursive: true, force: true }));
 
 // A board with one PR card (none for `add`), answered by query text. Records the written option ids and fields.
-function board(optionNames, { card = null } = {}) {
+function board(optionNames, { card = null, cards = [] } = {}) {
   const writes = [];
   const field = { id: "F_1", name: "Status", options: optionNames.map((name, i) => ({ id: `opt${i}`, name, color: "GRAY", description: "" })) };
   const node = { id: "PVTI_10", fieldValues: { nodes: card ? [{ field: { id: "F_1", name: "Status" }, name: card }] : [] }, content: { __typename: "PullRequest", number: 10, repository: { nameWithOwner: repo }, labels: { nodes: [] } } };
@@ -36,7 +37,7 @@ function board(optionNames, { card = null } = {}) {
     if (query.includes("linkProjectV2ToRepository")) return ok({ linkProjectV2ToRepository: { clientMutationId: null } });
     if (query.includes("projectsV2(")) return ok({ user: { projectsV2: { pageInfo: { hasNextPage: false }, nodes: [existingProject()] } } });
     if (query.includes("fields(first")) return ok(fieldsResponse([field]).data);
-    if (query.includes("items(first:100")) return ok(itemsByContentResponse([]).data);
+    if (query.includes("items(first:100")) return ok(itemsByContentResponse(cards).data);
     if (query.includes("projectItems(")) return ok(issueSideItemsResponse(card ? [node] : []).data);
     if (query.includes("issueOrPullRequest")) return ok({ repository: { issueOrPullRequest: { id: "PR_10", __typename: "PullRequest", labels: { nodes: [] } } } });
     if (query.includes("repository(owner")) return ok({ repository: { id: "R_1" } });
@@ -78,6 +79,46 @@ describe("a board with a renamed Next Up column", () => {
       }
     });
   }
+});
+
+// A second checkout for other settings.
+function checkoutWith(devloops) {
+  const dir = mkdtempSync(nodePath.join(tmpdir(), "board-settings-"));
+  writeFileSync(nodePath.join(dir, ".devloops"), devloops);
+  return dir;
+}
+
+describe("board column settings", () => {
+  it("a default add does not reach a pickup column that is named with an old Backlog name", async () => {
+    const cwd = checkoutWith("version: 1\nqueue:\n  statusColumns:\n    next_up: Todo\n");
+    const { writes, deps } = board(["Todo", "Doing", "Done"]);
+    await assert.rejects(add({ repo, project: "1", item: 10 }, { ...deps, cwd }), { code: "COLUMN_NOT_FOUND" });
+    assert.deepEqual(writes, []);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("list filters on the column that an old or default name stands for", async () => {
+    const cards = [{ id: "PVTI_10", fieldValues: { nodes: [{ field: { id: "F_1", name: "Status" }, name: "Queue" }] }, content: { __typename: "PullRequest", number: 10 } }];
+    const { deps } = board(["Backlog", "Queue"], { cards });
+    const listed = await list({ repo, project: "1", column: "Next Up" }, deps);
+    assert.deepEqual(listed.items.map((i) => i.prNumber), [10]);
+  });
+
+  it("setup renames In Progress to the in_progress name when Ready for Review has its own column", async () => {
+    const cwd = checkoutWith("version: 1\nqueue:\n  statusColumns:\n    in_progress: Doing\n    ready_for_review: Review\n");
+    const { deps } = board(["Backlog", "Next Up", "In Progress", "Done", "Review"]);
+    const { repairs } = await ensure({ repo, project: 1 }, { ...deps, cwd });
+    assert.deepEqual(repairs.renameCandidates, [{ from: "In Progress", to: "Doing" }]);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("add refuses an old pickup name when the settings file cannot be read", async () => {
+    const cwd = checkoutWith("version: 1\nqueue: [\n");
+    const { writes, deps } = board(["Backlog", "Ready"]);
+    await assert.rejects(add({ repo, project: "1", item: 10, column: "Ready" }, { ...deps, cwd }), { code: "CONFIG_ERROR" });
+    assert.deepEqual(writes, []);
+    rmSync(cwd, { recursive: true, force: true });
+  });
 });
 
 describe("resolveColumnRef", () => {

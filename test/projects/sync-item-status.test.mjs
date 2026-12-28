@@ -192,6 +192,17 @@ describe("sync-item-status", () => {
       });
     });
 
+    it("gives the core no runner of its own, so the board keeps the rate-limit retry", async () => {
+      await withBoardConfig(async (tempDir) => {
+        let received;
+        await main(
+          { repo: "mfittko/dev-loops", item: "42", logicalColumn: "done" },
+          { cwd: tempDir, env: {}, syncBoardStatus: async (...args) => { received = args[5]; return { ok: true }; } },
+        );
+        assert.equal(received.runChild, undefined);
+      });
+    });
+
     it("targets the PR number when no item is supplied", async () => {
       await withBoardConfig(async (tempDir) => {
         const calls = [];
@@ -255,11 +266,8 @@ describe("sync-item-status", () => {
         const parsed = JSON.parse(stdout.text());
         assert.equal(parsed.ok, true);
         assert.equal(parsed.skipped, true);
-        // failingRunChild fails every gh call, so both the user and org
-        // owner probes fail identically and resolveOwner's fallback (#1949)
-        // exhausts into the NO_USER_ID message rather than surfacing the
-        // raw gh error.
-        assert.match(parsed.reason, /Could not resolve owner ID/);
+        // failingRunChild fails every gh call, so the user probe's error surfaces.
+        assert.match(parsed.reason, /authentication required/);
       });
       process.exitCode = prevExitCode;
     });
@@ -340,7 +348,7 @@ describe("sync-item-status", () => {
         assert.equal(result.skipped, true);
         // Must NOT be the not-configured skip — the gh failure was reached.
         assert.notEqual(result.reason, "board not configured");
-        assert.match(result.reason, /Could not resolve owner ID/);
+        assert.match(result.reason, /authentication required/);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
