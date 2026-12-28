@@ -70,8 +70,9 @@ export function unwrapWrite<T>(outcome: WriteOutcome<T>, label: string, recovery
   const { result, reason } = outcome;
   const applied = outcome.result === "partial" ? ` after edits were applied: ${outcome.applied.join(", ")}` : "";
   const next = reason === "unknown" ? ` ${recovery}` : "";
+  const head = (outcome.error as { ownSentence?: boolean }).ownSentence ? "" : `${label}${applied}: `;
   // Not `reason`: commands print that property for their own refusals.
-  throw Object.assign(new Error(`${label}${applied}: ${outcome.error.message}${next}`, { cause: outcome.error }), {
+  throw Object.assign(new Error(`${head}${outcome.error.message}${next}`, { cause: outcome.error }), {
     result,
     writeReason: reason,
     ...(reason === "unknown" && { unconfirmed: true, recovery }),

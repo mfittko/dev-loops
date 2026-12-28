@@ -68,8 +68,8 @@ async function openPr(op: string, { repo, pr }: PrTarget, { env = process.env, r
 }
 
 // A read of the operation that fails before the write keeps the sentence of the write.
-const named = (label: string) => (error: Error): never => {
-  error.message = `${label}: ${error.message}`;
+const named = (label: string) => (error: Error & { ownSentence?: boolean }): never => {
+  if (!error.ownSentence) error.message = `${label}: ${error.message}`;
   throw error;
 };
 

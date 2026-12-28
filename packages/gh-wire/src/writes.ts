@@ -260,13 +260,14 @@ const DRAFT_STATE_QUERY = "query($owner:String!, $name:String!, $number:Int!) {\
 const CONVERT_TO_DRAFT_MUTATION = "mutation($pullRequestId:ID!) {\n  convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) {\n    pullRequest {\n      id\n      isDraft\n    }\n  }\n}";
 
 export async function convertPullRequestToDraft(client: GitHubClient, { owner, repo, number }: RepoTarget & { number: number }): Promise<WriteOutcome<{ id: string; isDraft: boolean }>> {
+  // `ownSentence`: the read names its own failure, so the label of the write stays off it.
   const read = async () => {
     const data: any = await client.graphql(DRAFT_STATE_QUERY, { owner, name: repo, number }).catch((error: Error) => {
       error.message = `Failed to resolve PR node ID for #${number}: ${error.message}`;
-      throw error;
+      throw Object.assign(error, { ownSentence: true });
     });
     const pr = data.repository?.pullRequest;
-    if (!pr?.id) throw Object.assign(new Error(`Could not resolve PR node ID for #${number}`), { status: 404 });
+    if (!pr?.id) throw Object.assign(new Error(`Could not resolve PR node ID for #${number}`), { status: 404, ownSentence: true });
     return pr as { id: string; isDraft: boolean };
   };
   const before = await sendRead(read);
