@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   parsePromoteCliArgs,
@@ -17,8 +17,11 @@ import {
 import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mjs";
 
 import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mjs");
+const statusCommand = `node ${shellQuote(scriptPath)} status`;
+const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run.mjs"))}`;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -364,9 +367,9 @@ test("runSubmit applies stop_at_next_safe_gate at a safe point", async () => {
   });
 });
 
-test("runSubmit operator mode returns an applied-now acknowledgement envelope from an authoritative inspection", async () => {
+test("runSubmit operator mode returns an applied-now acknowledgement whose printed commands run, with $ and a space in the state path", async () => {
   await withTempDir(async (dir) => {
-    const stateFile = path.join(dir, "state.json");
+    const stateFile = path.join(dir, "a$b c", "state.json");
     const { stream, read } = makeStdout();
     const emptyThreads = JSON.stringify({
       data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
@@ -428,12 +431,25 @@ test("runSubmit operator mode returns an applied-now acknowledgement envelope fr
     assert.equal(output.acknowledgement.inspectedState, "waiting_for_copilot_review");
     assert.equal(output.acknowledgement.safePointCategory, "immediate");
     assert.equal(output.acknowledgement.effectiveNow, true);
-    assert.match(output.acknowledgement.readbackPath.inspection, /node scripts\/loop\/inspect-run\.mjs --repo "owner\/repo" --pr "55" --steering-state-file/);
+    assert.ok(output.acknowledgement.readbackPath.inspection.startsWith(`${inspectCommand} --repo owner/repo --pr 55 --steering-state-file`));
     assert.doesNotMatch(output.acknowledgement.readbackPath.inspection, /--state-file/);
-    assert.match(output.acknowledgement.readbackPath.steeringStatus, /node scripts\/loop\/steer-loop\.mjs status --repo "owner\/repo" --pr "55" --state-file/);
+    assert.ok(output.acknowledgement.readbackPath.steeringStatus.startsWith(`${statusCommand} --repo owner/repo --pr 55 --state-file`));
     assert.doesNotMatch(output.acknowledgement.readbackPath.steeringStatus, /--steering-state-file/);
     assert.equal(output.result.result, STEERING_RESULT.APPLIED_NOW);
     assert.equal(output.steeringState.effectiveStack.length, 1);
+
+    // From a repository that is not a dev-loops checkout: the status command runs as printed, and the
+    // inspection command runs with --help appended, which proves the path and the flags.
+    await withTempDir(async (elsewhere) => {
+      ensureTrustConfigCheckout(elsewhere);
+      const run = (command) => spawnSync(command, { shell: true, cwd: elsewhere, encoding: "utf8" });
+      const inspection = run(`${output.acknowledgement.readbackPath.inspection} --help`);
+      assert.equal(inspection.status, 0, inspection.stderr);
+      const status = run(output.acknowledgement.readbackPath.steeringStatus);
+      assert.equal(status.status, 0, status.stderr);
+      assert.equal(JSON.parse(status.stdout).status.runId, "pr-55");
+      assert.equal(JSON.parse(status.stdout).status.effectiveStackCount, 1);
+    });
   });
 });
 
@@ -467,11 +483,13 @@ test("runSubmit operator mode rejects degraded snapshot inputs and keeps a deter
       "--seq", "1",
       "--copilot-input", copilotPath,
       "--reviewer-input", reviewerPath,
-      "--state-file", stateFile,
+      "--state-file", path.relative(process.cwd(), stateFile),
     ], { stdout: stream, cwd: dir });
 
     const output = read();
     assert.equal(output.ok, true);
+    // A relative --state-file is printed absolute, so the command reads the same file from any folder.
+    assert.ok(output.acknowledgement.readbackPath.steeringStatus.endsWith(` --state-file ${shellQuote(stateFile)}`));
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.equal(output.acknowledgement.reasonCode, "inspection_not_authoritative");
@@ -540,10 +558,10 @@ test("runSubmit operator mode rejects malformed steering state files with a dete
     assert.equal(output.acknowledgement.disposition, "rejected");
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.match(output.acknowledgement.reason, /existing steering state is invalid/i);
-    const defaultStatePath = JSON.stringify(defaultStateFilePathForTarget({ repo: "owner/repo", pr: 55 }, dir));
+    const defaultStatePath = shellQuote(defaultStateFilePathForTarget({ repo: "owner/repo", pr: 55 }, dir));
     assert.deepEqual(output.acknowledgement.readbackPath, {
-      inspection: `node scripts/loop/inspect-run.mjs --repo "owner/repo" --pr "55" --steering-state-file ${defaultStatePath}`,
-      steeringStatus: `node scripts/loop/steer-loop.mjs status --repo "owner/repo" --pr "55" --state-file ${defaultStatePath}`,
+      inspection: `${inspectCommand} --repo owner/repo --pr 55 --steering-state-file ${defaultStatePath}`,
+      steeringStatus: `${statusCommand} --repo owner/repo --pr 55 --state-file ${defaultStatePath}`,
     });
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
     assert.deepEqual(output.steeringState.events, []);
@@ -582,7 +600,7 @@ test("runSubmit operator mode rejects mismatched steering state files with a det
     assert.equal(output.acknowledgement.resultCode, STEERING_RESULT.REJECTED_UNSAFE_NOW);
     assert.match(output.acknowledgement.reason, /state file does not match the requested target/i);
     assertNoReasonCode(output);
-    assert.match(output.acknowledgement.readbackPath.steeringStatus, /node scripts\/loop\/steer-loop\.mjs status --repo "owner\/repo" --pr "55" --state-file/);
+    assert.ok(output.acknowledgement.readbackPath.steeringStatus.startsWith(`${statusCommand} --repo owner/repo --pr 55 --state-file`));
     assert.equal(output.steeringState.runId, "pr-55");
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
     assert.deepEqual(output.steeringState.events, []);
@@ -735,8 +753,8 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
     assert.equal(output.acknowledgement.safePointCategory, "next_point");
     assert.equal(output.acknowledgement.effectiveNow, false);
     assert.equal(output.result.result, STEERING_RESULT.QUEUED_FOR_SAFE_POINT);
-    assert.match(output.acknowledgement.readbackPath.inspection, /node scripts\/loop\/inspect-run\.mjs --repo "owner\/repo" --pr "55" --steering-state-file/);
-    assert.match(output.acknowledgement.readbackPath.steeringStatus, /node scripts\/loop\/steer-loop\.mjs status --repo "owner\/repo" --pr "55" --state-file/);
+    assert.ok(output.acknowledgement.readbackPath.inspection.startsWith(`${inspectCommand} --repo owner/repo --pr 55 --steering-state-file`));
+    assert.ok(output.acknowledgement.readbackPath.steeringStatus.startsWith(`${statusCommand} --repo owner/repo --pr 55 --state-file`));
     assert.equal(output.steeringState.queuedEvents.length, 1);
     assert.deepEqual(output.steeringState.target, { repo: "owner/repo", pr: 55 });
     const ghLog = await readFile(ghLogPath, "utf8");

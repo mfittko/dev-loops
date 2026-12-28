@@ -125,7 +125,7 @@ export const NEXT_ACTIONS = Object.freeze({
   [STATE.WAITING_FOR_CI]: "Wait for CI checks to complete or become available",
   [STATE.BLOCKED_NEEDS_USER_DECISION]: "Report the blocked state to the user and stop; do not proceed without explicit authorization",
   [STATE.LOW_SIGNAL_CONVERGED]: "Low-signal heuristic stopped re-request loop: round count exceeded threshold with only minimal actionable feedback; treat as converged",
-  [STATE.ROUND_CAP_REACHED]: "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review",
+  [STATE.ROUND_CAP_REACHED]: "Copilot review round limit reached with unresolved threads or failing CI; request no further Copilot review and follow the next action of `loop gate-coordination`",
   [STATE.ROUND_CAP_CLEAN_FALLBACK]: "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review",
   [STATE.INTERNAL_TOOLING_DIRECT_GATE]: "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly",
   [STATE.DONE]: "Loop is complete; confirm merge-readiness or close",
@@ -440,7 +440,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
   //     would dead-end at WAITING_FOR_COPILOT_REVIEW on a review that can never
   //     come. The pre_approval_gate (enforced elsewhere) reviews post-cap head
   //     changes, so this skips no review of new code.
-  //   - not clean, no in-flight request: hard stop at ROUND_CAP_REACHED.
+  //   - not clean, no in-flight request: the Copilot loop ends at ROUND_CAP_REACHED.
   //   - not clean WITH an in-flight request: fall through to the normal
   //     fix/reply-resolve/wait routing below (no forced clean fallback).
   const maxRounds = refinementConfig?.maxCopilotRounds;

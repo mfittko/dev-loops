@@ -267,10 +267,10 @@ tracker:
     title: "Dev Loop Queue"
 
 queue:
-  # Maximum parallel entries the queue may process concurrently.
+  # Accepted; no command reads it.
   maxParallel: 3
 
-  # Maximum retry attempts per entry for recoverable failures.
+  # Accepted; no command reads it.
   reDispatchMaxRetries: 1
 
   # Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; 0 disables).

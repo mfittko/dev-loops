@@ -57,9 +57,6 @@ function isInspectRunViewerRelevantNormalizedPath(normalizedPath) {
     || INSPECT_RUN_VIEWER_RELEVANT_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))
   );
 }
-export function isInspectRunViewerRelevantPath(filePath) {
-  return isInspectRunViewerRelevantNormalizedPath(normalizeInspectRunViewerPath(filePath));
-}
 export function classifyInspectRunViewerCiChanges(changedPaths = []) {
   const relevantPaths = [...new Set(changedPaths
     .map((entry) => normalizeInspectRunViewerPath(entry))
