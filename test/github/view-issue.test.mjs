@@ -52,7 +52,7 @@ test("viewIssue: throws when gh returns a non-object", async () => {
 });
 
 // Wiring: this command's parser + viewIssue operation compose through the shared
-// runReadCommandCli shell to produce the `.issue.*` result shape. The generic
+// runCommandCli shell to produce the `.issue.*` result shape. The generic
 // shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
 // covered once in test/lib/run-read-command-cli.test.mjs (#2037).
 test("runCli: parser + viewIssue wire through the shared shell (--jq extracts the issue body)", async () => {

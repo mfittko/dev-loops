@@ -129,6 +129,38 @@ test("parseCliTokens keeps positionals when allowed and rejects flag-like option
   );
 });
 
+test("parseCliTokens reads the option table: repeats, integers, slug, required, inline and blank values", () => {
+  const options = {
+    help: { type: "boolean", short: "h", inline: "refuse" },
+    repo: { type: "string", repo: true, required: true },
+    label: { type: "string", multiple: true },
+    limit: { type: "string", integer: 1 },
+    skip: { type: "string", integer: 0 },
+    quiet: { type: "boolean", inline: "ignore" },
+    item: { type: "string", blank: "omit" },
+  };
+  const parse = (...argv) => Object.fromEntries(parseCliTokens(argv, options).values);
+  assert.deepEqual(
+    parse("--repo", "o/r", "--label", "a", "--label=b", "--limit", "2", "--skip", "0", "--quiet=false", "--item", " "),
+    { repo: "o/r", label: ["a", "b"], limit: 2, skip: 0, quiet: true },
+  );
+  // --help ends the parsing: the later words and the missing --repo are not read.
+  assert.deepEqual(parse("--help", "--bogus"), { help: true });
+  for (const [argv, message] of [
+    [[], "--repo is required"],
+    [["--repo", "o"], "--repo must match <owner/name>"],
+    [["--limit", "0"], '--limit must be a positive integer, got "0"'],
+    [["--skip", "-1"], '--skip must be a non-negative integer, got "-1"'],
+    [["--repo", "--quiet"], "Missing value for --repo"],
+    [["--skip=1.5"], '--skip must be a non-negative integer, got "1.5"'],
+    [["--help=false"], "Unknown argument: --help=false"],
+    [["--bogus", "--help"], "Unknown argument: --bogus"],
+  ]) {
+    assert.throws(() => parse(...argv), { message }, argv.join(" "));
+  }
+  assert.throws(() => parseCliTokens(["x"], options, null, { flagPattern: /^-/u, positionalLabel: "Unexpected argument" }), { message: "Unexpected argument: x" });
+});
+
 test("parsePositiveInteger validates positive integers with custom error", () => {
   assert.throws(
     () => parsePositiveInteger("0", "--limit", (message) => Object.assign(new Error(message), { usage: "usage" })),

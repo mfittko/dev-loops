@@ -308,22 +308,38 @@ export function emitResult(
   return ok ? 0 : 1;
 }
 
-// Shared execution shell for the identical GitHub read-command CLIs
-// (view-issue, view-pr, list-issues). Those three commands had a
-// byte-identical runCli that differs only in its parser, domain operation, and
-// usage text — this hosts that one shell in the existing output-helper seam so
-// each command keeps its own parser/operation/usage and passes them in, rather
-// than re-copying the parse -> help -> operate -> emit boilerplate three times.
-//
-// The two catch arms are kept deliberately distinct: a parse error routes
-// through the canonical `formatCliError` (which carries the usage/retry hint the
-// buildParseError seam attaches), while a runtime/operation error emits the
-// plain `{ ok:false, error }` envelope. Collapsing them would let the top-level
-// launcher treat a runtime failure as a retryable parse error. `run` is threaded
-// through when injected (tests) and otherwise left undefined so each operation's
-// own `runChild` default applies — unchanged from the per-command shells.
-export async function runReadCommandCli(
-  { parse, operate, usage, jqRootKey },
+// The option table of a command built on runCommandCli: `--silent=<value>` still means silent.
+export const JQ_OUTPUT_OPTIONS = {
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+  silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
+};
+
+// The error envelope with the error code, which the queue commands print for a failed operation.
+export function formatCodedError(error) {
+  return JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" });
+}
+
+// The one shell of a command. It owns help, the output check before the
+// operation, the optional load of the trust settings, the output, the error form
+// and the exit code. The command keeps its usage text, its parser and its
+// operation. The values of the table:
+//   usage          printed verbatim on --help
+//   parse          argv -> options; a throw is an argument error, printed by formatCliError
+//   operate        (options, { env, ghCommand, run, trust?, ...seams }) -> result
+//   argumentExit   exit code of an argument error (default 1)
+//   loadTrust      (options, context) -> the trust settings, passed on as context.trust
+//   formatError    the line of a failed operation (default: { ok: false, error }, without
+//                  the usage hint, so a caller does not read it as an argument error)
+//   errorExit      (error) -> exit code of a failed operation (default 1)
+//   render         (result, options) -> text that replaces the output, or undefined
+//   jqRootKey      the object under this key is merged under the envelope, so
+//                  `.body` and `.issue.body` read the same value
+//   strictPaths    a --jq path that matches no field is an error (default true)
+//   exitCode       (result, options, code) -> another exit code of an emitted result
+// `run` is threaded through when injected (tests) and otherwise left undefined, so
+// each operation's own `runChild` default applies.
+export async function runCommandCli(
+  { usage, parse, operate, argumentExit = 1, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode },
   argv,
   { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = {},
 ) {
@@ -332,23 +348,30 @@ export async function runReadCommandCli(
     options = parse(argv);
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
-    return 1;
+    return argumentExit;
   }
   if (options.help) {
-    stdout.write(`${usage}\n`);
+    stdout.write(usage);
     return 0;
   }
+  const refused = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (refused !== undefined) return refused;
   let result;
   try {
-    result = await operate(options, { env, ghCommand, run, ...seams });
+    const context = { env, ghCommand, run, ...seams };
+    if (loadTrust) context.trust = await loadTrust(options, context);
+    result = await operate(options, context);
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
-    return 1;
+    stderr.write(`${formatError ? formatError(error) : JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    return errorExit ? errorExit(error) : 1;
   }
-  // --jq resolves against the requested fields: the object under `jqRootKey` is
-  // merged under the envelope, so `.body` and `.issue.body` read the same
-  // value. Without --jq the output shape is unchanged.
+  const text = render?.(result, options);
+  if (text !== undefined) {
+    stdout.write(text);
+    return 0;
+  }
   const inner = jqRootKey === undefined ? undefined : result?.[jqRootKey];
   const jqRoot = inner !== null && typeof inner === "object" && !Array.isArray(inner) ? { ...inner, ...result } : undefined;
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths: true, stdout, stderr });
+  const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout, stderr });
+  return exitCode ? exitCode(result, options, code) : code;
 }

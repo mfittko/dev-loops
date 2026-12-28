@@ -58,16 +58,11 @@ const DIRECT_RUN_GUARD_RE =
 // the real risk (a regression sailing through silently), so this stays loose.
 const JSON_STRINGIFY_RE = /JSON\.stringify/;
 
-// A file is ALSO JSON-emitting if it delegates its whole CLI to the shared
-// read-command execution shell (issue #2037): view-issue/view-pr/list-issues
-// moved their parse -> help -> operate -> emit boilerplate (including the
-// `JSON.stringify` runtime-error envelope) into `runReadCommandCli` in
-// scripts/lib/jq-output.mjs, so the migrated files no longer literally contain
-// `JSON.stringify` themselves. Without this signal the extraction would make
-// them silently disappear from discovery — the exact vacuous-pass this guard
-// exists to prevent. The shell still emits their JSON, so they remain
-// JSON-emitting direct-CLI commands and must stay discovered.
-const RUN_READ_COMMAND_SHELL_RE = /runReadCommandCli/;
+// A file is ALSO JSON-emitting if it delegates its whole CLI to the command
+// shell `runCommandCli` in scripts/lib/jq-output.mjs: the shell prints the
+// result and the error line, so such a file holds no literal `JSON.stringify`.
+// Without this signal it would silently disappear from discovery.
+const RUN_COMMAND_SHELL_RE = /runCommandCli/;
 
 // Accepted "routes through the shared emit path" evidence: a direct import of
 // jq-output.mjs (emitResult), or the refine checkers' shared
@@ -160,7 +155,7 @@ async function discoverJsonEmittingCliScripts(root = scriptsRoot) {
     const source = await readFile(absPath, "utf8");
     if (
       DIRECT_RUN_GUARD_RE.test(source) &&
-      (JSON_STRINGIFY_RE.test(source) || RUN_READ_COMMAND_SHELL_RE.test(source))
+      (JSON_STRINGIFY_RE.test(source) || RUN_COMMAND_SHELL_RE.test(source))
     ) {
       candidates.push({ absPath, relPath: commandName(path.relative(root, absPath)), source });
     }
@@ -228,7 +223,7 @@ test("every JSON-emitting direct-CLI script routes through the shared jq-output 
 });
 
 test("the shared read-command shell keeps the migrated commands discovered (#2037: extraction cannot pass vacuously)", async () => {
-  // view-issue/view-pr/list-issues delegate to runReadCommandCli and no longer
+  // view-issue/view-pr/list-issues delegate to runCommandCli and no longer
   // contain a literal JSON.stringify. This asserts the discovery signal above
   // still finds all three AND that each routes through the shared emit path —
   // so the consolidation cannot silently drop them from the base-guarantee set.
@@ -298,7 +293,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
-test("runReadCommandCli passes fields", async () => {
+test("runCommandCli passes fields", async () => {
   const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mts"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);

@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import "../config/gh-settings.mts";
+import { parseRepoSlug } from "../github/repo-slug.mts";
 
 /**
  * Shared CLI primitives for arg parsing, validation, and child process execution.
@@ -10,9 +11,18 @@ import "../config/gh-settings.mts";
  * Parse argv with node:util parseArgs while preserving the legacy hand-rolled
  * parser semantics that several callers depend on:
  *
- * - Unknown options/positionals throw `Unknown argument: <raw>`.
+ * - Unknown options/positionals throw `Unknown argument: <raw>`; `positionalLabel` names a positional differently.
  * - A string option whose value is missing or looks like another flag throws
  *   `Missing value for <--flag>`.
+ * - `--help` ends the parsing at once, so no later token or missing option refuses the call.
+ *
+ * An option of the table can also say:
+ * - `multiple`: collect every value in an array.
+ * - `required`: refuse a call without it (`true`, or the refusal text).
+ * - `integer`: the smallest accepted value, 0 or 1; the value is a number.
+ * - `repo`: the value is an `<owner/name>` slug.
+ * - `inline` on a boolean: "refuse" or "ignore" an inline value such as `=false`; without it the value is read.
+ * - `blank: "omit"`: an empty or whitespace value counts as absent.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -23,7 +33,7 @@ import "../config/gh-settings.mts";
  * @param {{ allowPositionals?: boolean, flagPattern?: RegExp }} [config]
  * @returns {{ values: Map<string, string | boolean>, positionals: string[] }}
  */
-export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u, help = false } = {}) {
+export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u, help = false, positionalLabel = null } = {}) {
   const { tokens } = parseArgs({
     args: [...argv],
     options,
@@ -41,6 +51,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
         positionals.push(token.value);
         continue;
       }
+      if (positionalLabel) throw toCliError(`${positionalLabel}: ${token.value}`, parseError);
       throw unknownArgumentError(token.value, parseError, { help });
     }
 
@@ -54,20 +65,56 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
     }
 
     if (spec.type === "boolean") {
+      if (spec.inline === "refuse" && token.value !== undefined) {
+        throw unknownArgumentError(`${token.rawName}=${token.value}`, parseError, { help });
+      }
       // A bare boolean flag carries no value (parseArgs → undefined) and means true;
       // an explicit inline value (e.g. --flag=false) is honored rather than forced true.
-      values.set(token.name, token.value === undefined ? true : token.value !== "false");
+      const on = spec.inline === "ignore" || token.value === undefined || token.value !== "false";
+      values.set(token.name, on);
+      if (token.name === "help" && on) return { values, positionals };
       continue;
     }
 
     const value = token.value;
+    if (spec.blank === "omit" && !value?.trim()) continue;
     if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
       throw toCliError(`Missing value for ${token.rawName}`, parseError);
     }
-    values.set(token.name, value);
+    const typed = readOptionValue(value, token.rawName, spec, parseError);
+    values.set(token.name, spec.multiple ? [...(values.get(token.name) ?? []), typed] : typed);
+  }
+
+  for (const [name, spec] of Object.entries(options)) {
+    if (spec.required && !values.has(name)) {
+      throw toCliError(spec.required === true ? `--${name} is required` : spec.required, parseError);
+    }
   }
 
   return { values, positionals };
+}
+
+function readOptionValue(value, rawName, spec, parseError) {
+  if (spec.integer !== undefined) {
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < spec.integer) {
+      throw toCliError(`${rawName} must be a ${spec.integer === 0 ? "non-negative" : "positive"} integer, got "${value}"`, parseError);
+    }
+    return number;
+  }
+  if (spec.repo) {
+    try {
+      parseRepoSlug(value, { errorMessage: `${rawName} must match <owner/name>` });
+    } catch (error) {
+      throw toCliError(error.message, parseError);
+    }
+  }
+  return value;
+}
+
+/** The parsed values as one object with camel-case keys (`older-than` becomes `olderThan`). */
+export function camelCaseOptions(values) {
+  return Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match, letter) => letter.toUpperCase()), value]));
 }
 
 /**
