@@ -1,5 +1,7 @@
 // The recorded results of the gate decision over a generated input product. A change of an action, a reason,
 // a remedy text or an action list (order included) for any input fails here.
+// Before you change RECORDED, compare the old and the new code's results for each input of inputs(), and name
+// every changed field in the PR description.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";

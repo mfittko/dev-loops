@@ -84,17 +84,16 @@ export const COMPLETE_FIXER_DISPOSITION_ACTION = PR_CHECKPOINT_ACTION.COMPLETE_F
 // Broader than pr-gate-coordination's POST_DRAFT_FORBIDDEN: the failure this
 // boundary closes is the NEXT review/gate round opening over a dirty review
 // surface, so every review-(re)request and gate-dispatch token is forbidden
-// too, not just the draft/merge transition tokens. A test asserts that each
-// literal token is a PR_CHECKPOINT_ACTION value.
+// too, not just the draft/merge transition tokens.
 export const FIXER_DISPOSITION_FORBIDDEN_ACTIONS = Object.freeze([
-  "run_draft_gate",
-  "reconcile_draft_gate",
-  "mark_ready_for_review",
-  "request_copilot_review",
-  "rerequest_copilot_review",
-  "run_pre_approval_gate",
-  "await_final_human_approval",
-  "declare_merge_ready",
+  PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
+  PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
+  PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
+  PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
+  PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
+  PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
+  PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
+  PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
 ]);
 
 const SITE_STATUS = Object.freeze({ FIXED: "fixed", SKIPPED: "skipped" });
