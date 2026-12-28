@@ -4,7 +4,7 @@ import { checkBaseSections } from "./_refine-helpers.mts";
  * Base authoring sections a spike artifact carries.
  * Heading → distinct missing_* error code.
  */
-const SECTION_CODES = {
+const SECTION_CODES: Record<string, string> = {
   Question: "missing_question",
   Approach: "missing_approach",
   Findings: "missing_findings",
@@ -21,13 +21,13 @@ export const SPIKE_FILE_BASE_SECTIONS = Object.keys(SECTION_CODES);
  * base-vs-refinement-section split.)
  */
 export const SPIKE_FILE_EXIT_MARKER_SECTION = "Recommendation";
-export const SPIKE_FILE_EXPLORATION_SECTIONS = ["Question", "Approach", "Findings"];
+export const SPIKE_FILE_EXPLORATION_SECTIONS = SPIKE_FILE_BASE_SECTIONS.filter(
+  (h) => h !== SPIKE_FILE_EXIT_MARKER_SECTION,
+);
 
-const EXPLORATION_SECTION_CODES = {
-  Question: SECTION_CODES.Question,
-  Approach: SECTION_CODES.Approach,
-  Findings: SECTION_CODES.Findings,
-};
+const EXPLORATION_SECTION_CODES = Object.fromEntries(
+  SPIKE_FILE_EXPLORATION_SECTIONS.map((h) => [h, SECTION_CODES[h]]),
+);
 
 /**
  * Pure validator. Reports whether a spike artifact carries every base authoring

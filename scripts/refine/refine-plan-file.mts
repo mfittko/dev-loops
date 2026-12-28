@@ -56,7 +56,7 @@ interface Args extends RefineOptions {
   payload: string;
 }
 
-export function parseRefinePlanFileCliArgs(argv: string[]): Args {
+function parseRefinePlanFileCliArgs(argv: string[]): Args {
   const parseError = buildParseError(USAGE);
   const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (options.help) return options;
