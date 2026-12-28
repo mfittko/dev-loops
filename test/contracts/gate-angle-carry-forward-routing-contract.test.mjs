@@ -272,8 +272,8 @@ test("Phase 2 routes known-findings reads to the full-body helper and dispositio
   assert.throws(() => assertRead(step.replace(command, "list-review-threads.mjs --unresolved-only")));
   assert.throws(() => assertRead(step.replace(owner, "../docs/other.md")));
   // Routing is structural. Carry defaults and known-findings placement require
-  // semantic scenarios (docs/skills-prose-coverage.md); runtime carry/prompt tests
-  // prove helper behavior, not the conductor's decision to invoke it correctly.
+  // semantic scenarios; runtime carry/prompt tests prove helper behavior, not the
+  // conductor's decision to invoke it correctly.
 });
 
 test("Phase 2 delivers known findings by reference and never appends to the compact dispatchPrompt", async () => {

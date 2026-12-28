@@ -279,8 +279,8 @@ node <dev-loops-package-root>/scripts/loop/steer-loop.mjs submit \
     "safePointCategory": "next_point",
     "effectiveNow": false,
     "readbackPath": {
-      "inspection": "node scripts/loop/inspect-run.mjs --repo \"owner/repo\" --pr \"55\" --steering-state-file \"/abs/path/to/.pi/steering/owner/repo/pr-55.json\"",
-      "steeringStatus": "node scripts/loop/steer-loop.mjs status --repo \"owner/repo\" --pr \"55\" --state-file \"/abs/path/to/.pi/steering/owner/repo/pr-55.json\""
+      "inspection": "node /abs/path/to/dev-loops/scripts/loop/inspect-run.mjs --repo owner/repo --pr 55 --steering-state-file /abs/path/to/.pi/steering/owner/repo/pr-55.json",
+      "steeringStatus": "node /abs/path/to/dev-loops/scripts/loop/steer-loop.mjs status --repo owner/repo --pr 55 --state-file /abs/path/to/.pi/steering/owner/repo/pr-55.json"
     }
   },
   "result": { "...": "low-level acknowledgement detail" },

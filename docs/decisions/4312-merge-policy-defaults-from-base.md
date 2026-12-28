@@ -6,6 +6,8 @@ Accepted, 2026-12-22 ([issue 4312](https://github.com/mfittko/dev-loops/issues/4
 
 Amended by [4301](4301-mandatory-angle-strength-from-base.md): a base `.devloops` that the tree lists but whose blob cannot be read now fails closed.
 
+Amended by [4693](4693-size-budget-config-from-base.md): the size budget reads `gates.size` and `classify` from the base commit, so that exception is gone.
+
 ## Context
 
 ADR 4127 reads the detector's `.devloops` layer from the PR base, and `merge-pr` does the same for its own config load. Both still took `.pi/dev-loop/defaults` from the invoking checkout's disk. That file is tracked and is not git-ignored. A PR could commit it and set merge-policy keys that the base `.devloops` omits, for example `refinement.maxCopilotRounds: 0` or `gates.requireFanoutEvidence: false`.

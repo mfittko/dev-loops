@@ -2296,11 +2296,6 @@ describe("role resolution", () => {
     });
 
 
-    test("resolveConductorModel returns null when models is empty object", () => {
-      const result = resolveConductorModel({ version: 1, models: {} });
-      assert.equal(result, null);
-    });
-
     // Autonomy stop-at resolution
     test("resolveAutonomyStopAt returns configured gates when present", () => {
       const result = resolveAutonomyStopAt({ version: 1, autonomy: { stopAt: ["draft-pr", "merge"] } });

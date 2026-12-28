@@ -240,8 +240,10 @@ tracker:
     title: "Dev Loop Queue"
 
 queue:
-  # Accepted keys. No command reads them.
+  # Accepted; no command reads it.
   maxParallel: 3
+
+  # Accepted; no command reads it.
   reDispatchMaxRetries: 1
 
   # Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; 0 disables).

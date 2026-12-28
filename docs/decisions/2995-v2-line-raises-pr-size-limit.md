@@ -6,6 +6,8 @@ Accepted, 2026-12-27 ([issue 2995](https://github.com/mfittko/dev-loops/issues/2
 
 Amends [3783](./3783-logical-decomposition-size-escalation.md) for this repository's v2 line only: decision 5.
 
+Amended by [4693](4693-size-budget-config-from-base.md): the size limits come from the base branch of the pull request, so the `gate-evidence` workflow applies 2000 to a pull request into `integration/v2`.
+
 ## Context
 
 The v2 line belongs to the epic in [issue 2995](https://github.com/mfittko/dev-loops/issues/2995).
