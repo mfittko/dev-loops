@@ -21,8 +21,20 @@ npm install -g dev-loops@<prerelease>
 PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex
 ```
 
+Run both from a repository other than a dev-loops checkout, so the installed
+prerelease supplies the toolchain. To prove which toolchain ran, run this
+command in the session and quote its `toolchainRoot:` line. The line must name
+the installed package. `--version` is no proof, because it does not name the
+toolchain that ran.
+
+```bash
+dev-loops-run scripts/github/pull-work-order.mjs --role developer
+```
+
 Also install the plugin in Claude Code, in an empty configuration folder. This
-step needs no login and no dev-loop, so an agent can run it:
+step needs no login and no dev-loop, so an agent can run it. Start the block
+outside a dev-loops checkout and run it in one shell call, because the later
+commands need `CLAUDE_CONFIG_DIR`:
 
 ```bash
 export CLAUDE_CONFIG_DIR="$(mktemp -d)"
@@ -34,18 +46,9 @@ cd "$CLAUDE_CONFIG_DIR"
 
 The step passes when the install does not report that the packages were not
 installed, and the `toolchainRoot:` line names a folder below the configuration
-folder. The install output and that line are its evidence. Run the step from a
-new terminal, or unset `CLAUDE_CONFIG_DIR` afterwards.
-
-Run them from a repository other than a dev-loops checkout, so the installed
-prerelease supplies the toolchain. To prove which toolchain ran, run this
-command in the session and quote its `toolchainRoot:` line. The line must name
-the installed package. `--version` is no proof, because it does not name the
-toolchain that ran.
-
-```bash
-dev-loops-run scripts/github/pull-work-order.mjs --role developer
-```
+folder (macOS prints it with a leading `/private`). The install output and that
+line are its evidence. Run the step from a new terminal, or unset
+`CLAUDE_CONFIG_DIR` afterwards.
 
 Post the evidence on the release issue:
 
