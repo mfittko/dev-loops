@@ -310,6 +310,7 @@ export function classifyRepoMutation(abs) {
   let repoRoot = null;
   const targetReal = realpathNearestExisting(abs);
   try {
+    /** @type {import("node:child_process").ExecFileSyncOptionsWithStringEncoding} */
     const gitOpts = { encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined, GIT_INDEX_FILE: undefined }, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 };
     let dir = targetReal;
     while (!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && path.dirname(dir) !== dir) dir = path.dirname(dir);
