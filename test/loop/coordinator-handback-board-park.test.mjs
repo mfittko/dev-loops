@@ -5,6 +5,7 @@ import path from "node:path";
 import { runCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import { assert, test } from "../imported-assets-helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
 const PACKET = { pr: 7, head: "0123456789abcdef0123456789abcdef01234567", nextAction: "await_final_human_approval", workerRunning: false };
@@ -29,6 +30,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
       if (args[0] === "pr" && args[1] === "view") return prView;
       return inner(command, args, env);
     };
+    useGhBridge(runChild);
     const stdout = sink();
     const stderr = sink();
     const code = await runCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
@@ -137,10 +139,10 @@ for (const argv of [["--jq", "map(.)"], ["--fields", "ok", "--jq", ".ok"]]) {
   });
 }
 
-test("every gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
-  const r = await handback({ budgetMs: 5000 });
-  assert.ok(r.budgets.length > 0);
-  for (const left of r.budgets) assert.ok(left > 0 && left <= 5000, String(left));
+test("a gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
+  // The board requests run without a child; their signal bounds them (the hanging case).
+  const r = await handback({ budgetMs: 5000, target: { repo: "o/n", pr: 7 }, prView: prView([{ number: 41 }]) });
+  assert.ok(r.budgets[0] > 0 && r.budgets[0] <= 5000, String(r.budgets[0]));
 });
 
 for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"]]) {

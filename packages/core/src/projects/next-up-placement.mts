@@ -1,18 +1,18 @@
 // The one owner of admission to Next Up and of the Status write. The add and move commands keep only
 // their own decision (add may park an unrefined issue, move may leave a card where it is).
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mts";
-import { ghGraphql } from "../github/gh.mts";
 import { repoSlugEquals } from "../github/repo-slug.mts";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mts";
 import { OWNERSHIP_STATE } from "../github/ownership-helpers.mts";
 import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mts";
 import type { BoardColumnRef } from "./board-columns.mts";
 import {
+  boardWire,
   extractStatus,
-  fieldOptionMutation,
-  listItemsByPosition as fetchAllItems,
-  positionMutation,
+  writtenData,
 } from "./queue-board-access.mts";
+
+const { fieldOptionMutation, listProjectItemsByPosition: fetchAllItems, positionMutation, sendBoardMutation } = boardWire;
 
 export { fetchAllItems, positionMutation };
 
@@ -70,18 +70,17 @@ export async function admitToNextUp({ issueNumber, repo, env, runChild, repoRoot
  * Set the Status of one card and, when it enters Next Up, place it by priority. A failed Status write
  * throws MUTATION_FAILED with `failure`. A failed placement does not: it is reported in the result.
  */
-export async function writeStatus({ projectId, itemId, fieldId, optionId, column, repo, labels, priorities, failure, env, runChild }: {
+export async function writeStatus({ projectId, itemId, fieldId, optionId, column, repo, labels, priorities, failure, client }: {
   projectId: string; itemId: string; fieldId: string; optionId: string; column: BoardColumnRef;
-  repo: string; labels: string[]; priorities: any; failure: string; env: any; runChild: any;
+  repo: string; labels: string[]; priorities: any; failure: string; client: any;
 }) {
-  const { query, variables } = fieldOptionMutation(projectId, itemId, fieldId, optionId);
-  const payload = await ghGraphql(query, variables, env, runChild, { rawFields: ["optionId"] });
-  if (!payload?.data?.updateProjectV2ItemFieldValue?.projectV2Item) {
+  const data = writtenData(await sendBoardMutation(client, fieldOptionMutation(projectId, itemId, fieldId, optionId)));
+  if (!data?.updateProjectV2ItemFieldValue?.projectV2Item) {
     throw Object.assign(new Error(failure), { code: "MUTATION_FAILED" });
   }
   // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
   if (column.logical !== "next_up") return null;
-  return placeInNextUp({ projectId, itemId, repo, nextUpColumn: column.name, labels, priorities, env, runChild });
+  return placeInNextUp({ projectId, itemId, repo, nextUpColumn: column.name, labels, priorities, client });
 }
 
 // QUEUE-NEXT-UP-PRIORITY-ORDER: a card that enters Next Up lands after the last
@@ -119,13 +118,12 @@ export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank, p
  * Place a card that just entered `nextUpColumn`. Never throws: the Status write already stands,
  * so a read or mutation failure returns `{ ok: false, reason, recovery }`; `recovery` is an `operator:` action naming `queue reorder`, not a runnable command.
  */
-export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, priorities, env, runChild }) {
+export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, priorities, client }) {
   try {
-    const items = await fetchAllItems(projectId, env, runChild);
+    const items = await fetchAllItems(client, projectId);
     const anchor = pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank: priorityRank(labels, priorities), priorities });
-    const { query, variables } = positionMutation(projectId, itemId, anchor);
-    const payload = await ghGraphql(query, variables, env, runChild);
-    if (!payload?.data?.updateProjectV2ItemPosition) throw new Error("the position mutation returned no result");
+    const data = writtenData(await sendBoardMutation(client, positionMutation(projectId, itemId, anchor)));
+    if (!data?.updateProjectV2ItemPosition) throw new Error("the position mutation returned no result");
     return { ok: true, afterId: anchor };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);

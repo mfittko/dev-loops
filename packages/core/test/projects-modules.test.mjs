@@ -13,10 +13,12 @@ import {
 } from "../src/projects/resolve-project.mts";
 import { main as moveQueueItem } from "../src/projects/move-queue-item.mts";
 import { main as listQueueItems } from "../src/projects/list-queue-items.mts";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 // ── Shared stub helpers (mirrors test/projects/*.test.mjs stub pattern) ────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, _args, _env) => {
     if (callIndex >= responses.length) {

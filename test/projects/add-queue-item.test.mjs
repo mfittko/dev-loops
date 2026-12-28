@@ -13,6 +13,7 @@ import {
   fieldsResponse as getFieldsResponse,
   issueSideItemsResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -25,7 +26,8 @@ const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
+const mockRunChild = (...args) => useGhBridge(ghMock(...args));
+function ghMock(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
@@ -408,7 +410,7 @@ describe("add-queue-item", () => {
       ]);
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
-        { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+        { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
       );
       assert.equal(result.item.itemId, "PVTI_deep");
       assert.equal(result.item.status, "On hold");
@@ -494,7 +496,7 @@ describe("add-queue-item", () => {
         await assert.rejects(
           () => main(
             { repo: "mfittko/dev-loops", project: "1", item: 10 },
-            { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+            { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
           ),
           (err) => err.code === "GRAPHQL_ERROR",
         );

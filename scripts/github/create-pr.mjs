@@ -302,7 +302,7 @@ function parsePrNumberFromOutput(stdout) {
 // orchestrator-owned per sanctioned-commands.mjs. Never throws: an
 // unconfigured board, missing --repo, unparsed item number, or enqueue
 // failure are all non-fatal no-ops reported in the returned shape.
-export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, runChild }) {
+export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, runChild, signal }) {
   if (!repo) return { enqueued: false, reason: "repo-not-specified" };
   if (!Number.isInteger(itemNumber) || itemNumber < 1) return { enqueued: false, reason: "item-number-not-parsed" };
   const settings = resolveSettings(cwd);
@@ -317,7 +317,7 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
   applyDevloopsBoard(args, cwd);
   args.column = column ?? columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   try {
-    const result = await addQueueItemMain(args, { env, runChild, cwd });
+    const result = await addQueueItemMain(args, { env, runChild, cwd, signal });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
     return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };
   } catch (err) {

@@ -16,6 +16,7 @@ import {
   itemNodeResponse,
   itemsByContentResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -33,7 +34,8 @@ const refinedRead = (args) => args.some((arg) => arg.includes("lastEditedAt"))
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
+const mockRunChild = (...args) => useGhBridge(ghMock(...args));
+function ghMock(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
@@ -67,7 +69,8 @@ function ghNotFound(payload, stderr) {
 
 // Variant of mockRunChild that records every gh invocation so tests can assert
 // on the exact GraphQL query/variables sent to `gh api graphql`.
-function recordingRunChild(responses, calls) {
+const recordingRunChild = (...args) => useGhBridge(ghRecorder(...args));
+function ghRecorder(responses, calls) {
   let callIndex = 0;
   return async (cmd, args, _env) => {
     // Reconstruct the query and variables from both kinds of field arguments.
@@ -154,13 +157,13 @@ describe("move-queue-item", () => {
           { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "In Progress")]) },
           { payload: updateItemFieldResponse() },
         ], calls);
-        const runChild = async (cmd, argv, env) => {
+        const runChild = useGhBridge(async (cmd, argv, env) => {
           const response = await respond(cmd, argv, env);
           if (optionId === "12345678" && argv[argv.indexOf(field) - 1] === "--field") {
             return { code: 1, stdout: "", stderr: "Variable $optionId of type String! was provided invalid value" };
           }
           return response;
-        };
+        });
         const deps = { cwd, env: {}, runChild };
         const result = command === "move"
           ? await main({ ...args, project: "1" }, deps)

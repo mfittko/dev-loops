@@ -10,6 +10,7 @@ import { main as move } from "../../scripts/projects/move-queue-item.mts";
 import { decideAdmission, NOT_READ } from "../../packages/core/src/projects/next-up-placement.mts";
 import { resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "../../packages/core/src/projects/board-columns.mts";
 import { existingProject, fieldsResponse, issueSideItemsResponse, itemsByContentResponse } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 const repo = "acme/repo";
 const checkout = mkdtempSync(nodePath.join(tmpdir(), "board-renamed-"));
@@ -21,7 +22,7 @@ function board(optionNames, { card = null } = {}) {
   const writes = [];
   const field = { id: "F_1", name: "Status", options: optionNames.map((name, i) => ({ id: `opt${i}`, name, color: "GRAY", description: "" })) };
   const node = { id: "PVTI_10", fieldValues: { nodes: card ? [{ field: { id: "F_1", name: "Status" }, name: card }] : [] }, content: { __typename: "PullRequest", number: 10, repository: { nameWithOwner: repo }, labels: { nodes: [] } } };
-  const runChild = async (_command, args) => {
+  const gh = async (_command, args) => {
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
     const value = (key) => args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
     const ok = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
@@ -42,7 +43,7 @@ function board(optionNames, { card = null } = {}) {
     if (query.includes("user(login")) return ok({ user: { id: "U_1" } });
     throw new Error(`Unexpected gh call: ${args.join(" ")}`);
   };
-  return { writes, deps: { env: {}, runChild, cwd: checkout } };
+  return { writes, deps: { env: {}, runChild: useGhBridge(gh), cwd: checkout } };
 }
 
 describe("a board with a renamed Next Up column", () => {

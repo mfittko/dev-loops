@@ -6,18 +6,17 @@ import { readFieldValue, resolveFieldOption, resolveProjectItem as resolveItemWi
 import { DEFAULT_STATE_COLUMN_NAMES, resolveColumnRef } from "./board-columns.mts";
 
 export {
+  openBoard,
+  writtenData,
   validateProjectsRepo,
-  paginateNodes,
+  resolveBoardOwner,
   discoverProjects,
-  listProjectFields,
   resolveBoardProject,
   findProject,
   assertOnlyNotFoundErrors,
-  listItemsWithState,
-  listItemsByPosition,
-  fieldOptionMutation,
-  positionMutation,
 } from "./board-access.mts";
+/** The board reads and write documents of gh-wire. */
+export * as boardWire from "../github/board-transport.mts";
 
 const STATUS_FIELD_NAME = "Status";
 
@@ -28,13 +27,13 @@ export const extractStatus = (node) => readFieldValue(node, STATUS_FIELD_NAME);
  * `resolveFieldOption` for the Status field. A column word can be a configured, default or old name;
  * `columnRef` is the typed column it names. Returns `{ statusField, option, columnRef }`.
  */
-export async function resolveStatusColumn({ project, column = null, columnNames = DEFAULT_STATE_COLUMN_NAMES, env, runChild }: {
-  project: any; column?: string | null; columnNames?: Readonly<Record<string, string>>; env?: any; runChild?: any;
+export async function resolveStatusColumn({ project, column = null, columnNames = DEFAULT_STATE_COLUMN_NAMES, client }: {
+  project: any; column?: string | null; columnNames?: Readonly<Record<string, string>>; client: any;
 }) {
   // Null only without a column word.
   let columnRef: any = null;
   const pick = column === null ? null : (names: string[]) => (columnRef = resolveColumnRef(column, names, columnNames)).name;
-  const { field, option } = await resolveFieldOption({ project, fieldName: STATUS_FIELD_NAME, optionName: pick, env, runChild });
+  const { field, option } = await resolveFieldOption({ project, fieldName: STATUS_FIELD_NAME, optionName: pick, client });
   return { statusField: field, option, columnRef };
 }
 

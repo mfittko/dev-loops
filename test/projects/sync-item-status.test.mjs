@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { userPayload, existingProject, statusField, fieldsResponse, issueSideItemsResponse } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mts";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -26,7 +27,7 @@ function collectingStream() {
 // wraps such failures in its fail-open contract (skipped + reason), so the
 // command must still exit 0.
 function failingRunChild() {
-  return async () => ({ code: 1, stdout: "", stderr: "gh: authentication required" });
+  return useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh: authentication required" }));
 }
 
 async function withBoardConfig(fn, { devloops = "version: 1\ntracker:\n  board:\n    number: 3\n" } = {}) {
@@ -403,12 +404,12 @@ describe("sync-item-status", () => {
         { body: refinedBody },
       ];
       const calls = [];
-      const runChild = async (_cmd, args) => {
+      const runChild = useGhBridge(async (_cmd, args) => {
         calls.push(args);
         if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [{ login: "alice" }] }), stderr: "" };
         if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
         return { code: 0, stdout: JSON.stringify(graphql.shift()), stderr: "" };
-      };
+      });
       await withBoardConfig(async (cwd) => {
         const result = await main({ repo: "mfittko/dev-loops", item: "10", toColumn: "Next Up" }, { runChild, cwd, env: {} });
         assert.equal(result.ok, true);

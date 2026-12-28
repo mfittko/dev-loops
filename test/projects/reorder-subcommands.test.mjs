@@ -12,10 +12,12 @@ import {
   issueSideItemsResponse,
   itemNodeResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   const calls = [];
   const fn = async (_cmd, args, _env) => {
@@ -170,7 +172,7 @@ describe("reorder — move-after subcommand", () => {
 
     const result = await main(
       { _subcommand: "move-after", _positional: ["630", "625"], repo: "mfittko/dev-loops", project: "1" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.ok(result.ok);
@@ -550,7 +552,8 @@ async function withTempDevloops(contents, fn) {
 // the whole-board listing query (fieldValues shape) and the per-item
 // `issueOrPullRequest(number:...)` ref-resolution query (fieldValueByName
 // shape) from the same fixtures.
-function byPriorityRunChild({ items = [], mutationFailOn = null, refStatusOverrides = {} } = {}) {
+const byPriorityRunChild = (options) => useGhBridge(ghByPriority(options));
+function ghByPriority({ items = [], mutationFailOn = null, refStatusOverrides = {} } = {}) {
   let mutationCount = 0;
   const nodes = items.map((it) => ({
     id: it.itemId,

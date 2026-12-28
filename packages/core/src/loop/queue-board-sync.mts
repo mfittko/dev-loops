@@ -1,6 +1,5 @@
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mts";
-import { resolveOwner } from "../github/gh.mts";
-import { discoverProjects } from "../projects/queue-board-access.mts";
+import { discoverProjects, openBoard, resolveBoardOwner } from "../projects/queue-board-access.mts";
 import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mts";
 import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap } from "../projects/board-columns.mts";
 
@@ -106,8 +105,8 @@ export function loadBoardConfig(repoRoot) {
 // Board-sync tolerates null project nodes (defensive against a partial page);
 // the shared discovery returns raw nodes, so this caller keeps its own null
 // filter at the call site rather than in the shared traversal.
-async function listAllProjects(login, kind, env, runChild) {
-  const projects = await discoverProjects(login, kind, env, runChild);
+async function listAllProjects(login, kind, client) {
+  const projects = await discoverProjects(login, kind, client);
   return projects.filter((n) => n != null);
 }
 
@@ -117,7 +116,7 @@ function projectCacheKey(repo, boardTitle) {
   return `${repo}::${boardTitle}`;
 }
 
-export async function resolveProjectNumber(repo, config, env, runChild) {
+export async function resolveProjectNumber(repo, config, env, bounds = {}) {
   if (config.projectNumber) return config.projectNumber;
   if (config.boardTitle) {
     const key = projectCacheKey(repo, config.boardTitle);
@@ -125,8 +124,9 @@ export async function resolveProjectNumber(repo, config, env, runChild) {
     if (cached) return cached;
 
     const [owner] = repo.split("/");
-    const { kind } = await resolveOwner(owner, env, runChild);
-    const projects = await listAllProjects(owner, kind, env, runChild);
+    const client = await openBoard({ env, ...bounds });
+    const { kind } = await resolveBoardOwner(owner, client);
+    const projects = await listAllProjects(owner, kind, client);
     const match = projects.find((p) => p.title === config.boardTitle);
     if (!match) {
       throw Object.assign(
@@ -138,6 +138,21 @@ export async function resolveProjectNumber(repo, config, env, runChild) {
     return match.number;
   }
   return null;
+}
+
+// ── Deadline of one caller ──────────────────────────────────────────────
+
+const BOARD_STEP_DEADLINE_MS = 60_000;
+const runnerDeadlines = new WeakMap<Function, AbortSignal>();
+
+// A caller with its own `runChild` and no `signal` has one deadline for all its moves, from the first
+// one, and refuses the rate-limit retry: its wait would use up the deadline.
+function boardBounds({ runChild, signal }: any) {
+  if (signal || !runChild) return { signal };
+  let shared = runnerDeadlines.get(runChild);
+  if (!shared) runnerDeadlines.set(runChild, (shared = AbortSignal.timeout(BOARD_STEP_DEADLINE_MS)));
+  const sleep = () => Promise.reject(new Error(`gh rate limit: the backoff retry would end after the board deadline of ${BOARD_STEP_DEADLINE_MS} ms`));
+  return { signal: shared, sleep };
 }
 
 // ── Public API ──────────────────────────────────────────────────────────
@@ -163,9 +178,10 @@ export async function syncBoardStatus(
     return { ok: true, skipped: true, reason: config.reason ?? "board not configured" };
   }
 
+  const bounds = boardBounds(dependencies);
   let projectNumber;
   try {
-    projectNumber = await resolveProjectNumber(repo, config, env, dependencies.runChild);
+    projectNumber = await resolveProjectNumber(repo, config, env, bounds);
   } catch (err) {
     return { ok: true, skipped: true, reason: err.message ?? "board lookup failed" };
   }
@@ -180,7 +196,7 @@ export async function syncBoardStatus(
       // resolveProjectNumber yields a number and itemNumber is numeric, so
       // stringify both.
       { repo, project: String(projectNumber), item: String(itemNumber), toColumn: targetColumn },
-      { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn },
+      { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn, ...bounds },
     );
     return { ok: true, skipped: false, result };
   } catch (err) {

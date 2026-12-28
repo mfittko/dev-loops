@@ -10,6 +10,7 @@ import {
   selectArchivable,
   resolveSettings,
 } from "../../scripts/projects/archive-done-items.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Isolated default cwd (no .devloops): main() resolves statusColumns from cwd,
 // so tests must never read THIS repo's real config as a hidden dependency —
@@ -125,7 +126,8 @@ describe("archive-done — selectArchivable", () => {
 
 // ── Integration via mocked gh ─────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   const calls = [];
   const fn = async (_cmd, args) => {

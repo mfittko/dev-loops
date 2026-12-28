@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { main, enqueueBoardItem, enqueueIssuelessLightweightPr } from "../../scripts/github/create-pr.mjs";
-import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, useGhBridge, writeGhStub } from "../_helpers.mjs";
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
@@ -31,7 +31,8 @@ function graphqlNoLinkedPrPayload() {
 
 // mockRunChild mirrors test/projects/add-queue-item.test.mjs's fixture style: a
 // sequential list of canned gh-graphql responses, bypassing any real subprocess.
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async () => {
     if (callIndex >= responses.length) {

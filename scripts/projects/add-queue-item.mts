@@ -5,7 +5,6 @@ import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.m
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
-import { ghGraphql } from "@dev-loops/core/github/gh";
 import { admitToNextUp, writeStatus, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
 import { resolvePriorities } from "@dev-loops/core/config";
@@ -18,6 +17,9 @@ import {
   resolveBoardProject,
   resolveStatusColumn,
   classifyQueueExitCode,
+  openBoard,
+  boardWire,
+  writtenData,
 } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue add --repo <owner/name> [--project <number|id>] --item <number>
@@ -161,33 +163,10 @@ function parseCliArgs(argv) {
   return args;
 }
 
-// ── GraphQL fragments ────────────────────────────────────────────────────
-
-// Resolve an issue or PR's GraphQL node ID by number
-const RESOLVE_CONTENT_NODE_ID = [
-  "query($owner:String!, $repo:String!, $number:Int!) {",
-  "  repository(owner:$owner, name:$repo) {",
-  "    issueOrPullRequest(number:$number) {",
-  "      ... on Issue { id __typename labels(first:50) { nodes { name } } }",
-  "      ... on PullRequest { id __typename labels(first:50) { nodes { name } } }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const ADD_PROJECT_ITEM = [
-  "mutation($projectId:ID!, $contentId:ID!) {",
-  "  addProjectV2ItemById(input:{projectId:$projectId, contentId:$contentId}) {",
-  "    item {",
-  "      id",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd() }: any = {}) {
+// `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
+async function main(args, { env = process.env, runChild, cwd = process.cwd(), signal }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner, repoName] = repo.split("/");
@@ -233,8 +212,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() }: 
   const priorities = resolveColumnRef(targetStatus, [], columnNames).logical === "next_up" ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;
 
   // 1. Resolve the project, its Status field and the target column
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: targetStatus, columnNames, env, runChild: child });
+  const client = await openBoard({ env, signal });
+  const project = await resolveBoardProject({ owner, selector, client });
+  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: targetStatus, columnNames, client });
 
   // 2. Check if the item is already on the board, from the item's own projectItems
   // (not the whole-board listing, which lags and pages by board position).
@@ -245,8 +225,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() }: 
       projectTitle: project.title,
       repo,
       itemRef: { kind: "number", value: itemNumber },
-      env,
-      runChild: child,
+      client,
     });
   } catch (err) {
     // ITEM_NOT_FOUND, or a GRAPHQL_ERROR made only of FORBIDDEN errors (other
@@ -287,11 +266,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() }: 
   }
 
   // 5. Resolve content node ID (issue or PR)
-  const contentPayload = await ghGraphql(RESOLVE_CONTENT_NODE_ID, {
-    owner,
-    repo: repoName,
-    number: itemNumber,
-  }, env, child, { allowErrors: true });
+  const contentPayload = await boardWire.getContentRef(client, { owner, repo: repoName, number: itemNumber });
   assertOnlyNotFoundErrors(contentPayload);
   const repoData = contentPayload?.data?.repository;
   const fullResult = repoData?.issueOrPullRequest;
@@ -352,12 +327,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() }: 
   }
 
   // 6. Add item to project
-  const addPayload = existing ? null : await ghGraphql(ADD_PROJECT_ITEM, {
-    projectId: project.id,
-    contentId,
-  }, env, child);
+  const added = existing ? null : writtenData(await boardWire.sendBoardMutation(client, boardWire.addItemMutation(project.id, contentId)));
 
-  const newItem = existing ?? addPayload?.data?.addProjectV2ItemById?.item;
+  const newItem = existing ?? added?.addProjectV2ItemById?.item;
   if (!newItem) {
     throw Object.assign(new Error("Failed to add item to project"), { code: "MUTATION_FAILED" });
   }
@@ -365,7 +337,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() }: 
   // 7. Set initial Status
   const placement = await writeStatus({
     projectId: project.id, itemId: newItem.id, fieldId: statusField.id, optionId: effectiveTargetOption.id,
-    column: effectiveColumn, repo, labels, priorities, failure: "Failed to set initial Status on new item", env, runChild: child,
+    column: effectiveColumn, repo, labels, priorities, failure: "Failed to set initial Status on new item", client,
   });
 
   return {

@@ -1,11 +1,34 @@
-// Projects V2 board field and position access: repository check, pagination, project,
-// field and item lookup, item listings and the field and position mutations.
+// Projects V2 board policy over the board reads and writes of gh-wire: repository check, project,
+// field and item lookup and the result of a write.
 //
 // Project, item, field and value are parameters. It holds no queue policy, settings read,
-// cache, result shaping or runner: each caller passes `runChild` and owns those.
+// cache or result shaping: each caller owns those and passes a `client`.
 // It imports only the gh transport; dev-loops callers import queue-board-access.mts, which
 // loads the throttle settings and binds the field name.
-import { ghGraphql, resolveOwner } from "../github/gh.mts";
+import {
+  createGitHubClient,
+  getItemsOfContent,
+  getOwnerId,
+  getProjectItem,
+  listProjectFields,
+  listProjects,
+} from "../github/board-transport.mts";
+
+/**
+ * The client of one board operation. `signal` is its deadline; `sleep` waits out a secondary
+ * rate limit, and a `sleep` that rejects refuses that retry.
+ */
+export const openBoard = ({ env = process.env, signal, sleep }: { env?: any; signal?: AbortSignal; sleep?: (ms: number) => Promise<unknown> } = {}) =>
+  createGitHubClient({ env, signal, sleep });
+
+/** The data of a board write. A rejected or unknown write throws the error of GitHub. */
+export function writtenData(outcome: any): any {
+  if (outcome.result === "confirmed") return outcome.data;
+  if (outcome.result === "unknown") {
+    outcome.error.message += " The result of the write is unknown: run `queue list` to read the board before you repeat it.";
+  }
+  throw Object.assign(outcome.error, { writeResult: outcome.result });
+}
 
 // ── Repository validation ──────────────────────────────────────────────────
 
@@ -42,97 +65,33 @@ export function validateProjectsRepo(repo) {
   return repo;
 }
 
-// ── Generic connection cursor traversal ────────────────────────────────────
-
-/**
- * Walk a GraphQL Relay-style connection to completion, accumulating every
- * page's `nodes` in order. Each caller supplies the query, the base variables
- * (the `$after` cursor is injected only once a page reports one), and a
- * `selectConnection(payload)` selector that returns the `{ nodes, pageInfo }`
- * connection for that query. `entity` names the connection in the malformed
- * -page error only.
- *
- * Preserved boundary semantics (identical to every migrated copy):
- *   - pages are concatenated in returned order (position/continuation order)
- *   - `after` is set from `pageInfo.endCursor` only when `hasNextPage` is true
- *   - a page that reports `hasNextPage` with no `endCursor` fails closed with
- *     code GH_API_ERROR (an unpaginatable continuation is never silently
- *     truncated)
- *
- * @param {object} opts
- * @param {string} opts.query
- * @param {object} [opts.variables]
- * @param {(payload:any)=>any} opts.selectConnection
- * @param {object} opts.env
- * @param {Function} opts.runChild
- * @param {string} [opts.entity]
- * @returns {Promise<any[]>}
- */
-export async function paginateNodes({ query, variables = {}, selectConnection, env, runChild, entity = "connection" }) {
-  const acc = [];
-  let after = null;
-  while (true) {
-    const vars = { ...variables };
-    if (after) vars.after = after;
-    const payload = await ghGraphql(query, vars, env, runChild);
-    const connection = selectConnection(payload);
-    const nodes = connection?.nodes ?? [];
-    acc.push(...nodes);
-    const pageInfo = connection?.pageInfo ?? {};
-    if (!pageInfo.hasNextPage) break;
-    if (!pageInfo.endCursor) {
-      throw Object.assign(
-        new Error(`Invalid ${entity} payload: hasNextPage is true but endCursor is missing`),
-        { code: "GH_API_ERROR" },
-      );
-    }
-    after = pageInfo.endCursor;
-  }
-  return acc;
-}
-
 // ── Project discovery ──────────────────────────────────────────────────────
 
-const LIST_USER_PROJECTS = [
-  "query($login:String!, $after:String) {",
-  "  user(login:$login) {",
-  "    projectsV2(first:50, after:$after) {",
-  "      pageInfo { hasNextPage endCursor }",
-  "      nodes { id number title url }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-const LIST_ORG_PROJECTS = [
-  "query($login:String!, $after:String) {",
-  "  organization(login:$login) {",
-  "    projectsV2(first:50, after:$after) {",
-  "      pageInfo { hasNextPage endCursor }",
-  "      nodes { id number title url }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
+/**
+ * Resolve a board owner login to its node id and kind. The user namespace is probed first;
+ * a failed probe (an org login is no user) falls through to the org namespace. A login that
+ * is neither fails closed with NO_USER_ID, with the error of the org probe as `cause`.
+ */
+export async function resolveBoardOwner(login: string, client: any): Promise<{ id: string; kind: "user" | "org" }> {
+  let cause: unknown;
+  for (const kind of ["user", "org"] as const) {
+    try {
+      const id = await getOwnerId(client, login, kind);
+      if (id) return { id, kind };
+      cause = undefined;
+    } catch (error) {
+      cause = error;
+    }
+  }
+  throw Object.assign(new Error(`Could not resolve owner ID for "${login}"`), { code: "NO_USER_ID", cause });
+}
 
 /**
- * Discover every ProjectV2 (id/number/title/url) owned by `login`, resolving
- * the user vs organization query from `kind` ("org" selects the organization
- * root, anything else the user root). Traverses all pages. Returns raw nodes,
- * which can include null entries.
+ * Discover every ProjectV2 (id/number/title/url) owned by `login`; `kind` "org" selects the
+ * organization root. Returns raw nodes, which can include null entries.
  */
-export function discoverProjects(login, kind, env, runChild) {
-  const isOrg = kind === "org";
-  return paginateNodes({
-    query: isOrg ? LIST_ORG_PROJECTS : LIST_USER_PROJECTS,
-    variables: { login },
-    selectConnection: (payload) =>
-      isOrg ? payload?.data?.organization?.projectsV2 : payload?.data?.user?.projectsV2,
-    env,
-    runChild,
-    entity: "projects list",
-  });
-}
+export const discoverProjects = (login: string, kind: string, client: any) =>
+  listProjects(client, { login, kind: kind === "org" ? "org" : "user" });
 
 // Find the project in `projects` matching the resolved selector; throws
 // PROJECT_NOT_FOUND (desc: "<id>" / number N / title "T" / URI number N under "<owner>").
@@ -165,54 +124,17 @@ export function findProject(projects, { projectRef, projectTitle }, owner) {
   return project;
 }
 
-// ── Field listing ──────────────────────────────────────────────────────────
-
-const GET_PROJECT_FIELDS = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      fields(first:50, after:$after) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          ... on ProjectV2SingleSelectField {",
-  "            id name",
-  "            options { id name }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-/**
- * List every single-select field (id/name + `options{id name}`) on a project,
- * traversing all pages. An operation that needs a wider option projection
- * (such as option color or description) calls `paginateNodes` with its own
- * field query.
- */
-export function listProjectFields(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_FIELDS,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.fields,
-    env,
-    runChild,
-    entity: "fields",
-  });
-}
-
 /**
  * Resolve the board for `selector` (`{ projectRef, projectTitle }`, where
  * `projectRef` is `{ kind, value }` or a URI's `{ kind, number, owner, ownerKind }`).
  * A board URI encodes its owner and kind, which skips the owner lookup and overrides the
  * repo-derived owner so cross-scope boards resolve unambiguously.
  */
-export async function resolveBoardProject({ owner, selector, env, runChild }) {
+export async function resolveBoardProject({ owner, selector, client }) {
   const uri = selector.projectRef?.kind === "uri" ? selector.projectRef : null;
   const projectOwner = uri ? uri.owner : owner;
-  const ownerKind = uri ? uri.ownerKind : (await resolveOwner(owner, env, runChild)).kind;
-  const projects = await discoverProjects(projectOwner, ownerKind, env, runChild);
+  const ownerKind = uri ? uri.ownerKind : (await resolveBoardOwner(owner, client)).kind;
+  const projects = await discoverProjects(projectOwner, ownerKind, client);
   return findProject(projects, selector, projectOwner);
 }
 
@@ -221,10 +143,10 @@ export async function resolveBoardProject({ owner, selector, env, runChild }) {
  * the option with that name. Throws FIELD_NOT_FOUND or COLUMN_NOT_FOUND.
  * Returns `{ field, option }` (option is null without an option name).
  */
-export async function resolveFieldOption({ project, fieldName, optionName = null, env, runChild }: {
-  project: any; fieldName: string; optionName?: string | ((names: string[]) => string) | null; env?: any; runChild?: any;
+export async function resolveFieldOption({ project, fieldName, optionName = null, client }: {
+  project: any; fieldName: string; optionName?: string | ((names: string[]) => string) | null; client: any;
 }) {
-  const fieldNodes = await listProjectFields(project.id, env, runChild);
+  const fieldNodes = await listProjectFields(client, project.id);
   const field = fieldNodes.find((f) => f.name === fieldName && f.options);
   if (!field) {
     throw Object.assign(
@@ -262,142 +184,7 @@ export function readFieldValue(node, fieldName) {
   return null;
 }
 
-// ── Item listings ──────────────────────────────────────────────────────────
-
-const GET_PROJECT_ITEMS = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:100, after:$after) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            __typename",
-  "            ... on Issue { number title url id state }",
-  "            ... on PullRequest { number title url id state }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const GET_PROJECT_ITEMS_BY_CONTENT = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "            ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-function listItems(query, projectId, env, runChild) {
-  return paginateNodes({
-    query,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.items,
-    env,
-    runChild,
-    entity: "items",
-  });
-}
-
-/** Read every board item with its content title, url and state. */
-export function listItemsWithState(projectId, env, runChild) {
-  return listItems(GET_PROJECT_ITEMS, projectId, env, runChild);
-}
-
-/** Read every board item in position order. */
-export function listItemsByPosition(projectId, env, runChild) {
-  return listItems(GET_PROJECT_ITEMS_BY_CONTENT, projectId, env, runChild);
-}
-
-// ── Mutations ──────────────────────────────────────────────────────────────
-
-const UPDATE_ITEM_FIELD = [
-  "mutation($projectId:ID!, $itemId:ID!, $fieldId:ID!, $optionId:String!) {",
-  "  updateProjectV2ItemFieldValue(input:{projectId:$projectId, itemId:$itemId, fieldId:$fieldId, value:{singleSelectOptionId:$optionId}}) {",
-  "    projectV2Item {",
-  "      id",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const UPDATE_ITEM_POSITION = [
-  "mutation($projectId:ID!, $itemId:ID!, $afterId:ID) {",
-  "  updateProjectV2ItemPosition(input:{projectId:$projectId, itemId:$itemId, afterId:$afterId}) {",
-  "    clientMutationId",
-  "  }",
-  "}",
-].join("\n");
-
-/** The mutation that sets one single-select field of one item to an option. */
-export function fieldOptionMutation(projectId, itemId, fieldId, optionId) {
-  return { query: UPDATE_ITEM_FIELD, variables: { projectId, itemId, fieldId, optionId } };
-}
-
-/** The position mutation for one item; a null `afterId` moves it to the top. */
-export function positionMutation(projectId, itemId, afterId) {
-  return { query: UPDATE_ITEM_POSITION, variables: afterId ? { projectId, itemId, afterId } : { projectId, itemId } };
-}
-
 // ── Single item resolution ─────────────────────────────────────────────────
-
-// Both single-item lookups need the field value even when many other fields are set.
-const itemFields = (fieldName) => [
-  "id isArchived project { id }",
-  `fieldValueByName(name: ${JSON.stringify(fieldName)}) { ... on ProjectV2ItemFieldSingleSelectValue { name } }`,
-  "content {",
-  "  ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "  ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
-  "}",
-].join("\n");
-
-const itemsByContentNumberQuery = (fields) => [
-  "query($owner:String!, $name:String!, $number:Int!, $after:String) {",
-  "  repository(owner:$owner, name:$name) {",
-  "    issueOrPullRequest(number:$number) {",
-  `      ... on Issue { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`,
-  `      ... on PullRequest { projectItems(first:100, after:$after, includeArchived:false) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`,
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-const itemByIdQuery = (fields) => [
-  "query($id:ID!) {",
-  `  node(id:$id) { ... on ProjectV2Item { ${fields} } }`,
-  "}",
-].join("\n");
 
 function itemNotFound(message) {
   return Object.assign(new Error(message), { code: "ITEM_NOT_FOUND" });
@@ -413,8 +200,8 @@ function checkedItem(node, errors, fieldName) {
 
 /**
  * Throw GRAPHQL_ERROR for any GraphQL error in `payload` other than NOT_FOUND.
- * Use it on a `ghGraphql(..., { allowErrors: true })` payload where NOT_FOUND
- * means "no such entity" and every other error must keep its message.
+ * Use it on a read with `errors` where NOT_FOUND means "no such entity" and
+ * every other error must keep its message.
  */
 export function assertOnlyNotFoundErrors(payload) {
   const other = (payload?.errors ?? []).filter((e) => e?.type !== "NOT_FOUND");
@@ -444,20 +231,20 @@ export function assertOnlyNotFoundErrors(payload) {
  * @param {string} opts.repo  validated `owner/name`
  * @param {{kind:"number"|"id", value:number|string}} opts.itemRef  content number or item node id
  * @param {string} opts.fieldName  single-select field to read
- * @param {object} opts.env
- * @param {Function} opts.runChild
+ * @param {object} opts.client
  */
-export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, env, runChild }) {
+export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, client }) {
   const projectLabel = projectTitle ?? projectId;
-  const fields = itemFields(fieldName);
   if (itemRef.kind === "number") {
     const [owner, name] = repo.split("/");
     let after = null;
     while (true) {
-      const vars = { owner, name, number: itemRef.value };
-      if (after) vars.after = after;
-      const payload = await ghGraphql(itemsByContentNumberQuery(fields), vars, env, runChild, { allowErrors: true });
+      const payload = await getItemsOfContent(client, { owner, name, number: itemRef.value, fieldName, after });
       const connection = payload?.data?.repository?.issueOrPullRequest?.projectItems;
+      // A page without `nodes` is never an empty page: the add would move a present card.
+      if (connection && !Array.isArray(connection.nodes)) {
+        throw Object.assign(new Error("Invalid projectItems payload: nodes is missing"), { code: "GH_API_ERROR" });
+      }
       const match = (connection?.nodes ?? []).find((n) => n && n.project?.id === projectId && !n.isArchived);
       // Other boards can be unreadable. A populated value on this board still
       // wins, but a null in a partial response cannot authorize a write.
@@ -477,7 +264,7 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
     }
   }
 
-  const payload = await ghGraphql(itemByIdQuery(fields), { id: itemRef.value }, env, runChild, { allowErrors: true });
+  const payload = await getProjectItem(client, { id: itemRef.value, fieldName });
   assertOnlyNotFoundErrors(payload);
   const node = payload?.data?.node;
   if (!node?.id || node.isArchived) {

@@ -293,7 +293,7 @@ This contract explicitly does **not** define:
 - **Bi-directional sync** — the queue *tooling* runs no background process that mirrors
   local state to board state or the reverse. Continuous reconciliation is the conductor's
   responsibility ([QUEUE-BOARD-SYNC-CONTINUOUS](#conductor-board-synchronization-responsibility)).
-- **Framework/library abstraction** — all helpers are thin wrappers around `gh api graphql`.
+- **Framework/library abstraction** — all helpers are thin wrappers around the board reads and writes of gh-wire.
 
 ## Relationship to queue mode
 

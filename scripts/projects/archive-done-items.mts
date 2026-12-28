@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { ghGraphql } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, paginateNodes, extractStatus, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue archive-done --repo <owner/name> [--project <number|id|board-uri>] [--older-than <duration>] [--dry-run]
        (dev-loops project archive-done … is a back-compat alias)
@@ -120,55 +119,6 @@ function parseDuration(raw) {
   return n * UNIT_MS[m[2]];
 }
 
-// ── GraphQL fragments ────────────────────────────────────────────────────
-
-const GET_PROJECT_ITEMS = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:50, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          isArchived",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            ... on Issue { __typename number closed closedAt repository { nameWithOwner } }",
-  "            ... on PullRequest { __typename number closed closedAt repository { nameWithOwner } }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-const ARCHIVE_ITEM = [
-  "mutation($projectId:ID!, $itemId:ID!) {",
-  "  archiveProjectV2Item(input:{projectId:$projectId, itemId:$itemId}) {",
-  "    item { id }",
-  "  }",
-  "}",
-].join("\n");
-
-function fetchAllItems(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_ITEMS,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.items,
-    env,
-    runChild,
-    entity: "items",
-  });
-}
-
 // Normalize a raw GraphQL item node into the shape selectArchivable expects.
 function normalizeItem(node) {
   return {
@@ -208,8 +158,7 @@ function selectArchivable(items, { now, olderThanMs, doneColumn = "Done" }) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
-  const child = runChild ?? _runChild;
+async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
   const repo = validateProjectsRepo(args.repo);
   // Resolve the done column name through the SAME statusColumns mapping
   // board-sync uses: a repo that renamed Done gets its
@@ -232,9 +181,10 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   const olderThanMs = parseDuration(olderThanRaw);
   const now = args.now ?? Date.now();
 
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const client = await openBoard({ env });
+  const project = await resolveBoardProject({ owner, selector, client });
 
-  const rawItems = await fetchAllItems(project.id, env, child);
+  const rawItems = await boardWire.listArchiveItems(client, project.id);
   // Only consider items whose content belongs to the target repo (single-repo scope).
   const repoItems = rawItems
     .filter((n) => n.content && n.content.repository?.nameWithOwner === repo)
@@ -242,10 +192,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
 
   const archivable = selectArchivable(repoItems, { now, olderThanMs, doneColumn });
 
-  const mutations = archivable.map((it) => ({
-    query: ARCHIVE_ITEM,
-    variables: { projectId: project.id, itemId: it.id },
-  }));
+  const mutations = archivable.map((it) => boardWire.archiveItemMutation(project.id, it.id));
 
   if (args.dryRun) {
     return {
@@ -260,8 +207,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
 
   const archived = [];
   for (const it of archivable) {
-    const payload = await ghGraphql(ARCHIVE_ITEM, { projectId: project.id, itemId: it.id }, env, child);
-    if (!payload?.data?.archiveProjectV2Item?.item) {
+    const data = writtenData(await boardWire.sendBoardMutation(client, boardWire.archiveItemMutation(project.id, it.id)));
+    if (!data?.archiveProjectV2Item?.item) {
       throw Object.assign(new Error(`Failed to archive item ${it.id}`), { code: "MUTATION_FAILED" });
     }
     archived.push({

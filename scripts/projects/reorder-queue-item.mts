@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { resolveProjectSelector, applyDevloopsBoard, parseItemRef, readDevloopsSettings } from "./_resolve-project.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { ghGraphql } from "@dev-loops/core/github/gh";
 import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import { resolvePriorities } from "@dev-loops/core/config";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage:
   dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]
@@ -146,16 +145,16 @@ function snapshotFromItems(items, repo, statusFilter) {
     .map(describeItem);
 }
 
-async function snapshotOrder(projectId, repo, statusFilter, env, runChild) {
-  const items = await fetchAllItems(projectId, env, runChild);
+async function snapshotOrder(projectId, repo, statusFilter, client) {
+  const items = await fetchAllItems(client, projectId);
   return snapshotFromItems(items, repo, statusFilter);
 }
 
 // Resolve a ref (number or item node ID) from the issue side or by node, never
 // from the board listing, which can lag behind GitHub and omit new items.
 // Project and repo scope mismatches fail closed with ITEM_NOT_FOUND.
-async function resolveRef(itemRef, { projectId, projectTitle, repo, env, child }) {
-  return describeItem(await resolveProjectItem({ projectId, projectTitle, repo, itemRef, env, runChild: child }));
+async function resolveRef(itemRef, { projectId, projectTitle, repo, client }) {
+  return describeItem(await resolveProjectItem({ projectId, projectTitle, repo, itemRef, client }));
 }
 
 // ── Legacy flag form: --item [--after] ────────────────────────────────────
@@ -196,13 +195,13 @@ function mainSubcommand(args, ctx) {
   return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
 }
 
-async function executeReorder(subcommand, refs, args, { env, child, repo, project }, { describeRecovery } = {}) {
+async function executeReorder(subcommand, refs, args, { client, repo, project }, { describeRecovery } = {}) {
   // Resolve all referenced items up-front (fail closed before any mutation).
   // The board listing is read only for the before/after snapshot. Every
   // caller, by-priority included, resolves each ref through the per-item
   // GraphQL lookup so a card that left the column between the board scan and
   // this resolution still trips the mixed-Status-column guard below.
-  const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
+  const scope = { projectId: project.id, projectTitle: project.title, repo, client };
   const resolved = [];
   for (const ref of refs) resolved.push(await resolveRef(ref, scope));
 
@@ -245,7 +244,7 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
 
   // Status column for the diff snapshot: use the primary moved item's status.
   const statusFilter = resolved[0].status ?? null;
-  const before = await snapshotOrder(project.id, repo, statusFilter, env, child);
+  const before = await snapshotOrder(project.id, repo, statusFilter, client);
 
   if (args.dryRun) {
     return { ok: true, dryRun: true, mutations, before };
@@ -263,7 +262,7 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
     const mutation = mutations[i];
     let payload;
     try {
-      payload = await ghGraphql(mutation.query, mutation.variables, env, child);
+      payload = writtenData(await boardWire.sendBoardMutation(client, mutation));
     } catch (err) {
       if (recoveryFor) {
         err.message = `${err.message} (${recoveryFor(i, mutations.length)})`;
@@ -272,7 +271,7 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
       }
       throw err;
     }
-    if (!payload?.data?.updateProjectV2ItemPosition) {
+    if (!payload?.updateProjectV2ItemPosition) {
       const detail = recoveryFor ? ` (${recoveryFor(i, mutations.length)})` : "";
       throw Object.assign(new Error(`Failed to reorder item${detail}`), {
         code: "MUTATION_FAILED",
@@ -281,7 +280,7 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
     }
   }
 
-  const after = await snapshotOrder(project.id, repo, statusFilter, env, child);
+  const after = await snapshotOrder(project.id, repo, statusFilter, client);
 
   const moves = plan.map((m) => ({
     itemId: m.item.itemId,
@@ -347,8 +346,8 @@ function resolveByPriorityConfig(cwd) {
 }
 
 async function executeByPriority(args, ctx) {
-  const { env, child, repo, project, priorities, nextUpColumn } = ctx;
-  const rawItems = await fetchAllItems(project.id, env, child);
+  const { client, repo, project, priorities, nextUpColumn } = ctx;
+  const rawItems = await fetchAllItems(client, project.id);
   const candidates = rawItems
     .filter((it) => it.content?.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
     .filter((it) => extractStatus(it) === nextUpColumn)
@@ -379,15 +378,14 @@ async function executeByPriority(args, ctx) {
   // also re-trips the shared mixed-Status-column guard in executeReorder when
   // a card left Next Up between this scan and the resolve.
   const refs = desired.map((item) => ({ kind: "number", value: item.issueNumber ?? item.prNumber }));
-  return executeReorder("order", refs, args, { env, child, repo, project }, {
+  return executeReorder("order", refs, args, { client, repo, project }, {
     describeRecovery: (i, total) => `by-priority partially applied: ${i} of ${total} moves completed; run \`queue reorder by-priority\` again to recover`,
   });
 }
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
-  const child = runChild ?? _runChild;
+async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
 
@@ -405,22 +403,24 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     // Read .devloops before resolving the board (see resolveByPriorityConfig).
     const { priorities, nextUpColumn } = resolveByPriorityConfig(cwd);
     const selector = resolveProjectSelector(args);
-    const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-    return executeByPriority(args, { env, child, repo, project, priorities, nextUpColumn });
+    const client = await openBoard({ env });
+    const project = await resolveBoardProject({ owner, selector, client });
+    return executeByPriority(args, { client, repo, project, priorities, nextUpColumn });
   }
 
   const selector = resolveProjectSelector(args);
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const client = await openBoard({ env });
+  const project = await resolveBoardProject({ owner, selector, client });
 
   if (args._subcommand) {
-    return mainSubcommand(args, { env, child, repo, project });
+    return mainSubcommand(args, { client, repo, project });
   }
-  return mainFlagForm(args, { env, child, repo, project });
+  return mainFlagForm(args, { client, repo, project });
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
+async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
   let args;
   try {
     args = parseCliArgs(argv);
@@ -443,7 +443,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   applyDevloopsBoard(args, cwd);
 
   try {
-    const result = await main(args, { env, cwd, runChild });
+    const result = await main(args, { env, cwd });
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");

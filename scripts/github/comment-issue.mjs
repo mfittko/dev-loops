@@ -229,14 +229,16 @@ async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun
   };
   let timer;
   const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
+  // The same deadline for the board requests, which run without a child.
+  const signal = AbortSignal.timeout(budgetMs);
   try {
-    return await Promise.race([promoteGrillCleanSteps({ repo, issue, cwd, env, run }), expired]);
+    return await Promise.race([promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }), expired]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
+async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }) {
   try {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
@@ -255,13 +257,13 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     if (grill.state !== GRILL_STATE.GRILL_CLEAN) return null;
     const { columnNames } = loadStateColumnMap(cwd);
     const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run });
+    const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run, signal });
     if (!board.enqueued) return board.reason;
     // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
     if (board.placement?.ok === false) return board.placement.reason;
     if (board.alreadyPresent && board.status !== nextUp) {
       if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], columnNames.on_hold ?? "On hold"].includes(board.status)) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status });
+      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
       if (moved.skipped) return moved.reason;
       if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
     }

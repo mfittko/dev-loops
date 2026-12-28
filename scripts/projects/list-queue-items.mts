@@ -179,7 +179,7 @@ export function renderItemsTable(items) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
+async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
   let args;
   try {
     args = parseCliArgs(argv);
@@ -214,7 +214,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     // Resolve the board from .devloops when --project is absent.
     applyDevloopsBoard(args, cwd);
 
-    const result = await main(args, { env, runChild });
+    const result = await main(args, { env });
     if (args.table) {
       stdout.write(renderItemsTable(result.items));
       return;

@@ -3,6 +3,7 @@ import { test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 import {
   loadBoardConfig,
@@ -422,7 +423,7 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
           moved.push(args);
           return { ok: true, item: { newColumn: args.toColumn } };
         },
-        runChild: async (_cmd, args, _env) => {
+        runChild: useGhBridge(async (_cmd, args, _env) => {
           const queryField = args.find((a) => typeof a === "string" && a.startsWith("query="));
           const query = queryField ? queryField.slice(6) : "";
           if (query.includes("user(login:$login) { id }")) {
@@ -447,7 +448,7 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
             };
           }
           return { code: 1, stdout: "", stderr: "unexpected query" };
-        },
+        }),
       },
     );
     assert.equal(result.ok, true);
@@ -459,6 +460,31 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
       item: "42",
       toColumn: "In Progress",
     });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncBoardStatus shares one board deadline among the calls of one runChild, and takes a given signal", async () => {
+  const dir = await makeRepo("tracker:\n  board:\n    number: 7\n");
+  try {
+    const signals = [];
+    const move = (dependencies) => syncBoardStatus("owner/repo", dir, 42, "Done", {}, {
+      moveQueueItem: async (_args, ctx) => {
+        signals.push(ctx.signal);
+        return { ok: true };
+      },
+      ...dependencies,
+    });
+    const runChild = async () => {};
+    const signal = new AbortController().signal;
+    await move({ runChild });
+    await move({ runChild });
+    await move({ runChild: async () => {} });
+    await move({ runChild, signal });
+    assert.equal(signals[0], signals[1]);
+    assert.notEqual(signals[0], signals[2]);
+    assert.equal(signals[3], signal);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

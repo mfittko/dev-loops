@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { resolveSettings } from "./_resolve-project.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, discoverProjects, paginateNodes } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, discoverProjects, openBoard, resolveBoardOwner, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 import { BOARD_COLUMNS, loadStateColumnMap } from "@dev-loops/core/projects/board-columns";
 
 const USAGE = `Usage: dev-loops queue ensure --repo <owner/name> [--project <number>] [--title <title>] [--link-repo <owner/name>] [--repair-rename]
@@ -119,125 +118,21 @@ function validateRepo(repo) {
   }
 }
 
-// ── Query/mutation fragments ────────────────────────────────────────────
-
-const CREATE_PROJECT = [
-  "mutation($ownerId:ID!, $title:String!) {",
-  "  createProjectV2(input:{ownerId:$ownerId, title:$title}) {",
-  "    projectV2 {",
-  "      id",
-  "      number",
-  "      title",
-  "      url",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const GET_PROJECT_FIELDS = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      fields(first:50, after:$after) {",
-  "        pageInfo {",
-  "          hasNextPage",
-  "          endCursor",
-  "        }",
-  "        nodes {",
-  "          ... on ProjectV2SingleSelectField {",
-  "            id",
-  "            name",
-  "            options {",
-  "              id",
-  "              name",
-  "              color",
-  "              description",
-  "            }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const createSingleSelectField = (columns) => [
-  "mutation($projectId:ID!) {",
-  "  createProjectV2Field(input:{projectId:$projectId, dataType:SINGLE_SELECT, name:\"Status\", singleSelectOptions:[",
-  columns.map((c) => `    {name:${JSON.stringify(c.name)},color:${c.color},description:""}`).join(",\n"),
-  "  ]}) {",
-  "    projectV2Field {",
-  "      ... on ProjectV2SingleSelectField {",
-  "        id",
-  "        name",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const LINK_PROJECT_TO_REPO = [
-  "mutation($projectId:ID!, $repositoryId:ID!) {",
-  "  linkProjectV2ToRepository(input:{projectId:$projectId, repositoryId:$repositoryId}) {",
-  "    clientMutationId",
-  "  }",
-  "}"
-].join("\n");
-
-const UPDATE_PROJECT_FIELD = [
-  "mutation($fieldId:ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {",
-  "  updateProjectV2Field(input:{fieldId:$fieldId, singleSelectOptions:$options}) {",
-  "    projectV2Field {",
-  "      ... on ProjectV2SingleSelectField {",
-  "        id",
-  "        name",
-  "        options {",
-  "          id",
-  "          name",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const GET_REPO_ID = [
-  "query($owner:String!, $name:String!) {",
-  "  repository(owner:$owner, name:$name) {",
-  "    id",
-  "  }",
-  "}"
-].join("\n");
-
 // ── Repository ID resolution ─────────────────────────────────────────────
 
-async function resolveRepoId(slug, env, runChild) {
+async function resolveRepoId(slug, client) {
   const [owner, name] = slug.split("/");
-  const payload = await ghGraphql(GET_REPO_ID, { owner, name }, env, runChild);
-  if (!payload?.data?.repository?.id) {
+  const id = await boardWire.getRepositoryId(client, { owner, name });
+  if (!id) {
     throw Object.assign(
       new Error(`Could not resolve repository ID for "${slug}"`),
       { code: "NO_REPO_ID" },
     );
   }
-  return payload.data.repository.id;
+  return id;
 }
 
-// ── Paginated field listing ──────────────────────────────────────────────
-// ensure reads a WIDER option projection (color/description) than the shared
-// listProjectFields for its repair path, so it supplies its own field query to
-// the shared cursor traversal.
-
-function listAllFields(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_FIELDS,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.fields,
-    env,
-    runChild,
-    entity: "fields",
-  });
-}
+const send = async (client, mutation) => writtenData(await boardWire.sendBoardMutation(client, mutation));
 
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
@@ -367,8 +262,7 @@ async function classifyAndRepairColumns(
   fieldId,
   existingOptions,
   repairRename,
-  env,
-  runChild,
+  client,
   { sortStandard = false, columns = boardColumns() } = {},
 ) {
   const classification = classifyOptions(existingOptions, repairRename, columns);
@@ -394,12 +288,9 @@ async function classifyAndRepairColumns(
     classification.options.sort((a, b) => rank(a) - rank(b));
   }
 
-  const payload = await ghGraphql(UPDATE_PROJECT_FIELD, {
-    fieldId,
-    options: classification.options,
-  }, env, runChild);
+  const data = await send(client, boardWire.updateFieldMutation(fieldId, classification.options));
 
-  const updatedField = payload?.data?.updateProjectV2Field?.projectV2Field;
+  const updatedField = data?.updateProjectV2Field?.projectV2Field;
   if (!updatedField) {
     throw Object.assign(
       new Error("Failed to update Status field with column repairs"),
@@ -426,8 +317,7 @@ function classifyExitCode(err) {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = null }: any = {}) {
-  const child = runChild ?? _runChild;
+async function main(args, { env = process.env, cwd = null }: any = {}) {
   const repo = validateRepo(args.repo);
   // Names in the settings win. An unreadable file can hide a renamed column, so nothing is created or renamed.
   const { columnNames, error: configError } = cwd ? loadStateColumnMap(cwd) : { columnNames: undefined, error: null };
@@ -445,10 +335,11 @@ async function main(args, { env = process.env, runChild, cwd = null }: any = {})
   if (linkRepo) validateRepo(linkRepo); // validate format early
 
   // 1. Resolve owner (user or org)
-  const { id: ownerId, kind: ownerKind } = await resolveOwner(owner, env, child);
+  const client = await openBoard({ env });
+  const { id: ownerId, kind: ownerKind } = await resolveBoardOwner(owner, client);
 
   // 2. Look for existing project
-  const projects = await discoverProjects(owner, ownerKind, env, child);
+  const projects = await discoverProjects(owner, ownerKind, client);
   let project;
   if (args.project) {
     project = projects.find((p) => p.number === args.project);
@@ -465,11 +356,8 @@ async function main(args, { env = process.env, runChild, cwd = null }: any = {})
   // Link the project to the repo when requested; returns the linked slug or null.
   const link = async (proj) => {
     if (!linkRepo) return null;
-    const repoId = await resolveRepoId(linkRepo, env, child);
-    await ghGraphql(LINK_PROJECT_TO_REPO, {
-      projectId: proj.id,
-      repositoryId: repoId,
-    }, env, child);
+    const repoId = await resolveRepoId(linkRepo, client);
+    await send(client, boardWire.linkProjectMutation(proj.id, repoId));
     return linkRepo;
   };
   const report = (proj, statusFieldId, linkedRepo, repairs) => ({
@@ -488,18 +376,14 @@ async function main(args, { env = process.env, runChild, cwd = null }: any = {})
   // 3. Create the project when none exists
   const created = !project;
   if (created) {
-    const createPayload = await ghGraphql(CREATE_PROJECT, {
-      ownerId,
-      title,
-    }, env, child);
-    project = createPayload?.data?.createProjectV2?.projectV2;
+    project = (await send(client, boardWire.createProjectMutation(ownerId, title)))?.createProjectV2?.projectV2;
     if (!project) {
       throw Object.assign(new Error("Failed to create project board"), { code: "CREATE_PROJECT_FAILED" });
     }
   }
 
   // 4. Verify the Status field (paginated). A new board already has a built-in one.
-  const fieldNodes = await listAllFields(project.id, env, child);
+  const fieldNodes = await boardWire.listProjectFields(client, project.id);
   const statusField = fieldNodes.find(
     (f) => f.name === "Status" && f.options,
   );
@@ -511,16 +395,15 @@ async function main(args, { env = process.env, runChild, cwd = null }: any = {})
       statusField.id,
       statusField.options,
       created || (args.repairRename ?? false),
-      env,
-      child,
+      client,
       { sortStandard: created, columns },
     );
     return report(project, statusField.id, await link(project), repairs);
   }
 
   // No Status field — create it
-  const payload = await ghGraphql(createSingleSelectField(columns), { projectId: project.id }, env, child);
-  const newField = payload?.data?.createProjectV2Field?.projectV2Field;
+  const data = await send(client, boardWire.createFieldMutation(project.id, "Status", columns));
+  const newField = data?.createProjectV2Field?.projectV2Field;
   if (!newField) {
     throw Object.assign(new Error("Failed to create Status field"), { code: "CREATE_FIELD_FAILED" });
   }

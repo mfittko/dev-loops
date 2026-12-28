@@ -3,11 +3,12 @@ import { loadStateColumnMap } from "./board-columns.mts";
 import { resolveProjectSelector, parseItemRef, readDevloopsSettings } from "./resolve-project.mts";
 import { resolvePriorities } from "../config/config.mts";
 import { admitToNextUp, writeStatus, contentLabelNames } from "./next-up-placement.mts";
-import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./queue-board-access.mts";
+import { openBoard, validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./queue-board-access.mts";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = null, expectedColumn }: any = {}) {
+// `signal` and `sleep` bound the board requests of the caller; `runChild` serves the issue reads and the claim.
+async function main(args, { env = process.env, runChild, cwd = null, expectedColumn, signal, sleep }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
@@ -23,12 +24,13 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   const { columnNames, error: columnError } = repoRoot ? loadStateColumnMap(repoRoot) : { columnNames: undefined, error: null };
 
   // 1. Resolve the project, its Status field and the target column
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: toColumn, columnNames, env, runChild: child });
+  const client = await openBoard({ env, signal, sleep });
+  const project = await resolveBoardProject({ owner, selector, client });
+  const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: toColumn, columnNames, client });
 
   // 4. Find the item from the issue side or by node, never from the board
   // listing: `ProjectV2.items` can lag behind GitHub and omit new items.
-  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, env, runChild: child });
+  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, client });
 
   const itemId = match.id;
   const previousColumn = extractStatus(match);
@@ -78,7 +80,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
 
   const placement = await writeStatus({
     projectId: project.id, itemId, fieldId: statusField.id, optionId: targetOption.id, column: columnRef,
-    repo, labels: contentLabelNames(match), priorities, failure: "Failed to update item field value", env, runChild: child,
+    repo, labels: contentLabelNames(match), priorities, failure: "Failed to update item field value", client,
   });
 
   return {

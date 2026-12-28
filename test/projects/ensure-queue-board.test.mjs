@@ -2,10 +2,12 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mts";
 import { userPayload, orgPayload, noUserPayload, statusField, existingProject } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     if (callIndex >= responses.length) {
@@ -22,7 +24,7 @@ function mockRunChild(responses) {
 /** Records every gh argv in `calls` while replaying `responses`. */
 function recordingRunChild(responses, calls) {
   const mocked = mockRunChild(responses);
-  return async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); };
+  return useGhBridge(async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); });
 }
 
 /** Rebuilds the option list of the update call the way gh does: a repeated key starts a new element. */
@@ -102,7 +104,7 @@ function listOrgProjectsResponse(projects) {
 
 function getFieldsResponse(fields) {
   return {
-    data: { node: { fields: { nodes: fields } } },
+    data: { node: { fields: { nodes: fields, pageInfo: { hasNextPage: false } } } },
   };
 }
 
@@ -588,7 +590,7 @@ describe("ensure-queue-board", () => {
         () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
         (error) => {
           assert.equal(error.code, "NO_USER_ID");
-          assert.match(error.cause.message, /gh api graphql failed/);
+          assert.match(error.cause.message, /authentication required|gh: /);
           return true;
         },
       );

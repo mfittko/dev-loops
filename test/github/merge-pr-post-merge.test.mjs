@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
-import { captureStream, initGitFixture, writeGhStub } from "../_helpers.mjs";
+import { captureStream, initGitFixture, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -343,47 +343,45 @@ test("a merged PR without a reported head branch skips the cleanup with a reason
 }));
 
 // Issue 3380: the merge moves the board card to Done. boardRunChild simulates the Projects calls of the move.
-function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], sleeps = [], hang = false }) {
+// `answer` replaces the answer of every board request.
+function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", answer = null }) {
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
-  const gh = runtime.runChild;
-  return {
-    ...runtime,
-    runChild: (command, args, env, stdin, opts) => {
-      if (args[0] !== "api" || args[1] !== "graphql") return gh(command, args, env, stdin, opts);
-      timeouts.push(opts?.timeoutMs);
-      sleeps.push(opts?.sleep);
-      return hang ? { code: null, timedOut: true, stdout: "", stderr: "" } : boardChild(command, args, env);
-    },
-  };
+  useGhBridge(answer ?? boardChild);
+  return runtime;
 }
 
-test("3380: every board child of the merge gets a timeoutMs of at most the 60 s deadline, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
-  const board = new Map([[7, "In Progress"]]);
-  const timeouts = [];
+test("3380: a board move that hangs ends at its 60 s deadline and leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+  const board = new Map([[41, "In Progress"], [42, "In Progress"]]);
+  const timeout = AbortSignal.timeout;
+  // A 60 s timeout runs out after 50 ms; every other timeout stays.
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 60_000 ? 50 : ms);
   const stdout = captureStream();
-  const code = await main(
-    ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
-    { ...withBoard(repo, makeRuntime(repo), { board, timeouts, hang: true }), stdout },
-  );
+  let code;
+  try {
+    code = await main(
+      ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
+      { ...withBoard(repo, makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42 }] } }), { board, answer: () => new Promise(() => {}) }), stdout },
+    );
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
   const result = JSON.parse(stdout.get());
   assert.equal(code, 0);
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
-  assert.ok(timeouts.length > 0);
-  assert.ok(timeouts.every((ms) => ms > 0 && ms <= 60_000), `timeoutMs ${timeouts}`);
-  assert.equal(result.postMerge.board.results[0].skipped, true);
-  assert.equal(board.get(7), "In Progress");
+  assert.deepEqual(result.postMerge.board.results.map((r) => r.skipped), [true, true]);
+  assert.equal(board.get(41), "In Progress");
 }));
 
-test("3380: the board move passes a backoff sleep that refuses every backoff retry", withRepo({}, async (repo) => {
-  const sleeps = [];
-  await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
-  assert.ok(sleeps.length > 0);
-  await assert.rejects(sleeps[0](60_000), /deadline/);
-  await assert.rejects(sleeps[0](1), /deadline/);
-  await assert.rejects(sleeps[0](60_000), /rate limit or transport failure/);
+test("3380: the board move refuses the backoff retry of a secondary rate limit", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const boardChild = boardRunChild({ board, repo: OPTIONS.repo });
+  const limited = { code: 1, stdout: JSON.stringify({ errors: [{ message: "You have exceeded a secondary rate limit" }] }), stderr: "gh: limited" };
+  const answer = async (command, args) => (args.some((arg) => arg.includes("projectsV2(")) ? limited : boardChild(command, args));
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board, answer }));
+  assert.match(result.postMerge.board.results[0].reason, /deadline/);
 }));
 
 test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {

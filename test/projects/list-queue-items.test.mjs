@@ -14,10 +14,12 @@ import {
   fieldsResponse as getFieldsResponse,
   itemsByContentResponse as getItemsResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     if (callIndex >= responses.length) {
@@ -550,7 +552,7 @@ describe("list-queue-items", () => {
       } catch (err) {
         assert.equal(err.code, "NO_USER_ID");
         assert.equal(err.cause.code, "GH_API_ERROR");
-        assert.match(err.cause.message, /gh api graphql failed/);
+        assert.match(err.cause.message, /gh: authentication required/);
       }
     });
 
@@ -924,10 +926,10 @@ describe("repo auto-detect from git origin remote (#1952)", () => {
   function spyRunChild(responses) {
     const calls = [];
     const base = mockRunChild(responses);
-    const spy = async (cmd, args, env) => {
+    const spy = useGhBridge(async (cmd, args, env) => {
       calls.push({ cmd, args, env });
       return base(cmd, args, env);
-    };
+    });
     spy.calls = calls;
     return spy;
   }
