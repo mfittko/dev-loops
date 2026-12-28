@@ -28,6 +28,42 @@ import { ASYNC_START_MODE, resolveEffectiveAsyncStartMode } from "./async-start-
 import { resolveGateAngleContract, resolveGateAngles, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
 
 // ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+// Resolver output, settings and envelopes are parsed JSON; each field is checked where it is read.
+type Json = Record<string, any>;
+
+interface AcceptanceTemplate {
+  criteria: ReadonlyArray<{ id: string; must: string; severity: string }>;
+  evidence: readonly string[];
+  maxFinalizationTurns: number;
+  needsAttentionAfterMs: number;
+  activeNoticeAfterMs: number;
+}
+
+interface Target {
+  kind: string;
+  repo: string;
+  issue?: number;
+  linkedPr?: number;
+  pr?: number;
+  branch?: string;
+  phase?: string;
+  parentIssue?: number;
+}
+
+interface EnvelopeOptions {
+  repoSlug?: string | null;
+  repoRoot?: string | null;
+  worktreeCwd?: string | null;
+  retrospectiveFindings?: Json | null;
+  overrides?: Json | null;
+  sanctionedCommands?: Json | null;
+  env?: Record<string, string | undefined>;
+}
+
+// ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
@@ -76,13 +112,13 @@ const RECONCILIATION_ACCEPTANCE_TEMPLATE = deepFreeze({
 // Acceptance template table
 // ---------------------------------------------------------------------------
 
-const ACCEPTANCE_TEMPLATES = new Map();
+const ACCEPTANCE_TEMPLATES = new Map<string, AcceptanceTemplate>();
 
-function acceptanceKey(strategy, gate) {
+function acceptanceKey(strategy: string | null, gate: string) {
   return `${strategy}::${gate}`;
 }
 
-function register(strategy, gate, template) {
+function register(strategy: string, gate: string, template: AcceptanceTemplate) {
   ACCEPTANCE_TEMPLATES.set(acceptanceKey(strategy, gate), deepFreeze({ ...template }));
 }
 
@@ -218,7 +254,7 @@ register(INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE, "default", {
 });
 
 // Remaining strategies get a generic acceptance template
-function registerGeneric(strategy) {
+function registerGeneric(strategy: string) {
   register(strategy, "default", {
     criteria: [
       { id: "contract-compliance", must: "Implementation complies with the governing contract and acceptance criteria.", severity: "required" },
@@ -244,7 +280,7 @@ for (const s of [
 // Normalization helpers
 // ---------------------------------------------------------------------------
 
-function normalizeRepo(repo) {
+function normalizeRepo(repo: unknown) {
   try {
     return normalizeRepoSlug(repo);
   } catch {
@@ -252,18 +288,20 @@ function normalizeRepo(repo) {
   }
 }
 
-function normalizeTargetKind(kind) {
+function normalizeTargetKind(kind: unknown) {
   if (typeof kind !== "string") return null;
   const normalized = kind.trim().toLowerCase();
-  return Object.values(DEV_LOOP_TARGET_KIND).includes(normalized) ? normalized : null;
+  // `includes` answers false for a string that is no kind.
+  return (Object.values(DEV_LOOP_TARGET_KIND) as string[]).includes(normalized) ? normalized : null;
 }
 
-function normalizePositiveInt(v) {
-  if (!Number.isInteger(v) || v < 0) return null;
-  return v;
+function normalizePositiveInt(v: unknown) {
+  // `as number`: Number.isInteger rejects every other type first.
+  if (!Number.isInteger(v) || (v as number) < 0) return null;
+  return v as number;
 }
 
-function requireString(v, label) {
+function requireString(v: unknown, label: string) {
   const s = trimmedOrNull(v);
   if (s === null) throw new Error(`handoff-envelope: ${label} is required and must be a non-empty string`);
   return s;
@@ -273,13 +311,13 @@ function requireString(v, label) {
 // Target derivation
 // ---------------------------------------------------------------------------
 
-function deriveTarget(bundle, repo) {
+function deriveTarget(bundle: Json | null | undefined, repo: string) {
   const artifact = bundle?.activeArtifact ?? bundle?.canonicalState?.target ?? {};
 
   const kind = normalizeTargetKind(artifact.kind);
   if (!kind) throw new Error("handoff-envelope: resolver output must include a valid target kind");
 
-  const target = { kind, repo };
+  const target: Target = { kind, repo };
 
   if (kind === DEV_LOOP_TARGET_KIND.ISSUE) {
     const issue = artifact.issue;
@@ -322,10 +360,11 @@ function deriveTarget(bundle, repo) {
 // Stop rules derivation
 // ---------------------------------------------------------------------------
 
-function deriveStopRules(settings, strategy) {
-  const base = (settings?.autonomy?.stopAt && Array.isArray(settings.autonomy.stopAt))
-    ? [...settings.autonomy.stopAt]
-    : [...(STRATEGY_DEFAULT_STOP_RULES[strategy] ?? [])];
+function deriveStopRules(settings: Json | null | undefined, strategy: string | null) {
+  // `!`: the truthiness check proved `settings`. An unknown strategy reads undefined and takes [].
+  const base: string[] = (settings?.autonomy?.stopAt && Array.isArray(settings.autonomy.stopAt))
+    ? [...settings!.autonomy.stopAt]
+    : [...(STRATEGY_DEFAULT_STOP_RULES[strategy as keyof typeof STRATEGY_DEFAULT_STOP_RULES] ?? [])];
   // Fail closed: humanMergeOnly forces "merge" into the dispatched agent's
   // stopRules regardless of configured stopAt, mirroring the authoritative
   // resolveAutonomyStopAt(config) invariant. Without this, a custom
@@ -341,7 +380,7 @@ function deriveStopRules(settings, strategy) {
 // requiredReads derivation
 // ---------------------------------------------------------------------------
 
-function deriveRequiredReads(bundle, resolverOutput) {
+function deriveRequiredReads(bundle: Json | null | undefined, resolverOutput: Json | null | undefined) {
   const topReads = resolverOutput?.requiredReads;
   if (Array.isArray(topReads) && topReads.length > 0) return [...topReads];
   const reads = bundle?.requiredReads;
@@ -376,7 +415,7 @@ export const CANONICAL_SPEC_SOURCE = Object.freeze({
  * coerced to null so the envelope can never set a specSource that
  * validateHandoffEnvelope would then reject.
  */
-function deriveSpecSource(bundle, resolverOutput) {
+function deriveSpecSource(bundle: Json | null | undefined, resolverOutput: Json | null | undefined) {
   const raw = trimmedOrNull(resolverOutput?.canonicalSpecSource)
     ?? trimmedOrNull(bundle?.canonicalSpecSource);
   return raw === CANONICAL_SPEC_SOURCE.PHASE_DOC || raw === CANONICAL_SPEC_SOURCE.PR_BODY ? raw : null;
@@ -388,7 +427,7 @@ function deriveSpecSource(bundle, resolverOutput) {
  * description; the default (null/phase_doc) path returns the criteria verbatim
  * so the phase-doc template text stays identical.
  */
-function applySpecSourceVariant(criteria, specSource) {
+function applySpecSourceVariant(criteria: AcceptanceTemplate["criteria"], specSource: string | null) {
   // ponytail: free-text substring retarget is a no-op for any strategy whose
   // criteria lack the phase-doc phrase — fine while lightweight only composes
   // with local_implementation; make it a structured criterion-id lookup if
@@ -404,7 +443,7 @@ function applySpecSourceVariant(criteria, specSource) {
 // Gate config derivation
 // ---------------------------------------------------------------------------
 
-function deriveGateConfig(settings, subGate) {
+function deriveGateConfig(settings: Json | null | undefined, subGate: string) {
   const gateKey = subGate === "pre-approval" ? "preApproval" : subGate;
   if (!settings?.gates?.[gateKey]) return undefined;
 
@@ -437,7 +476,7 @@ function deriveGateConfig(settings, subGate) {
 // Acceptance template lookup
 // ---------------------------------------------------------------------------
 
-function lookupAcceptanceTemplate(strategy, gate) {
+function lookupAcceptanceTemplate(strategy: string | null, gate: string) {
   const key = acceptanceKey(strategy, gate);
   const template = ACCEPTANCE_TEMPLATES.get(key);
   if (!template) {
@@ -464,7 +503,7 @@ function lookupAcceptanceTemplate(strategy, gate) {
  */
 const WINDOWS_ROOT = /^(?:[A-Za-z]:[\\/]|\\\\)/u;
 
-function canonicalRepoRoot(root) {
+function canonicalRepoRoot(root: string) {
   // Decide the root's SHAPE from the raw input BEFORE touching separators: `\` is a legal
   // POSIX filename character, so unifying it on a POSIX root names a DIFFERENT directory.
   const windowsShaped = WINDOWS_ROOT.test(root) || root.startsWith("//");
@@ -494,7 +533,7 @@ function canonicalRepoRoot(root) {
  * afterwards, because `win32.join` reintroduces backslashes (issue 2532) — but ONLY for a
  * Windows-shaped root, since a POSIX root's literal `\` is part of the directory name.
  */
-function joinUnderRoot(root, ...segments) {
+function joinUnderRoot(root: string, ...segments: string[]) {
   const windowsShaped = WINDOWS_ROOT.test(root) || root.startsWith("//");
   const joined = (windowsShaped ? win32Path : posixPath).join(root, ...segments);
   return windowsShaped ? joined.replace(/\\/g, "/") : joined;
@@ -506,7 +545,7 @@ function joinUnderRoot(root, ...segments) {
  * A startup run from inside the target's own worktree reports that worktree as its repo root,
  * so appending the namespace again would name a worktree nested inside itself (issue 2532).
  */
-function ownedWorktreeRootFor(canonicalRoot, relative) {
+function ownedWorktreeRootFor(canonicalRoot: string, relative: string) {
   const suffix = `${WORKTREE_NAMESPACE}/${relative}`;
   if (canonicalRoot === suffix || canonicalRoot.endsWith(`/${suffix}`)) return canonicalRoot;
   // AGENTS.md documents the mutating-work layout as `tmp/worktrees/<issue-or-branch-slug>/`, so
@@ -525,7 +564,7 @@ function ownedWorktreeRootFor(canonicalRoot, relative) {
     : null;
 }
 
-function deriveCwd(bundle, options = {}) {
+function deriveCwd(bundle: Json | null | undefined, options: { worktreeCwd?: string | null; repoRoot?: string | null } = {}) {
   if (options.worktreeCwd && typeof options.worktreeCwd === "string" && options.worktreeCwd.trim().length > 0) {
     // The sibling input channel gets the SAME canonicalization: one logical repo root keeps
     // one `cwd` spelling whichever option named it, or a consumer that exact-matches `cwd`
@@ -547,8 +586,9 @@ function deriveCwd(bundle, options = {}) {
   if (root) {
     // Tracker-local routing synthesizes a phase without changing issue acquisition identity.
     const trackerLocalIssue = kind === DEV_LOOP_TARGET_KIND.LOCAL_PHASE
-      && bundle.selectedStrategy === INTERNAL_DEV_LOOP_STRATEGY.LOCAL_IMPLEMENTATION
-      && bundle.issueLinkageResolution === DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR
+      // `bundle!`: a LOCAL_PHASE kind was read from it.
+      && bundle!.selectedStrategy === INTERNAL_DEV_LOOP_STRATEGY.LOCAL_IMPLEMENTATION
+      && bundle!.issueLinkageResolution === DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR
       && artifact.phase === `issue-${artifact.issue}`;
     if ((kind === DEV_LOOP_TARGET_KIND.ISSUE || trackerLocalIssue) && Number.isInteger(artifact.issue) && artifact.issue > 0) {
       return ownedWorktreeRootFor(root, `issue-${artifact.issue}`)
@@ -579,13 +619,13 @@ export const WORKTREE_NAMESPACE = "tmp/worktrees/dev-loops";
  * @param {{ repoRoot: string, kind?: "issue"|"pr", number?: number, slug?: string }} args
  * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<slug or kind-number>`
  */
-export function resolveWorktreePath({ repoRoot, kind, number, slug } = {}) {
+export function resolveWorktreePath({ repoRoot, kind, number, slug }: { repoRoot?: string | null; kind?: string; number?: number; slug?: string } = {}) {
   const root = trimmedOrNull(repoRoot);
   if (!root) throw new Error("resolveWorktreePath: repoRoot is required and must be a non-empty string");
   if (slug !== undefined) {
     // No "/" and no leading ".", so a slug cannot leave the namespace.
     if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
-      const error = new Error(`resolveWorktreePath: invalid slug "${slug}"`);
+      const error: Error & { recovery?: string } = new Error(`resolveWorktreePath: invalid slug "${slug}"`);
       error.recovery = "Rerun with a slug that matches ^[A-Za-z0-9][A-Za-z0-9._-]*$";
       throw error;
     }
@@ -595,18 +635,19 @@ export function resolveWorktreePath({ repoRoot, kind, number, slug } = {}) {
   if (k !== DEV_LOOP_TARGET_KIND.ISSUE && k !== DEV_LOOP_TARGET_KIND.PR) {
     throw new Error(`resolveWorktreePath: kind must be "issue" or "pr", got "${kind}"`);
   }
-  if (!Number.isInteger(number) || number < 1) {
+  // `!`: Number.isInteger rejects an absent number first.
+  if (!Number.isInteger(number) || number! < 1) {
     throw new Error(`resolveWorktreePath: number must be a positive integer, got ${number}`);
   }
   return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, `${k}-${number}`);
 }
 
-function flattenSlugSegment(s) {
+function flattenSlugSegment(s: unknown) {
   if (typeof s !== "string") return "";
   return s.replace(/[/\\]/g, "-").replace(/[^a-zA-Z0-9._-]/g, "");
 }
 
-function buildWorktreeSlug(artifact, kind) {
+function buildWorktreeSlug(artifact: Json, kind: string | null) {
   // Canonical naming is namespaced + no branch suffix so the path
   // is recomputable from the issue/PR number alone (cleanup can find it).
   if (kind === DEV_LOOP_TARGET_KIND.ISSUE && Number.isInteger(artifact.issue) && artifact.issue > 0) {
@@ -671,20 +712,22 @@ export const STATELESS_UNIT_STRATEGIES = Object.freeze([
  * reconciliation, read-only review or ui-review, wait) so the field never
  * contradicts the route's own stop rules.
  */
-function deriveUnitBoundaries(strategy, target) {
-  if (strategy === null || STATELESS_UNIT_STRATEGIES.includes(strategy)) return undefined;
-  const boundaries = [];
+function deriveUnitBoundaries(strategy: string | null, target: Target) {
+  // `includes` answers false for a strategy outside the list.
+  if (strategy === null || (STATELESS_UNIT_STRATEGIES as readonly string[]).includes(strategy)) return undefined;
+  const boundaries: string[] = [];
   // A unit that owns no PR yet reports at the draft PR it opens, then may continue. `target.pr` is
   // already the PR kind's identity, so the bound-PR arm needs no spelling out; the
   // only linked-PR source the envelope can carry is an issue artifact's `linkedPr`.
   // The local kinds forward no linked PR: no shipped producer puts one on their
   // artifacts, so every routed local unit reports at the draft PR it opens.
   const ownsPr = target.kind === DEV_LOOP_TARGET_KIND.PR
-    || (Number.isInteger(target.linkedPr) && target.linkedPr > 0);
+    // `!`: Number.isInteger proved the number.
+    || (Number.isInteger(target.linkedPr) && target.linkedPr! > 0);
   if (!ownsPr) boundaries.push(UNIT_BOUNDARY.DRAFT_PR_OPENED);
   // Every unit that runs a gate round reports after its verdict is posted, then continues.
   boundaries.push(UNIT_BOUNDARY.GATE_VERDICT_POSTED);
-  const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   return {
     reportAfter: boundaries,
     // A resume carries every identity the target carries, not an exclusive one: each field
@@ -699,8 +742,8 @@ function deriveUnitBoundaries(strategy, target) {
     // predecessor decides by writing this field.
     resume: {
       kind: "loop_startup",
-      issue: Number.isInteger(target.issue) && target.issue > 0 ? target.issue : null,
-      pr: Number.isInteger(target.pr) && target.pr > 0 ? target.pr : null,
+      issue: Number.isInteger(target.issue) && target.issue! > 0 ? target.issue : null,
+      pr: Number.isInteger(target.pr) && target.pr! > 0 ? target.pr : null,
       branch: text(target.branch),
       // A phase-only target carries no issue, PR or branch: the phase label IS the identity
       // of the artifact a resuming unit re-resolves. A `local_phase` target may also keep an
@@ -715,7 +758,7 @@ function deriveUnitBoundaries(strategy, target) {
 // gateState normalization
 // ---------------------------------------------------------------------------
 
-function normalizeGateState(gateState) {
+function normalizeGateState(gateState: Json | null | undefined) {
   const gs = gateState ?? {};
 
   return {
@@ -742,11 +785,11 @@ function normalizeGateState(gateState) {
  * findings were supplied (the field is optional — present only when the loop
  * subagent ran the retrospective tooling).
  */
-function normalizeRetrospectiveFindings(findings) {
+function normalizeRetrospectiveFindings(findings: Json | null | undefined) {
   if (findings === null || findings === undefined) return null;
   if (typeof findings !== "object" || Array.isArray(findings)) return null;
 
-  const toStrArray = (v) => Array.isArray(v)
+  const toStrArray = (v: unknown) => Array.isArray(v)
     ? v.map((x) => (typeof x === "string" ? x : String(x)).trim()).filter((x) => x.length > 0)
     : [];
 
@@ -762,7 +805,7 @@ function normalizeRetrospectiveFindings(findings) {
 // Sub-gate resolution
 // ---------------------------------------------------------------------------
 
-function resolveSubGate(strategy, gateState) {
+function resolveSubGate(strategy: string | null, gateState: { currentSubGate?: string }) {
   if (strategy === INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP) {
     const sub = gateState.currentSubGate;
     if (sub === "draft" || sub === "watch" || sub === "pre-approval") return sub;
@@ -772,7 +815,7 @@ function resolveSubGate(strategy, gateState) {
 }
 
 /** True when the resolver output identifies a spike-mode run. */
-function isSpikeRun(resolverOutput) {
+function isSpikeRun(resolverOutput: Json) {
   return Boolean(resolverOutput && resolverOutput.spikeIntakeState);
 }
 
@@ -784,7 +827,7 @@ function isSpikeRun(resolverOutput) {
 /**
  * Build a deterministic handoff envelope from resolver output + settings + gate state.
  */
-export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState = {}, options = {}, now = null) {
+export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefined, settings: Json | null | undefined, gateState: Json = {}, options: EnvelopeOptions = {}, now: Date | null = null) {
   if (!resolverOutput || typeof resolverOutput !== "object") {
     throw new Error("handoff-envelope: resolverOutput is required and must be an object");
   }
@@ -892,7 +935,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState 
   const effectiveAsyncStartMode = resolveEffectiveAsyncStartMode(configuredAsyncStartMode, env);
   const asyncStartRelaxedBy = effectiveAsyncStartMode !== configuredAsyncStartMode ? "claude-harness" : null;
 
-  const envelope = {
+  const envelope: Json = {
     handoffVersion: ENVELOPE_HANDOFF_VERSION,
 
     target,
@@ -956,7 +999,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState 
   // orchestrator, which reads the envelope, can dispatch them. Present (even
   // empty) only when the resolver set the field.
   if (Array.isArray(bundle.pendingRetrospectives)) {
-    envelope.pendingRetrospectives = bundle.pendingRetrospectives.map((e) => ({ ...e }));
+    envelope.pendingRetrospectives = bundle.pendingRetrospectives.map((e: Json) => ({ ...e }));
   }
 
   // Canonical spec source. Optional: only set when the resolver
@@ -1007,9 +1050,9 @@ const VALID_ASYNC_START_MODES = Object.values(ASYNC_START_MODE);
  *
  * Does not throw — always returns a structured result.
  */
-export function validateHandoffEnvelope(envelope) {
-  const errors = [];
-  const warnings = [];
+export function validateHandoffEnvelope(envelope: Json | null | undefined) {
+  const errors: Array<{ field: string; reason: string; got?: unknown }> = [];
+  const warnings: Array<{ field: string; reason: string }> = [];
 
   // ----- structural check -----
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
@@ -1151,8 +1194,8 @@ export function validateHandoffEnvelope(envelope) {
   }
 
   // `keys()` includes the holes of a sparse list, so a hole counts as a bad entry.
-  const badIndices = (list, isValid) => [...list.keys()].filter((i) => !isValid(list[i]));
-  const requireEnum = (field, allowed) => {
+  const badIndices = (list: any[], isValid: (entry: any) => unknown) => [...list.keys()].filter((i) => !isValid(list[i]));
+  const requireEnum = (field: string, allowed: readonly string[]) => {
     const got = envelope[field];
     if (got === undefined || got === null) {
       errors.push({ field, reason: "must be present", got });
@@ -1233,10 +1276,10 @@ export function validateHandoffEnvelope(envelope) {
       if (typeof rf.internalToolingOnly !== "boolean") {
         errors.push({ field: "retrospectiveFindings.internalToolingOnly", reason: "must be a boolean", got: rf.internalToolingOnly });
       }
-      if (!Array.isArray(rf.rawCallViolations) || rf.rawCallViolations.some((v) => typeof v !== "string")) {
+      if (!Array.isArray(rf.rawCallViolations) || rf.rawCallViolations.some((v: unknown) => typeof v !== "string")) {
         errors.push({ field: "retrospectiveFindings.rawCallViolations", reason: "must be an array of strings", got: rf.rawCallViolations });
       }
-      if (!Array.isArray(rf.allowedWriteOps) || rf.allowedWriteOps.some((v) => typeof v !== "string")) {
+      if (!Array.isArray(rf.allowedWriteOps) || rf.allowedWriteOps.some((v: unknown) => typeof v !== "string")) {
         errors.push({ field: "retrospectiveFindings.allowedWriteOps", reason: "must be an array of strings", got: rf.allowedWriteOps });
       }
     }
@@ -1247,7 +1290,7 @@ export function validateHandoffEnvelope(envelope) {
     if (!Array.isArray(envelope.pendingRetrospectives)) {
       errors.push({ field: "pendingRetrospectives", reason: "if present, must be an array", got: envelope.pendingRetrospectives });
     } else {
-      envelope.pendingRetrospectives.forEach((e, i) => {
+      envelope.pendingRetrospectives.forEach((e: Json | null, i: number) => {
         if (!e || typeof e !== "object") {
           errors.push({ field: `pendingRetrospectives[${i}]`, reason: "must be an object", got: e });
           return;
@@ -1268,7 +1311,8 @@ export function validateHandoffEnvelope(envelope) {
   // ----- specSource (optional — lightweight PR-body-as-spec) -----
   if (envelope.specSource !== undefined && envelope.specSource !== null) {
     const validSources = [CANONICAL_SPEC_SOURCE.PHASE_DOC, CANONICAL_SPEC_SOURCE.PR_BODY];
-    if (typeof envelope.specSource !== "string" || !validSources.includes(envelope.specSource)) {
+    // `includes` answers false for a string outside the list.
+    if (typeof envelope.specSource !== "string" || !(validSources as string[]).includes(envelope.specSource)) {
       errors.push({
         field: "specSource",
         reason: `if present, must be one of ${validSources.join(", ")}`,
@@ -1285,11 +1329,11 @@ export function validateHandoffEnvelope(envelope) {
       errors.push({ field: "unitBoundaries", reason: "if present, must be a non-array object", got: ub });
     } else {
       if (!Array.isArray(ub.reportAfter) || ub.reportAfter.length === 0
-        || ub.reportAfter.some((b) => !boundaryNames.includes(b))
+        || ub.reportAfter.some((b: any) => !boundaryNames.includes(b))
         || new Set(ub.reportAfter).size !== ub.reportAfter.length
         // The contract makes the list ordered, so a reversed list would report a point
         // before the unit can reach it. Declaration order is the canonical order.
-        || ub.reportAfter.some((b, i) => i > 0 && boundaryNames.indexOf(b) < boundaryNames.indexOf(ub.reportAfter[i - 1]))) {
+        || ub.reportAfter.some((b: any, i: number) => i > 0 && boundaryNames.indexOf(b) < boundaryNames.indexOf(ub.reportAfter[i - 1]))) {
         errors.push({ field: "unitBoundaries.reportAfter", reason: `must be a non-empty array of distinct boundaries in canonical order: ${boundaryNames.join(" then ")}`, got: ub.reportAfter });
       }
       const resume = ub.resume;
@@ -1343,7 +1387,7 @@ export function validateHandoffEnvelope(envelope) {
             });
           }
         }
-        const identityText = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+        const identityText = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
         const resumeIssue = Number.isInteger(resume?.issue) && resume.issue > 0 ? resume.issue : null;
         const resumePr = Number.isInteger(resume?.pr) && resume.pr > 0 ? resume.pr : null;
         // Each resume identity must be one the target itself carries. An issue target's own PR
