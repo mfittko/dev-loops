@@ -252,7 +252,7 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
       const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
       const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";
       const locationPrefix = hasFile ? `\`${sanitizeCodeSpan(finding.files[0])}${lineRef}\` ` : "";
-      lines.push(`- ${locationPrefix}${renderFindingLine({ ...finding, severity })}`);
+      lines.push(`- ${locationPrefix}${renderFindingLine({ ...finding, severity } as Parameters<typeof renderFindingLine>[0])}`);
     }
     lines.push("");
   }
@@ -686,7 +686,7 @@ function renderBodyOnlyFindingLine(finding: Loose, ctx: Loose): string {
     : "";
   // Judge relevance-based disposition.
   const judgeSuffix = finding.judgeDisposition
-    ? ` — judge: _\`${sanitizeStructuredCodeSpan(finding.judgeDisposition)}\`_${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
+    ? ` — judge: _\`${sanitizeStructuredCodeSpan(finding.judgeDisposition)}\`_${renderJudgeDetail(finding as Parameters<typeof renderJudgeDetail>[0])}${renderEvidenceOnlyLabel(finding as Parameters<typeof renderEvidenceOnlyLabel>[0])}`
     : "";
   const angleSuffix = finding.angle ? ` _(${sanitizeStructuredInline(finding.angle)})_` : "";
   return `- ${markerPrefix}${summary}${location}${dispositionSuffix}${judgeSuffix}${angleSuffix}`;

@@ -106,7 +106,7 @@ function parseCliArgs(argv) {
 }
 
 async function readLiveClaim(repo, pr, cwd, env) {
-  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd } as Parameters<typeof loadRunnerCoordinationState>[0]);
   return Boolean(state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale);
 }
 
