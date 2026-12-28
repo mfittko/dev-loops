@@ -1407,8 +1407,9 @@ function capBrakeStage({ input, capStop, capStopApplies, growthUnread, allowedNe
         // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
         ? roundRefusalReason(input, input.capBrakes!.gate, isFocusFileSpent(input.capBrakes!.round, input.capBrakes!.cap), input.capBrakes!.items?.map((item: string) => item.split(" ")[0]), { round: input.capBrakes!.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes!.round + 1, input.capBrakes!.cap) })
         : null,
+      // Cast: roundFacts sets capStopApplies only when capStop.action is "operator", which carries `reason` and `numbers`.
       reason: capStopApplies
-        ? `${describeCapStop(capStop)} (${input.capBrakes!.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
+        ? `${describeCapStop(capStop as Parameters<typeof describeCapStop>[0])} (${input.capBrakes!.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
         : `growth_unread: the growth limit${input.capBrakes!.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes!.forecastWloc}` : ""} could not be read (${input.capBrakes!.growthReadError}) (${input.capBrakes!.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
     });
   }
