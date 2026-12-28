@@ -184,7 +184,8 @@ test("AC4: the inline step verifies rows by reading the diff, the PR body and th
 
 test("step 2b verifies a CI row from the validation record at that head", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
-  const sentence = step.match(/Verify a green-CI row[^.]*\./)?.[0] ?? "";
+  const sentence = step.match(/Verify a row for green CI[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes("`$H`"), sentence);
   assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
   assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
 });

@@ -1518,6 +1518,10 @@ test("local pre_approval_gate records currentHeadCi only for green CI at the hea
     await expectAbsent(ciReader(headSha, "FAILURE"), "red");
     await expectAbsent(ciReader("b".repeat(40), "SUCCESS"), "wrong head");
     await expectAbsent(ciReader(headSha, "SKIPPED"), "only skipped checks");
+    await expectAbsent(async () => ({ headSha, rollup: [
+      { name: "gate-evidence-runner", status: "COMPLETED", conclusion: "SUCCESS" },
+      { name: "ci", status: "COMPLETED", conclusion: "SKIPPED" },
+    ] }), "only a loop-derived success");
     let reads = 0;
     await expectAbsent(async () => { reads++; throw new Error("gh down"); }, "two failed reads");
     assert.equal(reads, 2);

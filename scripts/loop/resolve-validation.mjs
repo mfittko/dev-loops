@@ -80,8 +80,8 @@ export function parseResolveValidationArgs(argv) {
   return { ...options, profile, ...(base ? { base } : {}) };
 }
 
-// The PR's head and status rollup, for ci-only mode (ADR 0137).
-// A hung gh call rejects after the timeout, so the gate resolves typed incomplete.
+// The PR's head and status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. A hung gh call rejects
+// after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
 export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
   let timer;
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });

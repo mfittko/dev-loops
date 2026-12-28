@@ -2304,6 +2304,7 @@ const REVIEW_TEMPLATE = readFileSync(path.resolve(import.meta.dirname, "../../ag
 test("the verified-items section verifies a CI row from the validation record at that head", () => {
   const section = REVIEW_TEMPLATE.split("<!-- section: verified-items -->")[1].split("<!-- /section -->")[0];
   const sentence = section.match(/A row that asks for green CI at the PR head[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes("`headSha`") && sentence.includes("is that head"), sentence);
   assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
   assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
 });
