@@ -1,0 +1,160 @@
+// One coordinator process: its start, its end with the hand-back packet, and `stop` (record 2996, sections 4 and 8).
+// Only this file knows the Claude Code command line. It signals a child that it holds, never a stored pid.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { Writable } from "node:stream";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { buildHeadlessClaudeInvocation } from "@dev-loops/core/claude/headless-entry";
+import { claudeAgentType } from "../github/_work-order-protocol.mjs";
+import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mjs";
+import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mjs";
+import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mjs";
+import type { Target } from "../loop/_pr-claim-rules.mts";
+import type { openClaimStore } from "./store.mts";
+
+type Store = ReturnType<typeof openClaimStore>;
+type Packet = { pr?: number | null; head?: string | null; nextAction: string; status?: string; openQuestions?: unknown[] };
+export type Outcome =
+  /** `routine`: the loop starts a new run by itself. Every other next action is shown to the operator. */
+  | { ok: true; runId: string; result: "handback"; packet: Packet; routine: boolean }
+  /** The pull request stops until the operator confirms the end of the run. */
+  | { ok: false; runId: string; result: "crashed" | "stopped"; reason: string; message: string; recovery: string };
+export type Refusal = { ok: false; error?: string; message?: string; recovery?: string };
+export type Started = {
+  ok: true;
+  runId: string;
+  done: Promise<Outcome>;
+  /** Ends the process of the run. After its exit, `stop` changes nothing and returns the recorded outcome. */
+  stop: () => Promise<Outcome>;
+};
+export type Options = {
+  /** The folder in which the coordinator runs. */
+  worktree: string;
+  /** The run whose end the operator confirms. */
+  resumes?: string;
+  claudeBin?: string;
+  env?: NodeJS.ProcessEnv;
+};
+
+/** Runs a v1 command of this process and returns the JSON line that it prints. */
+async function json(run: (out: Writable) => Promise<number>): Promise<any> {
+  let text = "";
+  const out = new Writable({ write: (chunk, _encoding, done) => { text += chunk; done(); } });
+  await run(out);
+  return JSON.parse(text.trim().split("\n")[0] || "{}");
+}
+
+/** The last `result` event of the stream names the packet: `handback-packet: <path>`, as the role template says. */
+function packetPath(log: string, worktree: string): string | null {
+  let result: unknown;
+  for (const line of readFileSync(log, "utf8").split("\n")) {
+    try {
+      const event = JSON.parse(line);
+      if (event.type === "result") result = event.is_error ? undefined : event.result;
+    } catch {
+      // stderr shares the file
+    }
+  }
+  const named = typeof result === "string" ? [...result.matchAll(/^handback-packet: (.+)$/gm)].at(-1)?.[1]?.trim() : undefined;
+  return named ? path.resolve(worktree, named) : null;
+}
+
+/** Emits the v1 work order and starts `claude -p` in its own process group. */
+async function launch(store: Store, target: Target, runId: string, { worktree, claudeBin, env }: Required<Pick<Options, "worktree" | "env">> & Options) {
+  const number = target.pr === undefined ? ["--issue", String(target.issue)] : ["--pr", String(target.pr)];
+  // `--auto`: no one answers a question of an unattended run.
+  const order = await json((out) => emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout: out, stderr: out, cwd: worktree, templateKeys: ["run:controller"] }));
+  if (!order.ok) throw new Error(`the work order was refused: ${order.error} ${order.recovery ?? ""}`);
+  const loaded = await loadDevLoopConfig({ repoRoot: worktree });
+  if (loaded.errors?.length) throw new Error(`invalid .devloops config: ${loaded.errors.map((error: { message?: string }) => error.message).join("; ")}`);
+  const invocation = buildHeadlessClaudeInvocation({
+    prompt: order.dispatchPrompt, runId, claudeBin, baseEnv: env,
+    extraTools: { config: loaded.config ?? {}, repoRoot: TOOLCHAIN_ROOT, projectRoot: worktree },
+  });
+  const agent = claudeAgentType("dev-loop", worktree, invocation.env);
+  const model: string | undefined = order.dispatchPayload.model;
+  // Not bare mode, which skips the hooks.
+  const args = [...invocation.args, "--agent", agent, ...(model ? ["--model", model] : []), "--output-format", "stream-json", "--verbose"];
+  const log = path.join(store.dir, "runs", `${runId}.log`);
+  mkdirSync(path.dirname(log), { recursive: true });
+  const out = openSync(log, "w");
+  let child: ChildProcess;
+  try {
+    child = spawn(invocation.command, args, { cwd: worktree, env: invocation.env, detached: true, stdio: ["ignore", out, out] });
+  } finally {
+    closeSync(out);
+  }
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  await new Promise((resolve, reject) => child.once("spawn", resolve).once("error", reject));
+  return { child, exited, log, execution: order.executionIdentity as string };
+}
+
+/**
+ * Claims the target, records a run and starts its coordinator. A new run derives its state from GitHub and the gate
+ * files; nothing of an earlier harness session is resumed.
+ */
+export async function startCoordinatorRun(store: Store, target: Target, options: Options): Promise<Started | Refusal> {
+  const { worktree, resumes, env = process.env } = options;
+  const git = (...args: string[]): string => execFileSync("git", ["-C", worktree, ...args], { encoding: "utf8", env: gitEnvNoDirOverrides(env), timeout: 30_000 }).trim();
+  const startCommit = git("rev-parse", "HEAD");
+  const clean = git("status", "--porcelain") === "";
+  const runId = `ctl-${randomUUID()}`;
+  const claimed = store.beginRun(target, { runId, worktree, startCommit, clean, resumes });
+  if (!claimed.ok) return { ok: false, error: claimed.error, message: claimed.message, recovery: claimed.recovery };
+
+  const { resumed } = claimed;
+  let run: Awaited<ReturnType<typeof launch>>;
+  try {
+    // The record says that a fresh coordinator compares uncommitted changes with the start of the interrupted run.
+    const runEnv = resumed ? { ...env, DEVLOOPS_INTERRUPTED_RUN_START: `${resumed.startCommit} ${resumed.clean ? "clean" : "uncommitted"}` } : { ...env, DEVLOOPS_INTERRUPTED_RUN_START: undefined };
+    run = await launch(store, target, runId, { ...options, env: runEnv });
+  } catch (error) {
+    // No process started, so no command of this run exists and nothing waits for a confirmation.
+    store.handoff(target, { runId });
+    store.endRun(runId, "unstarted");
+    return { ok: false, error: "coordinator_not_started", message: `The coordinator of run ${runId} did not start: ${(error as Error).message}`, recovery: "operator: fix the cause and start the run again." };
+  }
+  const { child, exited, log, execution } = run;
+  store.recordProcessGroup(runId, child.pid as number);
+
+  let stopped = false;
+  const fail = (result: "crashed" | "stopped", reason: string): Outcome => {
+    store.endRun(runId, result);
+    const wait = store.pendingRuns().find((entry) => entry.runId === runId);
+    return { ok: false, runId, result, reason, message: `${wait?.message} Cause: ${reason}`, recovery: wait?.recovery ?? "" };
+  };
+  const finish = async (): Promise<Outcome> => {
+    if (stopped) return fail("stopped", "`stop` ended the coordinator.");
+    let packet: Packet;
+    try {
+      const file = packetPath(log, worktree);
+      if (!file) return fail("crashed", `The output ${log} names no hand-back packet.`);
+      const check = await json((out) => checkHandback({ argv: ["--packet", file, "--execution", execution], stdout: out, stderr: out, cwd: worktree, env }));
+      if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
+      packet = JSON.parse(readFileSync(file, "utf8"));
+    } catch (error) {
+      return fail("crashed", `The hand-back of ${log} cannot be read: ${(error as Error).message}`);
+    }
+    // The claim of an issue covers the pull request that its run opened.
+    if (target.pr === undefined && packet.pr != null) {
+      const bound = store.bindPr(target, packet.pr, { runId });
+      if (!bound.ok) return fail("crashed", `PR ${packet.pr} cannot be bound: ${bound.message}`);
+    }
+    store.handoff(target, { runId });
+    store.endRun(runId, "handback", { pr: packet.pr ?? undefined });
+    return { ok: true, runId, result: "handback", packet, routine: ROUTINE_NEXT_ACTIONS.includes(packet.nextAction) && !packet.openQuestions?.length };
+  };
+  const done = exited.then(finish);
+  const stop = (): Promise<Outcome> => {
+    // Only while the child has not exited, so the pid still names it.
+    if (child.exitCode === null && child.signalCode === null) {
+      stopped = true;
+      process.kill(-(child.pid as number), "SIGKILL");
+    }
+    return done;
+  };
+  return { ok: true, runId, done, stop };
+}

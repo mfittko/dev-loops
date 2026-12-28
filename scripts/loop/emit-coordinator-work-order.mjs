@@ -190,7 +190,8 @@ registerWorkOrderRole("coordinator", {
         : null,
 });
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
+/** `templateKeys` adds role-template sections for a caller in this process (the controller); the command line has no flag for it. */
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), templateKeys = [] } = {}) {
   let values;
   const options = {
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },
@@ -257,7 +258,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new WorkOrderRefusal("invalid_tmp_root",`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`, false, "operator: rerun the emitter without --tmp-root, or with the tmp directory of one listed checkout");
       }
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`, ...templateKeys];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
       // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
       if (focus) {

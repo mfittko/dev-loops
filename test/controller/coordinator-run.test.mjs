@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, test } from "bun:test";
+import { startController } from "../../scripts/controller/store.mts";
+import { startCoordinatorRun } from "../../scripts/controller/coordinator-run.mts";
+
+const TOOLCHAIN = path.resolve(import.meta.dirname, "../..");
+const ISSUE = { repo: "o/r", issue: 5 };
+const PR = { repo: "o/r", pr: 7 };
+
+// The stand-in of `claude -p`: it pulls the real work order with both receipts, and FAKE_MODE chooses its end.
+const HARNESS = `#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const prompt = process.argv[process.argv.indexOf("-p") + 1];
+const execution = prompt.match(/pull-work-order\\.mjs (c\\d+-[0-9a-f]{8})/)[1];
+const pull = (...args) => execFileSync("node", [${JSON.stringify(path.join(TOOLCHAIN, "scripts/github/pull-work-order.mjs"))}, ...args, execution], { encoding: "utf8" });
+pull();
+const template = pull("--role", "coordinator");
+fs.writeFileSync("seen.json", JSON.stringify({ args: process.argv.slice(2), runId: process.env.DEVLOOPS_RUN_ID, interrupted: process.env.DEVLOOPS_INTERRUPTED_RUN_START ?? null, template }));
+const mode = process.env.FAKE_MODE;
+if (mode === "sleep") setInterval(() => {}, 1000);
+else {
+  const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
+  fs.writeFileSync("packet.json", JSON.stringify(packet));
+  console.log(JSON.stringify({ type: "result", is_error: mode === "error", result: mode === "silent" ? "done" : "done\\nhandback-packet: packet.json" }));
+}
+`;
+
+const cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+function checkout() {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "coordinator-run-")));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(path.join(root, "bin"));
+  writeFileSync(path.join(root, "bin/harness.cjs"), HARNESS, { mode: 0o755 });
+  writeFileSync(path.join(root, ".gitignore"), ".pi/\ntmp/\nseen.json\npacket.json\n");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  const controller = startController(root);
+  cleanups.push(() => controller.release());
+  controller.store.confirmNoEarlierRuns();
+  const { store } = controller;
+  const start = async (target, mode = "ok", options = {}, env = {}) => {
+    const run = await startCoordinatorRun(store, target, { worktree: root, claudeBin: path.join(root, "bin/harness.cjs"), env: { ...process.env, ...env, FAKE_MODE: mode }, ...options });
+    if (run.ok) cleanups.push(() => run.stop());
+    return run;
+  };
+  const seen = () => JSON.parse(readFileSync(path.join(root, "seen.json"), "utf8"));
+  return { root, git, controller, store, start, seen };
+}
+
+/** The state after every end without a packet: it waits, nothing starts, and one confirmation starts one run. */
+async function waitsForOneConfirmation({ store, start }, target, runId, result) {
+  const [waiting, ...more] = store.pendingRuns();
+  assert.deepEqual([waiting.runId, waiting.result, more.length], [runId, result, 0]);
+  assert.match(waiting.message, new RegExp(`Run ${runId} .*start commit [0-9a-f]{40}.*can still work.*\`resume\``));
+  assert.match(waiting.recovery, /^operator: .*`resume`/);
+  const refused = await start(target);
+  assert.equal(refused.error, "unconfirmed_run");
+  assert.match(refused.message, new RegExp(runId));
+  assert.equal((await start(target, "ok", { resumes: "ctl-other" })).error, "nothing_to_confirm");
+  const next = await start(target, "ok", { resumes: runId });
+  assert.equal(next.ok, true);
+  assert.equal((await start(target, "ok", { resumes: runId })).error, "nothing_to_confirm", "a second confirmation");
+  assert.equal((await start(target)).error, "run_active");
+  assert.equal((await next.done).result, "handback");
+  assert.deepEqual(store.pendingRuns(), []);
+}
+
+test("a valid packet ends the run, binds the pull request of an issue run and needs no confirmation", async () => {
+  const { store, start, seen } = checkout();
+  const first = await start(ISSUE);
+  const outcome = await first.done;
+  assert.deepEqual([outcome.ok, outcome.result, outcome.routine, outcome.packet.pr], [true, "handback", true, 7], outcome.message);
+  assert.deepEqual(store.read(PR), store.read(ISSUE));
+  assert.equal(store.read(PR).activeRun, null, "the controller claim stays held without a run");
+  assert.deepEqual((await first.stop()).result, "handback", "stop after the end changes nothing");
+  const { args, runId, interrupted, template } = seen();
+  assert.equal(runId, first.runId);
+  assert.equal(interrupted, null);
+  assert.equal(args[args.indexOf("--agent") + 1], "dev-loops:dev-loop");
+  assert.ok(!args.includes("--bare"));
+  assert.match(template, /Join every worker with a blocking call/);
+  assert.match(template, /handback-packet: /);
+  // The pull request now belongs to the claim of the issue, and a routine action starts a new run without a question.
+  const second = await start(PR, "ok", {}, { FAKE_NEXT: "report_blocked" });
+  assert.equal((await second.done).routine, false);
+}, 60_000);
+
+test("a coordinator that ends without a valid packet is a crash", async () => {
+  for (const mode of ["silent", "error", "worker"]) {
+    const site = checkout();
+    const run = await site.start(PR, mode);
+    const outcome = await run.done;
+    assert.deepEqual([outcome.ok, outcome.result], [false, "crashed"], mode);
+    assert.match(outcome.message, /can still work.*`resume`.*Cause: /s, mode);
+    assert.equal(site.store.read(PR).activeRun.runId, run.runId, "the claim still names the run");
+    await waitsForOneConfirmation(site, PR, run.runId, "crashed");
+  }
+}, 120_000);
+
+test("stop ends the process of the run, and the pull request waits for the confirmation", async () => {
+  const site = checkout();
+  writeFileSync(path.join(site.root, "open-work"), "x");
+  const run = await site.start(PR, "sleep");
+  assert.equal((await run.stop()).result, "stopped");
+  assert.match(site.store.pendingRuns()[0].message, /was stopped.*uncommitted changes/);
+  await waitsForOneConfirmation(site, PR, run.runId, "stopped");
+  assert.equal(site.seen().interrupted, `${site.git("rev-parse", "HEAD")} uncommitted`);
+}, 60_000);
+
+test("a controller that finds a run without an end never adopts it", async () => {
+  const site = checkout();
+  // A killed controller or a restarted host leaves exactly this row.
+  assert.equal(site.store.beginRun(PR, { runId: "ctl-dead", worktree: site.root, startCommit: site.git("rev-parse", "HEAD"), clean: true }).ok, true);
+  site.controller.release();
+  const next = startController(site.root);
+  cleanups.push(() => next.release());
+  assert.match(next.store.pendingRuns()[0].message, /no recorded end/);
+  await waitsForOneConfirmation(site, PR, "ctl-dead", "interrupted");
+}, 60_000);
+
+test("a run that waits also blocks its pull request after a drop of the claim", async () => {
+  const { root, store } = checkout();
+  const begin = (target, runId) => store.beginRun(target, { runId, worktree: root, startCommit: "b".repeat(40), clean: true });
+  begin(ISSUE, "a");
+  store.bindPr(ISSUE, 7, { runId: "a" });
+  store.endRun("a", "crashed");
+  assert.equal(begin(PR, "b").error, "unconfirmed_run");
+  assert.equal(begin(ISSUE, "b").error, "unconfirmed_run");
+});
+
+test("a coordinator that never started waits for nothing", async () => {
+  const { root, store, start } = checkout();
+  const refused = await start(PR, "ok", { claudeBin: path.join(root, "missing") });
+  assert.equal(refused.error, "coordinator_not_started");
+  assert.match(refused.message, /ENOENT/);
+  assert.deepEqual(store.pendingRuns(), []);
+  assert.equal(store.read(PR).activeRun, null);
+});

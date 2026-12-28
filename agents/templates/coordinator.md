@@ -147,6 +147,14 @@ A worker can ask its coordinator a question with `contact_supervisor` (reason `n
 - Pi has no `todo` builtin. Track the acceptance checklist via prose or bash under Pi: emit the structured acceptance report directly rather than relying on a todo tool.
 - Dispatch source: the dev-loop's subagent dispatch resolves role agents from the project `.pi/agents/` directory. Never restore it as a symlink to `../agents`. The `tool_call` preflight refuses a raw set with `agent_set_not_rendered`.
 <!-- /section -->
+<!-- section: run:controller -->
+## Run of the controller
+
+The controller started you as the main thread of an unattended process. These lines replace every other join and hand-back instruction of this template where they differ.
+- Join every worker with a blocking call in the foreground. Never start a worker or a command in the background, and never end your turn while one runs.
+- Look at uncommitted changes of your worktree first. Continue with the changes that you can assign to the open work, and otherwise stop and ask through `openQuestions`. When `DEVLOOPS_INTERRUPTED_RUN_START` is set, it names the start commit and state of the run that you follow.
+- You have no `SubagentHandback`. Write the hand-back packet to a file, validate it, and end your final answer with the line `handback-packet: <absolute path of the packet>`.
+<!-- /section -->
 
 ## Output
 

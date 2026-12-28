@@ -110,7 +110,7 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
       if (result.ok && !values.execution) {
         result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
       } else if (result.ok) {
-        const check = await verifyReceipts(values.execution);
+        const check = await verifyReceipts(values.execution, cwd);
         if (!check.ok) result = { ok: false, refusal: check.reason, message: `the coordinator execution ${values.execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
         // A work order that targets a pull request accepts only the hand-back of that pull request. An issue target has no pull request to compare: its unit opens one.
         else if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
