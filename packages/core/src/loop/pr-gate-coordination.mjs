@@ -2125,7 +2125,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   // Defensive gate-entry re-check for ROUND_CAP_REACHED: the compound
-  // "unresolved threads OR non-clean CI" hard stop that copilot-loop-state.mjs
+  // "unresolved threads OR non-clean CI" state that copilot-loop-state.mjs
   // emits has no dedicated boundary of its own, so without this branch the
   // generic fallback below always names `report_blocked`. Both shipped
   // callers read lifecycleState and the CI/thread facts from ONE snapshot, and

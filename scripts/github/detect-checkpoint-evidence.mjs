@@ -454,7 +454,8 @@ export function evaluateInlineFanoutMode(gate, fanoutEnforcement) {
   if (gate.executionMode !== "fanout_fanin" && !lightAccepted) {
     // An over-threshold inline verdict without a verified light-track grant names how to get one (GATE-EXEC-PROPORTIONALITY).
     const recovery = gate.lightTrack?.granted === false && gate.lightTrack.recovery ? `. Recovery: ${gate.lightTrack.recovery}.` : "";
-    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted${recovery}`;
+    const cause = gate.scopeCause ? `. Cause: ${gate.scopeCause}` : "";
+    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted${cause}${recovery}`;
   }
   return null;
 }
@@ -1301,19 +1302,26 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     // fails closed regardless of what it claims.
     let scopeUnderThreshold = false;
     let lightTrack = null;
+    let scopeCause = null;
     if (lightMode && !hasFullLabel && baseRef && spec.marker.executionMode === "inline_single_agent") {
       // The ONE shared resolver (resolveGateDispatchMode) decides the weighted
       // LOC + non-doc file cap, risk-path and T1 floors from the merge-base
       // diff, so the merge check cannot drift from the draft/pre_approval gates.
       const changedFilesResult = detectMergeBaseChangedFiles({ base: baseRef, head: scopeHeadSha, cwd: repoRoot });
+      const sizeBase = baseRefName ? `origin/${baseRefName}` : baseRef;
       let sizeOutcome = null;
       if (changedFilesResult.ok === true) {
         try {
-          sizeOutcome = await evaluatePrSizeBudget({ base: baseRef, head: scopeHeadSha, repoRoot });
+          sizeOutcome = await evaluatePrSizeBudget({ base: sizeBase, head: scopeHeadSha, repoRoot });
         } catch {
           sizeOutcome = null; // fails CLOSED on a size-budget computation error
         }
       }
+      // The refusal names these two causes only; every other outcome keeps its text.
+      const branch = baseRefName ?? (sizeBase.startsWith("origin/") ? sizeBase.slice("origin/".length) : null);
+      const unresolved = sizeOutcome === null && branch ? [sizeBase, baseRef].find((ref) => !commitResolves(repoRoot, ref)) : undefined;
+      if (unresolved) scopeCause = `the base ref ${unresolved} does not resolve; run \`git fetch origin ${shellQuote(branch)}\``;
+      else if (sizeOutcome?.configErrorCount > 0) scopeCause = sizeOutcome.reasons[0];
       const dispatchFacts = {
         changedFiles: changedFilesResult.ok === true ? changedFilesResult.files : undefined,
         sizeOutcome,
@@ -1356,6 +1364,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       inlineReason: spec.marker.inlineReason ?? null,
       scopeUnderThreshold,
       ...(lightTrack ? { lightTrack } : {}),
+      ...(scopeCause ? { scopeCause } : {}),
       ledgerPath,
       ledgerExists: await ledgerExistsInAny(checkouts, ledgerPath),
       ...(edited.has(path.resolve(mainRoot, ledgerPath)) ? { logEdited: true } : {}),

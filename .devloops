@@ -39,9 +39,11 @@ gates:
   # concurrently per wave via blocking joins. write-gate-context.mjs packs
   # whole units so every round, including the full 23-angle draft pool, is
   # one wave of at most 5 units x 5 angles. This matches the Claude harness
-  # cap (5), so the Claude clamp is a no-op here. A transient (429/5xx)
-  # dispatch retries on the same unit with backoff before ever reducing
-  # concurrency (skills/docs/gate-coordinator-fanout-contract.md
+  # cap (5), so the Claude clamp is a no-op here. With 3 dev-loop runs in
+  # parallel, the combined peak is 3 runs x 5 units = 15 concurrent reviewer
+  # units (plus one driver and one gate coordinator per run). A transient
+  # (429/5xx) dispatch retries on the same unit with backoff before ever
+  # reducing concurrency (skills/docs/gate-coordinator-fanout-contract.md
   # GATE-EXEC-DISPATCH-RETRY-BACKOFF). If 429s rise, start fewer runners at
   # the same time; keep maxConcurrent at 5 so one round stays one wave
   # (ADR 0095). This is bounded parallelism, not

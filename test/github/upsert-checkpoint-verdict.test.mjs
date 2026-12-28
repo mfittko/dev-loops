@@ -103,7 +103,8 @@ before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-upsert-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
   // symbolic-ref answers the default-branch lookup of the trust-config load; ls-tree prints nothing, so the built-in trust defaults apply.
-  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
+  // The all-zero base oid of the gh mocks resolves as a commit that holds no config file.
+  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && case \"$3\" in *0000000000000000000000000000000000000000'^{commit}') exit 0;; *) exit 1;; esac\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
   await chmod(gitStubPath, 0o755);
   originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
@@ -1217,8 +1218,48 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
 });
 
-// The poster measures against the PR baseRefOid and the ready flip (ready-for-review.mjs) against
-// origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
+// Through the real main(), which owns the stderr write. An empty `post` list makes the review POST fail.
+async function postSizeBlockViaMain({ post, extraArgs = [] }) {
+  const entries = preApprovalDeriveEntries(post, { baseRefName: "main" });
+  const { runChild } = makeGhMock(entries, { repeatLastOnOverflow: true });
+  let baseSeen = null;
+  const { code: exitCode, ...result } = await runMain(mainUnderTest, [...augmentInlineReason(preApprovalDeriveArgs), ...extraArgs], {
+    env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot,
+    evaluatePrSizeBudget: async ({ base }) => { baseSeen = base; return { outcome: "block", t1SliceLoc: 0, reasons: ["base config is broken; fix it"] }; },
+  });
+  return { ...result, exitCode, baseSeen };
+}
+const sizeBlockPost = () => [{
+  matchByClaims: true,
+  assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+  assertStdinIncludes: ["**Size-budget outcome:** block"],
+  stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+}];
+
+test("upsert-checkpoint-verdict measures against origin/<baseRefName> and writes the reasons of a size block to stderr", async () => {
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost() });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.match(result.stderr, /size budget block: base config is broken; fix it/);
+  assert.doesNotMatch(result.stdout, /base config is broken/);
+});
+
+test("a failed review POST after a size block leaves stderr as the JSON error envelope", async () => {
+  const result = await postSizeBlockViaMain({ post: [] });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(JSON.parse(result.stderr).ok, false);
+});
+
+test("--silent writes no size block reasons", async () => {
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost(), extraArgs: ["--silent"] });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(result.stderr, "");
+});
+
+// The poster and the ready flip (ready-for-review.mjs) both measure against origin/<baseRefName>.
+// One real fixture diff, no stub: both callers must report the same outcome.
 test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
   await withTempDir(async (tempDir) => {
     // Over the default softLoc (400), so both callers must report escalate.
@@ -1276,7 +1317,7 @@ test("upsert-checkpoint-verdict posts the size outcome that the ready flip compu
     const args = preApprovalDeriveArgs.map((arg) => (arg === "abc1234000000000000000000000000000000000" ? headSha : arg));
     const result = await runNode(args, { env, cwd: tempDir, evaluatePrSizeBudget });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(posterBase, baseSha);
+    assert.equal(posterBase, `origin/${baseBranch}`);
   }, { prefix: "dev-loops-upsert-size-agreement-" });
 });
 

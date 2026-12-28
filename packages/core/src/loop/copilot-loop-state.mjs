@@ -112,7 +112,7 @@ export const TRANSITIONS = Object.freeze({
   [STATE.COPILOT_UNAVAILABLE]: [],
 });
 
-const row = (routerClass, safePoint, lifecyclePhase, nextAction) =>
+const row =(routerClass, safePoint, lifecyclePhase, nextAction) =>
   Object.freeze({ nextAction, routerClass, safePoint, lifecyclePhase });
 
 /**
@@ -135,7 +135,7 @@ export const STATE_TABLE = Object.freeze({
   [STATE.WAITING_FOR_CI]: row("wait", "immediate", "feedback_resolution", "Wait for CI checks to complete or become available"),
   [STATE.BLOCKED_NEEDS_USER_DECISION]: row("blocked", "terminal", "feedback_resolution", "Report the blocked state to the user and stop; do not proceed without explicit authorization"),
   [STATE.DONE]: row("done", "terminal", "merge", "Loop is complete; confirm merge-readiness or close"),
-  [STATE.ROUND_CAP_REACHED]: row("weak_active", "immediate", "feedback_resolution", "Stop: Copilot review round limit reached with unresolved threads or failing CI; do not re-request review"),
+  [STATE.ROUND_CAP_REACHED]: row("weak_active", "immediate", "feedback_resolution", "Copilot review round limit reached with unresolved threads or failing CI; request no further Copilot review and follow the next action of `loop gate-coordination`"),
   [STATE.ROUND_CAP_CLEAN_FALLBACK]: row("weak_active", "immediate", "pre_approval_gate", "Round cap reached with clean PR; continue to pre_approval_gate instead of re-requesting Copilot review"),
   [STATE.INTERNAL_TOOLING_DIRECT_GATE]: row("weak_active", "immediate", "pre_approval_gate", "Internal tooling PR — Copilot external review suppressed; run pre_approval_gate directly"),
   [STATE.COPILOT_UNAVAILABLE]: row("weak_active", "immediate", "pre_approval_gate", "Copilot review requests were never observable (request_not_observable); continue to pre_approval_gate without Copilot review"),
@@ -476,7 +476,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
   //     would dead-end at WAITING_FOR_COPILOT_REVIEW on a review that can never
   //     come. The pre_approval_gate (enforced elsewhere) reviews post-cap head
   //     changes, so this skips no review of new code.
-  //   - not clean, no in-flight request: hard stop at ROUND_CAP_REACHED.
+  //   - not clean, no in-flight request: the Copilot loop ends at ROUND_CAP_REACHED.
   //   - not clean WITH an in-flight request: fall through to the normal
   //     fix/reply-resolve/wait routing below (no forced clean fallback).
   const maxRounds = refinementConfig?.maxCopilotRounds;
