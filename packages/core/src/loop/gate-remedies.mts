@@ -4,8 +4,8 @@ import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-
 import { trimmedOrNull } from "./normalize.mts";
 import { isSafeRepoSegment } from "../github/repo-slug.mts";
 
-// Issue 3105: closed enum naming who must decide when a gate result is report_blocked.
-// OPERATOR_DECISION is a slice 1 catch-all for results with no runnable remedy; slice 9 narrows it.
+// Closed enum naming who must decide when a gate result is report_blocked.
+// OPERATOR_DECISION is the catch-all for results with no runnable remedy.
 export const BLOCKED_ON = Object.freeze({
   OPERATOR_DECISION: "operator_decision",
   HIGH_FINDING_PAST_CAP: "high_finding_past_cap",
@@ -97,7 +97,7 @@ const GATE_REMEDIES = Object.freeze({
 
 type Kind = keyof typeof GATE_REMEDIES;
 
-// Issue 3105: an agentRemedy needs a real repo and integer PR; otherwise the result names the operator.
+// An agentRemedy needs a real repo and integer PR; otherwise the result names the operator.
 // The repo must be a plain owner/name slug and the PR positive: the command is run by an agent.
 const isPlainRepoSlug = (repo: unknown) => typeof repo === "string"
   && /^[\w.-]+\/[\w.-]+$/.test(repo)
@@ -114,7 +114,7 @@ export function gateRemedy<K extends Kind>(input: RemedyFacts, kind: K, args: Om
   return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
 }
 
-// Issue 3105: the command an agent can run to clear a report_blocked CI result.
+// The command an agent can run to clear a report_blocked CI result.
 export function ciAgentRemedy(input: RemedyFacts & { currentHeadSha?: string | null }, ciStatus: string): Remedy {
   if (ciStatus !== "failure") return gateRemedy(input, "waitCi", {});
   const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
@@ -126,7 +126,7 @@ export function ciAgentRemedy(input: RemedyFacts & { currentHeadSha?: string | n
 // A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
 export const waitRemedy = (remedy: Remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
-// Issue 3105: strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
+// Strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
 export function titleMarkerAgentRemedy(input: RemedyFacts & { prTitle?: string | null }): Remedy {
   const title = stripBlockingTitleMarkers(input.prTitle);
   // edit-pr.mjs rejects a --title value that starts with "--", even when shell-quoted.
