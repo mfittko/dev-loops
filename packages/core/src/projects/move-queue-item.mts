@@ -1,5 +1,5 @@
 import { runChild as _runChild } from "../cli/primitives.mts";
-import { loadStateColumnMap } from "./board-columns.mts";
+import { loadStateColumnMap, resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "./board-columns.mts";
 import { readDevloopsSettings, type ItemRef, type ProjectSelector } from "./resolve-project.mts";
 import { resolvePriorities } from "../config/config.mts";
 import { admitToNextUp, writeStatus, contentLabelNames } from "./next-up-placement.mts";
@@ -67,8 +67,13 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
     }
   }
 
+  // The expected column counts under its board spelling; unreadable settings keep the exact name.
+  const expected = expectedColumn && !columnError
+    ? resolveColumnRef(expectedColumn, statusField.options.map((o) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
+    : expectedColumn;
+
   // A conditional move must respect a claim observed since the caller's read.
-  if (previousColumn === columnRef.name || (expectedColumn !== undefined && previousColumn !== expectedColumn)) {
+  if (previousColumn === columnRef.name || (expected !== undefined && previousColumn !== expected)) {
     return {
       ok: true,
       item: {

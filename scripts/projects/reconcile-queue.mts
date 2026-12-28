@@ -19,7 +19,7 @@ import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard } from "@dev-loops/core/projects/projects-access";
+import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
@@ -206,7 +206,15 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   );
   const items = list.items ?? [];
 
-  const { columnNames } = loadStateColumnMap(cwd);
+  const { columnNames: configuredNames, error: columnError } = loadStateColumnMap(cwd);
+  // Unreadable settings hide renamed columns, so only the exact names count then.
+  const columnNames = columnError ? configuredNames : await resolveBoardColumnNames({
+    statuses: items.map((item) => item.status),
+    columnNames: configuredNames,
+    owner: args.repo.split("/")[0],
+    selector: resolveProjectSelector(args),
+    env,
+  });
 
   // Loop startup (skipTerminalColumn: true) skips Done items for speed and reads
   // no claim, so it never moves an In Progress card to Next Up. An explicit CLI

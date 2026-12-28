@@ -693,6 +693,12 @@ describe("reconcile-queue main (#1069)", () => {
       }
     });
 
+    it("moves an idle card in an old-named In Progress column to Next Up", async () => {
+      useGhBridge(boardRunChild({ board: new Map(), inProgress: "Doing" }));
+      const { result } = await reconcile([prItem(1, "Doing")], tmp());
+      assert.deepEqual(result.reconciled, [{ number: 1, from: "Doing", to: "Next Up", ok: true }]);
+    });
+
     it("an unreadable claim record is a fact gap while the other items still move", async () => {
       const cwd = tmp();
       const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);

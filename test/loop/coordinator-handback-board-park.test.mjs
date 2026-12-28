@@ -13,7 +13,7 @@ const BOARD = "version: 1\ntracker:\n  board:\n    number: 7\n";
 const CONFIG = `${BOARD}queue:\n  statusColumns:\n    on_hold: Waiting\n`;
 
 /** Runs the CLI over a temp repo root. `prView` answers `gh pr view`; `override` replaces the whole gh stub. */
-async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [], packetName = "packet.json" } = {}) {
+async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], inProgress, prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [], packetName = "packet.json" } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "handback-park-"));
   try {
     await writeFile(path.join(dir, ".devloops"), config);
@@ -21,7 +21,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     await writeFile(file, JSON.stringify(packet));
     const board = new Map([[target.issue ?? 41, column], [target.pr ?? 7, column]]);
     const calls = [];
-    const inner = boardRunChild({ board, repo: "o/n", columns, failOn });
+    const inner = boardRunChild({ board, repo: "o/n", columns, failOn, inProgress });
     const budgets = [];
     const runChild = async (command, args, env, stdinText, opts) => {
       calls.push(args);
@@ -62,6 +62,12 @@ test("a card in Next Up stays there", async () => {
   const r = await handback({ column: "Next Up" });
   assert.equal(r.board.get(41), "Next Up");
   assert.equal(r.moves, 0);
+  assert.equal(r.lines.length, 1);
+});
+
+test("a card in an old-named In Progress column is parked", async () => {
+  const r = await handback({ column: "Doing", inProgress: "Doing" });
+  assert.equal(r.board.get(41), "Waiting");
   assert.equal(r.lines.length, 1);
 });
 

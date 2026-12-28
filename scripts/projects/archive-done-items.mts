@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue archive-done --repo <owner/name> [--project <number|id|board-uri>] [--older-than <duration>] [--dry-run]
        (dev-loops project archive-done … is a back-compat alias)
@@ -173,7 +173,6 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
       { code: "CONFIG_ERROR" },
     );
   }
-  const doneColumn = columnNames[LOGICAL_COLUMN.DONE];
   const [owner] = repo.split("/");
   // Board: explicit --project ref wins; otherwise resolve by board title from
   // .devloops (passed in as args.projectTitle by runCli). Fail closed if neither.
@@ -191,7 +190,8 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
     .filter((n) => n.content && repoSlugEquals(n.content.repository?.nameWithOwner, repo))
     .map(normalizeItem);
 
-  const archivable = selectArchivable(repoItems, { now, olderThanMs, doneColumn });
+  const resolved = await resolveBoardColumnNames({ statuses: repoItems.map((it) => it.status), columnNames, owner, selector, env });
+  const archivable = selectArchivable(repoItems, { now, olderThanMs, doneColumn: resolved[LOGICAL_COLUMN.DONE] });
 
   const mutations = archivable.map((it) => boardWire.archiveItemMutation(project.id, it.id));
 

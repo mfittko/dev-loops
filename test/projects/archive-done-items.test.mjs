@@ -11,6 +11,7 @@ import {
   resolveSettings,
 } from "../../scripts/projects/archive-done-items.mts";
 import { useGhBridge } from "../_helpers.mjs";
+import { fieldsResponse, statusField } from "./_fixtures.mjs";
 
 // Isolated default cwd (no .devloops): main() resolves statusColumns from cwd,
 // so tests must never read THIS repo's real config as a hidden dependency —
@@ -358,7 +359,12 @@ describe("archive-done resolves the configured done column (#1143)", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([PROJECT]) },
         { payload: itemsResponse(nodes) },
+        // A board that holds both names: each is its own column.
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([PROJECT]) },
+        { payload: fieldsResponse([statusField()]) },
       ];
+      responses[5].payload.data.node.fields.nodes[0].options.push({ id: "opt5", name: "Complete" });
       const runChild = mockRunChild(responses);
 
       const result = await main(
@@ -388,6 +394,28 @@ describe("archive-done resolves the configured done column (#1143)", () => {
       );
 
       assert.ok(result.ok);
+      assert.strictEqual(result.archived.length, 1);
+    });
+  });
+
+  it("default config archives from a board whose Done column has the old name \"Completed\"", async () => {
+    await withTempDevloops(null, async (cwd) => {
+      const nodes = [rawItemNode("A", 1, { closed: true, closedAt: "2026-01-01T00:00:00Z", status: "Completed" })];
+      const runChild = mockRunChild([
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([PROJECT]) },
+        { payload: itemsResponse(nodes) },
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([PROJECT]) },
+        { payload: fieldsResponse([statusField(undefined, "Completed")]) },
+        { payload: archiveResponse("A") },
+      ]);
+
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", olderThan: "30d", now: Date.parse("2026-06-24T00:00:00Z") },
+        { runChild, cwd },
+      );
+
       assert.strictEqual(result.archived.length, 1);
     });
   });
