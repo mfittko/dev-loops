@@ -4,6 +4,8 @@
 
 Accepted, 2026-11-08 ([issue 3080](https://github.com/mfittko/dev-loops/issues/3080)).
 
+Amended 2026-12-28 ([issue 4716](https://github.com/mfittko/dev-loops/issues/4716)): the last sentence of decision 2 (the refusal for a PR body that is the spec) no longer covers a posted round whose open act items are all PR-body items. That round retires as a whole.
+
 Amends the retirement requirement of `GATE-EXEC-ROUND-RETIREMENT`. Every other decision of the gate round contract stays in force.
 
 Amends [0228](0228-slice-pr-keeps-closing-ref.md) on one point: the judge work order reads the PR body from the pinned `pr-body` read, no longer from the gate-context evidence file. The rest of 0228 stands. Record 0228 stays unedited.
