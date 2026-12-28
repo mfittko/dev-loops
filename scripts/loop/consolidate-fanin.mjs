@@ -1096,7 +1096,7 @@ async function readOpenBeforeMerge(options, emitPlan) {
   if (context) return context.scope?.openBeforeMerge;
   const contextPath = path.resolve(buildGateContextPath(key));
   const message = `gate_context_unreadable: ${contextPath} is missing or unreadable, so the open act items of an earlier round cannot be listed (fail-closed)`;
-  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build, then rerun the same consolidate-fanin command`;
+  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate, options.headSha, ` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
   throw Object.assign(new Error(message), { recovery, refusalPayload: { ok: false, refusal: "gate_context_unreadable", error: message, recovery } });
 }
 

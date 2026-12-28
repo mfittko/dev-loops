@@ -5352,7 +5352,7 @@ test("fan-in refuses gate_context_unreadable beside an emit plan and passes once
     for (const bytes of [null, "{ truncated"]) {
       await rm(contextPath, { force: true });
       if (bytes !== null) await writeFile(contextPath, bytes);
-      await assert.rejects(consolidateGateFanin(options), ({ refusalPayload }) => refusalPayload.refusal === "gate_context_unreadable" && refusalPayload.recovery.includes("write-gate-context.mjs --repo o/r --pr 7 --gate draft_gate"));
+      await assert.rejects(consolidateGateFanin(options), ({ refusalPayload }) => refusalPayload.refusal === "gate_context_unreadable" && refusalPayload.recovery.includes("write-gate-context.mjs --repo o/r --pr 7 --gate draft_gate") && /emit-fanout-dispatch\.mjs --repo o\/r --pr 7 --gate draft_gate .* --pending\b/.test(refusalPayload.recovery));
     }
     await writeJson(contextPath, { scope: {} });
     assert.equal((await consolidateGateFanin(options)).overallVerdict, "clean");
