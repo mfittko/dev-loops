@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { readSealed } from "./_gate-artifact-seal.mjs";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { isWithinDirectory } from "./verify-fresh-review-context.mjs";
@@ -18,10 +17,10 @@ import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, resultCarriesExecution
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey } from "./_gate-artifact-paths.mjs";
 import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./_gate-context-reader.mts";
-import { parseDiffFileBlocks, readClosedPriorRoundLogs } from "./write-gate-context.mjs";
+import { parseDiffFileBlocks } from "./write-gate-context.mjs";
+import { listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { buildLogPath } from "./write-gate-findings-log.mjs";
-import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
+import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mjs";
 import { retireStaleRound } from "./_stale-round-retirement.mjs";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mjs";
@@ -281,77 +280,6 @@ export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths 
     ...(resolutionPaths.length > 0 ? ["resolution-scope"] : []),
     ...(angles.some((angle) => VERIFIED_ITEMS_ANGLES.has(baseAngleName(String(angle).trim()))) ? ["verified-items"] : []),
   ];
-}
-
-/**
- * List the durable gate-findings-log heads for THIS gate at a head DIFFERENT
- * from the current one. A prior-round log is the deterministic signal that this
- * is not the gate's first round — independent of whether the driver passed
- * `--prev-head`, so a driver cannot evade the carry-forward step by omitting the
- * flag (the exact defect GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED prevents). Only draft_gate / pre_approval_gate
- * need the resolver plan: a standalone review carries through the plan of the context builder (ADR 2149), so the caller guards this to
- * those gates. The result also holds blocked and unfinished rounds; the current
- * head is a re-gate only when one of these heads has a closed prior round.
- *
- * FAIL-CLOSED on the scan: ENOENT (the findings-log directory does not exist)
- * genuinely means "no prior round" and returns the empty set. Any OTHER readdir
- * error (EACCES, ENOTDIR, …) is NOT proof of a first round — this is an
- * enforcement chokepoint, so it rethrows rather than fail-open to "not a re-gate"
- * and silently skipping the guard.
- * @returns {Promise<Set<string>>} lowercased full SHAs of prior findings-logs
- */
-export async function listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRoot }) {
-  const dir = path.dirname(buildLogPath({ repo, pr, gate, headSha, tmpRoot }));
-  const want = String(headSha).trim().toLowerCase();
-  const prefix = `${gate}-`;
-  const heads = new Set();
-  const cutoff = await latestQuarantineMs({ repo, pr, gate, tmpRoot });
-  let entries;
-  try {
-    entries = (await readdir(dir)).sort();
-  } catch (err) {
-    if (err?.code === "ENOENT") return heads;
-    throw err;
-  }
-  for (const entry of entries) {
-    if (!entry.startsWith(prefix) || !entry.endsWith(".json")) continue;
-    const sha = entry.slice(prefix.length, -".json".length).toLowerCase();
-    if (!/^[0-9a-f]{7,64}$/.test(sha) || sha === want) continue;
-    // Do NOT trust the filename alone: a stale or arbitrary `<gate>-<sha>.json`
-    // in this directory must not count as a real prior round (that would let a
-    // fabricated carry-forward marker naming a bogus prevHead satisfy the guard).
-    // Require the file to be a genuine keyed findings-log whose OWN recorded
-    // headSha matches the filename before counting it. A non-ENOENT read error
-    // rethrows (fail-closed, like the readdir above); a missing/malformed/
-    // identity-mismatched file is simply not a valid prior round and is skipped.
-    let log;
-    try {
-      log = JSON.parse(await readSealed(path.join(dir, entry)));
-      // A log written at or before the latest quarantine of this PR+gate no longer counts
-      // (GATE-EXEC-FINDINGS-LOG-QUARANTINE): fail-safe, more review, never less.
-      if (cutoff !== null && logWrittenMs(log, (await stat(path.join(dir, entry))).mtimeMs) <= cutoff) continue;
-    } catch (err) {
-      if (err?.code && err.code !== "ENOENT") throw err;
-      continue;
-    }
-    // Validate the FULL ledger identity, not just headSha===filename: a foreign
-    // or mislabeled findings-log whose recorded repo/pr/gate belongs to another
-    // ledger must not count as a prior round for THIS invocation (its head could
-    // otherwise satisfy a marker's prevHead membership check). A field that is
-    // present must match; an absent field is tolerated (older ledger shape), and
-    // the directory itself already segregates by repo/pr.
-    if (!log || typeof log !== "object") continue;
-    const recordedHead = typeof log.headSha === "string" ? log.headSha.trim().toLowerCase() : null;
-    const recordedGate = typeof log.gate === "string" ? log.gate.trim() : null;
-    const recordedRepo = typeof log.repo === "string" ? log.repo.trim().toLowerCase() : null;
-    const recordedPr = log.pr;
-    const identityOk = recordedHead === sha
-      && (recordedGate === null || recordedGate === gate)
-      && (recordedRepo === null || recordedRepo === String(repo).trim().toLowerCase())
-      && (recordedPr === undefined || recordedPr === null || String(recordedPr) === String(pr));
-    if (identityOk) heads.add(sha);
-  }
-  return heads;
 }
 
 /**

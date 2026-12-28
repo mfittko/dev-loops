@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
 import { prBodySha256, readCompletedAnglesForHead, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { readClosedPriorRoundLogs } from "../../scripts/github/write-gate-context.mjs";
+import { readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, "../fixtures/gate-round-base-16b7b5ade.json"), "utf8"));
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readRoundBase } from "./write-gate-context.mjs";
+import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readRoundBase } from "./_gate-rounds.mts";
 
 export const ROUND_CAUSES = Object.freeze(["first", "developer_findings", "system_rerun", "base_refresh", "body_only", "other_head_move"]);
 

@@ -7,7 +7,7 @@ import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
+import { actFingerprintSet } from "../../scripts/github/_gate-rounds.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";

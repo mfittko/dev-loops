@@ -35,7 +35,8 @@ import {
 } from "@dev-loops/core/loop/fixer-disposition";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
-import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
+import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
+import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { prBodySha256 } from "../github/_gate-context-reader.mts";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";

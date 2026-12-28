@@ -106,7 +106,8 @@ import { buildLogPath, buildValidationResultsPath } from "./_gate-artifact-paths
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
-import { countCapRounds, latestActFingerprints, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
+import { countCapRounds, latestActFingerprints, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
+import { readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
