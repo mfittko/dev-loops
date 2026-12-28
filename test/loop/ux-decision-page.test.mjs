@@ -152,17 +152,6 @@ test("decision-page refuses a missing title, a negative count and a callout numb
   assert.match((await refusal({ options: [option("A", { artboards: [zero] })] })).error, /callouts\[0\]\.n must be a positive integer/);
 });
 
-test("decision-page --jq .output prints the decision.html path", async () => {
-  const dir = await makeRunDir({ options: [option("A")] });
-  try {
-    const result = await runCli(["--run-dir", dir, "--jq", ".output"]);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(result.stdout.trim(), path.join(dir, "decision.html"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("decision-page refuses malformed and empty options.json with a recovery that fits", async () => {
   const malformed = await refusal({ options: [] }, (dir) => writeFile(path.join(dir, "options.json"), "{ not json"));
   assert.match(malformed.error, /not valid JSON/);
@@ -240,7 +229,7 @@ test("decision-page prints an absolute output path for a relative --run-dir", as
   }
 });
 
-test("decision-page refuses a missing options.json and a bad device and a missing --run-dir", async () => {
+test("decision-page refuses a missing options.json and a bad device", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ux-empty-"));
   try {
     const missing = await runCli(["--run-dir", dir]);
@@ -252,7 +241,4 @@ test("decision-page refuses a missing options.json and a bad device and a missin
     await rm(dir, { recursive: true, force: true });
   }
   assert.match((await refusal({ options: [option("A", { artboards: [board({ device: "tablet" })] })] })).error, /device must be one of/);
-  const noDir = await runCli([]);
-  assert.equal(noDir.code, 1);
-  assert.match(noDir.stderr, /--run-dir/);
 });

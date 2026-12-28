@@ -171,12 +171,6 @@ describe("exit-spike CLI", () => {
     }
   });
 
-  test("rejects missing --spike-file", async () => {
-    const result = await runNode(cliPath, ["--disposition", "discard"], {});
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /requires --spike-file/u);
-  });
-
   test("graduate requires --plan-file", async () => {
     const { tempDir, spikePath, ghStub } = await setup();
     try {

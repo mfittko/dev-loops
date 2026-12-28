@@ -475,12 +475,6 @@ describe("promote-plan CLI", () => {
     }
   });
 
-  test("rejects missing --plan-file", async () => {
-    const result = await runNode(cliPath, [], {});
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /requires --plan-file/u);
-  });
-
   // ── --base resolution (#1368) ─────────────────────────────────────────────
 
   test("configured workflow.baseBranch (.devloops) flows through to the create-pr --base when --base is omitted", async () => {

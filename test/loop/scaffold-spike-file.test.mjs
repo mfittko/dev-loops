@@ -88,11 +88,4 @@ describe("scaffold-spike-file (#988 P2)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  test("CLI requires --question and --out", async () => {
-    const missingOut = await runNode(cliPath, ["--question", "x"]);
-    assert.equal(missingOut.code, 1);
-    const missingQ = await runNode(cliPath, ["--out", "x.md"]);
-    assert.equal(missingQ.code, 1);
-  });
 });

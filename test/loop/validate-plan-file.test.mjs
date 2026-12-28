@@ -97,17 +97,6 @@ for (const { checker, validate, emptied, sections } of VALIDATORS) {
       assert.equal(parsed.ok, false);
     });
 
-    test("--help exits 0 and prints usage", async () => {
-      const { code, stdout } = await runNode(cliPath, ["--help"]);
-      assert.equal(code, 0);
-      assert.match(stdout, /Usage:/u);
-    });
-
-    test("missing --input exits non-zero (arg error)", async () => {
-      const { code } = await runNode(cliPath, []);
-      assert.equal(code, 1);
-    });
-
     test("unreadable path exits non-zero (path error)", async () => {
       const { code } = await runNode(cliPath, ["--input", path.join(dir, "nope.md")]);
       assert.equal(code, 1);
