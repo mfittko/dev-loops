@@ -128,7 +128,7 @@ export function usageForms(help) {
   if (start < 0) return [];
   const forms = [lines[start].slice("Usage:".length).trim()].filter(Boolean);
   for (const line of lines.slice(start + 1)) {
-    const next = line.trim();
+    const next = line.trim().replace(/^or: /u, "");
     if (!forms.length) {
       if (next) forms.push(next);
       continue;
