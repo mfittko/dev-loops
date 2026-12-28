@@ -106,8 +106,8 @@ async function restList(client: GitHubClient, route: string, params: object, req
 
 /** The issue comments of an issue or pull request, as REST answers them. */
 export const listAllIssueComments = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
-  restList(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner, repo, issue_number: issue }, ["user", "author_association", "body"]);
+  restList(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner, repo, issue_number: issue }, ["author_association", "body"]);
 
 /** The reviews of a pull request, as REST answers them. */
 export const listPullRequestReviews = (client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }) =>
-  restList(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", { owner, repo, pull_number: pr }, ["user", "author_association", "state", "body"]);
+  restList(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", { owner, repo, pull_number: pr }, ["author_association", "state", "body"]);

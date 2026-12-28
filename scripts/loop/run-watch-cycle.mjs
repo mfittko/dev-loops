@@ -513,7 +513,7 @@ export async function runWatchCycle(
     toolCallCount += 1;
     return runChild(...args);
   };
-  // The CI reads go through the client and start no child, so they report their own count here.
+  // The CI, thread, comment and review reads go through the client and start no child, so they report their own count here.
   countedRunChild.countCalls = (count) => {
     toolCallCount += count;
   };

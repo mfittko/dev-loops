@@ -177,10 +177,11 @@ test("pr-list asks for the second page with the cursor and refuses a missing or 
   const listed = await ok(["pr-list", ...R, "--limit", "150"], pages(["c1", "c2"]));
   assert.deepEqual(sent, [[null, 100], ["c1", 51]]);
   assert.equal(listed.body().result.length, 150);
-  for (const cursors of [[null], ["c1", "c1"]]) {
+  for (const cursors of [[null], ["c1", "c1"], ["c1", "c2", "c1"]]) {
     sent.length = 0;
-    const r = await cli(["pr-list", ...R, "--limit", "300"], pages(cursors));
+    const r = await cli(["pr-list", ...R, "--limit", "400"], pages(cursors));
     assert.match(r.error().error, /without a new cursor/);
+    assert.equal(sent.length, cursors.length);
   }
 });
 

@@ -143,14 +143,14 @@ test("audit-gate-evidence: a failed reviews read is surfaced truthfully (surface
   assert.equal(result.allVerdictsPosted, false);
 });
 
-test("audit-gate-evidence: when the gh program cannot start the audit fails and does not report one surface", async () => {
-  for (const code of ["ENOENT", "EACCES"]) {
-    const runChild = useGhBridge(async function runChild(command, args) {
-      if (args.join(" ").includes(`repos/owner/repo/issues/17/comments`)) return { code: 0, stdout: "[]\n", stderr: "" };
-      throw Object.assign(new Error(`spawn ${command} ${code}`), { code, syscall: `spawn ${command}` });
-    });
-    await assert.rejects(auditGateEvidence({ repo: "owner/repo", pr: 17, headSha: "3d4f0389" }, { runChild }), { code });
-  }
+test("audit-gate-evidence: when the gh program cannot start both surfaces are read through the client", async () => {
+  stubRunChild({ reviews: [DRAFT_CLEAN, PRE_APPROVAL_CLEAN] });
+  const runChild = async (command) => {
+    throw Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT", syscall: `spawn ${command}` });
+  };
+  const result = await auditGateEvidence({ repo: "owner/repo", pr: 17, headSha: "3d4f0389" }, { runChild });
+  assert.deepEqual(result.surfaces, ["review", "issue_comment"]);
+  assert.equal(result.allVerdictsPosted, true);
 });
 
 test("audit-gate-evidence: missing verdicts are reported in the missing list", async () => {

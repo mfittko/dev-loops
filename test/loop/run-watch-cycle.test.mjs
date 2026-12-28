@@ -1262,7 +1262,7 @@ test("execution-record telemetry: a blocked CI gate attaches a record whose outc
   assert.equal(result.executionRecord.outcome, result.cycleDisposition);
 });
 
-test("execution-record telemetry: toolCalls counts each gh call of the real Copilot watch", async () => {
+test("execution-record telemetry: toolCalls counts each gh call and each client read of the real Copilot watch", async () => {
   const gh = makeWatchCycleGhRunner();
   const calls = [];
   const result = await runWatchCycle(
