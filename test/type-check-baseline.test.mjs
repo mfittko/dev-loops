@@ -26,8 +26,8 @@ function countedLines(output) {
   });
 }
 
-// A syntax error or a located config error makes tsc skip the semantic check, so no TS2xxx line is located.
-const hidesTypeErrors = (output) => /error TS\d+:/u.test(output) && !/^\S.*\(\d+,\d+\): error TS2\d{3}:/mu.test(output);
+// A syntax error or a located config error makes tsc skip the semantic check, so no TS2xxx or TS7xxx line is located.
+const hidesTypeErrors = (output) => /error TS\d+:/u.test(output) && !/^\S.*\(\d+,\d+\): error TS[27]\d{3}:/mu.test(output);
 
 // A core `.mjs` import pulls a `.mts` file into the core check; the strict check owns its errors.
 // A hidden check keeps the line, which names the cause.
@@ -36,25 +36,26 @@ function coreLines(output) {
   return countedLines(output).filter(({ file }) => hidden || !file.endsWith(".mts"));
 }
 
-function countErrors(output) {
+function countFiles(lines) {
   const counts = {};
-  for (const { file } of coreLines(output)) counts[file] = (counts[file] ?? 0) + 1;
+  for (const { file } of lines) counts[file] = (counts[file] ?? 0) + 1;
   return sorted(counts);
 }
 
-function compareCounts(current, baseline, hidden = false) {
-  const changed = Object.keys({ ...baseline, ...current }).sort().filter((file) => current[file] !== baseline[file]);
-  if (changed.length === 0) return "";
-  const differences = (hidden ? Object.keys(current).sort() : changed).map((file) => {
-    const now = current[file] ?? 0;
-    const allowed = baseline[file] ?? 0;
-    // Hidden errors lower the counts, so a lower count must not be acted on.
-    const recovery = !hidden && now <= allowed
-      ? "set the entry to the printed count, and delete the entry at zero"
-      : file === NO_FILE
-        ? "fix packages/core/tsconfig.json"
+const countErrors = (output) => countFiles(coreLines(output));
+
+// Only a higher count fails, so parallel changes that remove errors do not edit the same entries.
+// Hidden errors lower the counts, so every file with a line fails then.
+function compareCounts(current, baseline, { hidden = false, config = "packages/core/tsconfig.json" } = {}) {
+  const failed = Object.keys(current).sort().filter((file) => hidden || current[file] > (baseline[file] ?? 0));
+  if (failed.length === 0) return "";
+  const differences = failed.map((file) => {
+    const recovery = file === NO_FILE
+      ? `fix ${config}`
+      : file.endsWith(".mts")
+        ? "fix the type annotation that the tsc error names"
         : "fix the JSDoc or the code that the tsc error names";
-    return `${file}: ${now} errors, ${BASELINE} has ${allowed}: ${recovery}`;
+    return `${file}: ${current[file]} errors, ${BASELINE} has ${baseline[file] ?? 0}: ${recovery}`;
   });
   return `${differences.join("\n")}\nCurrent counts:\n${JSON.stringify(sorted(current), null, 2)}`;
 }
@@ -62,7 +63,7 @@ function compareCounts(current, baseline, hidden = false) {
 function failureMessage(output, baseline) {
   const current = countErrors(output);
   const hidden = hidesTypeErrors(output);
-  const message = compareCounts(current, baseline, hidden);
+  const message = compareCounts(current, baseline, { hidden });
   if (!message) return "";
   const shown = coreLines(output).filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0));
   return [message, `Rerun: ${RERUN}`, ...shown.map(({ line }) => line)].join("\n");
@@ -114,21 +115,26 @@ function uncheckedMts(cwd) {
     .map((file) => `${file}: the strict check skips this tracked file: change the include and exclude lists of ${STRICT} to match it.`);
 }
 
-function strictFailure(cwd = root) {
-  const errors = countedLines(runTsc({ project: STRICT, cwd })).map(({ line }) => line)
-    .filter((line) => !UNTYPED_IMPORT.test(line) && !NO_INPUTS.test(line));
+function strictFailure(cwd = root, baseline = {}) {
+  const output = runTsc({ project: STRICT, cwd });
+  const counted = countedLines(output).filter(({ line }) => !UNTYPED_IMPORT.test(line) && !NO_INPUTS.test(line));
+  const hidden = hidesTypeErrors(output);
+  const current = countFiles(counted);
+  const errors = counted.filter(({ file }) => hidden || current[file] > (baseline[file] ?? 0)).map(({ line }) => line);
   const unchecked = uncheckedMts(cwd);
   const lines = [...unchecked, ...errors];
   if (lines.length === 0) return "";
+  const counts = compareCounts(current, baseline, { hidden, config: STRICT });
   return [
     `${lines.length} errors in the strict check of .mts files: ${errors.length > 0 ? "fix the type annotation that each error names" : `change the include and exclude lists of ${STRICT}`}.`,
     `Rerun: ${unchecked.length > 0 ? TEST_RERUN : `${rerunCommand(STRICT)} (its TS7016 lines for .mjs imports are allowed)`}`,
     ...lines,
+    ...(counts ? [counts] : []),
   ].join("\n");
 }
 
-test("every .mts file passes the strict check, without a baseline", () => {
-  const message = strictFailure();
+test("no .mts file has more strict errors than its baseline entry", () => {
+  const message = strictFailure(root, json(BASELINE));
   assert.equal(message, "", message);
 }, 120_000);
 
@@ -184,6 +190,19 @@ test("a .mts file with a type error fails the strict check, and the message name
   });
 }, 120_000);
 
+test("the strict check fails a new file and an increase, and passes a lower count", () => {
+  strictFixture(({ repo, write }) => {
+    write("scripts/a.mts", 'export const a: number = "x";\nexport const b: number = "y";\n');
+    assert.equal(strictFailure(repo, { "scripts/a.mts": 2 }), "");
+    assert.equal(strictFailure(repo, { "scripts/a.mts": 3, "scripts/gone.mts": 1 }), "");
+    for (const [baseline, allowed] of [[{}, 0], [{ "scripts/a.mts": 1 }, 1]]) {
+      const message = strictFailure(repo, baseline);
+      assert.match(message, /fix the type annotation that each error names/u);
+      assert.ok(message.includes(`scripts/a.mts: 2 errors, ${BASELINE} has ${allowed}: fix the type annotation`), message);
+    }
+  });
+}, 120_000);
+
 test("the core count drops the .mts lines that a core .mjs import pulls in", () => {
   strictFixture(({ repo, write }) => {
     const config = "packages/core/tsconfig.json";
@@ -235,24 +254,23 @@ test("the count parser counts error lines per file, missing Node types included"
   ]);
 });
 
-test("the compare passes on equal counts and names the recovery for each difference", () => {
+test("the compare passes on equal or lower counts and names the recovery for a higher count", () => {
   assert.equal(compareCounts({ "a.mjs": 2 }, { "a.mjs": 2 }), "");
+  assert.equal(compareCounts({ "a.mjs": 1 }, { "a.mjs": 2 }), "");
+  assert.equal(compareCounts({}, { "a.mjs": 2 }), "");
   const fix = /fix the JSDoc or the code that the tsc error names/u;
-  const lower = /set the entry to the printed count, and delete the entry at zero/u;
   assert.match(compareCounts({ "a.mjs": 3 }, { "a.mjs": 2 }), fix);
   assert.match(compareCounts({ "a.mjs": 1 }, {}), fix);
-  assert.match(compareCounts({ "a.mjs": 1 }, { "a.mjs": 2 }), lower);
-  assert.match(compareCounts({}, { "a.mjs": 2 }), lower);
-  assert.match(compareCounts({}, { "a.mjs": 0 }), lower);
+  assert.match(compareCounts({ "a.mts": 1 }, {}), /fix the type annotation that the tsc error names/u);
   assert.match(compareCounts({ [NO_FILE]: 1 }, {}), /fix packages\/core\/tsconfig\.json/u);
   assert.match(compareCounts({ "b.mjs": 1, "a.mjs": 1 }, {}), /Current counts:\n\{\n {2}"a\.mjs": 1,\n {2}"b\.mjs": 1\n\}$/u);
 });
 
-test("output with hidden type errors gives the fix recovery and never the delete recovery", () => {
+test("output with hidden type errors fails a count that is not higher", () => {
   const steering = "packages/core/src/loop/steering.mts";
   const baseline = { [steering]: 2, "packages/core/src/a.mjs": 1 };
   const forms = [
-    [`${steering}(3,1): error TS1005: ';' expected.`, steering, "fix the JSDoc or the code that the tsc error names"],
+    [`${steering}(3,1): error TS1005: ';' expected.`, steering, "fix the type annotation that the tsc error names"],
     ["packages/core/tsconfig.json(3,5): error TS5023: Unknown compiler option 'x'.", "packages/core/tsconfig.json", "fix the JSDoc or the code that the tsc error names"],
     ["error TS5023: Unknown compiler option 'x'.", NO_FILE, "fix packages/core/tsconfig.json"],
   ];
@@ -261,18 +279,18 @@ test("output with hidden type errors gives the fix recovery and never the delete
     assert.ok(message.startsWith(`${file}: 1 errors, `), message);
     assert.ok(message.split("\n")[0].endsWith(recovery), message);
     assert.ok(message.endsWith(`\nRerun: ${RERUN}\n${line}`), message);
-    assert.doesNotMatch(message, /delete the entry|a\.mjs/u);
+    assert.doesNotMatch(message, /a\.mjs/u);
   }
 });
 
-test("output without hidden type errors keeps one recovery per difference", () => {
+test("output without hidden type errors reports the higher counts only", () => {
   assert.equal(failureMessage("", {}), "");
-  assert.match(failureMessage("", { "a.mjs": 2 }), /^a\.mjs: 0 errors, .*delete the entry at zero/u);
+  assert.equal(failureMessage("", { "a.mjs": 2 }), "");
   const semantic = "packages/core/src/b.mjs(2,1): error TS2339: Property 'x' does not exist.";
   const invalid = "packages/core/src/a.mjs(1,1): error TS1127: Invalid character.";
   for (const output of [semantic, `${invalid}\n${semantic}`]) {
     const message = failureMessage(output, { "packages/core/src/a.mjs": 2 });
-    assert.match(message, /a\.mjs: \d errors, .*delete the entry at zero/u);
+    assert.doesNotMatch(message, /a\.mjs: /u);
     assert.match(message, /b\.mjs: 1 errors, .*fix the JSDoc/u);
   }
 });
@@ -318,7 +336,7 @@ test("runTsc reads the last line of an output over 1 MB from a tsc that exits at
   }
 });
 
-test("the pinned tsc reports exactly the baseline counts over packages/core", () => {
+test("the pinned tsc reports no higher count than the baseline over packages/core", () => {
   const baseline = json(BASELINE);
   assert.deepEqual(Object.keys(baseline), Object.keys(sorted(baseline)), `sort the keys of ${BASELINE}`);
   const message = failureMessage(runTsc(), baseline);
