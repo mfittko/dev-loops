@@ -352,7 +352,7 @@ async function resolveNextUpHead(args, { env, runChild, cwd = process.cwd() } = 
   const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
   const listed = await listQueueItems(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: nextUpColumn },
-    { env, runChild },
+    { env, cwd },
   );
   const items = listed.items ?? [];
   if (items.length === 0) {
@@ -426,7 +426,7 @@ async function main(args, { env = process.env, runChild = defaultRunChild, cwd =
   const inProgressColumn = columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   const listed = await listQueueItems(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: inProgressColumn },
-    { env, runChild },
+    { env, cwd },
   );
   const items = listed.items ?? [];
   // Exactly one → continue it. Multiple → fail closed (never guess). Zero →

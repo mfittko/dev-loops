@@ -5,6 +5,7 @@ import path from "node:path";
 import { runCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import { assert, test } from "../imported-assets-helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
 const PACKET = { pr: 7, head: "0123456789abcdef0123456789abcdef01234567", nextAction: "await_final_human_approval", workerRunning: false };
@@ -12,7 +13,7 @@ const BOARD = "version: 1\ntracker:\n  board:\n    number: 7\n";
 const CONFIG = `${BOARD}queue:\n  statusColumns:\n    on_hold: Waiting\n`;
 
 /** Runs the CLI over a temp repo root. `prView` answers `gh pr view`; `override` replaces the whole gh stub. */
-async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [], packetName = "packet.json" } = {}) {
+async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, column = "In Progress", config = CONFIG, columns = ["Waiting"], inProgress, prView = null, override = null, failOn = null, budgetMs, stub = true, argv = [], packetName = "packet.json" } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "handback-park-"));
   try {
     await writeFile(path.join(dir, ".devloops"), config);
@@ -20,7 +21,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     await writeFile(file, JSON.stringify(packet));
     const board = new Map([[target.issue ?? 41, column], [target.pr ?? 7, column]]);
     const calls = [];
-    const inner = boardRunChild({ board, repo: "o/n", columns, failOn });
+    const inner = boardRunChild({ board, repo: "o/n", columns, failOn, inProgress });
     const budgets = [];
     const runChild = async (command, args, env, stdinText, opts) => {
       calls.push(args);
@@ -29,6 +30,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
       if (args[0] === "pr" && args[1] === "view") return prView;
       return inner(command, args, env);
     };
+    useGhBridge(runChild);
     const stdout = sink();
     const stderr = sink();
     const code = await runCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
@@ -60,6 +62,12 @@ test("a card in Next Up stays there", async () => {
   const r = await handback({ column: "Next Up" });
   assert.equal(r.board.get(41), "Next Up");
   assert.equal(r.moves, 0);
+  assert.equal(r.lines.length, 1);
+});
+
+test("a card in an old-named In Progress column is parked", async () => {
+  const r = await handback({ column: "Doing", inProgress: "Doing" });
+  assert.equal(r.board.get(41), "Waiting");
   assert.equal(r.lines.length, 1);
 });
 
@@ -102,6 +110,7 @@ for (const [name, opts, accepted] of [
 for (const [name, opts, reason] of [
   ["a failing move", { failOn: "updateProjectV2ItemFieldValue" }, /simulated board failure/],
   ["a missing column", { columns: [] }, /Waiting/],
+  ["a missing column whose name the defaults read as Backlog", { columns: [], config: `${BOARD}queue:\n  statusColumns:\n    on_hold: Pending\n` }, /Pending/],
   ["a hanging gh call", { override: () => new Promise(() => {}), budgetMs: 50 }, /no answer within 50 ms/],
 ]) {
   test(`${name} leaves stdout and the exit code unchanged and writes one failure line`, async () => {
@@ -109,12 +118,23 @@ for (const [name, opts, reason] of [
     assert.equal(r.code, 0);
     assert.deepEqual(JSON.parse(r.stdout), { ok: true });
     assert.equal(r.lines.length, 2);
-    assert.match(r.lines[1], /^handback: board move of item 41 to "Waiting" failed: /);
+    assert.match(r.lines[1], /^handback: board move of item 41 to "(Waiting|Pending)" failed: /);
     assert.match(r.lines[1], reason);
     assert.equal(r.board.get(41), "In Progress");
-    if (name === "a missing column") assert.equal(r.moves, 0);
+    if (name.startsWith("a missing column")) assert.equal(r.moves, 0);
   });
 }
+
+test("the board requests get only the time that a slow gh pr view leaves of the one deadline", async () => {
+  const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+  const board = boardRunChild({ board: new Map([[41, "In Progress"]]), repo: "o/n", columns: ["Waiting"] });
+  // 700 of 1000 ms go to `gh pr view`; each board answer takes 150 ms, so the move needs more than the rest.
+  const override = (args) => (args[0] === "pr" ? later(700, prView([{ number: 41 }])) : later(150).then(() => board("gh", args)));
+  const r = await handback({ budgetMs: 1000, target: { repo: "o/n", pr: 7 }, override });
+  assert.match(r.lines[1], /failed: /);
+  await later(1000);
+  assert.equal(r.calls.some((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))), false);
+});
 
 test("in test mode the board move refuses without an injected gh stub", async () => {
   const saved = process.env.DEV_LOOPS_GH_STUB;
@@ -137,10 +157,10 @@ for (const argv of [["--jq", "map(.)"], ["--fields", "ok", "--jq", ".ok"]]) {
   });
 }
 
-test("every gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
-  const r = await handback({ budgetMs: 5000 });
-  assert.ok(r.budgets.length > 0);
-  for (const left of r.budgets) assert.ok(left > 0 && left <= 5000, String(left));
+test("a gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
+  // The board requests run without a child; their signal bounds them (the hanging case).
+  const r = await handback({ budgetMs: 5000, target: { repo: "o/n", pr: 7 }, prView: prView([{ number: 41 }]) });
+  assert.ok(r.budgets[0] > 0 && r.budgets[0] <= 5000, String(r.budgets[0]));
 });
 
 for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"]]) {

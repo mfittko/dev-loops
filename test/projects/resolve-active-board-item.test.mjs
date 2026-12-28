@@ -33,8 +33,8 @@ after(() => rmSync(ISOLATED_CWD, { recursive: true, force: true }));
 // --add-assignee|--remove-assignee` call as `{kind, number, action, logins}`
 // (`logins` is `@me` for a self claim/unclaim, or the actual login(s) the
 // tiebreak WINNER removes from a contested claim).
-const boardRunChild = (...args) => useGhBridge(stubBoardRunChild(...args));
-function stubBoardRunChild({
+const boardRunChild = (options) => useGhBridge(ghBoard(options));
+function ghBoard({
   columns = {},
   itemsError = false,
   optionNames = ["Backlog", "Next Up", "In Progress", "Done"],
@@ -220,7 +220,7 @@ describe("resolve-active-board-item main — In Progress vs Next Up (#1091)", ()
     // In Progress query succeeds (empty), Next Up query errors -> propagate.
     await assert.rejects(
       () => runArgs(boardRunChild({ columns: { "In Progress": [] }, itemsError: true })),
-      /gh api graphql failed/,
+      /boom: API unreachable/,
     );
   });
 });
@@ -241,7 +241,7 @@ describe("resolve-active-board-item --next-up (#4484)", () => {
       if (q.includes("items(first") || q.includes("fieldValues")) itemsQueryCount += 1;
       return res;
     };
-    const r = await main({ repo: "o/r", project: "7", nextUp: true }, { runChild: counting, cwd: ISOLATED_CWD });
+    const r = await main({ repo: "o/r", project: "7", nextUp: true }, { runChild: useGhBridge(counting), cwd: ISOLATED_CWD });
     assert.deepEqual(r, { ok: true, target: { kind: "issue", number: 7 }, source: "next-up" });
     // Exactly one board-items query (the Next Up scan) — never queries/reads
     // In Progress at all.
@@ -835,7 +835,7 @@ process.stderr.write("shim: unexpected gh argv: " + JSON.stringify(argv)); proce
       // boundary — this run intentionally reaches the claim's `issue edit` write
       // via the DEFAULT (live) runChild against the PATH shim.
       const shimEnv = { ...process.env, PATH: `${binDir}${nodePath.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
-      // The claim write goes through the package, so the shim answers it too.
+      // The board reads and the claim write of this process answer from the shim too.
       useGhBridge(runGhStub(ghPath, shimEnv));
       let out = "";
       let err = "";

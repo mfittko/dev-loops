@@ -1,35 +1,11 @@
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mts";
-import { resolveOwner } from "../github/gh.mts";
-import { discoverProjects } from "../projects/queue-board-access.mts";
-import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mts";
+import { discoverProjects, openBoard, resolveBoardOwner } from "../projects/queue-board-access.mts";
+import { readDevloopsSettings, boardSelector, parseItemRef, resolveProjectSelector } from "../projects/resolve-project.mts";
+import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap } from "../projects/board-columns.mts";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";
 
-// ── Board column names ───────────────────────────────────────────────────
-
-/** Logical board columns. Display names are config-driven (AC3). */
-export const LOGICAL_COLUMN = Object.freeze({
-  NEXT_UP: "next_up",
-  IN_PROGRESS: "in_progress",
-  READY_FOR_REVIEW: "ready_for_review",
-  DONE: "done",
-});
-
-/** Allow-list of recognized logical column tokens (for config validation). */
-const KNOWN_LOGICAL_COLUMNS = new Set(Object.values(LOGICAL_COLUMN));
-
-/** Keys that must never be copied from untrusted config (prototype pollution). */
-const DANGEROUS_KEYS = new Set(["__proto__", "prototype", "constructor"]);
-
-/** Default display name for each logical column (AC1 values). */
-export const DEFAULT_STATE_COLUMN_NAMES = Object.freeze({
-  [LOGICAL_COLUMN.NEXT_UP]: "Next Up",
-  [LOGICAL_COLUMN.IN_PROGRESS]: "In Progress",
-  // Ready for Review is opt-in: it resolves to In Progress unless a board
-  // configures it.
-  [LOGICAL_COLUMN.READY_FOR_REVIEW]: "In Progress",
-  [LOGICAL_COLUMN.DONE]: "Done",
-});
+export { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap };
 
 /**
  * Derive the board's target LOGICAL column for a queue item from live GitHub
@@ -124,53 +100,13 @@ export function loadBoardConfig(repoRoot) {
   return { enabled: false };
 }
 
-/**
- * Load the config-driven column names from `.devloops` `queue` (AC3).
- *
- * Reads `queue.statusColumns` (logical-column → display-name overrides for
- * next_up, in_progress, ready_for_review and done), plus on_hold: the On hold
- * column's display name, which has no default. Missing config yields the
- * AC1 defaults.
- *
- * Hardened against untrusted `.devloops` input:
- *   - `statusColumns` keys are allow-listed to the known logical columns;
- *     unrecognized keys are ignored.
- *   - Dangerous keys (`__proto__`, `prototype`, `constructor`) are skipped and
- *     results are built on null-prototype objects, so a malicious config key
- *     cannot pollute Object.prototype.
- */
-export function loadStateColumnMap(repoRoot) {
-  const { settings: queue, error } = readDevloopsSettings(repoRoot);
-  // Null-prototype objects: untrusted keys can never reach Object.prototype.
-  const columnNames = Object.assign(Object.create(null), DEFAULT_STATE_COLUMN_NAMES);
-
-  const statusColumns = queue?.statusColumns;
-  if (statusColumns && typeof statusColumns === "object") {
-    for (const logical of Object.keys(statusColumns)) {
-      if (DANGEROUS_KEYS.has(logical)) continue;
-      // Allow-list: only recognized logical columns may be renamed.
-      if (!KNOWN_LOGICAL_COLUMNS.has(logical) && logical !== "on_hold") continue;
-      const name = statusColumns[logical];
-      if (typeof name === "string" && name.trim().length > 0) {
-        columnNames[logical] = name.trim();
-      }
-    }
-  }
-
-  // Surface a non-ENOENT read/parse error (mirrors loadBoardConfig). Callers on
-  // the fail-closed next_up pickup path MUST honor it rather than silently
-  // querying the default literal column against a stale/renamed board.
-  // Existing `.columnNames`-only callers ignore this field and behave unchanged.
-  return { columnNames, error: error ?? null };
-}
-
 // ── Minimal project lookup (read-only, no create/repair) ────────────────
 
 // Board-sync tolerates null project nodes (defensive against a partial page);
 // the shared discovery returns raw nodes, so this caller keeps its own null
 // filter at the call site rather than in the shared traversal.
-async function listAllProjects(login, kind, env, runChild) {
-  const projects = await discoverProjects(login, kind, env, runChild);
+async function listAllProjects(login, kind, client) {
+  const projects = await discoverProjects(login, kind, client);
   return projects.filter((n) => n != null);
 }
 
@@ -180,7 +116,7 @@ function projectCacheKey(repo, boardTitle) {
   return `${repo}::${boardTitle}`;
 }
 
-export async function resolveProjectNumber(repo, config, env, runChild) {
+export async function resolveProjectNumber(repo, config, env, bounds = {}) {
   if (config.projectNumber) return config.projectNumber;
   if (config.boardTitle) {
     const key = projectCacheKey(repo, config.boardTitle);
@@ -188,8 +124,9 @@ export async function resolveProjectNumber(repo, config, env, runChild) {
     if (cached) return cached;
 
     const [owner] = repo.split("/");
-    const { kind } = await resolveOwner(owner, env, runChild);
-    const projects = await listAllProjects(owner, kind, env, runChild);
+    const client = await openBoard({ env, ...bounds });
+    const { kind } = await resolveBoardOwner(owner, client);
+    const projects = await listAllProjects(owner, kind, client);
     const match = projects.find((p) => p.title === config.boardTitle);
     if (!match) {
       throw Object.assign(
@@ -201,6 +138,19 @@ export async function resolveProjectNumber(repo, config, env, runChild) {
     return match.number;
   }
   return null;
+}
+
+// ── Deadline of one caller ──────────────────────────────────────────────
+
+const BOARD_STEP_DEADLINE_MS = 60_000;
+const runnerDeadlines = new WeakMap<Function, AbortSignal>();
+
+// A caller with its own `runChild` and no `signal` has one deadline for all its moves, from the first one.
+function boardBounds({ runChild, signal }: any) {
+  if (signal || !runChild) return { signal };
+  let shared = runnerDeadlines.get(runChild);
+  if (!shared) runnerDeadlines.set(runChild, (shared = AbortSignal.timeout(BOARD_STEP_DEADLINE_MS)));
+  return { signal: shared };
 }
 
 // ── Public API ──────────────────────────────────────────────────────────
@@ -226,9 +176,10 @@ export async function syncBoardStatus(
     return { ok: true, skipped: true, reason: config.reason ?? "board not configured" };
   }
 
+  const bounds = boardBounds(dependencies);
   let projectNumber;
   try {
-    projectNumber = await resolveProjectNumber(repo, config, env, dependencies.runChild);
+    projectNumber = await resolveProjectNumber(repo, config, env, bounds);
   } catch (err) {
     return { ok: true, skipped: true, reason: err.message ?? "board lookup failed" };
   }
@@ -239,11 +190,9 @@ export async function syncBoardStatus(
   const moveItem = dependencies.moveQueueItem ?? moveQueueItemMain;
   try {
     const result = await moveItem(
-      // move-queue-item validates project + item as string refs (CLI contract);
-      // resolveProjectNumber yields a number and itemNumber is numeric, so
-      // stringify both.
-      { repo, project: String(projectNumber), item: String(itemNumber), toColumn: targetColumn },
-      { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn },
+      // A malformed project number or item refuses here, inside the fail-open block.
+      { repo, project: resolveProjectSelector({ project: String(projectNumber) }), item: parseItemRef(String(itemNumber)), toColumn: targetColumn },
+      { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn, ...bounds },
     );
     return { ok: true, skipped: false, result };
   } catch (err) {

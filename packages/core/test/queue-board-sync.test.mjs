@@ -3,6 +3,7 @@ import { test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 import {
   loadBoardConfig,
@@ -105,10 +106,9 @@ test("syncBoardStatus moves item when configured", async () => {
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      // move-queue-item validates project + item as string refs; syncBoardStatus
-      // stringifies the resolved number/item before delegating.
-      project: "5",
-      item: "42",
+      // The core move takes the parsed project selector and item ref.
+      project: { projectRef: { kind: "number", value: 5 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "In Progress",
     });
   } finally {
@@ -136,7 +136,7 @@ test("syncBoardStatus forwards dependencies.cwd to the move (gate) and omits it 
 
 // AC #5 (#874): both dev-loop transitions move the item. "In Progress" is
 // covered above (PR-ready); this covers the merge → "Done" transition with the
-// same stringified-ref contract.
+// same parsed-ref contract.
 test("syncBoardStatus moves item to Done (merge transition)", async () => {
   const dir = await makeRepo("tracker:\n  board:\n    number: 5\n");
   try {
@@ -159,8 +159,8 @@ test("syncBoardStatus moves item to Done (merge transition)", async () => {
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      project: "5",
-      item: "42",
+      project: { projectRef: { kind: "number", value: 5 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "Done",
     });
   } finally {
@@ -422,7 +422,7 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
           moved.push(args);
           return { ok: true, item: { newColumn: args.toColumn } };
         },
-        runChild: async (_cmd, args, _env) => {
+        runChild: useGhBridge(async (_cmd, args, _env) => {
           const queryField = args.find((a) => typeof a === "string" && a.startsWith("query="));
           const query = queryField ? queryField.slice(6) : "";
           if (query.includes("user(login:$login) { id }")) {
@@ -447,7 +447,7 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
             };
           }
           return { code: 1, stdout: "", stderr: "unexpected query" };
-        },
+        }),
       },
     );
     assert.equal(result.ok, true);
@@ -455,10 +455,35 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      project: "9",
-      item: "42",
+      project: { projectRef: { kind: "number", value: 9 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "In Progress",
     });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncBoardStatus shares one board deadline among the calls of one runChild, and takes a given signal", async () => {
+  const dir = await makeRepo("tracker:\n  board:\n    number: 7\n");
+  try {
+    const signals = [];
+    const move = (dependencies) => syncBoardStatus("owner/repo", dir, 42, "Done", {}, {
+      moveQueueItem: async (_args, ctx) => {
+        signals.push(ctx.signal);
+        return { ok: true };
+      },
+      ...dependencies,
+    });
+    const runChild = async () => {};
+    const signal = new AbortController().signal;
+    await move({ runChild });
+    await move({ runChild });
+    await move({ runChild: async () => {} });
+    await move({ runChild, signal });
+    assert.equal(signals[0], signals[1]);
+    assert.notEqual(signals[0], signals[2]);
+    assert.equal(signals[3], signal);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

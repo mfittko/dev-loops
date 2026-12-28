@@ -1970,11 +1970,13 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
       const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`));
       return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
     };
-    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });
+    // The same deadline for the board requests, which run without a child.
+    const signal = AbortSignal.timeout(STARTUP_RECONCILE_BUDGET_MS);
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal });
     if (!board.enqueued) {
       failure = board.reason;
     } else if (board.alreadyPresent && board.status !== column) {
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {} });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {}, cwd: root, signal });
       if (moved.skipped) failure = moved.reason;
     }
   } catch (error) {

@@ -9,10 +9,12 @@ import {
   itemNodeResponse,
   itemsByContentResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     if (callIndex >= responses.length) {
@@ -128,7 +130,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
 
     const result = await main(
       { repo: "mfittko/dev-loops", project: "1", item: "630" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.ok(result.ok);
@@ -162,7 +164,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
 
     const result = await main(
       { repo: "mfittko/dev-loops", project: "1", item: "PVTI_item_x" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.ok(result.ok);
@@ -217,7 +219,7 @@ describe("reorder-queue-item — move after another item", () => {
 
     const result = await main(
       { repo: "mfittko/dev-loops", project: "1", item: "630", after: "625" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.ok(result.ok);
@@ -384,7 +386,7 @@ describe("reorder-queue-item — mutation input construction", () => {
 
     await main(
       { repo: "mfittko/dev-loops", project: "1", item: "630" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.deepStrictEqual(capturedInput, {
@@ -415,7 +417,7 @@ describe("reorder-queue-item — mutation input construction", () => {
 
     await main(
       { repo: "mfittko/dev-loops", project: "1", item: "630", after: "PVTI_item_625" },
-      { runChild: wrapped },
+      { runChild: useGhBridge(wrapped) },
     );
 
     assert.deepStrictEqual(capturedInput, {

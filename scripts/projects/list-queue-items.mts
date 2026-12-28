@@ -23,6 +23,7 @@ Options:
                           resolved from the .devloops tracker.board
                           number / title.
   --column <name>         Filter items by Status column value (e.g. "Next Up").
+                          Takes the configured, default or old name of a column.
   --limit <n>             Return at most <n> items (flat mode only).
   --summary               Whole-board digest grouped by Status column, in board
                           column order. Emits { ok, groups: { <status>: { count, items } } }.
@@ -179,7 +180,7 @@ export function renderItemsTable(items) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
+async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
   let args;
   try {
     args = parseCliArgs(argv);
@@ -214,7 +215,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     // Resolve the board from .devloops when --project is absent.
     applyDevloopsBoard(args, cwd);
 
-    const result = await main(args, { env, runChild });
+    const result = await main(args, { env, cwd });
     if (args.table) {
       stdout.write(renderItemsTable(result.items));
       return;

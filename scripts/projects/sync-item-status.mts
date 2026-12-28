@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { parseArgs } from "node:util";
@@ -32,7 +32,9 @@ Options:
                           unless --pr is given; an empty or whitespace-only value counts as omitted.
   --pr <number>           Move target when --item is omitted (the
                           PR-is-the-queue-item case, e.g. a post-merge sync).
-  --to-column <name>      Target Status column, verbatim (e.g. "In Progress", "Done").
+  --to-column <name>      Target Status column (e.g. "In Progress", "Done"). Takes the
+                          configured, default or old name of a column; each name of
+                          Next Up has the same checks.
   --logical-column <name> Target Status column by logical name (${LOGICAL_COLUMNS.join(", ")}),
                           resolved through .devloops queue.statusColumns so a
                           renamed column still converges. Exactly one of
@@ -154,7 +156,7 @@ function resolveItemNumber(args) {
   throw Object.assign(new Error("--item is required (or --pr as the move target)"), { code: "INVALID_ITEM" });
 }
 
-// --to-column is the column name verbatim; --logical-column resolves through
+// --to-column takes the configured, default or old name of a column; --logical-column resolves through
 // the .devloops statusColumns mapping, so a board that renamed e.g. Done still
 // converges. Exactly one of the two must be given. On a config read/parse
 // error loadStateColumnMap falls back to the default names and syncBoardStatus
@@ -181,7 +183,6 @@ function resolveTargetColumn(args, cwd) {
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus } = {}) {
-  const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);
@@ -190,7 +191,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
   // item not on the board, or any gh/API failure resolves to a skipped/failure
   // result rather than throwing. We surface that result verbatim and exit 0.
   // cwd lets the core move run the pickup-column checks (QUEUE-NEXT-UP-OWNERSHIP).
-  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child, cwd });
+  // `runChild` goes through as received: a caller's own runner sets a board deadline that refuses the
+  // rate-limit retry, and this command keeps the retry.
+  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild, cwd });
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────

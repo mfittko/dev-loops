@@ -26,8 +26,8 @@ const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-const mockRunChild = (...args) => useGhBridge(stubRunChild(...args));
-function stubRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
+const mockRunChild = (...args) => useGhBridge(ghMock(...args));
+function ghMock(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
@@ -410,7 +410,7 @@ describe("add-queue-item", () => {
       ]);
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
-        { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+        { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
       );
       assert.equal(result.item.itemId, "PVTI_deep");
       assert.equal(result.item.status, "On hold");
@@ -496,7 +496,7 @@ describe("add-queue-item", () => {
         await assert.rejects(
           () => main(
             { repo: "mfittko/dev-loops", project: "1", item: 10 },
-            { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+            { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
           ),
           (err) => err.code === "GRAPHQL_ERROR",
         );
@@ -622,15 +622,9 @@ describe("add-queue-item", () => {
   });
 
   describe("error paths — API errors", () => {
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on gh CLI failure", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       try {
         await main(
           { repo: "mfittko/dev-loops", project: "1", item: 10 },
@@ -638,8 +632,7 @@ describe("add-queue-item", () => {
         );
         assert.fail("should have thrown");
       } catch (err) {
-        assert.equal(err.code, "NO_USER_ID");
-        assert.equal(err.cause.code, "GH_API_ERROR");
+        assert.equal(err.code, "GH_API_ERROR");
       }
     });
 

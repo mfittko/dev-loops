@@ -116,9 +116,33 @@ function contextNode(row) {
   };
 }
 
+// The queries and mutations of the board reads and writes.
+const BOARD_QUERY = /ProjectV2|projectV2|projectsV2|projectItems|query\(\$login:String!\)|\.\.\. on Issue \{ id __typename|repository\(owner:\$owner, name:\$name\) \{\n {4}id\n/u;
+
+// The `gh api graphql` command of one board request. Its stdout is the answer of GitHub, errors included.
+function boardCommand(query, variables) {
+  const args = ["api", "graphql", "--field", `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) {
+    if (Array.isArray(value)) {
+      for (const item of value) for (const [name, entry] of Object.entries(item)) args.push("--raw-field", `${key}[][${name}]=${entry}`);
+    } else if (value !== null) args.push(key === "optionId" ? "--raw-field" : "--field", `${key}=${value}`);
+  }
+  return {
+    args,
+    // As `gh`, a failed exit with a JSON error list on stdout is an answer of GitHub.
+    errorAnswer: (stdout) => (Array.isArray(parsed(stdout)?.errors) ? parsed(stdout) : undefined),
+    // Output of another shape ends at once: a status 200 without `data` would be repeated as a server error.
+    answer: (stdout) => {
+      const payload = parsed(stdout);
+      return payload?.data || payload?.errors ? payload : githubAnswer({ message: "fake GitHub: the gh stub gave no GraphQL answer" }, 422);
+    },
+  };
+}
+
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
+  if (path === "graphql" && BOARD_QUERY.test(query)) return boardCommand(query, variables);
   const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
   if (commit) {
     const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
@@ -343,7 +367,9 @@ export function installGhBridge(runChild) {
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
       // "Something went wrong" is the answer of GitHub that leaves a write open.
       const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422;
-      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message }, status);
+      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
+      const body = result.code === 0 ? command.answer(result.stdout) : undefined;
+      answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });
   };

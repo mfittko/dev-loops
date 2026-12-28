@@ -6,8 +6,10 @@ import {
   existingProject,
   issueSideItemsResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
-function recordingRunChild(responses, calls) {
+const recordingRunChild = (responses, calls) => useGhBridge(ghRecorder(responses, calls));
+function ghRecorder(responses, calls) {
   let callIndex = 0;
   return async (_cmd, args) => {
     const fields = {};
