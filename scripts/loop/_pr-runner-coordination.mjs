@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
-import { clearRunContextForRun, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { clearRunContextForRun, isOtherSessionOfLane, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
 import {
@@ -284,15 +284,24 @@ export function normalizeRunnerCoordinationState(raw, { repo, pr } = {}) {
     exitSignals: normalizeExitSignals(raw.exitSignals),
   };
 }
-// Foreign-owner refusals name whether the owner is live and the agent-runnable remedy.
-function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs } = {}) {
-  const { stale, staleReason } = describeRunnerLiveness(state, {
+function ownerLiveness(state, { now, maxAgeMs, env } = {}) {
+  return describeRunnerLiveness(state, {
     now: Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now(),
-    maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }),
+    maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }, env),
   });
+}
+// Owner and caller are two Claude Code session ids of one worktree: a second session, or one lane whose session id changed.
+function otherSessionRemedy(state, repo, pr, runId, liveness = {}) {
+  const ownerRunId = state.activeRun.runId;
+  if (!isOtherSessionOfLane(ownerRunId, runId) || ownerLiveness(state, liveness).stale) return "";
+  return ` The owner is another Claude Code session id of this worktree. If the operator confirms that the other session has ended, or if an earlier accepted loop startup --claim of your own lane reported run ${ownerRunId}, run pr-runner-coordination.mjs release --repo ${repo} --pr ${pr} --run-id ${ownerRunId}, then loop startup --claim. Otherwise stop: your lane does not own the PR.`;
+}
+// Foreign-owner refusals name whether the owner is live and the agent-runnable remedy.
+function ownerVerdictSuffix(state, repo, pr, runId, liveness = {}) {
+  const { stale, staleReason } = ownerLiveness(state, liveness);
   return stale
     ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${repo} --pr ${pr} --run-id ${runId}.`
-    : ` ${staleReason}. Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${repo} --pr ${pr}, then retry.`;
+    : ` ${staleReason}.${otherSessionRemedy(state, repo, pr, runId, liveness) || ` Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${repo} --pr ${pr}, then retry.`}`;
 }
 export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }) {
   const payload = {
@@ -719,7 +728,7 @@ export async function recordWatchClaim({
         activeRun: state.activeRun,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
-          ? `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} is owned by ${state.activeRun.runId}, not ${normalizedRunId}.`
+          ? `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} is owned by ${state.activeRun.runId}, not ${normalizedRunId}.${otherSessionRemedy(state, normalizedRepo, normalizedPr, normalizedRunId, { now })}`
           : `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} has no active owner.`,
       });
     }
@@ -788,7 +797,7 @@ export async function releaseRunnerOwnership({
         activeRun: state.activeRun,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
-          ? `Cannot release PR ${normalizedRepo}#${normalizedPr}: active owner is ${state.activeRun.runId}, not ${normalizedRunId}.`
+          ? `Cannot release PR ${normalizedRepo}#${normalizedPr}: active owner is ${state.activeRun.runId}, not ${normalizedRunId}.${otherSessionRemedy(state, normalizedRepo, normalizedPr, normalizedRunId, { now })}`
           : `Cannot release PR ${normalizedRepo}#${normalizedPr}: no active owner record remains for ${normalizedRunId}.`,
       });
     }
@@ -843,14 +852,15 @@ export async function handoffRunnerOwnership({
     const raw = await loadRunnerStateFile(resolvedPath);
     const state = raw === null ? null : normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (!state?.activeRun) {
-      clearRunContextForRun({ runId: verifiedRunId, cwd });
+      // Without the caller's own release, only the file's literal id counts: another session's lane file stays.
+      clearRunContextForRun({ runId: verifiedRunId, cwd, env: state?.previousRun?.runId === verifiedRunId ? env : {} });
       return { ok: true, status: "handoff_noop", ...target, activeRun: null,
         previousRun: state?.previousRun ?? null, exitSignals: state?.exitSignals ?? [] };
     }
     if (state.activeRun.runId !== verifiedRunId) {
       return buildConflict({ ...target, error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
         activeRun: state.activeRun, exitSignals: state.exitSignals,
-        message: `Cannot hand off PR ${normalizedRepo}#${normalizedPr}: active owner is ${state.activeRun.runId}, not ${verifiedRunId}.` });
+        message: `Cannot hand off PR ${normalizedRepo}#${normalizedPr}: active owner is ${state.activeRun.runId}, not ${verifiedRunId}.${otherSessionRemedy(state, normalizedRepo, normalizedPr, verifiedRunId, { now, env })}` });
     }
     // Preserve unrelated raw authority and schema fields; normalize only to validate ownership.
     const nextState = {
@@ -861,7 +871,7 @@ export async function handoffRunnerOwnership({
       history: [...state.history, { type: "handoff", runId: verifiedRunId, at: now }],
     };
     await saveRunnerStateFile(resolvedPath, nextState);
-    clearRunContextForRun({ runId: verifiedRunId, cwd });
+    clearRunContextForRun({ runId: verifiedRunId, cwd, env });
     return { ok: true, status: "handoff_recorded", ...target, activeRun: null,
       previousRun: nextState.previousRun, exitSignals: nextState.exitSignals };
   });
