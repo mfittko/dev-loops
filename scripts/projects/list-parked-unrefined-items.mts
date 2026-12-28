@@ -14,11 +14,10 @@
 //
 // The park column is the configured queue.nonSuccessStatus (default "Backlog");
 // PRs are skipped because the refinement gate is issue-only.
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { main as listQueueItems } from "./list-queue-items.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { runChild as _runChild, parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
@@ -67,49 +66,12 @@ Exit codes:
   3 — project, field, or column not found
 `.trim();
 
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, project: { type: "string" } };
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
-  if (!args.help && (typeof args.repo !== "string" || args.repo.length === 0)) {
+  const args = parseCommandArgs(argv, OPTIONS, parseError);
+  if (!args.help && args.repo === undefined) {
     throw Object.assign(new Error("--repo is required (owner/name)"), { usage: USAGE, code: "INVALID_REPO" });
   }
   return args;
@@ -194,37 +156,18 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
   return { ok: true, parkedColumn, items: unrefined };
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-
+async function operate(args, { env, runChild, cwd = process.cwd() }) {
   // Resolve the board from .devloops when --project is absent.
   applyDevloopsBoard(args, cwd);
-
-  try {
-    const result = await main(args, { env, runChild, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+  return main(args, { env, runChild, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

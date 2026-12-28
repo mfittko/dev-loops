@@ -308,8 +308,9 @@ export function emitResult(
   return ok ? 0 : 1;
 }
 
-// The option table of a command built on runCommandCli: `--silent=<value>` still means silent.
-export const JQ_OUTPUT_OPTIONS = {
+// The options every command on runCommandCli has: `--help=<value>` is refused, `--silent=<value>` still means silent.
+export const COMMAND_OPTIONS = {
+  help: { type: "boolean", short: "h", inline: "refuse" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
   silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
 };

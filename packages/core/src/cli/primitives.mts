@@ -112,9 +112,15 @@ function readOptionValue(value, rawName, spec, parseError) {
   return value;
 }
 
-/** The parsed values as one object with camel-case keys (`older-than` becomes `olderThan`). */
-export function camelCaseOptions(values) {
-  return Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match, letter) => letter.toUpperCase()), value]));
+/**
+ * The parser of a command that runs on runCommandCli: the values as one object with camel-case keys
+ * (`older-than` becomes `olderThan`), positionals in `_positional` when the command allows them.
+ */
+export function parseCommandArgs(argv, options, parseError, { allowPositionals = false } = {}) {
+  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern: /^-/u, help: true, positionalLabel: "Unexpected argument" });
+  const args = Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match, letter) => letter.toUpperCase()), value]));
+  if (allowPositionals) args._positional = positionals;
+  return args;
 }
 
 /**

@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveSettings } from "./_resolve-project.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { validateProjectsRepo, discoverProjects, openBoard, resolveBoardOwner, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 import { BOARD_COLUMNS, loadStateColumnMap, type BoardColumnKey } from "@dev-loops/core/projects/board-columns";
 
@@ -40,70 +39,18 @@ Exit codes:
   2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
 `;
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string", integer: 1 },
+  title: { type: "string" },
+  "link-repo": { type: "string" },
+  "repair-rename": { type: "boolean", inline: "refuse" },
+};
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      title: { type: "string" },
-      "link-repo": { type: "string" },
-      "repair-rename": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project": {
-        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        const num = Number(raw);
-        if (!Number.isInteger(num) || num <= 0) {
-          throw parseError(`--project must be a positive integer, got "${raw}"`);
-        }
-        args.project = num;
-        break;
-      }
-      case "title":
-        args.title = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "link-repo":
-        args.linkRepo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "repair-rename":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.repairRename = true;
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
-  return args;
+  return parseCommandArgs(argv, OPTIONS, parseError);
 }
 // ── Validation ───────────────────────────────────────────────────────────
 
@@ -420,25 +367,7 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
+async function operate(args, { env, cwd = process.cwd() }) {
   // Settings-based fallback for --project and --title
   const settings = resolveSettings(cwd);
   if (args.project === undefined && settings?.project) {
@@ -448,20 +377,15 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     args.title = settings.title;
   }
 
-  try {
-    const result = await main(args, { env, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = classifyExitCode(err);
-  }
+  return main(args, { env, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 2;
-  });
+const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, errorExit: classifyExitCode, strictPaths: false };
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-export { main, resolveSettings };
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { main, resolveSettings, runCli };

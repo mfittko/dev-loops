@@ -1,8 +1,11 @@
 // The record of the command shells (issue 4622). The slice that empties the runner's exception list deletes it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+
+import { runGitFixture } from "../_helpers.mjs";
 
 import { callsOf, CODE_ONLY, dummyValue, EXCEPTIONS, RECORD_PATH, requiredOptions, SUBCOMMANDS } from "../tools/record-command-shells.mjs";
 
@@ -29,6 +32,47 @@ test("the record holds the help and wrong-option call of each command, the help 
   assert.ok(commands["scripts/projects/reorder-queue-item.mjs"]["--item"]);
   assert.match("at /Users/alice/x.mjs", LOCAL_PATH);
   assert.doesNotMatch(text, LOCAL_PATH);
+});
+
+// The one allowed difference of a converted command: the text for an unknown option.
+function converted({ code, stdout, stderr }) {
+  return {
+    code,
+    stdout,
+    stderr: stderr.replace(/"error":"Unknown flag: ((?:[^"\\]|\\.)*)"/u, (_match, flag) =>
+      `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; run the script with --help to list the accepted flags."`),
+  };
+}
+
+test("each converted command gives the recorded exit code and output in the process, through the runner", async () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const unconverted = JSON.parse(readFileSync(path.join(root, "test/fixtures/recorded/unconverted-commands.json"), "utf8"));
+  const { commands } = JSON.parse(text);
+  const names = Object.keys(commands).filter((name) => !unconverted.includes(name.replace(/^scripts\//u, "")));
+  assert.ok(names.length >= 9, "converted commands");
+  // The state of the recording: an empty repository with a default branch and no remote URL.
+  const cwd = mkdtempSync(path.join(tmpdir(), "command-shells-"));
+  const exitCode = process.exitCode;
+  try {
+    runGitFixture(cwd, ["init", "--quiet", "--initial-branch=main"]);
+    runGitFixture(cwd, ["-c", "user.name=record", "-c", "user.email=record@example.invalid", "commit", "--quiet", "--allow-empty", "--message=empty"]);
+    runGitFixture(cwd, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    runGitFixture(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    const env = { PATH: "/usr/bin:/bin", HOME: cwd, NODE_ENV: "test" };
+    for (const name of names) {
+      const { runCli } = await import(path.join(root, name.replace(/\.mjs$/u, ".mts")));
+      for (const [args, recorded] of Object.entries(commands[name])) {
+        const output = { stdout: "", stderr: "" };
+        const sink = (stream) => ({ write: (chunk) => { output[stream] += chunk; } });
+        process.exitCode = 0;
+        await runCli(args ? args.split(" ") : [],{ cwd, env, stdout: sink("stdout"), stderr: sink("stderr") });
+        assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded), `${name} ${args}`);
+      }
+    }
+  } finally {
+    process.exitCode = exitCode ?? 0;
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 test("an option outside brackets in the first synopsis form is required", () => {

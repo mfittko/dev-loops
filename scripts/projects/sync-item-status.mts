@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const LOGICAL_COLUMNS = Object.values(LOGICAL_COLUMN);
 
@@ -56,9 +55,19 @@ Exit codes:
   2 — invalid --jq filter
 `.trim();
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  // An empty value (`--item ""` from an unfilled template substitution) is the documented
+  // "the PR is the queue item" case: args.item stays unset, so --pr is the target.
+  item: { type: "string", blank: "omit" },
+  pr: { type: "string" },
+  "to-column": { type: "string" },
+  "logical-column": { type: "string" },
+};
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
-  const args = {};
   // A dropped `<linked-issue>` template substitution leaves a bare `--item`
   // directly followed by the next flag (or the end of argv). parseArgs would
   // bind that flag as --item's value and requireValue would reject it. The
@@ -71,63 +80,7 @@ function parseCliArgs(argv) {
   const argvList = argv.filter(
     (arg, i, list) => !(arg === "--item" && (i + 1 >= list.length || list[i + 1].startsWith("-"))),
   );
-  const { tokens } = parseArgs({
-    args: argvList,
-    options: {
-      repo: { type: "string" },
-      item: { type: "string" },
-      pr: { type: "string" },
-      "to-column": { type: "string" },
-      "logical-column": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw Object.assign(new Error(`Unexpected argument: ${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "item":
-        // An empty/whitespace value (`--item ""` from an unfilled template
-        // substitution) is the documented "the PR is the queue item" case —
-        // leave args.item unset so it falls back to --pr. Bare `--item` forms
-        // never reach here: the argv filter above already dropped them.
-        if (!token.value?.trim()) break;
-        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "pr":
-        args.pr = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "to-column":
-        args.toColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "logical-column":
-        args.logicalColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
-      }
-    }
-  }
-  return args;
+  return parseCommandArgs(argvList, OPTIONS, parseError);
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
@@ -198,60 +151,26 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild, syncBoardStatus } = {}) {
-  let args;
+// Argument validation errors (bad --repo / --item / no target column) are genuine
+// usage errors → exit 1. Everything past validation is best-effort: syncBoardStatus
+// never throws for board/API conditions, and any unexpected error is reported as a
+// skip with exit 0 (ok:true), so it never blocks the PR/merge caller. --jq/--silent
+// apply to that skip as to any result.
+async function operate(args, { env, cwd = process.cwd(), runChild, syncBoardStatus }) {
   try {
-    args = parseCliArgs(argv);
+    return await main(args, { env, cwd, runChild, syncBoardStatus });
   } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
+    if (classifyQueueExitCode(err) === 1) throw err;
+    return { ok: true, skipped: true, reason: err.message ?? "board sync failed" };
   }
-  if (args.help) {
-    stdout.write(USAGE);
-    // Help is a success path: clear any pre-existing non-zero process.exitCode
-    // so help output can't inherit a leaked failure code.
-    process.exitCode = 0;
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
-  // Argument validation errors (bad --repo / --item / no target column) are
-  // genuine usage errors → exit 1. Everything past validation is best-effort:
-  // syncBoardStatus never throws for board/API conditions, so a parsed command
-  // always reports its result on stdout and exits 0.
-  let result;
-  try {
-    result = await main(args, { env, cwd, runChild, syncBoardStatus });
-  } catch (err) {
-    if (classifyQueueExitCode(err) === 1) {
-      stderr.write(`${formatCliError(err)}\n`);
-      process.exitCode = 1;
-      return;
-    }
-    // Defensive: any unexpected error stays best-effort/non-fatal — report it
-    // as a skip and keep exit 0 (ok:true) so it never blocks the PR/merge caller,
-    // unless --jq/--silent turns a filter/predicate into a non-zero exit — same
-    // shared contract as the normal result path below.
-    process.exitCode = emitResult({ ok: true, skipped: true, reason: err.message ?? "board sync failed" }, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-    return;
-  }
-  // Best-effort contract: result.ok is always true, so without --jq/--silent this
-  // always exits 0. An invalid --jq filter still fails closed (exit 2).
-  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    // Best-effort: even an unexpected failure must not fail the caller.
-    process.stdout.write(JSON.stringify({ ok: true, skipped: true, reason: error.message ?? "board sync failed" }) + "\n");
-    // Force the documented exit-0 contract even on this last-resort path.
-    process.exitCode = 0;
-  });
+const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCliError, strictPaths: false };
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, parseItemNumber, runCli };

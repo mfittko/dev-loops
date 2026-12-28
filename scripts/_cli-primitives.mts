@@ -1,7 +1,7 @@
 // Re-export from shared library (Phase 2, issue #548)
 export {
   parseCliTokens,
-  camelCaseOptions,
+  parseCommandArgs,
   requireTokenValue,
   parsePositiveInteger,
   parseNonNegativeInteger,

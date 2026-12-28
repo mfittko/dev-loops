@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { validateProjectsRepo, extractStatus, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
@@ -40,60 +39,17 @@ Exit codes:
   3 — project not found
 `.trim();
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string" },
+  "older-than": { type: "string" },
+  "dry-run": { type: "boolean", inline: "refuse" },
+};
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      "older-than": { type: "string" },
-      "dry-run": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw Object.assign(new Error(`Unexpected argument: ${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "older-than":
-        args.olderThan = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "dry-run":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.dryRun = true;
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
-      }
-    }
-  }
-  return args;
+  return parseCommandArgs(argv, OPTIONS, parseError);
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
@@ -231,25 +187,7 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
+async function operate(args, { env, cwd = process.cwd() }) {
   // Resolve board + threshold defaults from .devloops when the flags are absent.
   // Precedence: explicit --project flag > tracker.board.number/title.
   //             explicit --older-than flag > queue.archiveOlderThanDays > 7d.
@@ -259,20 +197,15 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     args.olderThanDefault = `${settings.olderThanDays}d`;
   }
 
-  try {
-    const result = await main(args, { env, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+  return main(args, { env, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, parseDuration, selectArchivable, resolveSettings, runCli };

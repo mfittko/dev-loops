@@ -45,11 +45,10 @@
 //
 // Downstream (the dev-loop skill) resolves authoritative state from this number;
 // this helper deliberately makes no further decisions.
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as defaultRunChild, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { main as listQueueItems } from "./list-queue-items.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { runChild as defaultRunChild, parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli } from "../lib/jq-output.mts";
+import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { EMPTY_NEXT_UP_MESSAGE } from "@dev-loops/core/loop/queue-board-ordering";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
@@ -113,56 +112,16 @@ follows the shared jq-output contract (0 = truthy/ok, 1 = falsy/non-ok, 2 =
 invalid filter) — fail closed surfaces as a falsy \`.ok\`, i.e. exit 1, not 3.
 `.trim();
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string" },
+  "next-up": { type: "boolean", inline: "refuse" },
+};
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      "next-up": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "next-up":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.nextUp = true;
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
-  return args;
+  return parseCommandArgs(argv, OPTIONS, parseError);
 }
 
 function describeItem(item) {
@@ -437,54 +396,28 @@ async function main(args, { env = process.env, runChild = defaultRunChild, cwd =
   return collapseToTarget(items);
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, runChild = defaultRunChild, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
+async function operate(args, { env, runChild, cwd = process.cwd() }) {
   // Resolve the board from .devloops when --project is absent.
   applyDevloopsBoard(args, cwd);
-
-  try {
-    const result = await main(args, { env, runChild, cwd });
-    // Fail closed (zero/multiple) is a clean, expected outcome — distinct exit code 3,
-    // not a crash; --jq/--silent still apply so callers can probe `.ok`.
-    process.exitCode = emitResult(result, {
-      jq: args.jq,
-      silent: args.silent,
-      fields: args.fields,
-      stdout,
-      stderr,
-      ok: result.ok,
-    });
-    if (result.ok !== true && args.jq === undefined && !args.silent) {
-      process.exitCode = 3;
-    }
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+  return main(args, { env, runChild, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate,
+  formatError: formatCodedError,
+  errorExit: classifyQueueExitCode,
+  // Fail closed (zero/multiple) is a clean, expected outcome — distinct exit code 3,
+  // not a crash; --jq/--silent still apply so callers can probe `.ok`.
+  exitCode: (result, args, code) => (result.ok !== true && args.jq === undefined && !args.silent ? 3 : code),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, collapseToTarget, resolveNextUpHead, attemptClaimAndArbitrate, runCli };

@@ -27,7 +27,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import ts from "typescript";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -242,6 +243,58 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
   assert.deepEqual(stale, [], `stale EXCLUDED entries (no longer discovered as JSON-emitting direct-CLI scripts): ${stale.join(", ")}`);
 });
 
+// A command on the runner does no work before the output check, because its entry only calls
+// runCommandCli. unconverted-commands.json lists the commands that are not on the runner yet;
+// each conversion removes its files from it.
+const UNCONVERTED = JSON.parse(readFileSync(path.join(repoRoot, "test/fixtures/recorded/unconverted-commands.json"), "utf8"));
+const DECLARATIONS = [ts.isImportDeclaration, ts.isExportDeclaration, ts.isVariableStatement, ts.isFunctionDeclaration, ts.isInterfaceDeclaration, ts.isTypeAliasDeclaration];
+
+function runnerProblems(source) {
+  const file = ts.createSourceFile("command.mts", source, ts.ScriptTarget.Latest, true);
+  const problems = [];
+  let entry;
+  for (const statement of file.statements) {
+    if (ts.isIfStatement(statement) && statement.expression.getText() === "isDirectCliRun(import.meta.url)"
+      && statement.thenStatement.getText() === "void runCli(process.argv.slice(2));" && !statement.elseStatement) continue;
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === "runCli") entry = statement;
+    if (!DECLARATIONS.some((is) => is(statement))) problems.push("a statement outside the entry runs without the runner runCommandCli");
+  }
+  const body = entry?.body?.statements;
+  if (body?.length !== 1 || !/^process\.exitCode = await runCommandCli\(\w+, argv, io\);$/u.test(body[0].getText())) {
+    problems.push("runCli must only call the runner: process.exitCode = await runCommandCli(SHELL, argv, io);");
+  }
+  if (/\bemitResult\(|process\.stdout|console\.(?:log|info)\(/u.test(source)) problems.push("the result must be written by the runner runCommandCli only");
+  return problems;
+}
+
+test("every command outside the unconverted list only calls the runner, and the list holds no stale entry", async () => {
+  const commands = [];
+  for (const absPath of await walk(scriptsRoot)) {
+    const source = await readFile(absPath, "utf8");
+    // A bare `main();` also starts a command.
+    if (DIRECT_RUN_GUARD_RE.test(source) || /^main\(\);$/mu.test(source)) commands.push({ relPath: commandName(path.relative(scriptsRoot, absPath)), source });
+  }
+  assert.deepEqual(UNCONVERTED.filter((rel) => !commands.some((command) => command.relPath === rel)), []);
+  const problems = commands.filter(({ relPath }) => !UNCONVERTED.includes(relPath))
+    .flatMap(({ relPath, source }) => runnerProblems(source).map((problem) => `${relPath}: ${problem}`));
+  assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("a command that writes its result itself or changes a file before the runner call fails the check, which names the runner", () => {
+  const command = (entry, operation = "") => `${operation}\nasync function runCli(argv, io) {\n  ${entry}\n}\nif (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));\n`;
+  const call = "process.exitCode = await runCommandCli(SHELL, argv, io);";
+  assert.deepEqual(runnerProblems(command(call)), []);
+  for (const planted of [
+    command(call, "function operate(result) { process.stdout.write(JSON.stringify(result)); }"),
+    command(`writeFileSync("state", "1");\n  ${call}`),
+    command(call, 'writeFileSync("state", "1");'),
+  ]) {
+    const problems = runnerProblems(planted);
+    assert.equal(problems.length, 1, planted);
+    assert.match(problems[0], /runner.*runCommandCli|runCommandCli/u);
+  }
+});
+
 // --fields is part of the base guarantee: a script that accepts it through
 // JQ_OUTPUT_PARSE_OPTIONS or matchJqOutputToken must pass it to every emitResult
 // call, or the flag is parsed and then ignored (full JSON prints instead).
@@ -420,14 +473,7 @@ const MUTATION_WRAPPERS = [
   // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
   ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
-  ["projects/ensure-queue-board.mjs", () => ["--repo", "o/n"]],
   ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["projects/reconcile-queue.mjs", () => ["--repo", "o/n"]],
-  ["projects/remove-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/reorder-queue-item.mjs", () => ["by-priority", "--repo", "o/n"]],
-  ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
-  ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
